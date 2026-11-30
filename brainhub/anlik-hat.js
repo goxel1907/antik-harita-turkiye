@@ -1,0 +1,175 @@
+'use strict';
+// R2544.198 ANLIK HAT — GÖLGE ölçüm (para yok, EMİR YOLU YOK).
+// Kullanıcı 30.11: "gerçek orada: koordine modeller, Goxel, veriler, JEV ne yapacak onu ölçmemiz lazım; diğerleri sadece varsayım olur";
+// "1 sn, 5 sn, 10 sn, 1 dk; gecikmeye asla müsaade yok"; "top 10".
+// Yapı: veri (Binance fiyat + işlem akışı, ilk 10 yükselen) -> Goxel (9 ekran, coin başına dakikada bir) -> JEV (lider, ~90 sn'de bir
+// coin başına ön izin: LONG/SHORT/İKİSİ/YOK, 150 sn geçerli) -> yürütücü (250 ms'de bir; izin olan coinde koşul oluşunca HEMEN).
+// Aynı sinyaller dört kapıyla AYNI ANDA ölçülür: KURAL (kapısız), GOXEL, JEV, JEV_GOXEL (koordineli). JEV cevap veremezse izin yok.
+// Ücret: maker %0,02 (bekleyen emir, yalnız fiyat emrin İÇİNDEN geçerse dolar), taker %0,05 (stop / süre). İşlem tutarı 400 $.
+const fs = require('fs'), path = require('path');
+
+const ANLIK_VERSION = 'R2544.198-ANLIK-GOLGE';
+const MAKER = 0.0002, TAKER = 0.0005, NOTIONAL = 400;
+const VARIANTS = [
+  { k: 'DONUS_MAKER_60S', sig: 'DONUS', entry: 'MAKER', side: 'LONG', tp: 0.004, sl: 0.004, max: 60e3, exp: 5e3 },
+  { k: 'DONUS_TAKER_60S', sig: 'DONUS', entry: 'TAKER', side: 'LONG', tp: 0.004, sl: 0.004, max: 60e3 },
+  { k: 'DONUS_MAKER_10S', sig: 'DONUS', entry: 'MAKER', side: 'LONG', tp: 0.002, sl: 0.003, max: 10e3, exp: 3e3 },
+  { k: 'GERICEKILME_MAKER_60S', sig: 'GERICEKILME', entry: 'MAKER', side: 'LONG', tp: 0.004, sl: 0.004, max: 60e3, exp: 5e3 },
+  { k: 'DENGESIZLIK_L_10S', sig: 'DENGESIZLIK', entry: 'MAKER', side: 'LONG', tp: 0.0015, sl: 0.002, max: 10e3, exp: 3e3 },
+  { k: 'DENGESIZLIK_S_10S', sig: 'DENGESIZLIK', entry: 'MAKER', side: 'SHORT', tp: 0.0015, sl: 0.002, max: 10e3, exp: 3e3 },
+  { k: 'DENGESIZLIK_L_60S', sig: 'DENGESIZLIK', entry: 'MAKER', side: 'LONG', tp: 0.003, sl: 0.0025, max: 60e3, exp: 5e3 },
+  { k: 'TUKENIS_SAT_MAKER_60S', sig: 'TUKENIS', entry: 'MAKER', side: 'SHORT', tp: 0.004, sl: 0.004, max: 60e3, exp: 5e3 },
+];
+const GATES = ['KURAL', 'GOXEL', 'JEV', 'JEV_GOXEL'];
+const DEFAULTS = { enabled: true, topN: 10, minQuoteVolume: 5e6, jevEverySec: 90, permitSec: 150, goxelEverySec: 60, warmSec: 300, cooldownSec: 60 };
+const configFile = root => path.join(root, 'config', 'anlik.json');
+function readConfig(root) {
+  let raw = {}; try { raw = JSON.parse(fs.readFileSync(configFile(root), 'utf8').replace(/^﻿/, '')); } catch {}
+  const n = (v, lo, hi, d) => { const x = Number(v); return Number.isFinite(x) && x >= lo && x <= hi ? x : d; };
+  return { enabled: raw.enabled !== false, topN: n(raw.topN, 3, 20, DEFAULTS.topN), minQuoteVolume: n(raw.minQuoteVolume, 0, 1e10, DEFAULTS.minQuoteVolume),
+    jevEverySec: n(raw.jevEverySec, 30, 900, DEFAULTS.jevEverySec), permitSec: n(raw.permitSec, 30, 1800, DEFAULTS.permitSec),
+    goxelEverySec: n(raw.goxelEverySec, 30, 900, DEFAULTS.goxelEverySec), warmSec: n(raw.warmSec, 0, 900, DEFAULTS.warmSec), cooldownSec: n(raw.cooldownSec, 5, 600, DEFAULTS.cooldownSec) };
+}
+function writeConfig(root, patch) {
+  const cur = readConfig(root), next = { ...cur, ...(patch && typeof patch === 'object' ? patch : {}) };
+  fs.mkdirSync(path.dirname(configFile(root)), { recursive: true }); fs.writeFileSync(configFile(root), JSON.stringify(next, null, 2)); return readConfig(root);
+}
+const r4 = v => Number.isFinite(v) ? Number(v.toFixed(4)) : null;
+
+function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globalThis.WebSocket, fetchImpl = globalThis.fetch, jevPreauth = null, goxelCheck = null,
+  journal = () => {}, log = () => {}, dataDir = null, autoTimers = true } = {}) {
+  let cfg = readConfig(root);
+  const S = new Map(), pend = new Map(), open = new Map(), cool = new Map(), perm = new Map(), gx = new Map();
+  const stats = {}; for (const g of GATES) { stats[g] = {}; for (const v of VARIANTS) stats[g][v.k] = { n: 0, win: 0, gross: 0, fee: 0, net: 0, best: -Infinity, list: [], cancelled: 0 }; }
+  const jevStats = { calls: 0, ok: 0, fail: 0, lastAt: null, lastError: null, lastDurationMs: null, lastAllowed: [], costUsd: 0 };
+  const gxStats = { looks: 0, fail: 0, lastAt: null };
+  const net = { reconnects: 0, gapMsMax: 0, lastBook: 0, lastTrade: 0, book: 0, trades: 0 };
+  let top = [], want = [], bws = null, tws = null, timers = [], startedAt = null, running = false, jevBusy = false, gxBusy = false;
+  const dir = dataDir ? path.join(dataDir, 'anlik') : null; if (dir) try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+  const st = s => { let x = S.get(s); if (!x) { x = { bid: 0, ask: 0, bq: 0, aq: 0, mids: [], trades: [] }; S.set(s, x); } return x; };
+
+  function onBook(d, now) { const x = st(d.s); x.bid = +d.b; x.ask = +d.a; x.bq = +d.B; x.aq = +d.A; net.book++; net.gapMsMax = Math.max(net.gapMsMax, net.lastBook ? now - net.lastBook : 0); net.lastBook = now;
+    x.mids.push({ t: now, m: (x.bid + x.ask) / 2 }); while (x.mids.length && now - x.mids[0].t > 600e3) x.mids.shift(); }
+  function onAgg(d, now) { const x = st(d.s), p = +d.p; net.trades++; net.lastTrade = now; x.trades.push({ t: now, p, qv: p * (+d.q), sell: d.m === true }); while (x.trades.length && now - x.trades[0].t > 300e3) x.trades.shift(); onPrint(d.s, p, now); }
+  const midAgo = (x, ms, now) => { for (let i = x.mids.length - 1; i >= 0; i--) if (now - x.mids[i].t >= ms) return x.mids[i].m; return null; };
+  const flow = (x, from, to) => { let b = 0, s = 0; for (const t of x.trades) if (t.t >= from && t.t < to) { if (t.sell) s += t.qv; else b += t.qv; } return { b, s }; };
+  const hi = (x, ms, now) => { let h = -Infinity; for (const m of x.mids) if (now - m.t <= ms) h = Math.max(h, m.m); return h; };
+
+  function signal(v, x, now) {
+    if (!(x.bid > 0 && x.ask > 0) || !x.mids.length || now - x.mids[0].t < cfg.warmSec * 1000) return false;
+    const mid = (x.bid + x.ask) / 2, spread = x.ask / x.bid - 1;
+    if (v.sig === 'DONUS') { const p20 = midAgo(x, 20e3, now); if (!p20 || mid / p20 - 1 > -0.006) return false; const f = flow(x, now - 20e3, now), base = flow(x, now - 300e3, now - 20e3); return f.s >= 3 * Math.max(base.s / 14, 1); }
+    if (v.sig === 'GERICEKILME') { const p5 = midAgo(x, 300e3, now); if (!p5 || mid / p5 - 1 < 0.01 || mid > hi(x, 300e3, now) * (1 - 0.005)) return false; const f = flow(x, now - 10e3, now); return f.b >= 1.5 * Math.max(f.s, 1); }
+    if (v.sig === 'DENGESIZLIK') { if (spread > 0.0005) return false; const f = flow(x, now - 5e3, now), bv = x.bq * x.bid, av = x.aq * x.ask;
+      return v.side === 'LONG' ? (bv >= 3 * av && f.b >= 2 * Math.max(f.s, 1)) : (av >= 3 * bv && f.s >= 2 * Math.max(f.b, 1)); }
+    if (v.sig === 'TUKENIS') { const p60 = midAgo(x, 60e3, now); if (!p60 || mid / p60 - 1 < 0.015) return false; const a = flow(x, now - 10e3, now), b = flow(x, now - 20e3, now - 10e3); return b.b > 0 && a.b < 0.5 * b.b; }
+    return false;
+  }
+  // Kapılar: izin TAZE olmalı. JEV/Goxel cevap veremediyse izin yok (güvenli taraf) — bu da ölçülür.
+  function gatePass(g, sym, side, now) {
+    if (g === 'KURAL') return true;
+    const gOk = () => { const z = gx.get(sym); if (!z || now - z.at > cfg.goxelEverySec * 2000) return false; const r = side === 'LONG' ? z.L : z.S; return !!(r && r.checked === true && r.ok === true); };
+    const jOk = () => { const p = perm.get(sym); if (!p || now - p.at > cfg.permitSec * 1000) return false; return side === 'LONG' ? p.long === true : p.short === true; };
+    if (g === 'GOXEL') return gOk(); if (g === 'JEV') return jOk(); return gOk() && jOk();
+  }
+  function openPos(g, v, sym, entry, feeIn, now) { const L = v.side === 'LONG';
+    open.set(g + '|' + v.k + '|' + sym, { g, v, sym, entry, feeIn, at: now, tpPx: L ? entry * (1 + v.tp) : entry * (1 - v.tp), slPx: L ? entry * (1 - v.sl) : entry * (1 + v.sl) }); }
+  function close(key, o, exit, feeOut, why, now) {
+    const qty = NOTIONAL / o.entry, L = o.v.side === 'LONG', gross = L ? (exit - o.entry) * qty : (o.entry - exit) * qty, fee = o.feeIn * NOTIONAL + feeOut * exit * qty, n = gross - fee, s = stats[o.g][o.v.k];
+    s.n++; if (n > 0) s.win++; s.gross += gross; s.fee += fee; s.net += n; s.best = Math.max(s.best, n); s.list.push(n); if (s.list.length > 5000) s.list.shift();
+    if (dir) try { fs.appendFileSync(path.join(dir, 'islemler-' + new Date(now).toISOString().slice(0, 10) + '.jsonl'), JSON.stringify({ g: o.g, k: o.v.k, sym: o.sym, side: o.v.side, entryAt: new Date(o.at).toISOString(), exitAt: new Date(now).toISOString(), entry: o.entry, exit, why, grossUsd: r4(gross), feeUsd: r4(fee), netUsd: r4(n) }) + '\n'); } catch {}
+    open.delete(key); cool.set(key, now);
+  }
+  function onPrint(sym, p, now) {
+    for (const [key, o] of [...pend]) { if (o.sym !== sym) continue; if ((o.v.side === 'LONG' && p < o.price) || (o.v.side === 'SHORT' && p > o.price)) { pend.delete(key); openPos(o.g, o.v, sym, o.price, MAKER, now); } }
+    const x = S.get(sym);
+    for (const [key, o] of [...open]) { if (o.sym !== sym) continue; const L = o.v.side === 'LONG';
+      if (L ? p > o.tpPx : p < o.tpPx) close(key, o, o.tpPx, MAKER, 'HEDEF', now);
+      else if (L ? p <= o.slPx : p >= o.slPx) close(key, o, L ? Math.min(x.bid || p, p) : Math.max(x.ask || p, p), TAKER, 'STOP', now); }
+  }
+  function tick(now = clock()) {
+    for (const [key, o] of [...pend]) if (now >= o.exp) { pend.delete(key); stats[o.g][o.v.k].cancelled++; cool.set(key, now); }
+    for (const [key, o] of [...open]) if (now - o.at >= o.v.max) { const x = S.get(o.sym); close(key, o, o.v.side === 'LONG' ? x.bid : x.ask, TAKER, 'SURE', now); }
+    for (const sym of top) { const x = S.get(sym); if (!x) continue;
+      for (const v of VARIANTS) { if (!signal(v, x, now)) continue;
+        for (const g of GATES) { const key = g + '|' + v.k + '|' + sym; if (open.has(key) || pend.has(key) || now - (cool.get(key) || 0) < cfg.cooldownSec * 1000) continue;
+          if (!gatePass(g, sym, v.side, now)) continue;
+          if (v.entry === 'TAKER') openPos(g, v, sym, v.side === 'LONG' ? x.ask : x.bid, TAKER, now);
+          else pend.set(key, { g, v, sym, price: v.side === 'LONG' ? x.bid : x.ask, exp: now + v.exp }); } } }
+  }
+  function coinFacts(sym, now) {
+    const x = S.get(sym); if (!x || !(x.bid > 0)) return null; const mid = (x.bid + x.ask) / 2, pct = ms => { const p = midAgo(x, ms, now); return p ? r4((mid / p - 1) * 100) : null; };
+    const f10 = flow(x, now - 10e3, now), f60 = flow(x, now - 60e3, now), z = gx.get(sym), gs = r => r ? { ok: r.ok === true, checked: r.checked === true, against: r.against ?? null, big: r.big ?? null, why: r.why ? String(r.why).slice(0, 120) : null } : null;
+    return { s: sym, px: r4(mid), spreadBps: r4((x.ask / x.bid - 1) * 1e4), chgPct: { s10: pct(10e3), s60: pct(60e3), m5: pct(300e3) },
+      flowUsd: { buy10s: Math.round(f10.b), sell10s: Math.round(f10.s), buy60s: Math.round(f60.b), sell60s: Math.round(f60.s) },
+      bookTopUsd: { bid: Math.round(x.bq * x.bid), ask: Math.round(x.aq * x.ask) }, goxel: z ? { ageSec: Math.round((now - z.at) / 1000), long: gs(z.L), short: gs(z.S) } : null };
+  }
+  async function jevRound() {
+    if (jevBusy || typeof jevPreauth !== 'function' || !top.length) return; jevBusy = true; const t0 = clock();
+    try {
+      const coins = top.map(s => coinFacts(s, t0)).filter(Boolean); if (!coins.length) return;
+      jevStats.calls++; let r;
+      try { r = await Promise.race([jevPreauth({ coins, permitSec: cfg.permitSec }), new Promise(res => setTimeout(() => res({ ok: false, called: true, reason: 'ANLIK_JEV_TIMEOUT' }), 30000))]); }
+      catch (e) { r = { ok: false, called: false, reason: String(e?.message || e).slice(0, 120) }; }
+      const now = clock(); jevStats.lastAt = new Date(now).toISOString(); jevStats.lastDurationMs = now - t0;
+      if (r?.ok && r.perms) { jevStats.ok++; jevStats.costUsd += Number(r.costUsd) || 0; const allowed = [];
+        for (const [s, p] of Object.entries(r.perms)) { perm.set(s, { long: p.long === true, short: p.short === true, choice: p.choice || null, at: now }); if (p.long || p.short) allowed.push(s.replace(/USDT$/, '') + ':' + (p.long && p.short ? 'IKISI' : p.long ? 'L' : 'S')); }
+        jevStats.lastAllowed = allowed; jevStats.lastError = null; journal('ANLIK_JEV_IZIN', null, { coins: coins.length, allowed, durationMs: now - t0 }); }
+      else { jevStats.fail++; jevStats.lastError = String(r?.reason || 'JEV_FAILED').slice(0, 120); journal('ANLIK_JEV_IZIN_YOK', null, { reason: jevStats.lastError, durationMs: now - t0 }); }
+    } finally { jevBusy = false; }
+  }
+  async function goxelRound() {
+    if (gxBusy || typeof goxelCheck !== 'function' || !top.length) return; gxBusy = true;
+    try { for (const s of [...top]) { try { const r = await goxelCheck(s); if (r && (r.L || r.S)) { gx.set(s, { at: clock(), L: r.L || null, S: r.S || null }); gxStats.looks++; gxStats.lastAt = new Date(clock()).toISOString(); } else gxStats.fail++; } catch { gxStats.fail++; } } }
+    finally { gxBusy = false; }
+  }
+  async function pickTop() {
+    const r = await (await fetchImpl('https://fapi.binance.com/fapi/v1/ticker/24hr')).json();
+    return (Array.isArray(r) ? r : []).filter(x => /USDT$/.test(x.symbol) && Number(x.quoteVolume) >= cfg.minQuoteVolume).sort((a, b) => Number(b.priceChangePercent) - Number(a.priceChangePercent)).slice(0, cfg.topN).map(x => x.symbol);
+  }
+  // Fiyat: /stream (bookTicker). İşlem: /market/ws SUBSCRIBE (aggTrade; 30.11 /stream'de artık gelmiyor). Kopunca 300 ms'de, 5/15 sn sessizlikte yeniden bağlan.
+  function connect(symbols) {
+    want = symbols; for (const o of [bws, tws]) if (o) { try { o.onclose = null; o.close(); } catch {} }
+    if (typeof WebSocketImpl !== 'function' || !symbols.length) return;
+    const b = new WebSocketImpl('wss://fstream.binance.com/stream?streams=' + symbols.map(s => s.toLowerCase() + '@bookTicker').join('/')); bws = b;
+    b.onmessage = ev => { try { const d = JSON.parse(ev.data).data; if (d) onBook(d, clock()); } catch {} };
+    b.onerror = () => {}; b.onclose = () => { if (bws === b && running) { net.reconnects++; setTimeout(() => running && connect(want), 300); } };
+    const t = new WebSocketImpl('wss://fstream.binance.com/market/ws'); tws = t;
+    t.onopen = () => { try { t.send(JSON.stringify({ method: 'SUBSCRIBE', params: symbols.map(s => s.toLowerCase() + '@aggTrade'), id: 1 })); } catch {} };
+    t.onmessage = ev => { try { const d = JSON.parse(ev.data); if (d && d.e === 'aggTrade') onAgg(d, clock()); } catch {} };
+    t.onerror = () => {}; t.onclose = () => { if (tws === t && running) { net.reconnects++; setTimeout(() => running && connect(want), 300); } };
+  }
+  async function refreshTop() { try { const t = await pickTop(); const keep = [...new Set([...open.values()].map(o => o.sym))]; const u = [...new Set([...t, ...keep])];
+    top = t; if (u.join() !== want.join()) connect(u); } catch (e) { log('ANLIK TOP FAIL ' + String(e?.message || e).slice(0, 80)); } }
+  async function start() {
+    cfg = readConfig(root); if (!cfg.enabled || running) return status(); running = true; startedAt = clock(); net.lastBook = net.lastTrade = clock();
+    await refreshTop(); log('ANLIK GOLGE başladı ' + top.join(','));
+    if (autoTimers) timers = [setInterval(() => { try { tick(); } catch {} }, 250), setInterval(refreshTop, 5 * 60e3),
+      setInterval(() => { jevRound().catch(() => {}); }, cfg.jevEverySec * 1000), setInterval(() => { goxelRound().catch(() => {}); }, cfg.goxelEverySec * 1000),
+      setInterval(() => { const now = clock(); if (want.length && (now - net.lastBook > 5000 || now - net.lastTrade > 15000)) { net.reconnects++; net.lastBook = net.lastTrade = now; connect(want); } }, 1000),
+      setInterval(() => { if (dir) try { fs.writeFileSync(path.join(dir, 'ozet.json'), JSON.stringify(status(), null, 1)); } catch {} }, 60e3)];
+    if (autoTimers) { setTimeout(() => goxelRound().catch(() => {}), 2000); setTimeout(() => jevRound().catch(() => {}), Math.min(cfg.warmSec * 1000, 120e3)); }
+    return status();
+  }
+  function stop() { running = false; for (const t of timers) clearInterval(t); timers = []; for (const o of [bws, tws]) if (o) { try { o.onclose = null; o.close(); } catch {} } bws = tws = null; return status(); }
+  function results() {
+    const out = {}; for (const g of GATES) { const rows = {}; let n = 0, netSum = 0, fee = 0, win = 0;
+      for (const v of VARIANTS) { const s = stats[g][v.k], b = [...s.list].sort((a, c) => a - c); n += s.n; netSum += s.net; fee += s.fee; win += s.win;
+        rows[v.k] = { n: s.n, iptalEmir: s.cancelled, kazancPct: s.n ? Math.round(100 * s.win / s.n) : null, brutUsd: r4(s.gross), ucretUsd: r4(s.fee), netUsd: r4(s.net),
+          enIyiHaricUsd: s.n ? r4(s.net - s.best) : 0, ortancaUsd: b.length ? r4(b[Math.floor(b.length / 2)]) : null }; }
+      out[g] = { toplam: { n, kazancPct: n ? Math.round(100 * win / n) : null, ucretUsd: r4(fee), netUsd: r4(netSum) }, cesitler: rows }; }
+    return out;
+  }
+  function status() {
+    const now = clock();
+    return { ok: true, version: ANLIK_VERSION, shadow: true, orders: false, enabled: cfg.enabled, running, startedAt: startedAt ? new Date(startedAt).toISOString() : null,
+      minutes: startedAt ? Number(((now - startedAt) / 60000).toFixed(1)) : 0, coins: top, config: cfg, fees: { makerPct: MAKER * 100, takerPct: TAKER * 100 }, notionalUsd: NOTIONAL,
+      streams: { reconnects: net.reconnects, maxBookGapSec: r4(net.gapMsMax / 1000), bookMsgs: net.book, tradeMsgs: net.trades },
+      jev: { ...jevStats, permits: [...perm.entries()].filter(([, p]) => now - p.at <= cfg.permitSec * 1000).map(([s, p]) => ({ s, long: p.long, short: p.short, ageSec: Math.round((now - p.at) / 1000) })) },
+      goxel: { ...gxStats, fresh: [...gx.entries()].filter(([, z]) => now - z.at <= cfg.goxelEverySec * 2000).length },
+      open: open.size, pending: pend.size, results: results() };
+  }
+  return { start, stop, status, readConfig: () => readConfig(root), setConfig: patch => { const c = writeConfig(root, patch); cfg = c; if (!c.enabled && running) stop(); return c; },
+    _test: { onBook, onAgg, tick, jevRound, goxelRound, setTop: t => { top = t; }, perm, gx, coinFacts } };
+}
+module.exports = { createAnlikLane, readConfig, writeConfig, VARIANTS, GATES, ANLIK_VERSION, MAKER, TAKER };

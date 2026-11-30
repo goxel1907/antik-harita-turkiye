@@ -2086,6 +2086,29 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
   // R2544.68 ZİRVE-5 gate, both sides (user 20.10: "istenirse JEV aktif edildiğinde bu stratejiler JEV ile çalışmalı, istenildiğinde
   // JEV'siz"; 21.10: LONG + SHORT, FiboBuLL video rule): the rule has already fired - a volume-backed strong candle closed inside the
   // zone made by the break; JEV approves or rejects this one entry.
+  // R2544.198 ANLIK HAT ön izni (GÖLGE; kullanıcı 30.11: koordine modeller, Goxel, veriler, JEV ne yapacak — ölç). JEV lider: ilk 10 coinin her biri için
+  // önümüzdeki permitSec saniyede yürütücünün hangi yönde 5-60 sn'lik işlem yapabileceğine izin verir. Emir yok; cevap yoksa izin yok.
+  async function sovereignAnlikPreauth({coins=[],permitSec=150}={}){
+    if(!configured)return {ok:false,configured:false,called:false,reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
+    const list=(Array.isArray(coins)?coins:[]).filter(c=>/^[A-Z0-9]{1,28}USDT$/.test(String(c?.s||''))).slice(0,12);
+    if(!list.length)return {ok:false,called:false,reason:'ANLIK_NO_COINS'};
+    const state={description:'JEV ANLIK lane (SHADOW measurement, no money yet). You are the single leader of an ultra-short scalping executor on today\'s top gainers. '+
+      'The executor holds 5-60 seconds, enters with resting limit orders (maker fee 0.02%) and exits at a +0.15..+0.6% target or a -0.2..-0.4% stop / time limit (taker fee 0.05%). '+
+      'It acts in milliseconds but ONLY in the directions you permit for the next '+permitSec+' s. Rules it can use: buy a sharp 20 s dump after a seller burst (reversal), buy a pullback inside a 5 min uptrend, '+
+      'trade a 3x order-book imbalance with same-side taker flow, short a 60 s pump whose buying is exhausting. Chasing a move already made loses; fees eat tiny edges. '+
+      'Measured (30.11, 3527 shadow trades): rule-only market-order scalps lost on every variant. Permit a direction only where the live facts support it; NONE is a valid answer for most coins. '+
+      'goxel = Goxel PRO 9-screen pre-entry read per side (ok=false means he would not enter).',
+      record:{contract:'R2544.198_ANLIK_PREAUTH',permitSec,fees:{makerPct:0.02,takerPct:0.05},coins:list}};
+    const questions={};
+    list.forEach((c,i)=>{questions['coin_'+(i+1)]={type:'choice',instructions:c.s+': which direction may the executor scalp in the next '+permitSec+' s?',
+      criteria:{LONG_OK:'Only long scalps (buy dips / pullbacks / bid imbalance).',SHORT_OK:'Only short scalps (fade exhausted pumps / ask imbalance).',BOTH_OK:'Both directions; the order flow decides.',NONE:'No scalping on this coin now.'}};});
+    const out=await decisions({model:cfg.model,state,questions},{reserve:true});
+    if(!out.ok)return {ok:false,called:out.called!==false,reason:out.reason||'JEV_FAILED',budget:out.budget};
+    const a=out.data?.answers||{},perms={};
+    list.forEach((c,i)=>{const v=choiceValue(a['coin_'+(i+1)]);if(['LONG_OK','SHORT_OK','BOTH_OK','NONE'].includes(v))perms[c.s]={long:v==='LONG_OK'||v==='BOTH_OK',short:v==='SHORT_OK'||v==='BOTH_OK',choice:v};});
+    if(!Object.keys(perms).length)return {ok:false,called:true,reason:'JEV_ANLIK_SCHEMA_MISMATCH',budget:out.budget};
+    return {ok:true,called:true,perms,model:cfg.model,durationMs:out.durationMs,costUsd:out.costUsd,budget:out.budget};
+  }
   async function sovereignZirve5Gate({symbol:requestedSymbol=null,signal,features,candle=null,chartContext=null,experience=null}={}){
     if(!configured)return {ok:false,configured:false,called:false,decision:'REJECT_ENTRY',reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
     const symbol=String(requestedSymbol||chartContext?.symbol||'').toUpperCase()||null;
@@ -2424,6 +2447,6 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
   return {config:cfg,localStatus,remoteStatus,billingStatus,billingSnapshot,probe,judge,judgeExit,
     sovereignPass1:routed(sovereignPass1),sovereignFinal:routed(sovereignFinal),sovereignLesson,sovereignKnowledgeReview,
     sovereignBurstArm:routed(sovereignBurstArm),sovereignBurstExit:routed(sovereignBurstExit),sovereignTop3Gate,
-    sovereignPositionDesk,sovereignZirve5Gate,sovereignExit:routed(sovereignExit),budgetStatus};
+    sovereignPositionDesk,sovereignZirve5Gate,sovereignAnlikPreauth,sovereignExit:routed(sovereignExit),budgetStatus};
 }
 module.exports={prepareDecisionRequest,rankKnowledgeByPacket,compactPass1Questions,compactMemoryForPass1Routing,compactPass2Questions,compactPass2Record,compactMemoryForPass2Final,compactPass2QuestionsResidual,compactPass2RecordResidual,compactMemoryForPass2Residual,MAX_DECISION_REQUEST_BYTES,PASS1_TARGET_BYTES,PASS2_TARGET_BYTES,OTHER_TARGET_BYTES,protectedCoreTruth,compactChartNarrative,compactCortexReference,compactMemoryForDecision,CHECKS,EXIT_CHECKS,SOVEREIGN_EVIDENCE,decisionQuestions,exitDecisionQuestions,DEFAULTS,normalizeConfig,sanitizedKeyMetadata,noulProbability,choiceValue,compactDecisionRecord,compactSovereignEvidence,compactExperienceMemory,compactSignature,dynamicKnowledgeReference,sovereignFinalConsistency,createJevClient};
