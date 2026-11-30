@@ -37,7 +37,7 @@ test('R2544.188 yedekler: kurulum yedekleri önce, tarihe göre, içerdiği sür
   assert.match(html, /Son kurulum yedekleri/); assert.match(html, /JEV-SURUM-GERI-DON\.ps1/);
 });
 test('R2544.188 çizim döngüsü bölüm bölüm korumalı; kaldırılan elemanlara yazımlar korumalı', () => {
-  assert.match(html, /for\(const \[n,f\] of \[\['setups',renderSetups\],\['timeline',renderTimeline\],\['positions',renderPositions\],\['feed',renderFeed\]\]\)\{try\{f\(s\);\}catch\(e\)\{console\.warn\(n,e\);\}\}/);
+  assert.match(html, /for\(const \[n,f\] of \[\['setups',renderSetups\],\['timeline',renderTimeline\],\['positions',renderPositions\],\['feed',renderFeed\],\['anlik',renderAnlik\]\]\)\{try\{f\(s\);\}catch\(e\)\{console\.warn\(n,e\);\}\}/);
   assert.match(html, /if\(\$\('#deskCards'\)\)\$\('#deskCards'\)\.innerHTML=/);
   assert.match(html, /if\(\$\('#deskPerf'\)\)\$\('#deskPerf'\)\.innerHTML=/);
 });

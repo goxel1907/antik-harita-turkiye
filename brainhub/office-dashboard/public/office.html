@@ -592,6 +592,23 @@ body.cc-compact .cc-extra{display:none !important}
 .gx table{width:100%;border-collapse:collapse;font-size:11.5px;margin-top:3px}.gx th,.gx td{padding:2px 4px;text-align:left;border-bottom:1px solid #1a2038}.gx th{color:#8b93b8;font-weight:600}
 .gx .gx-note{color:#7c86b2;font-size:11px;margin-top:6px;line-height:1.45}
 @media (prefers-reduced-motion:reduce){.gx .gx-m,.gx .gx-head,.gx .gx-steam{animation:none}}
+
+/* R2544.200 ANLIK HAT kartı */
+.an-card{margin:16px 0;border-color:#2bd6c1}
+.an-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:8px}
+.an-top .an-st{font-size:13px;color:var(--text-secondary);flex:1 1 320px;min-width:0}
+.an-top button{font:inherit;font-size:13px;font-weight:600;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text-primary);cursor:pointer}
+.an-top button.on{border-color:var(--good);color:var(--good)} .an-top button:disabled{opacity:.5;cursor:not-allowed}
+.an-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:12px}
+@media (max-width:1100px){.an-grid{grid-template-columns:minmax(0,1fr)}}
+.an-box{background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:10px;min-width:0}
+.an-box h4{margin:0 0 6px;font-size:13px}
+.an-box table{width:100%;border-collapse:collapse;font-size:12px;display:block;overflow-x:auto;white-space:nowrap}
+.an-box td,.an-box th{padding:3px 6px;border-bottom:1px solid var(--line);text-align:right}
+.an-box td:first-child,.an-box th:first-child{text-align:left}
+.an-pos{color:var(--good)} .an-neg{color:var(--critical)} .an-mut{color:var(--text-muted);font-size:12px}
+.an-leg{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:11px;margin-top:4px}.an-leg i{display:inline-block;width:10px;height:3px;margin-right:4px;vertical-align:middle}
+.an-chip{display:inline-block;padding:1px 6px;border-radius:999px;font-size:11px;border:1px solid var(--line);margin:1px}
 </style>
 </head>
 <body>
@@ -623,6 +640,7 @@ body.cc-compact .cc-extra{display:none !important}
       <button id="btnLaneBurst" disabled title="Normal sistemin vur-kaç hattı (canlıda ayrıca izin gerekir)">Vur-kaç: —</button>
       <button id="btnLaneTop3" disabled title="İlk 3 Avcısı: kural (JEV modu açıksa kural + JEV)">İlk 3 Avcısı: —</button>
       <button id="btnLaneZirve5" disabled title="ZİRVE-5: piyasa geneli ilk 5 volatil coin, 15 dk FiboBuLL alanlarında hacimli mum onayıyla LONG ve SHORT (JEV modu açıksa kural + JEV)">ZİRVE-5: —</button>
+      <button id="btnLaneAnlik" title="ANLIK hat (gölge ölçüm): aç / kapa. Gerçek emir göndermez.">ANLIK: PC durumu bekleniyor</button>
       <button id="btnLaneKesif" disabled title="KEŞİF-SÖZ: yalnız yeni işlem giriş izni; gölge öğrenimi ve açık pozisyon yönetimini değiştirmez">KEŞİF-SÖZ: PC durumu bekleniyor</button>
       <button class="live" id="btnGoLive" disabled title="Seçili hatlar Binance’teki gerçek bakiye ve marjla canlıya geçer">CANLI’ya geç (seçili hatlar)</button><button class="live" id="btnCmLive" disabled title="R2544.89: İlk 3 ve ZİRVE-5 kararını kurula verir, sonra CANLI’ya geç onayını açar">Kurulla CANLI’ya geç</button><button class="live" id="btnJkLive" disabled title="R2544.189: İlk 3 ve ZİRVE-5 JEV + Kurul + bot olur (bot sinyali bulur, JEV girme derse açılmaz; JEV cevapsızsa kural açar; önce JEV sonra kurul yönetir), sonra CANLI’ya geç onayını açar">JEV + Kurul ile CANLI’ya geç</button>
       <button id="btnGoTest" disabled style="display:none">CANLI’yı kapat — TEST’e dön</button>
@@ -675,6 +693,10 @@ body.cc-compact .cc-extra{display:none !important}
     </div>
     <div class="cc-now" id="ccNow"></div>
     <div class="cc-panel cc-brain" id="ccBrain"><div class="cc-h">🧠 BEYİN — NE ÖĞRENDİ <span class="x" id="ccBrainSub">her kapanan işlem hafızada • yeni sinyalde en benzer 5 işlemi hatırlar, eğilim söyler, işlem kapanınca puanlanır</span></div><canvas id="brCanvas" role="img" aria-label="Beyin: son sinyal ortada, hatırladığı en benzer 5 geçmiş işlem çevresinde, altta beynin kararı, sağda karnesi"></canvas><div id="ccBrainBody">—</div></div>
+  </section>
+  <section class="card an-card" id="anlikCard" aria-label="ANLIK hat: ilk 10 yükselen, 5-60 sn">
+    <h2>⚡ ANLIK HAT — ilk 10 yükselen, 5-60 sn <span class="hint">veri → Goxel → JEV (lider; cevapsızsa kurul) → yürütücü • aynı sinyaller 6 kapıyla yan yana • GÖLGE: para yok, emir yok</span></h2>
+    <div id="anlikHost" aria-live="polite">ANLIK hat verisi bekleniyor.</div>
   </section>
   <section class="kpis" id="kpis"></section>
   <section class="guard-strip" id="guardStrip" aria-label="Karar ve koruma (R2544)"></section>
@@ -1202,7 +1224,7 @@ function wcLaneBody(ln,k){
 }
 function renderWcLanes(s){
   const box=document.getElementById('wcLanes');if(!box)return;
-  if(!WC.lanesBound){WC.lanesBound=true;box.addEventListener('click',e=>{const b=e.target.closest?.('button[data-lane]');if(b)wcLane(b.dataset.lane);});}
+  if(!WC.lanesBound){WC.lanesBound=true;box.addEventListener('click',e=>{const a=e.target.closest?.('button[data-anlik]');if(a){anToggle(last&&last.anlik);return;}const b=e.target.closest?.('button[data-lane]');if(b)wcLane(b.dataset.lane);});}
   const ln=s?.status?.data?.tradingMode?.run?.lanes;
   if(!ln){box.innerHTML='<span class="wl-t">HATLAR</span><span class="wc-lnote">Hat bilgisi henüz gelmedi.</span>';return;}
   const st=wcLaneState(ln),la=s?.status?.data?.leaderAuto||{},sub=ln.normal?.sub||{};
@@ -1211,6 +1233,7 @@ function renderWcLanes(s){
   const on=WC_LANES.filter(L=>st[L.k]),running=WC_LANES.filter(L=>st[L.k]&&act[L.k]);
   box.innerHTML='<span class="wl-t">HATLAR</span>'+WC_LANES.map(L=>{const id='wcLn_'+L.k,n=note(L.k),unknown=L.k==='kesif'&&typeof ln.kesif?.selected!=='boolean';
     return `<button type="button" class="wc-ln${st[L.k]?' on':''}${typeof pendingPress!=='undefined'&&pendingPress[id]?' arm2':''}" id="${id}" data-lane="${L.k}" aria-pressed="${st[L.k]?'true':'false'}"${WC.busy||unknown?' disabled':''} title="${esc(L.name)}: ${st[L.k]?'AÇIK — basınca kapanır':'KAPALI — basınca açılır'}"><i></i>${esc(L.name)} <small>${unknown?'PC seçimi doğrulanamadı':st[L.k]?'✓ SEÇİLİ':'SEÇİLİ DEĞİL'}</small>${n?` <small>${esc(n)}</small>`:''}</button>`;}).join('')
+    +anLaneBtn(s) // R2544.200 ANLIK hattı da HATLAR satırında
     +`<span class="wc-lnote">${on.length?`Açık: <b>${on.map(L=>esc(L.name)).join(' + ')}</b>`:'<span class="bad">Hiçbir hat açık değil: işlem açılmaz.</span>'}`
     +`${ln.running?(running.length?` • şu an çalışan: <b>${running.map(L=>esc(L.name)).join(', ')}</b>`:''):' • sistem durdurulmuş: açık hatlar “TEST’i başlat” / “CANLI’ya geç” ile çalışır'}`
     +`${wcNum(la.burstMaxLeverage)>20?` • <span class="bad">Vur-kaç kaldıraç tavanı ${wcNum(la.burstMaxLeverage)}x, kuralın (en çok 20x) üstünde: aşağıda 20 ya da altını yazıp Kaydet</span>`:''}</span>`;
@@ -1613,7 +1636,7 @@ function renderCC(s){
     $('ccToggle').onclick=()=>{const on=!document.body.classList.contains('cc-compact');document.body.classList.toggle('cc-compact',on);try{localStorage.setItem('ccCompact',on?'1':'0');}catch{}renderCC(s);};}
 }
 // compact mode: only the header, mode bar, command center and the two strategy control cards stay; the rest is one click away
-function ccCompactInit(){const wrap=document.querySelector('.wrap');if(!wrap)return;const keep=new Set(['demoBanner','modeBar','walletCard','ccCard','top3Card','z5Card','researchCard','moverCard']);
+function ccCompactInit(){const wrap=document.querySelector('.wrap');if(!wrap)return;const keep=new Set(['demoBanner','modeBar','walletCard','ccCard','anlikCard','top3Card','z5Card','researchCard','moverCard']); // R2544.200 ANLIK kartı hep görünür
   // R2544.105 (kullanıcı 02.11: "açılan pozisyonu takip grafikleri hep kaldırmışsın"): open-position charts (JEV aynası: sade grafik + pozisyon kutusu)
   // and the live gainer ladder always stay
   for(const el of wrap.children){if(el.tagName==='HEADER'||keep.has(el.id)||el.classList.contains('mirror-wide')||el.querySelector?.('#ladderMeta'))continue;el.classList.add('cc-extra');}
@@ -1789,6 +1812,60 @@ const KS_ST={SOZ_SAHIBI:'söz sahibi',ADAY:'aday',KANITSIZ:'kanıtsız',YENI:'ye
 const ksR=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'—':`<span class="${Number(v)>0?'pos':Number(v)<0?'neg':''}">${Number(v)>0?'+':''}${Number(v).toFixed(2)}R</span>`;
 const KS_ROL={TREND:'trendci',PUSU:'pusucu',LIKIDITE:'likidite',TUREV:'türev',YAPI:'yapı',AKIS:'akış',AVUKAT:'avukat'};
 const ksName=m=>String(m||'').startsWith('PUSU:')?'🪤 PUSU '+ksName(String(m).slice(5)).replace(/^🐾 /,''):m==='BEYIN2'?'🧠 BEYİN-2 (öğrenen)':m==='BEYIN'?'🧠 BEYİN (matris)':m==='ORTAK'?'👥 ORTAK (modellerin çoğunluğu)':String(m||'').startsWith('IZ:')?'🐾 İZ '+String(m).slice(3):String(m||'').replace(/:free$/,'').split('/').pop();
+
+// R2544.200 ANLIK HAT kartı (kullanıcı 30.11: "Office'e hem CANLI'da hem TEST'te çalışan bir kart, hatlara aç/kapa, grafik istatistik kararlar her bilgi")
+const AN_GATES=[['KURAL','Yalnız kural','#8b909c'],['GOXEL','Goxel','#c98500'],['JEV','JEV (lider)','#3987e5'],['JEV_GOXEL','JEV + Goxel','#2bd6c1'],['KARNE','Karne (söz kazanılmış)','#9085e9'],['JEV_KARNE','JEV + karne','#d55181']];
+const AN_VAR={DONUS_MAKER_60S:'Dönüş (bekleyen emir, 60 sn)',DONUS_TAKER_60S:'Dönüş (piyasa emri, 60 sn)',DONUS_MAKER_10S:'Dönüş (10 sn)',GERICEKILME_MAKER_60S:'Geri çekilme (60 sn)',DENGESIZLIK_L_10S:'Dengesizlik AL (10 sn)',DENGESIZLIK_S_10S:'Dengesizlik SAT (10 sn)',DENGESIZLIK_L_60S:'Dengesizlik AL (60 sn)',TUKENIS_SAT_MAKER_60S:'Tükeniş SAT (60 sn)',TASFIYE_DONUS_L_60S:'Tasfiye dönüşü AL (60 sn)',TASFIYE_DONUS_S_60S:'Tasfiye dönüşü SAT (60 sn)'};
+let anGate='JEV_GOXEL';
+const anUsd=v=>{const n=Number(v);if(!Number.isFinite(n))return '—';return `<span class="${n>0?'an-pos':n<0?'an-neg':''}">${n>0?'+':''}${n.toFixed(2)} $</span>`;};
+function anChart(series){
+  const pts=(series||[]).filter(p=>p&&Number.isFinite(p.t));if(pts.length<2)return '<div class="an-mut">Grafik: dakikada bir nokta eklenir; ilk 2 dakika bekleniyor.</div>';
+  const W=640,H=170,P=28,t0=pts[0].t,t1=pts[pts.length-1].t||t0+1;let lo=0,hi=0;for(const p of pts)for(const [g] of AN_GATES){const v=Number(p[g]);if(Number.isFinite(v)){lo=Math.min(lo,v);hi=Math.max(hi,v);}}
+  if(hi-lo<1){hi+=0.5;lo-=0.5;}const X=t=>P+(W-P-6)*((t-t0)/Math.max(1,t1-t0)),Y=v=>6+(H-P)*(1-(v-lo)/(hi-lo));
+  const lines=AN_GATES.map(([g,,c])=>`<polyline fill="none" stroke="${c}" stroke-width="${g==='JEV_GOXEL'?2.4:1.4}" points="${pts.map(p=>X(p.t).toFixed(1)+','+Y(Number(p[g])||0).toFixed(1)).join(' ')}"/>`).join('');
+  const zero=`<line x1="${P}" x2="${W-6}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="var(--text-muted)" stroke-dasharray="3 3"/>`;
+  const ax=`<text x="2" y="${(Y(hi)+4).toFixed(0)}" font-size="10" fill="var(--text-muted)">${hi.toFixed(0)}$</text><text x="2" y="${(Y(lo)).toFixed(0)}" font-size="10" fill="var(--text-muted)">${lo.toFixed(0)}$</text>`+
+    `<text x="${P}" y="${H-4}" font-size="10" fill="var(--text-muted)">${fmtTime(t0)}</text><text x="${W-60}" y="${H-4}" font-size="10" fill="var(--text-muted)">${fmtTime(t1)}</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Kapı başına birikimli net (ücret sonrası)">${zero}${lines}${ax}</svg>`+
+    `<div class="an-leg">${AN_GATES.map(([g,n,c])=>`<span><i style="background:${c}"></i>${esc(n)}</span>`).join('')}</div>`;
+}
+function renderAnlik(s){
+  const el=document.getElementById('anlikHost');if(!el)return;const a=s?.anlik;
+  const lb=document.getElementById('btnLaneAnlik');
+  if(!a){el.innerHTML='<div class="an-mut">ANLIK hat verisi yok (PC bu sürümü çalıştırmıyor ya da cevap vermedi).</div>';if(lb){lb.textContent='ANLIK: PC durumu yok';lb.disabled=true;}return;}
+  const on=a.enabled===true&&a.running===true;
+  if(lb){lb.disabled=false;lb.classList.toggle('on',on);lb.textContent='ANLIK (gölge): '+(on?'AÇIK':'KAPALI');}
+  const mode=(s?.status?.data||s?.status||{}).tradingMode?.mode||'?',r=a.results||{},j=a.jev||{},gx=a.goxel||{},st=a.streams||{};
+  const top=`<div class="an-top"><button id="anToggle" class="${on?'on':''}">TEST / gölge: ${on?'AÇIK — kapat':'KAPALI — aç'}</button>`+
+    `<button disabled title="${esc(a.live?.note||'')}">CANLI: kapalı — gerçek emir yürütücüsü yok</button>`+
+    `<span class="an-st">${on?'çalışıyor':'durdu'} • ${a.minutes??0} dk • ${esc((a.coins||[]).map(x=>String(x).replace(/USDT$/,'')).join(', '))} • sistem modu ${esc(mode)} • işlem tutarı ${a.notionalUsd??400} $ • ücret maker %${a.fees?.makerPct??0.02} / taker %${a.fees?.takerPct??0.05}</span></div>`;
+  const gRows=AN_GATES.map(([g,n,c])=>{const t=r[g]?.toplam||{};const per=t.n?(t.netUsd/t.n):null;return `<tr><td><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${c};margin-right:5px"></i>${esc(n)}</td><td>${t.n??0}</td><td>${t.kazancPct??'—'}%</td><td>${anUsd(-(t.ucretUsd||0))}</td><td>${anUsd(t.netUsd)}</td><td>${per===null?'—':anUsd(per)}</td></tr>`;}).join('');
+  const gate=r[anGate]||{},vRows=Object.entries(gate.cesitler||{}).map(([k,c])=>`<tr><td>${esc(AN_VAR[k]||k)}</td><td>${c.n}</td><td>${c.iptalEmir}</td><td>${c.kazancPct??'—'}${c.kazancPct==null?'':'%'}</td><td>${anUsd(c.brutUsd)}</td><td>${anUsd(c.netUsd)}</td><td>${anUsd(c.enIyiHaricUsd)}</td><td>${c.ortancaUsd==null?'—':anUsd(c.ortancaUsd)}</td></tr>`).join('');
+  const sel=`<select id="anGateSel">${AN_GATES.map(([g,n])=>`<option value="${g}"${g===anGate?' selected':''}>${esc(n)}</option>`).join('')}</select>`;
+  const perm=(j.permits||[]).map(p=>`<span class="an-chip" title="${esc(p.by||'JEV')} • ${p.ageSec} sn önce">${esc(String(p.s).replace(/USDT$/,''))}: ${p.long&&p.short?'İKİSİ':p.long?'LONG':p.short?'SHORT':'YOK'}${p.by==='KURUL'?' (kurul)':''}</span>`).join('')||'<span class="an-mut">geçerli izin yok</span>';
+  const dec=(a.recentDecisions||[]).map(d=>`<tr><td>${fmtTime(d.t)}</td><td>${esc(d.by)}</td><td>${d.ms!=null?(d.ms/1000).toFixed(1)+' sn':'—'}</td><td style="text-align:left;white-space:normal">${d.reason?esc(d.reason):esc((d.allowed||[]).join(' • ')||'hepsi YOK')}</td></tr>`).join('');
+  const tr=(a.recentTrades||[]).map(t=>`<tr><td>${fmtTime(t.t)}</td><td>${esc((AN_GATES.find(x=>x[0]===t.g)||[0,t.g])[1])}</td><td>${esc(AN_VAR[t.k]||t.k)}</td><td>${esc(String(t.sym).replace(/USDT$/,''))} ${esc(t.side)}</td><td>${t.sec} sn</td><td>${esc(t.why)}</td><td>${anUsd(t.netUsd)}</td></tr>`).join('');
+  el.innerHTML=top+`<div class="an-grid">`+
+    `<div class="an-box"><h4>Birikimli net, ücret sonrası (kapı başına)</h4>${anChart(a.series)}</div>`+
+    `<div class="an-box"><h4>Kapılar — aynı sinyaller, aynı anda</h4><table><tr><th>kapı</th><th>işlem</th><th>kazanan</th><th>ücret</th><th>net</th><th>işlem başı</th></tr>${gRows}</table>`+
+      `<div class="an-mut" style="margin-top:6px">Ölçüm, kanıt değil: en az birkaç gün ve en iyi işlem hariç de artı kalmadan CANLI açılmaz.</div></div>`+
+    `<div class="an-box"><h4>Sinyal türleri — ${sel}</h4><table><tr><th>tür</th><th>işlem</th><th>dolmayan emir</th><th>kazanan</th><th>brüt</th><th>net</th><th>en iyi hariç</th><th>ortanca</th></tr>${vRows}</table></div>`+
+    `<div class="an-box"><h4>Lider (JEV) ve kurul — izinler</h4><div>${perm}</div>`+
+      `<div class="an-mut" style="margin:6px 0">JEV çağrı ${j.calls??0} • cevap ${j.ok??0} • cevapsız ${j.fail??0} • kurul yedeği ${j.byKurul??0}${j.kurulFail?` (kurul da veremedi ${j.kurulFail})`:''} • son cevap ${j.lastDurationMs!=null?(j.lastDurationMs/1000).toFixed(1)+' sn':'—'} • maliyet ${Number(j.costUsd||0).toFixed(4)} $${j.lastError?' • son durum: '+esc(j.lastError):''}</div>`+
+      `<table><tr><th>saat</th><th>karar veren</th><th>süre</th><th style="text-align:left">izin</th></tr>${dec}</table></div>`+
+    `<div class="an-box"><h4>Son gölge işlemler</h4><table><tr><th>saat</th><th>kapı</th><th>tür</th><th>coin</th><th>süre</th><th>çıkış</th><th>net</th></tr>${tr||'<tr><td colspan="7" class="an-mut">henüz işlem yok (ilk 5 dk ısınma)</td></tr>'}</table></div>`+
+    `<div class="an-box"><h4>Akış ve Goxel</h4><div class="an-mut">fiyat mesajı ${st.bookMsgs??0} • işlem mesajı ${st.tradeMsgs??0} • tasfiye ${st.liquidations??0} • yeniden bağlanma ${st.reconnects??0} • en uzun boşluk ${st.maxBookGapSec??'—'} sn<br>Goxel okuma ${gx.looks??0} • güncel coin ${gx.fresh??0} • hata ${gx.fail??0} • açık gölge işlem ${a.open??0} • bekleyen emir ${a.pending??0}</div></div>`+
+  `</div>`;
+  const t=document.getElementById('anToggle');if(t)t.onclick=()=>anToggle(a);
+  const sg=document.getElementById('anGateSel');if(sg)sg.onchange=()=>{anGate=sg.value;renderAnlik(last);};
+}
+function anLaneBtn(s){const a=s?.anlik;if(!a)return '';const on=a.enabled===true&&a.running===true;
+  return `<button type="button" class="wc-ln${on?' on':''}" id="wcLn_anlik" data-anlik="1" aria-pressed="${on?'true':'false'}" title="ANLIK hat (ilk 10, 5-60 sn): ${on?'AÇIK — basınca kapanır':'KAPALI — basınca açılır'}. Şu an gölge: gerçek emir göndermez.">ANLIK (gölge) ${on?'✓ AÇIK':'KAPALI'}</button>`;}
+async function anToggle(a){
+  const want=!(a&&a.enabled===true&&a.running===true);
+  try{const x=await wcPost('/api/control/anlik',{enabled:want});if(!x.ok)alert('ANLIK: yapılmadı — '+wcWhy(x));else{if(last&&x.d&&x.d.version)last.anlik=x.d;renderAnlik(last);}}
+  catch(e){alert('ANLIK: yapılmadı — '+String(e?.message||e));}
+}
 function renderKesif(s){
   const el=document.getElementById('ksCard');if(!el)return;const k=s?.kesif;
   if(k){try{renderGoxel(k);}catch(e){console.error('Goxel kartı',e);}} // R2544.168
@@ -3662,6 +3739,7 @@ onClick('#btnLaneNormal',()=>laneToggle('normal','btnLaneNormal','Normal sistem 
 onClick('#btnLaneTop3',()=>laneToggle('top3','btnLaneTop3','İlk 3 Avcısı'));
 onClick('#btnLaneZirve5',()=>laneToggle('zirve5','btnLaneZirve5','ZİRVE-5'));
 onClick('#btnLaneKesif',()=>wcLane('kesif'));
+onClick('#btnLaneAnlik',()=>anToggle(last&&last.anlik)); // R2544.200
 onClick('#btnLaneScalp',()=>laneToggle('scalp5m','btnLaneScalp','5 dk scalp hattı'));
 onClick('#btnLane15m',()=>laneToggle('trade15m','btnLane15m','15 dk ana işlem hattı'));
 onClick('#btnLaneBurst',()=>laneToggle('burst','btnLaneBurst','Vur-kaç hattı'));
@@ -3675,7 +3753,7 @@ async function tick(){
     if(s.demo) $('#demoBanner').textContent = s.demoLabel || "DEMO VERİSİ — gerçek Brain Hub'a bağlı değil.";
     try{renderMode(s);}catch(e){console.warn('mode',e);} try{renderWallet(s);}catch(e){console.warn('wallet',e);} renderKpis(s); renderBurst(s); try{renderTop3(s);}catch(e){console.warn('top3',e);} try{renderZ5(s);}catch(e){console.warn('zirve5',e);} try{renderMovers(s);}catch(e){console.warn('movers',e);} try{renderResearch(s);}catch(e){console.warn('research',e);} try{renderGuardStrip(s);}catch(e){console.warn('guardStrip',e);} renderLanes(s); renderBlockers(s); const vinfo=renderVision(s); renderJev(s); renderWorkers(s);
     // R2544.188: bir bölümdeki hata Office'in geri kalanını durdurmasın (17.11 kum: kaldırılan masa kartı olay akışını ve sağ kartı kör etti)
-    for(const [n,f] of [['setups',renderSetups],['timeline',renderTimeline],['positions',renderPositions],['feed',renderFeed]]){try{f(s);}catch(e){console.warn(n,e);}} try{renderLadder(s);}catch(e){console.warn('ladder',e);} try{renderCaseMemory(s);renderDataQualityAndBudget(s);renderOssProvenance(s);}catch(e){console.warn('r254419',e);} renderSources(s); renderOffice(s, vinfo); renderV109(s); renderCpuPolicy(s);
+    for(const [n,f] of [['setups',renderSetups],['timeline',renderTimeline],['positions',renderPositions],['feed',renderFeed],['anlik',renderAnlik]]){try{f(s);}catch(e){console.warn(n,e);}} try{renderLadder(s);}catch(e){console.warn('ladder',e);} try{renderCaseMemory(s);renderDataQualityAndBudget(s);renderOssProvenance(s);}catch(e){console.warn('r254419',e);} renderSources(s); renderOffice(s, vinfo); renderV109(s); renderCpuPolicy(s);
     renderMirror(s,true);
     $('#foot').textContent = `Son güncelleme ${new Date().toLocaleTimeString('tr-TR')} • Office ${s.officeVersion||''} • Brain Hub ${s.config?.brainUrl||''} • token ${s.config?.tokenConfigured?'var (tarayıcıya gönderilmez)':'yok'} • yazma yalnız TEST/CANLI/Durdur`;
   }catch(e){
@@ -3758,7 +3836,7 @@ buildOffice(); tick(); setInterval(tick, 5000);
 // R2544.182 BÖLÜM AÇ/KAPA (kullanıcı 16.11: "kullanılan yerlere hatlar gibi aç kapa butonu; önemliler açık kalabilir; Office anlık odaklı").
 // Yalnız görünüm: kapalı bölümün verisi toplanmaya ve çekirdeğe gitmeye devam eder. Seçim bu tarayıcıda saklanır.
 (function(){
-  const SEC=[['walletCard','Cüzdan / pozisyonlar',1],['ccCard','Komuta Merkezi',1],['secMirror','JEV canlı görüş aynası (grafikler)',1],
+  const SEC=[['walletCard','Cüzdan / pozisyonlar',1],['ccCard','Komuta Merkezi',1],['anlikCard','ANLIK hat (5-60 sn)',1],['secMirror','JEV canlı görüş aynası (grafikler)',1],
     ['burstCard','Vur-kaç',0],['top3Card','İlk 3 ayrıntı + ayarlar',0],['z5Card','ZİRVE-5 ayrıntı + ayarlar',0],
     ['researchCard','Kaynak laboratuvarı (yalnız bilgi)',0],['moverCard','Kaçan hareket denetimi (ölçüm)',0],
     ['secLadder','Yükselenler merdiveni',0],['secAnalysis','Analiz yolu',0]];

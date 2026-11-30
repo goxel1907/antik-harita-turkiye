@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.175-R2544.199-JEV-Brain';
+const OFFICE_VERSION = '2.5.176-R2544.200-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -37,7 +37,8 @@ const ALLOWED_BRAIN_PATHS = new Set([
   '/live/top3', // R2544.56 İlk 3 Avcısı status
   '/live/zirve5', // R2544.64 ZİRVE-5 SHORT status
   '/live/movers', // R2544.65 kaçan hareket denetimi
-  '/live/kesif' // R2544.148 KEŞİF: modellerin kendi tahmini + karne
+  '/live/kesif', // R2544.148 KEŞİF: modellerin kendi tahmini + karne
+  '/live/anlik' // R2544.200 ANLIK HAT (gölge): kapılar, JEV/kurul izinleri, Goxel, grafik
 ]);
 
 const cache = new Map();
@@ -114,10 +115,12 @@ async function getJson(url, { timeoutMs = 8000, headers = {} } = {}) {
   }
 }
 
-const CONTROL_ROUTES = { '/api/control/close': '/live/position/close', '/api/control/sizing': '/live/sizing', '/api/control/system': '/system/shutdown', '/api/control/mode': '/live/mode', '/api/control/arm': '/live/arm', '/api/control/disarm': '/live/disarm', '/api/control/oto': '/live/leader-auto', '/api/control/run': '/live/run', '/api/control/top3': '/live/top3', '/api/control/lanes': '/live/lanes', '/api/control/zirve5': '/live/zirve5', '/api/control/kesif': '/live/kesif' };
+const CONTROL_ROUTES = { '/api/control/close': '/live/position/close', '/api/control/sizing': '/live/sizing', '/api/control/system': '/system/shutdown', '/api/control/mode': '/live/mode', '/api/control/arm': '/live/arm', '/api/control/disarm': '/live/disarm', '/api/control/oto': '/live/leader-auto', '/api/control/run': '/live/run', '/api/control/top3': '/live/top3', '/api/control/lanes': '/live/lanes', '/api/control/zirve5': '/live/zirve5', '/api/control/kesif': '/live/kesif', '/api/control/anlik': '/live/anlik' };
 // Only these fields ever reach the core; anything else in the Office request is dropped (OTO sizing, burst switch etc.
 // stay with the user's existing config).
 const CONTROL_BODY = {
+  // R2544.200 ANLIK HAT (gölge): yalnız aç / kapa
+  '/api/control/anlik': b => (typeof b.enabled === 'boolean' ? { enabled: b.enabled } : {}),
   // R2544.148 KEŞİF (gölge): only the on / off switch, the cadence and the provider set
   '/api/control/kesif': b => ({ ...(typeof b.enabled === 'boolean' ? { enabled: b.enabled } : {}), ...(Number.isFinite(Number(b.cadenceMin)) && b.cadenceMin != null ? { cadenceMin: Number(b.cadenceMin) } : {}), ...(b.providers === 'ALL' || b.providers === 'WIDE' ? { providers: b.providers } : {}), ...(b.soz && typeof b.soz === 'object' ? { soz: { ...(typeof b.soz.enabled === 'boolean' ? { enabled: b.soz.enabled } : {}), ...(typeof b.soz.goxelExit === 'boolean' ? { goxelExit: b.soz.goxelExit } : {}) } } : {}), source: 'OFFICE' }),
   '/api/control/mode': b => {
@@ -675,6 +678,7 @@ async function buildSnapshot() {
   const top3 = await cached('top3', 5000, () => brainGet('/live/top3'));
   const zirve5 = await cached('zirve5', 5000, () => brainGet('/live/zirve5'));
   const kesif = await cached('kesif', 15000, () => brainGet('/live/kesif')); // R2544.148
+  const anlik = await cached('anlik', 5000, () => brainGet('/live/anlik')); // R2544.200
   const movers = await cached('movers', 15000, () => brainGet('/live/movers'));
   // R2544.66 referans projeler ve test sonuçları (Office klasöründeki kayıt; sonuçlar raporlardan, elle güncellenir)
   const research = await cached('research', 60000, async () => { try { return JSON.parse(fs.readFileSync(path.join(HERE, 'research-registry.json'), 'utf8')); } catch { return null; } });
@@ -717,6 +721,7 @@ async function buildSnapshot() {
     top3: top3?.ok === true ? scrub(top3.data) : null,
     zirve5: zirve5?.ok === true ? scrub(zirve5.data) : null,
     kesif: kesif?.ok === true ? scrub(kesif.data) : null, // R2544.148 KEŞİF
+    anlik: anlik?.ok === true ? scrub(anlik.data) : null, // R2544.200 ANLIK HAT
     movers: movers?.ok === true ? scrub(movers.data) : null,
     research,
     plans: journalSummary.plans.slice(0, 40),
