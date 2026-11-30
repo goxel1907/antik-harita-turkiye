@@ -33,7 +33,7 @@ test('R2544.200 hat: grafik serisi, son işlemler, son kararlar ve CANLI durumu 
   t.sample(box.now); box.now += 60000; t.sample(box.now);
   const st = l.status();
   assert.equal(st.series.length, 2); assert.ok('JEV_GOXEL' in st.series[0]);
-  assert.ok(st.recentTrades.length >= 1 && st.recentTrades[0].why === 'HEDEF');
+  assert.ok(st.recentTrades.some(x => x.why === 'HEDEF'), 'R2544.201: ters işlemler de listede; en yenisi ters olabilir');
   assert.equal(st.recentDecisions[0].by, 'JEV');
   assert.equal(st.live.available, false); assert.equal(st.live.reason, 'GERCEK_EMIR_YURUTUCUSU_YOK');
 });

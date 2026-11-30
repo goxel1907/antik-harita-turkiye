@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.176-R2544.200-JEV-Brain';
+const OFFICE_VERSION = '2.5.177-R2544.201-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -360,6 +360,8 @@ function eventDetail(kind, p) {
       case 'TOP3_JEV_REVIEW': case 'ZIRVE5_JEV_REVIEW': return p.ok === true ? `JEV ${({ APPROVE_ENTRY:'GİR', REJECT_ENTRY:'GİRME' }[p.decision] || p.decision)}${p.reason ? ' • ' + p.reason : ''}` : `JEV cevapsız (${clip(p.reason, 60)})`;
       case 'TOP3_SIGNAL': return `${p.side || ''} ${p.rule || ''}`.trim();
       case 'TOP3_BLOCKED': case 'ZIRVE5_BLOCKED': return `${p.side || ''} açılmadı: ${p.reason || p.result?.reason || '?'}${p.result?.reasonDetail ? ' (' + p.result.reasonDetail + ')' : ''}`.trim();
+      case 'ANLIK_DERS': return (Array.isArray(p.bulgular) ? p.bulgular : []).slice(0, 3).map(b => `${b.tur}: ${b.kosul} ${b.ayirma === 'evet/hayır' ? (b.farkUsd > 0 ? 'evetken' : 'hayırken') : (b.farkUsd > 0 ? 'yüksekken' : 'düşükken')} daha iyi (fark ${Math.abs(Number(b.farkUsd) || 0).toFixed(2)} $/işlem, n${b.dusukN}+${b.yuksekN})`).join(' • ');
+      case 'ANLIK_JEV_IZIN': return `${p.by || 'JEV'}: ${(Array.isArray(p.allowed) ? p.allowed : []).join(' • ') || 'hepsi YOK'}`;
       case 'TOP3_LESSONS_REPAIRED': return `${p.repaired ?? '?'} ders onarıldı (${clip(p.reason, 40)})`;
       default: return '';
     }
