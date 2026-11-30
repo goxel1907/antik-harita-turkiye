@@ -1204,7 +1204,8 @@ function prepareDecisionRequest(input,opts={}){
   if(pass!=='BURST'&&byteSize(body)>hardCap&&state.coreMarketPacket){
     const rec=expandMarketPacket(state.record)||{};
     const lane=String(state.pass1Handoff?.laneFocus||'').toUpperCase();
-    const owner=['5m','15m'].includes(String(rec?.lifecycle?.ownerTF||'').toLowerCase())?String(rec.lifecycle.ownerTF).toLowerCase():lane.startsWith('5M')?'5m':'15m';
+    const ownTF=String(rec?.lifecycle?.ownerTF||rec?.ownerTF||'').toLowerCase(); // R2544.196: giriş kapıları kendi zaman dilimini record.ownerTF ile söyler
+    const owner=['5m','15m'].includes(ownTF)?ownTF:lane.startsWith('5M')?'5m':'15m';
     const packet=expandMarketPacket(state.coreMarketPacket);
     const frames=packet?.chartNarrative?.frames;
     if(frames&&typeof frames==='object'){
@@ -2048,7 +2049,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
 
   async function sovereignTop3V2Gate({symbol,signal,features,rank,candle,chartContext,experience,r4}){
     const t=signal.v2,lv=signal.levels||{};
-    const record={contract:'R2544.58_TOP3_V2_GATE',symbol,side:signal.side,rule:signal.rule,strategy:signal.strategy||null,closed5mCandle:candle,gainerRank:finiteNumber(rank),
+    const record={contract:'R2544.58_TOP3_V2_GATE',ownerTF:'5m',symbol,side:signal.side,rule:signal.rule,strategy:signal.strategy||null,closed5mCandle:candle,gainerRank:finiteNumber(rank),
       trigger:signal.side==='LONG'
         ?{brokenLevel:finiteNumber(t.level),levelName:t.levelName||null,retestLow:finiteNumber(t.retestLow),breakoutVolumeVs24hMedian:r4(t.volMult)}
         :{fresh24hTop:finiteNumber(t.top),preTopStructureLow:finiteNumber(t.hl),topCandleVolumeVs24hMedian:r4(t.topVolMult)},
@@ -2091,7 +2092,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     if(!/^[A-Z0-9]{1,28}USDT$/.test(String(symbol||'')))return {ok:false,called:false,decision:'REJECT_ENTRY',reason:'ZIRVE5_SYMBOL_INVALID'};
     if(!signal?.ok||!['LONG','SHORT'].includes(signal.side)||!signal.zone||!features?.ok)return {ok:false,called:false,decision:'REJECT_ENTRY',reason:'ZIRVE5_SIGNAL_INVALID'};
     const r4=v=>finiteNumber(v)!==null?Number(Number(v).toFixed(4)):null,z=signal.zone,long=signal.side==='LONG';
-    const record={contract:'R2544.68_ZIRVE5_GATE',symbol,side:signal.side,rule:signal.rule||(long?'ZIRVE5_FIBO_LONG':'ZIRVE5_FIBO_SHORT'),lastClosed15mCandle:candle,
+    const record={contract:'R2544.68_ZIRVE5_GATE',ownerTF:'15m',symbol,side:signal.side,rule:signal.rule||(long?'ZIRVE5_FIBO_LONG':'ZIRVE5_FIBO_SHORT'),lastClosed15mCandle:candle,
       universe:{volatilityRank:finiteNumber(features.rank),range24hPct:r4((finiteNumber(features.range24)||0)*100),change24hPct:r4(features.change24)},
       zone:{kind:long?'TOP_BREAK_LONG_ZONE':'DIP_BREAK_SHORT_ZONE',top:finiteNumber(z.top),bottom:finiteNumber(z.bottom),equilibrium:finiteNumber(z.equilibrium),liquidityTarget:finiteNumber(z.liquidity),zoneBornAt:finiteNumber(z.zoneAt)},
       confirmation:{candleClose:finiteNumber(features.confirmClose),bodyShareOfRange:finiteNumber(features.confirmBody),volumeVsMedian24h:finiteNumber(features.confirmVolMult),closedAt:finiteNumber(z.confirmAt)},
