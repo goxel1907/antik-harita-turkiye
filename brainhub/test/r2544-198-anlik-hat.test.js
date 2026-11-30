@@ -70,7 +70,7 @@ test('R2544.198 JEV ön izin sorusu: coin başına 4 seçenek, paket 48 kB altı
   const coins = Array.from({ length: 10 }, (_, i) => ({ s: 'C' + i + 'USDT', px: 1.2345, spreadBps: 3.1, chgPct: { s10: 0.1, s60: -0.4, m5: 1.2 }, flowUsd: { buy10s: 12000, sell10s: 8000, buy60s: 90000, sell60s: 70000 }, bookTopUsd: { bid: 30000, ask: 9000 },
     goxel: { ageSec: 20, long: { ok: true, checked: true, against: 1, big: 0, why: null }, short: { ok: false, checked: true, against: 3, big: 1, why: 'alış duvarı' } } }));
   const src2 = fs.readFileSync(path.join(__dirname, '..', 'jev-decision.js'), 'utf8');
-  assert.match(src2, /async function sovereignAnlikPreauth\(\{coins=\[\],permitSec=150\}=\{\}\)/);
+  assert.match(src2, /async function sovereignAnlikPreauth\(\{coins=\[\],permitSec=150,karne=null\}=\{\}\)/); // R2544.199 karne
   assert.match(src2, /criteria:\{LONG_OK:'Only long scalps[^']*',SHORT_OK:'[^']*',BOTH_OK:'[^']*',NONE:'No scalping on this coin now\.'\}/);
   const body = { model: 'm', state: { description: 'x'.repeat(1500), record: { contract: 'R2544.198_ANLIK_PREAUTH', coins } }, questions: Object.fromEntries(coins.map((c, i) => ['coin_' + (i + 1), { type: 'choice', instructions: c.s, criteria: { LONG_OK: 'a', SHORT_OK: 'b', BOTH_OK: 'c', NONE: 'd' } }])) };
   const pr = J.prepareDecisionRequest(body); assert.equal(pr.ok, true); assert.ok(Buffer.byteLength(pr.serialized) < 48000, 'boyut ' + Buffer.byteLength(pr.serialized));

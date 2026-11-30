@@ -2088,7 +2088,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
   // zone made by the break; JEV approves or rejects this one entry.
   // R2544.198 ANLIK HAT ön izni (GÖLGE; kullanıcı 30.11: koordine modeller, Goxel, veriler, JEV ne yapacak — ölç). JEV lider: ilk 10 coinin her biri için
   // önümüzdeki permitSec saniyede yürütücünün hangi yönde 5-60 sn'lik işlem yapabileceğine izin verir. Emir yok; cevap yoksa izin yok.
-  async function sovereignAnlikPreauth({coins=[],permitSec=150}={}){
+  async function sovereignAnlikPreauth({coins=[],permitSec=150,karne=null}={}){
     if(!configured)return {ok:false,configured:false,called:false,reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
     const list=(Array.isArray(coins)?coins:[]).filter(c=>/^[A-Z0-9]{1,28}USDT$/.test(String(c?.s||''))).slice(0,12);
     if(!list.length)return {ok:false,called:false,reason:'ANLIK_NO_COINS'};
@@ -2097,8 +2097,11 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       'It acts in milliseconds but ONLY in the directions you permit for the next '+permitSec+' s. Rules it can use: buy a sharp 20 s dump after a seller burst (reversal), buy a pullback inside a 5 min uptrend, '+
       'trade a 3x order-book imbalance with same-side taker flow, short a 60 s pump whose buying is exhausting. Chasing a move already made loses; fees eat tiny edges. '+
       'Measured (30.11, 3527 shadow trades): rule-only market-order scalps lost on every variant. Permit a direction only where the live facts support it; NONE is a valid answer for most coins. '+
-      'goxel = Goxel PRO 9-screen pre-entry read per side (ok=false means he would not enter).',
-      record:{contract:'R2544.198_ANLIK_PREAUTH',permitSec,fees:{makerPct:0.02,takerPct:0.05},coins:list}};
+      'goxel = Goxel PRO 9-screen pre-entry read per side (ok=false means he would not enter). liquidations10s = forced closes in the last 10 s (forced flow, not information). '+
+      'R2544.199 YOU ARE MEASURED: coins[].yourRecord = the after-fee result of the trades YOUR permits allowed on that coin and side; record.karne = each rule\'s after-fee record in this lane, rule-only and under your permits. '+
+      'First measured hour: you permitted BOTH sides on most coins and your gate changed nothing (-0.67 vs -0.70 USD per trade). Be SELECTIVE: permit a side only when the live facts (flow, book, forced flow, Goxel) clearly favour it AND its record is not negative; '+
+      'a side whose record is negative needs new evidence. NONE for most coins is expected and correct.',
+      record:{contract:'R2544.199_ANLIK_PREAUTH',permitSec,fees:{makerPct:0.02,takerPct:0.05},karne:karne&&typeof karne==='object'?karne:null,coins:list}};
     const questions={};
     list.forEach((c,i)=>{questions['coin_'+(i+1)]={type:'choice',instructions:c.s+': which direction may the executor scalp in the next '+permitSec+' s?',
       criteria:{LONG_OK:'Only long scalps (buy dips / pullbacks / bid imbalance).',SHORT_OK:'Only short scalps (fade exhausted pumps / ask imbalance).',BOTH_OK:'Both directions; the order flow decides.',NONE:'No scalping on this coin now.'}};});
