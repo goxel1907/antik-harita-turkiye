@@ -2112,6 +2112,43 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     if(!Object.keys(perms).length)return {ok:false,called:true,reason:'JEV_ANLIK_SCHEMA_MISMATCH',budget:out.budget};
     return {ok:true,called:true,perms,model:cfg.model,durationMs:out.durationMs,costUsd:out.costUsd,budget:out.budget};
   }
+  // R2544.204 JEV DUAYEN (kullanıcı 30.11: "JEV karar mekanizması olacak; tüm sistem JEV'e doğru bilgi taşıyacak; JEV ofis çalışanlarının duayeni,
+  // son karar onun; modeller, veriler, ücretsiz modeller, Goxel JEV'in dediğini yapacak"). Tek çağrı: her coin için tek seçim (girme / menüdeki çalışanı izle /
+  // şimdi gir) + isterse bir coin için kurul görüşü. Yürütücü planı milisaniyede uygular; LLM emir yolunda beklenmez.
+  const DUAYEN_NOW=['LONG_NOW_60S','LONG_NOW_300S','SHORT_NOW_60S','SHORT_NOW_300S'];
+  async function sovereignAnlikDuayen({coins=[],menu=[],planSec=90,karne=null}={}){
+    if(!configured)return {ok:false,configured:false,called:false,reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
+    const list=(Array.isArray(coins)?coins:[]).filter(c=>/^[A-Z0-9]{1,28}USDT$/.test(String(c?.s||''))).slice(0,12);
+    if(!list.length)return {ok:false,called:false,reason:'ANLIK_NO_COINS'};
+    const mn=(Array.isArray(menu)?menu:[]).filter(m=>/^P\d{1,2}$/.test(String(m?.key||''))&&['LONG','SHORT'].includes(m?.side)).slice(0,8);
+    const state={description:'JEV ANLIK DUAYEN. You are the doyen and the FINAL decision maker of a scalping office on today\'s top gainers; everything else only informs you or executes your plan. '+
+      '3078 rule-based employees (19 methods: reversal, pullback, book imbalance, exhaustion, liquidation-wave reversal, breakout, spike reversal, VWAP reversion, large-print follow, squeeze breakout, absorption; '+
+      'each with mirror / stop / target / hold / entry variants) trade in SHADOW on live data. record.menu = the best of them by forward after-fee record (phase SOZ = still profitable AFTER it was selected; '+
+      'firingNow = coins where its trigger fired in the last 60 s). coins[].goxel = Goxel PRO 9-screen read per side (ok=false: he would not enter); coins[].committee = the free-model committee view you asked for. '+
+      'For EACH coin choose ONE: NONE = no trade; P1..P'+Math.max(1,mn.length)+' = follow that menu employee on this coin for the next '+planSec+' s (the executor enters within milliseconds when its trigger fires, with its own stop / target / hold); '+
+      'LONG_NOW_60S / LONG_NOW_300S / SHORT_NOW_60S / SHORT_NOW_300S = enter NOW with a market order (stop = 2x the last 60 s range, target = 1x stop, exit at the hold time). '+
+      'Fees: taker 0.05% each way, about 0.40 USD per 400 USD trade. Measured 30.11 on 392k shadow trades: every method lost after fees (-0.75 USD per trade: half fees, half entry), mirrors lost more, '+
+      'and employees promoted for early luck lost afterwards. So NONE is correct for most coins most of the time; act only where live facts (flow, book, forced flow, Goxel, a menu employee firing NOW on that coin) clearly line up. '+
+      'record.karne.yourPlans = the after-fee results of YOUR plans so far (forward, never backfilled) - learn from them. ask_committee: name ONE coin if you want the committee\'s view in your next round (it never trades).',
+      record:{contract:'R2544.204_ANLIK_DUAYEN',planSec,fees:{takerPct:0.05,roundTripUsdPer400:0.4},menu:mn,karne:karne&&typeof karne==='object'?karne:null,coins:list}};
+    const questions={};
+    list.forEach((c,i)=>{const crit={NONE:'No trade on this coin now.'};
+      for(const m of mn)crit[m.key]='Follow '+m.key+': '+m.side+' '+m.method+(m.mirror?' (mirror)':'')+', hold '+m.holdSec+' s'+((m.firingNow||[]).includes(String(c.s).replace(/USDT$/,''))?' - FIRING NOW here':'');
+      crit.LONG_NOW_60S='Buy now, exit within 60 s.';crit.LONG_NOW_300S='Buy now, exit within 5 min.';crit.SHORT_NOW_60S='Sell now, exit within 60 s.';crit.SHORT_NOW_300S='Sell now, exit within 5 min.';
+      questions['coin_'+(i+1)]={type:'choice',instructions:c.s+': your plan for the next '+planSec+' s?',criteria:crit};});
+    const ask={NONE:'No question to the committee.'};list.forEach((c,i)=>{ask['C'+(i+1)]='Ask about '+c.s;});
+    questions.ask_committee={type:'choice',instructions:'Which ONE coin should the free-model committee assess for your next round?',criteria:ask};
+    const out=await decisions({model:cfg.model,state,questions},{reserve:true});
+    if(!out.ok)return {ok:false,called:out.called!==false,reason:out.reason||'JEV_FAILED',budget:out.budget};
+    const a=out.data?.answers||{},plans={},perms={};
+    list.forEach((c,i)=>{const v=choiceValue(a['coin_'+(i+1)]),m=mn.find(x=>x.key===v);
+      if(v==='NONE'){plans[c.s]={choice:'NONE'};perms[c.s]={long:false,short:false,choice:'NONE'};}
+      else if(m){plans[c.s]={choice:v,kind:'IZLE',side:m.side,id:m.id};perms[c.s]={long:m.side==='LONG',short:m.side==='SHORT',choice:m.side+'_OK'};}
+      else if(DUAYEN_NOW.includes(v)){const side=v.startsWith('LONG')?'LONG':'SHORT';plans[c.s]={choice:v,kind:'SIMDI',side,id:'JEV_SIMDI_'+side[0]+'|'+(v.endsWith('300S')?'300s':'60s')};perms[c.s]={long:side==='LONG',short:side==='SHORT',choice:side+'_OK'};}});
+    if(!Object.keys(plans).length)return {ok:false,called:true,reason:'JEV_DUAYEN_SCHEMA_MISMATCH',budget:out.budget};
+    const av=choiceValue(a.ask_committee),ai=/^C(\d{1,2})$/.exec(String(av||''));
+    return {ok:true,called:true,plans,perms,ask:ai&&list[Number(ai[1])-1]?list[Number(ai[1])-1].s:null,model:cfg.model,durationMs:out.durationMs,costUsd:out.costUsd,budget:out.budget};
+  }
   async function sovereignZirve5Gate({symbol:requestedSymbol=null,signal,features,candle=null,chartContext=null,experience=null}={}){
     if(!configured)return {ok:false,configured:false,called:false,decision:'REJECT_ENTRY',reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
     const symbol=String(requestedSymbol||chartContext?.symbol||'').toUpperCase()||null;
@@ -2450,6 +2487,6 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
   return {config:cfg,localStatus,remoteStatus,billingStatus,billingSnapshot,probe,judge,judgeExit,
     sovereignPass1:routed(sovereignPass1),sovereignFinal:routed(sovereignFinal),sovereignLesson,sovereignKnowledgeReview,
     sovereignBurstArm:routed(sovereignBurstArm),sovereignBurstExit:routed(sovereignBurstExit),sovereignTop3Gate,
-    sovereignPositionDesk,sovereignZirve5Gate,sovereignAnlikPreauth,sovereignExit:routed(sovereignExit),budgetStatus};
+    sovereignPositionDesk,sovereignZirve5Gate,sovereignAnlikPreauth,sovereignAnlikDuayen,sovereignExit:routed(sovereignExit),budgetStatus};
 }
 module.exports={prepareDecisionRequest,rankKnowledgeByPacket,compactPass1Questions,compactMemoryForPass1Routing,compactPass2Questions,compactPass2Record,compactMemoryForPass2Final,compactPass2QuestionsResidual,compactPass2RecordResidual,compactMemoryForPass2Residual,MAX_DECISION_REQUEST_BYTES,PASS1_TARGET_BYTES,PASS2_TARGET_BYTES,OTHER_TARGET_BYTES,protectedCoreTruth,compactChartNarrative,compactCortexReference,compactMemoryForDecision,CHECKS,EXIT_CHECKS,SOVEREIGN_EVIDENCE,decisionQuestions,exitDecisionQuestions,DEFAULTS,normalizeConfig,sanitizedKeyMetadata,noulProbability,choiceValue,compactDecisionRecord,compactSovereignEvidence,compactExperienceMemory,compactSignature,dynamicKnowledgeReference,sovereignFinalConsistency,createJevClient};

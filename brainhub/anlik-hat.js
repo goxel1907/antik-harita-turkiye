@@ -8,7 +8,7 @@
 // Ücret: maker %0,02 (bekleyen emir, yalnız fiyat emrin İÇİNDEN geçerse dolar), taker %0,05 (stop / süre). İşlem tutarı 400 $.
 const fs = require('fs'), path = require('path'), { createOrdu } = require('./anlik-ordu');
 
-const ANLIK_VERSION = 'R2544.203-ANLIK';
+const ANLIK_VERSION = 'R2544.204-ANLIK';
 const MAKER = 0.0002, TAKER = 0.0005, NOTIONAL = 400;
 const VARIANTS = [
   { k: 'DONUS_MAKER_60S', sig: 'DONUS', entry: 'MAKER', side: 'LONG', tp: 0.004, sl: 0.004, max: 60e3, exp: 5e3 },
@@ -32,11 +32,13 @@ const GATES = ['KURAL', 'GOXEL', 'JEV', 'JEV_GOXEL', 'KARNE', 'JEV_KARNE'];
 // R2544.199 KARNE: bir sinyal türü (yön dahil) bu hattaki KENDİ son 30 kapısız işleminin ücret sonrası toplamı artıysa söz kazanır (en az 10 işlem);
 // ileriye dönük, geçmiş veri yok. JEV_KARNE = lider izni + kazanılmış söz.
 const KARNE = { minN: 10, last: 30 };
-const DEFAULTS = { enabled: true, topN: 10, minQuoteVolume: 5e6, jevEverySec: 90, permitSec: 150, goxelEverySec: 60, warmSec: 300, cooldownSec: 60 };
+// R2544.204: JEV duayen planı 60 sn'de bir, 90 sn geçerli (taze plan; emir yolunda LLM beklenmez)
+const DEFAULTS = { enabled: true, topN: 10, minQuoteVolume: 5e6, jevEverySec: 60, permitSec: 90, goxelEverySec: 60, warmSec: 300, cooldownSec: 60 };
 // R2544.202 yürütücü: TEST ve CANLI anahtarı ayrı, ikisi de varsayılan KAPALI (kullanıcı açar). Marj kullanıcının rakamı; kaldıraç 10x..20x; en çok 5 lot.
 // LIDER = ordunun SÖZ verdiği kurgu (seçimden önce ve SONRA artıda); JEV_LIDER = + o coin/yön için taze JEV izni. Varsayılan JEV_LIDER (koordineli).
-const EXEC_GATES = ['KURAL', 'GOXEL', 'JEV', 'JEV_GOXEL', 'KARNE', 'JEV_KARNE', 'LIDER', 'JEV_LIDER'];
-const EXEC_DEFAULTS = { test: false, live: false, gate: 'JEV_LIDER', marginQuote: 15, maxPositions: 5, leverage: 10, autoLive: false, liveBy: null, autoLiveAt: null };
+// JEV_DUAYEN = JEV'in planı (son söz JEV): menüdeki çalışanı izle ya da şimdi gir. Varsayılan.
+const EXEC_GATES = ['JEV_DUAYEN', 'KURAL', 'GOXEL', 'JEV', 'JEV_GOXEL', 'KARNE', 'JEV_KARNE', 'LIDER', 'JEV_LIDER'];
+const EXEC_DEFAULTS = { test: false, live: false, gate: 'JEV_DUAYEN', marginQuote: 15, maxPositions: 5, leverage: 10, autoLive: false, liveBy: null, autoLiveAt: null };
 // R2544.203 OTO CANLI (kullanıcı 30.11: "tek tık ile CANLI'ya alacak şekilde; sonuçlar iyi olursa sen CANLI açacak gibi ayarlamış ol"):
 // kullanıcının TEK TIKLIK ÖN ONAYI (exec.autoLive) varsa ve seçili kapının POLİTİKA GÖLGESİ (yürütücünün açacağı işlemlerin aynısı, gölgede, ücret
 // sonrası) şu eşiklerin HEPSİNİ geçerse CANLI anahtarı kendiliğinden açılır: en az 60 işlem; toplam > 0; en iyi işlem hariç > 0; ilk yarı > 0 ve ikinci yarı > 0.
@@ -63,7 +65,7 @@ function writeConfig(root, patch) {
 const r4 = v => Number.isFinite(v) ? Number(v.toFixed(4)) : null;
 
 function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globalThis.WebSocket, fetchImpl = globalThis.fetch, jevPreauth = null, goxelCheck = null, committeePreauth = null,
-  journal = () => {}, log = () => {}, dataDir = null, autoTimers = true, executor = null } = {}) {
+  journal = () => {}, log = () => {}, dataDir = null, autoTimers = true, executor = null, jevDuayen = null } = {}) {
   let cfg = readConfig(root);
   const S = new Map(), pend = new Map(), open = new Map(), cool = new Map(), perm = new Map(), gx = new Map();
   const stats = {}; for (const g of GATES) { stats[g] = {}; for (const v of VARIANTS) stats[g][v.k] = { n: 0, win: 0, gross: 0, fee: 0, net: 0, best: -Infinity, list: [], cancelled: 0 }; }
@@ -91,6 +93,8 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
       found.sort((a, b) => Math.abs(b.farkUsd) - Math.abs(a.farkUsd)); if (found.length) out[v.k] = { n: rows.length, ortUsd: r4(rows.reduce((p, q) => p + q.net, 0) / rows.length), isaretler: found.slice(0, limit) }; }
     return out; }
   let lastDersAt = 0, execOpened = 0;
+  // R2544.204 JEV DUAYEN: coin başına plan (girme / çalışanı izle / şimdi gir), planların sonucu, JEV'in istediği kurul görüşleri
+  const plan = new Map(), duayenRec = {}, duayenSym = {}, kurulGorus = new Map(); let lastMenu = [], lastPlans = [];
   // R2544.203 POLİTİKA GÖLGESİ: her kapı için yürütücünün açacağı işlemlerin gölge sonuçları (ücret sonrası, 400 $). Diske yazılır; kurulum sıfırlamaz.
   const policy = {}, polFile = dataDir ? path.join(dataDir, 'anlik', 'politika-karne.json') : null;
   if (polFile) try { const j = JSON.parse(fs.readFileSync(polFile, 'utf8')); for (const [g, a] of Object.entries(j?.policy || {})) if (Array.isArray(a)) policy[g] = a.filter(x => Array.isArray(x) && Number.isFinite(x[1])).slice(-OTO.keep); } catch {}
@@ -110,9 +114,13 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
   // R2544.202 ORDU: 1782 kurgu aynı veride; SÖZ sahibi kurgu (HEMEN/TEYİT girişli) açtığı AN yürütücüye gider (LIDER / JEV_LIDER kapısı)
   const permFresh = (sym, side, now) => { const p = perm.get(sym); return !!(p && now - p.at <= cfg.permitSec * 1000 && (side === 'LONG' ? p.long : p.short) === true); };
   const ordu = createOrdu({ market: { get: s => S.get(s), signal: (sig, side, x, now) => signal({ sig, side }, x, now) }, clock, dataDir, journal,
-    onClose: (lot, net, now) => { for (const g of lot.policy || []) polPush(g, net, now); },
-    onOpen: (k, sym, lot, s) => { if (s.phase !== 'SOZ' || k.giris === 'BEKLE') return; // politika: SÖZ sahibi + piyasa emirli çalışan
-      lot.policy = ['LIDER', ...(permFresh(sym, k.side, lot.at) ? ['JEV_LIDER'] : [])]; const g = cfg.exec.gate;
+    onClose: (lot, net, now) => { for (const g of lot.policy || []) polPush(g, net, now);
+      if (lot.duayen) { const r = duayenRec[lot.duayen] || (duayenRec[lot.duayen] = { n: 0, win: 0, net: 0 }); r.n++; r.net += net; if (net > 0) r.win++;
+        const q = ((duayenSym[lot.sym] || (duayenSym[lot.sym] = {}))[lot.k.side] || (duayenSym[lot.sym][lot.k.side] = { n: 0, net: 0 })); q.n++; q.net += net; } },
+    onOpen: (k, sym, lot, s) => { const pol = [];
+      if (s.phase === 'SOZ' && k.giris !== 'BEKLE' && !k.jev) { pol.push('LIDER'); if (permFresh(sym, k.side, lot.at)) pol.push('JEV_LIDER'); } // politika: SÖZ sahibi + piyasa emirli
+      const p = plan.get(sym); if (p && p.id === k.id && lot.at - p.at <= cfg.permitSec * 1000) { pol.push('JEV_DUAYEN'); p.used = (p.used || 0) + 1; lot.duayen = p.kind; } // R2544.204 JEV'in planı
+      if (!pol.length) return; lot.policy = pol; const g = cfg.exec.gate;
       if (!executor || !lot.policy.includes(g)) return; const x = S.get(sym);
       try { executor.open({ key: 'ORDU|' + k.id + '|' + sym, sym, side: k.side, variant: k.id, gate: g, tpPct: lot.d * k.hedef, slPct: lot.d, maxMs: k.sure,
         px: x ? (k.side === 'LONG' ? x.ask : x.bid) : lot.entry, facts: facts(sym, k.side, lot.at) }).then(r => { if (r && r.ok) execOpened++; }).catch(() => {}); } catch {} } });
@@ -228,18 +236,22 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
       bookTopUsd: { bid: Math.round(x.bq * x.bid), ask: Math.round(x.aq * x.ask) },
       liquidations10s: (() => { let L = 0, Sx = 0; for (const l of x.liq) if (now - l.t <= 10e3) { if (l.side === 'SELL') L += l.usd; else Sx += l.usd; } return { longsForcedUsd: Math.round(L), shortsForcedUsd: Math.round(Sx) }; })(),
       yourRecord: (() => { const r = side => { const q = bySym.JEV?.[sym]?.[side]; return q ? { n: q.n, netUsd: r4(q.net), winPct: q.n ? Math.round(100 * q.win / q.n) : null } : { n: 0 }; }; return { long: r('LONG'), short: r('SHORT') }; })(),
-      goxel: z ? { ageSec: Math.round((now - z.at) / 1000), long: gs(z.L), short: gs(z.S) } : null };
+      goxel: z ? { ageSec: Math.round((now - z.at) / 1000), long: gs(z.L), short: gs(z.S) } : null,
+      yourPlans: (() => { const d = duayenSym[sym] || {}, f = q => q ? { n: q.n, netUsd: r4(q.net) } : { n: 0 }; return { long: f(d.LONG), short: f(d.SHORT) }; })(),
+      committee: (() => { const k = kurulGorus.get(sym); return k && now - k.at <= 600e3 ? { ageSec: Math.round((now - k.at) / 1000), long: k.long, short: k.short, votes: k.votes ?? null } : null; })() };
   }
+  function duayenKarne() { return { yourPlans: { ...kanit('JEV_DUAYEN'), byKind: Object.fromEntries(Object.entries(duayenRec).map(([k, r]) => [k === 'IZLE' ? 'FOLLOW' : 'NOW', { n: r.n, netUsd: r4(r.net), winPct: r.n ? Math.round(100 * r.win / r.n) : null }])) },
+    army: ordu.karne(3) }; }
   function karneDigest() { const out = {}; for (const v of VARIANTS) { const k = stats.KURAL[v.k], j = stats.JEV[v.k], last = k.list.slice(-KARNE.last);
       out[v.k] = { side: v.side, ...(v.mirrorOf ? { mirrorOf: v.mirrorOf } : {}), ruleOnly: { n: k.n, netUsd: r4(k.net), last30NetUsd: r4(last.reduce((a, b) => a + b, 0)) }, withYourPermit: { n: j.n, netUsd: r4(j.net), winPct: j.n ? Math.round(100 * j.win / j.n) : null } }; }
     return { note: 'net USD after fees per 400 USD trade, measured in THIS lane since start (forward, no backfill)', variants: out,
       brain: { note: 'which entry conditions separated better and worse rule-only trades (median split, both halves >= 8 trades; a hint, not proof)', findings: nedenler(2) }, army: ordu.karne(6) }; }
   async function jevRound() {
-    if (jevBusy || typeof jevPreauth !== 'function' || !top.length) return; jevBusy = true; const t0 = clock();
+    if (jevBusy || (typeof jevPreauth !== 'function' && typeof jevDuayen !== 'function') || !top.length) return; jevBusy = true; const t0 = clock();
     try {
       const coins = top.map(s => coinFacts(s, t0)).filter(Boolean); if (!coins.length) return;
-      jevStats.calls++; let r; const karne = karneDigest();
-      try { r = await Promise.race([jevPreauth({ coins, permitSec: cfg.permitSec, karne }), new Promise(res => setTimeout(() => res({ ok: false, called: true, reason: 'ANLIK_JEV_TIMEOUT' }), 30000))]); }
+      jevStats.calls++; let r; const duayen = typeof jevDuayen === 'function', karne = duayen ? duayenKarne() : karneDigest(), menu = duayen ? ordu.menu(6, t0) : null; if (menu) lastMenu = menu;
+      try { r = await Promise.race([duayen ? jevDuayen({ coins, menu, planSec: cfg.permitSec, karne }) : jevPreauth({ coins, permitSec: cfg.permitSec, karne }), new Promise(res => setTimeout(() => res({ ok: false, called: true, reason: 'ANLIK_JEV_TIMEOUT' }), 30000))]); }
       catch (e) { r = { ok: false, called: false, reason: String(e?.message || e).slice(0, 120) }; }
       const now = clock(); jevStats.lastAt = new Date(now).toISOString(); jevStats.lastDurationMs = now - t0;
       // R2544.199: JEV cevap veremezse kurul (yedek) oylar; o da veremezse izin yok. İznin kimden geldiği kayıtlı.
@@ -251,6 +263,12 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
       if (r?.ok && r.perms) { if (r.by !== 'KURUL') jevStats.ok++; jevStats.costUsd += Number(r.costUsd) || 0; const allowed = [];
         for (const [s, p] of Object.entries(r.perms)) { perm.set(s, { long: p.long === true, short: p.short === true, choice: p.choice || null, at: nowP, by: r.by || 'JEV' }); if (p.long || p.short) allowed.push(s.replace(/USDT$/, '') + ':' + (p.long && p.short ? 'IKISI' : p.long ? 'L' : 'S')); }
         recentDecisions.push({ t: nowP, by: r.by || 'JEV', ms: nowP - t0, allowed, none: coins.length - allowed.length }); while (recentDecisions.length > 30) recentDecisions.shift();
+        // R2544.204 duayen planı: şimdi gir -> hemen; çalışanı izle -> tetik gelince (ofis + yürütücü milisaniyede). Kurul yedeği plan vermez (yalnız izin).
+        if (r.plans && r.by !== 'KURUL') { lastPlans = []; for (const [s, p] of Object.entries(r.plans)) { if (p.choice === 'NONE') { plan.delete(s); lastPlans.push({ s, choice: 'NONE' }); continue; }
+            plan.set(s, { ...p, at: nowP, used: 0 }); lastPlans.push({ s, ...p }); if (p.kind === 'SIMDI') ordu.openNow(p.id, s, nowP); }
+          journal('ANLIK_DUAYEN_PLAN', null, { plans: lastPlans.filter(p => p.choice !== 'NONE').map(p => p.s.replace(/USDT$/, '') + ':' + p.choice), none: lastPlans.filter(p => p.choice === 'NONE').length, ask: r.ask || null });
+          if (r.ask && typeof committeePreauth === 'function') { const c = coins.find(x => x.s === r.ask); if (c) Promise.race([committeePreauth({ coins: [c], permitSec: cfg.permitSec, karne: null }), new Promise(res => setTimeout(() => res({ ok: false }), 90000))])
+            .then(k => { const v = k?.perms?.[r.ask]; if (k?.ok && v) kurulGorus.set(r.ask, { long: v.long === true, short: v.short === true, votes: v.votes ?? null, at: clock() }); }).catch(() => {}); } }
         jevStats.lastAllowed = allowed; jevStats.lastError = r.by === 'KURUL' ? 'JEV: ' + (r.jevReason || '?') + ' -> KURUL' : null; journal('ANLIK_JEV_IZIN', null, { by: r.by || 'JEV', coins: coins.length, allowed, durationMs: nowP - t0 }); }
       else { jevStats.fail++; jevStats.lastError = String(r?.reason || 'JEV_FAILED').slice(0, 120); recentDecisions.push({ t: nowP, by: 'YOK', ms: nowP - t0, allowed: [], none: coins.length, reason: jevStats.lastError }); while (recentDecisions.length > 30) recentDecisions.shift(); journal('ANLIK_JEV_IZIN_YOK', null, { reason: jevStats.lastError, durationMs: now - t0 }); }
     } finally { jevBusy = false; }
@@ -311,6 +329,10 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
       live: ex ? { available: true, reason: null, note: 'Yürütücü hazır. TEST ve CANLI anahtarı ayrı; ikisini de kullanıcı açar.' }
         : { available: false, reason: 'GERCEK_EMIR_YURUTUCUSU_YOK', note: 'Bu hat yalnız gölgede ölçer; gerçek emir yürütücüsü bağlı değil.' },
       executor: ex, execOpened, ordu: ordu.status(15),
+      duayen: { aktif: typeof jevDuayen === 'function', planSec: cfg.permitSec, everySec: cfg.jevEverySec, plans: [...plan.entries()].filter(([, p]) => now - p.at <= cfg.permitSec * 1000).map(([s, p]) => ({ s, choice: p.choice, kind: p.kind, side: p.side, id: p.id, ageSec: Math.round((now - p.at) / 1000), used: p.used || 0 })),
+        lastPlans, menu: lastMenu, karne: duayenKarne().yourPlans, jevKendisi: ordu.jevKendisi(), kurul: [...kurulGorus.entries()].map(([s, k]) => ({ s, long: k.long, short: k.short, ageSec: Math.round((now - k.at) / 1000) })),
+        maliyet: (() => { const per = jevStats.ok ? jevStats.costUsd / jevStats.ok : null; return { cagri: jevStats.calls, cevap: jevStats.ok, toplamUsd: r4(jevStats.costUsd), cagriBasiUsd: per === null ? null : Number(per.toFixed(6)),
+          gunlukTahminUsd: per === null ? null : r4(per * 86400 / cfg.jevEverySec), aylikTahminUsd: per === null ? null : r4(per * 86400 * 30 / cfg.jevEverySec) }; })() },
       oto: { kurallar: OTO, onay: cfg.exec.autoLive, onayAt: cfg.exec.autoLiveAt, canliAcan: cfg.exec.liveBy, kanit: kanit(cfg.exec.gate),
         kapilar: Object.fromEntries(Object.keys(policy).map(g => [g, (({ n, netUsd, gecti }) => ({ n, netUsd, gecti }))(kanit(g))])) },
       brain: { ornek: Object.fromEntries(Object.entries(brain).map(([k, a]) => [k, a.length])), nedenler: nedenler(3) },
@@ -319,6 +341,6 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
       series: series.slice(-360), recentTrades: recentTrades.slice(-30).reverse(), recentDecisions: recentDecisions.slice(-15).reverse() };
   }
   return { start, stop, status, readConfig: () => readConfig(root), setConfig: patch => { const c = writeConfig(root, patch); cfg = c; if (!c.enabled && running) stop(); return c; },
-    _test: { ordu, signal, kanit, otoCanli, policy, polSave, polPush, onBook, onAgg, onForce, karneDigest, sample, nedenler, facts, brain, tick, jevRound, goxelRound, setTop: t => { top = t; }, perm, gx, coinFacts } };
+    _test: { plan, duayenRec, kurulGorus, duayenKarne, ordu, signal, kanit, otoCanli, policy, polSave, polPush, onBook, onAgg, onForce, karneDigest, sample, nedenler, facts, brain, tick, jevRound, goxelRound, setTop: t => { top = t; }, perm, gx, coinFacts } };
 }
 module.exports = { createAnlikLane, readConfig, writeConfig, VARIANTS, GATES, KARNE, ANLIK_VERSION, MAKER, TAKER };
