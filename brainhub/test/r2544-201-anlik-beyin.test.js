@@ -68,7 +68,7 @@ test('R2544.201 bulgular JEV karnesine, duruma, Office kartına ve olay akışı
   assert.ok(!('mirrorOf' in k.variants.DONUS_MAKER_60S));
   const st = l.status(); assert.ok(st.brain.nedenler.DONUS_MAKER_60S); assert.equal(st.brain.ornek.DONUS_MAKER_60S, 16); assert.ok('DONUS_MAKER_60S' in st.ters);
   assert.ok(!('DONUS_TAKER_60S' in st.ters), 'aynası olmayan çeşit karşılaştırmada yok');
-  assert.match(jevSrc, /record\.karne\.brain\.findings/); assert.match(jevSrc, /mirrorOf takes the OPPOSITE side/); assert.match(jevSrc, /contract:'R2544\.201_ANLIK_PREAUTH'/);
+  assert.match(jevSrc, /record\.karne\.brain\.findings/); assert.match(jevSrc, /mirrorOf takes the OPPOSITE side/); assert.match(jevSrc, /contract:'R2544\.202_ANLIK_PREAUTH'/);
   assert.match(html, /Tersi kazandırır mı\? — aynı sinyal, ters yön/); assert.match(html, /Beyin — neden kazanıp kaybediyor\?/);
   assert.match(html, /const anVarName=k=>/); assert.match(html, /ANLIK_DERS:\['s','ANLIK beyni: neden'\]/);
   assert.match(srv, /case 'ANLIK_DERS':/); assert.match(srv, /case 'ANLIK_JEV_IZIN':/);

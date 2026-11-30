@@ -600,6 +600,11 @@ body.cc-compact .cc-extra{display:none !important}
 .an-top button{font:inherit;font-size:13px;font-weight:600;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text-primary);cursor:pointer}
 .an-top button.on{border-color:var(--good);color:var(--good)} .an-top button:disabled{opacity:.5;cursor:not-allowed}
 .an-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:12px}
+.an-ex{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin:0 0 8px;padding:8px;border:1px dashed var(--line);border-radius:10px}
+.an-ex label{font-size:12px;color:var(--text-secondary)} .an-ex input,.an-ex select{font:inherit;font-size:12px;width:64px;padding:3px 5px;border-radius:6px;border:1px solid var(--line);background:var(--surface-2);color:var(--text-primary)}
+.an-ex select{width:auto} .an-ex button{font:inherit;font-size:12px;font-weight:600;padding:5px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text-primary);cursor:pointer}
+.an-ex button.on{border-color:var(--good);color:var(--good)} .an-ex button.live.on{border-color:#e5484d;color:#e5484d}
+.an-kpi{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px} .an-kpi span{font-size:12px;padding:3px 8px;border-radius:999px;background:var(--surface-1,rgba(127,127,127,.12))}
 @media (max-width:1100px){.an-grid{grid-template-columns:minmax(0,1fr)}}
 .an-box{background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:10px;min-width:0}
 .an-box h4{margin:0 0 6px;font-size:13px}
@@ -664,6 +669,10 @@ body.cc-compact .cc-extra{display:none !important}
     <div class="wc-pos" id="wcPos"></div>
     <p class="wc-msg" id="wcMsg" role="status"></p>
   </section>
+  <section class="card an-card" id="anlikCard" aria-label="ANLIK hat: ilk 10 yükselen, 5-60 sn">
+    <h2>⚡ ANLIK HAT + SCALPER OFİSİ — ilk 10 yükselen, 10 sn - 5 dk <span class="hint">3078 çalışan (19 yöntem) aynı anda • veri → Goxel → JEV (lider; cevapsızsa kurul) → yürütücü • aynı sinyaller 6 kapıyla yan yana • GÖLGE: para yok, emir yok</span></h2>
+    <div id="anlikHost" aria-live="polite">ANLIK hat verisi bekleniyor.</div>
+  </section>
   <section class="cc" id="ccCard" aria-label="Komuta merkezi">
     <div class="cc-top" id="ccTop"><span class="cc-brand">⚡ KOMUTA MERKEZİ</span><span class="cc-mode test" id="ccMode">—</span><span class="cc-clock" id="ccClock">--:--:--</span></div>
     <div class="cc-grid">
@@ -693,10 +702,6 @@ body.cc-compact .cc-extra{display:none !important}
     </div>
     <div class="cc-now" id="ccNow"></div>
     <div class="cc-panel cc-brain" id="ccBrain"><div class="cc-h">🧠 BEYİN — NE ÖĞRENDİ <span class="x" id="ccBrainSub">her kapanan işlem hafızada • yeni sinyalde en benzer 5 işlemi hatırlar, eğilim söyler, işlem kapanınca puanlanır</span></div><canvas id="brCanvas" role="img" aria-label="Beyin: son sinyal ortada, hatırladığı en benzer 5 geçmiş işlem çevresinde, altta beynin kararı, sağda karnesi"></canvas><div id="ccBrainBody">—</div></div>
-  </section>
-  <section class="card an-card" id="anlikCard" aria-label="ANLIK hat: ilk 10 yükselen, 5-60 sn">
-    <h2>⚡ ANLIK HAT — ilk 10 yükselen, 5-60 sn <span class="hint">veri → Goxel → JEV (lider; cevapsızsa kurul) → yürütücü • aynı sinyaller 6 kapıyla yan yana • GÖLGE: para yok, emir yok</span></h2>
-    <div id="anlikHost" aria-live="polite">ANLIK hat verisi bekleniyor.</div>
   </section>
   <section class="kpis" id="kpis"></section>
   <section class="guard-strip" id="guardStrip" aria-label="Karar ve koruma (R2544)"></section>
@@ -1818,7 +1823,15 @@ const AN_GATES=[['KURAL','Yalnız kural','#8b909c'],['GOXEL','Goxel','#c98500'],
 const AN_VAR={DONUS_MAKER_60S:'Dönüş (bekleyen emir, 60 sn)',DONUS_TAKER_60S:'Dönüş (piyasa emri, 60 sn)',DONUS_MAKER_10S:'Dönüş (10 sn)',GERICEKILME_MAKER_60S:'Geri çekilme (60 sn)',DENGESIZLIK_L_10S:'Dengesizlik AL (10 sn)',DENGESIZLIK_S_10S:'Dengesizlik SAT (10 sn)',DENGESIZLIK_L_60S:'Dengesizlik AL (60 sn)',TUKENIS_SAT_MAKER_60S:'Tükeniş SAT (60 sn)',TASFIYE_DONUS_L_60S:'Tasfiye dönüşü AL (60 sn)',TASFIYE_DONUS_S_60S:'Tasfiye dönüşü SAT (60 sn)'};
 const anVarName=k=>{const t=String(k).endsWith('_TERS'),b=t?String(k).slice(0,-5):k;return (AN_VAR[b]||b)+(t?' — TERSİ':'');};
 const AN_KOSUL={chg10s:'10 sn değişim %',chg60s:'60 sn değişim %',chg5m:'5 dk değişim %',alisPay10s:'10 sn alış payı',alisPay60s:'60 sn alış payı',defterAlisPay:'defterde alış payı',spreadBps:'alış-satış farkı (baz puan)',tasfiye10s:'10 sn tasfiye sayısı',goxelAleyhte:'Goxel aleyhte ekran',jevIzni:'JEV izni'};
-let anGate='JEV_GOXEL';
+let anGate='JEV_GOXEL',anDim='giris';
+// R2544.202 SCALPER OFİSİ: çalışan (kurgu) adı Türkçe
+const OF_YON={DONUS_L:'Dönüş AL',GERICEKILME_L:'Geri çekilme AL',DENGESIZLIK_L:'Defter dengesizliği AL',DENGESIZLIK_S:'Defter dengesizliği SAT',TUKENIS_S:'Tükeniş SAT',TASFIYE_L:'Tasfiye dönüşü AL',TASFIYE_S:'Tasfiye dönüşü SAT',
+  KIRILIM_L:'Kırılım AL',KIRILIM_S:'Kırılım SAT',IGNE_L:'İğne dönüşü AL',IGNE_S:'İğne dönüşü SAT',VWAP_L:'VWAP dönüşü AL',VWAP_S:'VWAP dönüşü SAT',BUYUK_EMIR_L:'Büyük emir AL',BUYUK_EMIR_S:'Büyük emir SAT',
+  SIKISMA_L:'Sıkışma kırılımı AL',SIKISMA_S:'Sıkışma kırılımı SAT',EMILIM_L:'Emilim AL',EMILIM_S:'Emilim SAT'};
+const OF_STOP={SABIT:'sabit stop',OYN1:'stop = oynaklık',OYN2:'stop = 2×oynaklık'},OF_GIR={HEMEN:'hemen',BEKLE:'bekleyen emir',TEYIT:'2 sn teyit'},OF_FAZ={ADAY:'aday',TERFI:'terfi',SOZ:'SÖZ',DUSTU:'düştü'};
+const ofName=id=>{const [m,y,st,h,su,g]=String(id).split('|');return `${OF_YON[m]||m}${y==='TERS'?' — TERSİ':''} • ${OF_STOP[st]||st} • hedef ${String(h||'').slice(1)}× • ${su} • ${OF_GIR[g]||g}`;};
+const OF_DIM=[['sinyal','yöntem'],['giris','giriş'],['stop','stop'],['sure','süre'],['hedef','hedef/stop'],['yon','yön']];
+const OF_DIMNAME=(d,k)=>d==='sinyal'?(OF_YON[k]||k):d==='giris'?(OF_GIR[k]||k):d==='stop'?(OF_STOP[k]||k):d==='yon'?(k==='TERS'?'tersi':'asıl'):d==='hedef'?('hedef '+k.slice(1)+'× stop'):k;
 const anUsd=v=>{const n=Number(v);if(!Number.isFinite(n))return '—';return `<span class="${n>0?'an-pos':n<0?'an-neg':''}">${n>0?'+':''}${n.toFixed(2)} $</span>`;};
 function anChart(series){
   const pts=(series||[]).filter(p=>p&&Number.isFinite(p.t));if(pts.length<2)return '<div class="an-mut">Grafik: dakikada bir nokta eklenir; ilk 2 dakika bekleniyor.</div>';
@@ -1839,7 +1852,7 @@ function renderAnlik(s){
   if(lb){lb.disabled=false;lb.classList.toggle('on',on);lb.textContent='ANLIK (gölge): '+(on?'AÇIK':'KAPALI');}
   const mode=(s?.status?.data||s?.status||{}).tradingMode?.mode||'?',r=a.results||{},j=a.jev||{},gx=a.goxel||{},st=a.streams||{};
   const top=`<div class="an-top"><button id="anToggle" class="${on?'on':''}">TEST / gölge: ${on?'AÇIK — kapat':'KAPALI — aç'}</button>`+
-    `<button disabled title="${esc(a.live?.note||'')}">CANLI: kapalı — gerçek emir yürütücüsü yok</button>`+
+    `<span class="an-mut">${a.executor?'yürütücü hazır — aşağıda':'yürütücü bağlı değil'}</span>`+
     `<span class="an-st">${on?'çalışıyor':'durdu'} • ${a.minutes??0} dk • ${esc((a.coins||[]).map(x=>String(x).replace(/USDT$/,'')).join(', '))} • sistem modu ${esc(mode)} • işlem tutarı ${a.notionalUsd??400} $ • ücret maker %${a.fees?.makerPct??0.02} / taker %${a.fees?.takerPct??0.05}</span></div>`;
   const gRows=AN_GATES.map(([g,n,c])=>{const t=r[g]?.toplam||{};const per=t.n?(t.netUsd/t.n):null;return `<tr><td><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${c};margin-right:5px"></i>${esc(n)}</td><td>${t.n??0}</td><td>${t.kazancPct??'—'}%</td><td>${anUsd(-(t.ucretUsd||0))}</td><td>${anUsd(t.netUsd)}</td><td>${per===null?'—':anUsd(per)}</td></tr>`;}).join('');
   const gate=r[anGate]||{},vRows=Object.entries(gate.cesitler||{}).map(([k,c])=>`<tr><td>${esc(anVarName(k))}</td><td>${c.n}</td><td>${c.iptalEmir}</td><td>${c.kazancPct??'—'}${c.kazancPct==null?'':'%'}</td><td>${anUsd(c.brutUsd)}</td><td>${anUsd(c.netUsd)}</td><td>${anUsd(c.enIyiHaricUsd)}</td><td>${c.ortancaUsd==null?'—':anUsd(c.ortancaUsd)}</td></tr>`).join('');
@@ -1847,7 +1860,29 @@ function renderAnlik(s){
   const perm=(j.permits||[]).map(p=>`<span class="an-chip" title="${esc(p.by||'JEV')} • ${p.ageSec} sn önce">${esc(String(p.s).replace(/USDT$/,''))}: ${p.long&&p.short?'İKİSİ':p.long?'LONG':p.short?'SHORT':'YOK'}${p.by==='KURUL'?' (kurul)':''}</span>`).join('')||'<span class="an-mut">geçerli izin yok</span>';
   const dec=(a.recentDecisions||[]).map(d=>`<tr><td>${fmtTime(d.t)}</td><td>${esc(d.by)}</td><td>${d.ms!=null?(d.ms/1000).toFixed(1)+' sn':'—'}</td><td style="text-align:left;white-space:normal">${d.reason?esc(d.reason):esc((d.allowed||[]).join(' • ')||'hepsi YOK')}</td></tr>`).join('');
   const tr=(a.recentTrades||[]).map(t=>`<tr><td>${fmtTime(t.t)}</td><td>${esc((AN_GATES.find(x=>x[0]===t.g)||[0,t.g])[1])}</td><td>${esc(anVarName(t.k))}</td><td>${esc(String(t.sym).replace(/USDT$/,''))} ${esc(t.side)}</td><td>${t.sec} sn</td><td>${esc(t.why)}</td><td>${anUsd(t.netUsd)}</td></tr>`).join('');
-  el.innerHTML=top+`<div class="an-grid">`+
+  const ex=a.executor,eg=[['JEV_LIDER','JEV + ofis lideri (SÖZ)'],['LIDER','Ofis lideri (SÖZ)'],...AN_GATES.map(([g,n])=>[g,n])];
+  const exBar=ex?`<div class="an-ex" role="group" aria-label="Gerçek yürütücü"><b>Gerçek yürütücü</b>`+
+    `<button id="anExTest" class="${ex.enabled?.test?'on':''}">TEST (kâğıt): ${ex.enabled?.test?'AÇIK':'KAPALI'}</button>`+
+    `<button id="anExLive" class="live ${ex.enabled?.live?'on':''}">CANLI (Binance): ${ex.enabled?.live?'AÇIK':'KAPALI'}</button>`+
+    `<label>kapı <select id="anExGate">${eg.map(([g,n])=>`<option value="${g}"${g===ex.gate?' selected':''}>${esc(n)}</option>`).join('')}</select></label>`+
+    `<label>marj $ <input id="anExMargin" type="number" min="5" max="1000" step="1" value="${ex.marginQuote}"></label><label>en çok lot <input id="anExMax" type="number" min="1" max="5" step="1" value="${ex.maxPositions}"></label>`+
+    `<label>kaldıraç <input id="anExLev" type="number" min="10" max="20" step="1" value="${ex.leverage}">x</label><button id="anExSave">Kaydet</button>`+
+    `<span class="an-mut">şu an ${esc(ex.mode)} • çalışma izni ${ex.armed?'VAR':'YOK'} • ${ex.activeNow?'<b>EMİR GÖNDERİR</b>':'emir göndermez'}</span></div>`:'';
+  const o=a.ordu,ofBox=o?`<div class="an-box" style="grid-column:1/-1"><h4>🏢 SCALPER OFİSİ — ${o.kurgu} çalışan aynı canlı veride (gölge, 400 $ işlem, ücret sonrası)</h4>`+
+    `<div class="an-kpi"><span>işlem ${o.islem}</span><span>açık ${o.acik} • bekleyen ${o.bekleyen}</span><span>işlem yapan çalışan ${o.islemYapan}</span><span>artıda ${o.artida}</span><span>aday ${o.aday}</span><span>terfi ${o.terfi}</span><span><b>SÖZ ${o.soz}</b></span><span>düştü ${o.dustu}</span>`+
+    `<span title="${esc(o.secilenlerSonra?.not||'')}">seçilenlerin seçimden SONRA: ${o.secilenlerSonra?.n??0} işlem ${anUsd(o.secilenlerSonra?.netUsd)}</span></div>`+
+    `<div class="an-mut" style="margin-bottom:6px">Kural (baştan sabit): 30 işlemde artı ve en iyi işlem hariç de artı → terfi; terfiden SONRAKİ en az 20 işlemde yine artı → SÖZ; son 30 işlem ekside → düşer. Seçimden sonraki toplam ekside ise öne çıkanlar şanstı.</div>`+
+    `<div class="an-grid"><div><label class="an-mut">kırılım <select id="anDimSel">${OF_DIM.map(([d,n])=>`<option value="${d}"${d===anDim?' selected':''}>${n}</option>`).join('')}</select></label>`+
+    `<table><tr><th>${esc((OF_DIM.find(x=>x[0]===anDim)||[0,''])[1])}</th><th>çalışan</th><th>artıda</th><th>işlem</th><th>net</th><th>işlem başı</th></tr>${Object.entries(o.boyutlar?.[anDim]||{}).sort((x,y)=>(y[1].islemBasiUsd??-99)-(x[1].islemBasiUsd??-99)).map(([k,v])=>`<tr><td>${esc(OF_DIMNAME(anDim,k))}</td><td>${v.kurgu}</td><td>${v.artidaKurgu}</td><td>${v.n}</td><td>${anUsd(v.netUsd)}</td><td>${anUsd(v.islemBasiUsd)}</td></tr>`).join('')}</table></div>`+
+    `<div><table><tr><th>en iyi çalışanlar</th><th>faz</th><th>işlem</th><th>net</th><th>seçimden sonra</th></tr>${[...(o.sozler||[]),...(o.enIyi||[]).filter(r=>!(o.sozler||[]).some(z=>z.id===r.id))].slice(0,12).map(r=>`<tr><td style="text-align:left;white-space:normal">${esc(ofName(r.id))}</td><td>${esc(OF_FAZ[r.faz]||r.faz)}</td><td>${r.n}</td><td>${anUsd(r.netUsd)}</td><td>${r.sonraN?r.sonraN+' • '+anUsd(r.sonraNetUsd).replace(/<[^>]+>/g,''):'—'}</td></tr>`).join('')||'<tr><td colspan="5">henüz işlem yok (ısınma 5 dk)</td></tr>'}</table></div></div></div>`:'';
+  const xr=ex?(ex.recent||[]).map(t=>`<tr><td>${esc(String(t.exitAt||'').slice(11,19))}</td><td>${esc(t.mode)}</td><td style="text-align:left;white-space:normal">${esc(t.variant&&t.variant.includes('|')?ofName(t.variant):anVarName(t.variant))}</td><td>${esc(String(t.sym).replace(/USDT$/,''))} ${esc(t.side)}</td><td>${t.sec} sn</td><td>${esc(t.why)}</td><td>${anUsd(t.netUsd)}</td></tr>`).join(''):'';
+  const xo=ex?(ex.open||[]).map(l=>`<tr><td>${esc(l.mode)}</td><td>${esc(String(l.sym).replace(/USDT$/,''))} ${esc(l.side)}</td><td>${l.sec}/${l.maxSec} sn</td><td>${l.entry}</td><td>${l.stop}${l.stopOnExchange?' ✓':' ✗'}</td><td>${l.target}${l.targetOnExchange?' ✓':''}</td><td>${l.leverage}x</td></tr>`).join(''):'';
+  const exBox=ex?`<div class="an-box" style="grid-column:1/-1"><h4>💸 Gerçek yürütücü — ${esc(ex.mode)} • kapı ${esc((eg.find(x=>x[0]===ex.gate)||[0,ex.gate])[1])}</h4>`+
+    `<div class="an-kpi">${Object.entries(ex.stats||{}).map(([m,v])=>`<span>${esc(m)}: ${v.n} işlem • kazanan ${v.kazananPct??'—'}${v.kazananPct==null?'':'%'} • ücret ${anUsd(-v.ucretUsd).replace(/<[^>]+>/g,'')} • net ${anUsd(v.netUsd)}</span>`).join('')}</div>`+
+    `<table><tr><th>kip</th><th>açık lot</th><th>süre</th><th>giriş</th><th>stop (borsada)</th><th>hedef</th><th>kaldıraç</th></tr>${xo||'<tr><td colspan="7">açık lot yok</td></tr>'}</table>`+
+    `<table style="margin-top:6px"><tr><th>saat</th><th>kip</th><th>çalışan</th><th>coin</th><th>süre</th><th>çıkış</th><th>net</th></tr>${xr||'<tr><td colspan="7">henüz gerçek/kâğıt işlem yok</td></tr>'}</table>`+
+    `<div class="an-mut">Atlananlar: ${esc(Object.entries(ex.skips||{}).map(([k,v])=>k.replace(/^ANLIK_/,'')+' '+v).join(' • ')||'yok')}${ex.lastError?' • son hata: '+esc(ex.lastError):''}. Yürütücü yalnız piyasa emriyle girer (hemen / teyitli çalışanlar); stop ve hedef borsada; süre dolunca kapatır.</div></div>`:'';
+  el.innerHTML=top+exBar+`<div class="an-grid">`+ofBox+exBox+
     `<div class="an-box"><h4>Birikimli net, ücret sonrası (kapı başına)</h4>${anChart(a.series)}</div>`+
     `<div class="an-box"><h4>Kapılar — aynı sinyaller, aynı anda</h4><table><tr><th>kapı</th><th>işlem</th><th>kazanan</th><th>ücret</th><th>net</th><th>işlem başı</th></tr>${gRows}</table>`+
       `<div class="an-mut" style="margin-top:6px">Ölçüm, kanıt değil: en az birkaç gün ve en iyi işlem hariç de artı kalmadan CANLI açılmaz.</div></div>`+
@@ -1862,9 +1897,21 @@ function renderAnlik(s){
   `</div>`;
   const t=document.getElementById('anToggle');if(t)t.onclick=()=>anToggle(a);
   const sg=document.getElementById('anGateSel');if(sg)sg.onchange=()=>{anGate=sg.value;renderAnlik(last);};
+  const ds=document.getElementById('anDimSel');if(ds)ds.onchange=()=>{anDim=ds.value;renderAnlik(last);};
+  const bt=document.getElementById('anExTest');if(bt)bt.onclick=()=>anExec({test:!(a.executor?.enabled?.test)});
+  const bl=document.getElementById('anExLive');if(bl)bl.onclick=()=>anExec({live:!(a.executor?.enabled?.live)},true);
+  const bs=document.getElementById('anExSave');if(bs)bs.onclick=()=>anExec({gate:document.getElementById('anExGate').value,marginQuote:Number(document.getElementById('anExMargin').value),maxPositions:Number(document.getElementById('anExMax').value),leverage:Number(document.getElementById('anExLev').value)});
 }
 function anLaneBtn(s){const a=s?.anlik;if(!a)return '';const on=a.enabled===true&&a.running===true;
   return `<button type="button" class="wc-ln${on?' on':''}" id="wcLn_anlik" data-anlik="1" aria-pressed="${on?'true':'false'}" title="ANLIK hat (ilk 10, 5-60 sn): ${on?'AÇIK — basınca kapanır':'KAPALI — basınca açılır'}. Şu an gölge: gerçek emir göndermez.">ANLIK (gölge) ${on?'✓ AÇIK':'KAPALI'}</button>`;}
+// R2544.202 yürütücü ayarı. CANLI'yı açmadan önce dürüstlük kapısı (kenar kanıtlı mı, 1R kaç $): karar kullanıcının.
+async function anExec(patch,liveSwitch){
+  const ex=last?.anlik?.executor,o=last?.anlik?.ordu;
+  if(liveSwitch&&patch.live===true){const sel=o?.secilenlerSonra||{},m=ex?.marginQuote??15,lev=ex?.leverage??10;
+    if(!confirm(`CANLI yürütücüyü AÇMAK üzeresin (gerçek para, Binance).\n\nKenar kanıtlı mı? Ofiste SÖZ sahibi çalışan: ${o?.soz??0}. Seçilenlerin seçimden SONRAKİ toplamı: ${sel.n??0} işlem, ${sel.netUsd??0} $ (400 $ işlemde). Bu kanıt değil, ölçümdür.\n\nBir işlem: ${m} $ marj × ${lev}x = ${m*lev} $. %0,3 stop ≈ ${(m*lev*0.003).toFixed(2)} $ + ücret ≈ ${(m*lev*0.001).toFixed(2)} $. En çok ${ex?.maxPositions??5} lot aynı anda.\n\nKarar senin. Açayım mı?`))return;}
+  try{const x=await wcPost('/api/control/anlik',{exec:patch});if(!x.ok)alert('ANLIK yürütücü: yapılmadı — '+wcWhy(x));else{if(last&&x.d&&x.d.version)last.anlik=x.d;renderAnlik(last);}}
+  catch(e){alert('ANLIK yürütücü: yapılmadı — '+String(e?.message||e));}
+}
 async function anToggle(a){
   const want=!(a&&a.enabled===true&&a.running===true);
   try{const x=await wcPost('/api/control/anlik',{enabled:want});if(!x.ok)alert('ANLIK: yapılmadı — '+wcWhy(x));else{if(last&&x.d&&x.d.version)last.anlik=x.d;renderAnlik(last);}}
@@ -2594,7 +2641,7 @@ const EV188={KESIF_OUTCOME:['s','Gölge tahmin sonuçlandı (para yok)'],KESIF_F
   POSITION_DESK_EXIT:['g','Masa çıkış emri uygulandı'],POSITION_DESK_STOP:['g','Masa stopu yaklaştırdı'],ENTRY_SCREEN_GATE:['g','Ekran kapısı girişi açmadı'],KESIF_ZAYIF_GOLGE:['s','Zayıf söz gölgede kaldı'],
   JEV_KURUL_YEDEK:['g','JEV cevapsız: kurul yedeği karar verdi'],GOXEL_LOSS_SHADOW:['s','Goxel zarar gölgesi "çıkardım" dedi'],POSITION_DESK_UNAVAILABLE:['y','Masa karar veremedi (model yok)'],
   // R2544.193: ham kod kalmasın
-  RUN_CONTROL:['g','CANLI/TEST komutu'],ANLIK_DERS:['s','ANLIK beyni: neden'],ANLIK_JEV_IZIN:['s','ANLIK: lider izni'],ANLIK_JEV_IZIN_YOK:['s','ANLIK: izin alınamadı'],TOP3_SIGNAL:['g','İlk 3 sinyal buldu'],TOP3_JEV_REVIEW:['g','JEV giriş kararı (İlk 3)'],ZIRVE5_JEV_REVIEW:['g','JEV giriş kararı (ZİRVE-5)'],
+  RUN_CONTROL:['g','CANLI/TEST komutu'],ANLIK_DERS:['s','ANLIK beyni: neden'],ANLIK_JEV_IZIN:['s','ANLIK: lider izni'],ANLIK_JEV_IZIN_YOK:['s','ANLIK: izin alınamadı'],ORDU_TERFI:['s','Scalper ofisi: çalışan terfi etti'],ORDU_SOZ:['s','Scalper ofisi: çalışan SÖZ aldı'],ORDU_DUSTU:['s','Scalper ofisi: çalışan düştü'],ANLIK_GERCEK_ACILDI:['g','ANLIK yürütücü: lot açıldı'],ANLIK_GERCEK_KAPANDI:['g','ANLIK yürütücü: lot kapandı'],ANLIK_GERCEK_IPTAL:['g','ANLIK yürütücü: stop konamadı, kapatıldı'],ANLIK_GERCEK_BELIRSIZ:['g','ANLIK yürütücü: dolum belirsiz (kontrol et)'],ANLIK_YURUTUCU_AYAR:['g','ANLIK yürütücü ayarı değişti'],TOP3_SIGNAL:['g','İlk 3 sinyal buldu'],TOP3_JEV_REVIEW:['g','JEV giriş kararı (İlk 3)'],ZIRVE5_JEV_REVIEW:['g','JEV giriş kararı (ZİRVE-5)'],
   TOP3_BLOCKED:['g','İlk 3 girişi açılmadı'],ZIRVE5_BLOCKED:['g','ZİRVE-5 girişi açılmadı'],KESIF_SOZ_ENTRY:['g','KEŞİF-SÖZ gerçek işlem açtı'],TOP3_LESSONS_REPAIRED:['y','Ders hafızası onarıldı'],
   LESSON_AUTOPSY:['y','İşlem otopsisi yazıldı'],EXIT_COUNTERFACTUAL:['y','Çıkış "plana bırakılsaydı" ile ölçüldü'],POSITION_DESK_COUNTERFACTUAL:['y','Masa kararı plana göre ölçüldü'],ENTRY_SCREEN_GATE_RESULT:['s','Ekran kapısı tahmini sonuçlandı']};
 function renderFeed(s){

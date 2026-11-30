@@ -6,9 +6,9 @@
 // coin başına ön izin: LONG/SHORT/İKİSİ/YOK, 150 sn geçerli) -> yürütücü (250 ms'de bir; izin olan coinde koşul oluşunca HEMEN).
 // Aynı sinyaller dört kapıyla AYNI ANDA ölçülür: KURAL (kapısız), GOXEL, JEV, JEV_GOXEL (koordineli). JEV cevap veremezse izin yok.
 // Ücret: maker %0,02 (bekleyen emir, yalnız fiyat emrin İÇİNDEN geçerse dolar), taker %0,05 (stop / süre). İşlem tutarı 400 $.
-const fs = require('fs'), path = require('path');
+const fs = require('fs'), path = require('path'), { createOrdu } = require('./anlik-ordu');
 
-const ANLIK_VERSION = 'R2544.201-ANLIK-GOLGE';
+const ANLIK_VERSION = 'R2544.202-ANLIK';
 const MAKER = 0.0002, TAKER = 0.0005, NOTIONAL = 400;
 const VARIANTS = [
   { k: 'DONUS_MAKER_60S', sig: 'DONUS', entry: 'MAKER', side: 'LONG', tp: 0.004, sl: 0.004, max: 60e3, exp: 5e3 },
@@ -33,22 +33,30 @@ const GATES = ['KURAL', 'GOXEL', 'JEV', 'JEV_GOXEL', 'KARNE', 'JEV_KARNE'];
 // ileriye dönük, geçmiş veri yok. JEV_KARNE = lider izni + kazanılmış söz.
 const KARNE = { minN: 10, last: 30 };
 const DEFAULTS = { enabled: true, topN: 10, minQuoteVolume: 5e6, jevEverySec: 90, permitSec: 150, goxelEverySec: 60, warmSec: 300, cooldownSec: 60 };
+// R2544.202 yürütücü: TEST ve CANLI anahtarı ayrı, ikisi de varsayılan KAPALI (kullanıcı açar). Marj kullanıcının rakamı; kaldıraç 10x..20x; en çok 5 lot.
+// LIDER = ordunun SÖZ verdiği kurgu (seçimden önce ve SONRA artıda); JEV_LIDER = + o coin/yön için taze JEV izni. Varsayılan JEV_LIDER (koordineli).
+const EXEC_GATES = ['KURAL', 'GOXEL', 'JEV', 'JEV_GOXEL', 'KARNE', 'JEV_KARNE', 'LIDER', 'JEV_LIDER'];
+const EXEC_DEFAULTS = { test: false, live: false, gate: 'JEV_LIDER', marginQuote: 15, maxPositions: 5, leverage: 10 };
+function readExecConfig(raw) { const e = raw && typeof raw === 'object' ? raw : {}, n = (v, lo, hi, d) => { const x = Number(v); return Number.isFinite(x) && x >= lo && x <= hi ? x : d; };
+  return { test: e.test === true, live: e.live === true, gate: EXEC_GATES.includes(e.gate) ? e.gate : EXEC_DEFAULTS.gate, marginQuote: n(e.marginQuote, 5, 1000, EXEC_DEFAULTS.marginQuote),
+    maxPositions: Math.round(n(e.maxPositions, 1, 5, EXEC_DEFAULTS.maxPositions)), leverage: Math.round(n(e.leverage, 10, 20, EXEC_DEFAULTS.leverage)) }; }
 const configFile = root => path.join(root, 'config', 'anlik.json');
 function readConfig(root) {
   let raw = {}; try { raw = JSON.parse(fs.readFileSync(configFile(root), 'utf8').replace(/^﻿/, '')); } catch {}
   const n = (v, lo, hi, d) => { const x = Number(v); return Number.isFinite(x) && x >= lo && x <= hi ? x : d; };
   return { enabled: raw.enabled !== false, topN: n(raw.topN, 3, 20, DEFAULTS.topN), minQuoteVolume: n(raw.minQuoteVolume, 0, 1e10, DEFAULTS.minQuoteVolume),
     jevEverySec: n(raw.jevEverySec, 30, 900, DEFAULTS.jevEverySec), permitSec: n(raw.permitSec, 30, 1800, DEFAULTS.permitSec),
-    goxelEverySec: n(raw.goxelEverySec, 30, 900, DEFAULTS.goxelEverySec), warmSec: n(raw.warmSec, 0, 900, DEFAULTS.warmSec), cooldownSec: n(raw.cooldownSec, 5, 600, DEFAULTS.cooldownSec) };
+    goxelEverySec: n(raw.goxelEverySec, 30, 900, DEFAULTS.goxelEverySec), warmSec: n(raw.warmSec, 0, 900, DEFAULTS.warmSec), cooldownSec: n(raw.cooldownSec, 5, 600, DEFAULTS.cooldownSec),
+    exec: readExecConfig(raw.exec) };
 }
 function writeConfig(root, patch) {
-  const cur = readConfig(root), next = { ...cur, ...(patch && typeof patch === 'object' ? patch : {}) };
+  const p = patch && typeof patch === 'object' ? patch : {}, cur = readConfig(root), next = { ...cur, ...p, exec: { ...cur.exec, ...(p.exec && typeof p.exec === 'object' ? p.exec : {}) } };
   fs.mkdirSync(path.dirname(configFile(root)), { recursive: true }); fs.writeFileSync(configFile(root), JSON.stringify(next, null, 2)); return readConfig(root);
 }
 const r4 = v => Number.isFinite(v) ? Number(v.toFixed(4)) : null;
 
 function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globalThis.WebSocket, fetchImpl = globalThis.fetch, jevPreauth = null, goxelCheck = null, committeePreauth = null,
-  journal = () => {}, log = () => {}, dataDir = null, autoTimers = true } = {}) {
+  journal = () => {}, log = () => {}, dataDir = null, autoTimers = true, executor = null } = {}) {
   let cfg = readConfig(root);
   const S = new Map(), pend = new Map(), open = new Map(), cool = new Map(), perm = new Map(), gx = new Map();
   const stats = {}; for (const g of GATES) { stats[g] = {}; for (const v of VARIANTS) stats[g][v.k] = { n: 0, win: 0, gross: 0, fee: 0, net: 0, best: -Infinity, list: [], cancelled: 0 }; }
@@ -75,7 +83,14 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
         found.push({ kosul: k, ayirma: kind, esik: cut === null ? null : r4(cut), dusukOrtUsd: r4(m(lo)), dusukN: lo.length, yuksekOrtUsd: r4(m(hi)), yuksekN: hi.length, farkUsd: r4(gap) }); }
       found.sort((a, b) => Math.abs(b.farkUsd) - Math.abs(a.farkUsd)); if (found.length) out[v.k] = { n: rows.length, ortUsd: r4(rows.reduce((p, q) => p + q.net, 0) / rows.length), isaretler: found.slice(0, limit) }; }
     return out; }
-  let lastDersAt = 0;
+  let lastDersAt = 0, execOpened = 0;
+  // R2544.202 ORDU: 1782 kurgu aynı veride; SÖZ sahibi kurgu (HEMEN/TEYİT girişli) açtığı AN yürütücüye gider (LIDER / JEV_LIDER kapısı)
+  const permFresh = (sym, side, now) => { const p = perm.get(sym); return !!(p && now - p.at <= cfg.permitSec * 1000 && (side === 'LONG' ? p.long : p.short) === true); };
+  const ordu = createOrdu({ market: { get: s => S.get(s), signal: (sig, side, x, now) => signal({ sig, side }, x, now) }, clock, dataDir, journal,
+    onOpen: (k, sym, lot, s) => { const g = cfg.exec.gate; if (!executor || (g !== 'LIDER' && g !== 'JEV_LIDER') || s.phase !== 'SOZ' || k.giris === 'BEKLE') return;
+      if (g === 'JEV_LIDER' && !permFresh(sym, k.side, lot.at)) return; const x = S.get(sym);
+      try { executor.open({ key: 'ORDU|' + k.id + '|' + sym, sym, side: k.side, variant: k.id, gate: g, tpPct: lot.d * k.hedef, slPct: lot.d, maxMs: k.sure,
+        px: x ? (k.side === 'LONG' ? x.ask : x.bid) : lot.entry, facts: facts(sym, k.side, lot.at) }).then(r => { if (r && r.ok) execOpened++; }).catch(() => {}); } catch {} } });
   const series = [], recentTrades = [], recentDecisions = []; // R2544.200 Office kartı: kapı başına birikimli net (dakikalık), son işlemler, son izin kararları
   function sample(now = clock()) { const p = { t: now }; for (const g of GATES) { let n = 0; for (const v of VARIANTS) n += stats[g][v.k].net; p[g] = r4(n); } series.push(p); while (series.length > 360) series.shift(); return p; }
   const bySym = {}; // R2544.199 JEV karnesi: kapı -> coin -> yön -> {n, net, win}
@@ -89,11 +104,14 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     x.liq.push({ t: now, side: o.S, usd: (+o.ap || +o.p) * (+o.z || +o.q) }); while (x.liq.length && now - x.liq[0].t > 120e3) x.liq.shift(); }
 
   function onBook(d, now) { const x = st(d.s); x.bid = +d.b; x.ask = +d.a; x.bq = +d.B; x.aq = +d.A; net.book++; net.gapMsMax = Math.max(net.gapMsMax, net.lastBook ? now - net.lastBook : 0); net.lastBook = now;
-    x.mids.push({ t: now, m: (x.bid + x.ask) / 2 }); while (x.mids.length && now - x.mids[0].t > 600e3) x.mids.shift(); }
+    const lm = x.mids[x.mids.length - 1], m = (x.bid + x.ask) / 2; if (lm && now - lm.t < 100) lm.m = m; else x.mids.push({ t: now, m }); // R2544.202: 100 ms'de bir örnek
+    while (x.mids.length && now - x.mids[0].t > 600e3) x.mids.shift(); }
   function onAgg(d, now) { const x = st(d.s), p = +d.p; net.trades++; net.lastTrade = now; x.trades.push({ t: now, p, qv: p * (+d.q), sell: d.m === true }); while (x.trades.length && now - x.trades[0].t > 300e3) x.trades.shift(); onPrint(d.s, p, now); }
   const midAgo = (x, ms, now) => { for (let i = x.mids.length - 1; i >= 0; i--) if (now - x.mids[i].t >= ms) return x.mids[i].m; return null; };
   const flow = (x, from, to) => { let b = 0, s = 0; for (const t of x.trades) if (t.t >= from && t.t < to) { if (t.sell) s += t.qv; else b += t.qv; } return { b, s }; };
   const hi = (x, ms, now) => { let h = -Infinity; for (const m of x.mids) if (now - m.t <= ms) h = Math.max(h, m.m); return h; };
+  const lo = (x, ms, now) => { let l = Infinity; for (let i = x.mids.length - 1; i >= 0 && now - x.mids[i].t <= ms; i--) l = Math.min(l, x.mids[i].m); return l; };
+  const hiR = (x, ms, now) => { let h = -Infinity; for (let i = x.mids.length - 1; i >= 0 && now - x.mids[i].t <= ms; i--) h = Math.max(h, x.mids[i].m); return h; };
 
   function signal(v, x, now) {
     if (!(x.bid > 0 && x.ask > 0) || !x.mids.length || now - x.mids[0].t < cfg.warmSec * 1000) return false;
@@ -105,6 +123,26 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     if (v.sig === 'TASFIYE') { const want = v.side === 'LONG' ? 'SELL' : 'BUY'; // LONG tasfiyesi = zorla SATIŞ -> dönüşte AL
       const ev = x.liq.filter(l => l.side === want && now - l.t <= 10e3); if (ev.length < 2 || now - ev[ev.length - 1].t < 2000) return false;
       const p20 = midAgo(x, 20e3, now); if (!p20) return false; const ch = mid / p20 - 1; return v.side === 'LONG' ? ch <= -0.004 : ch >= 0.004; }
+    // R2544.202 ORDU yeni sinyaller. KIRILIM: 60 sn'de %0,5+ hareket, 60 sn'nin zirvesinde/dibinde, son 10 sn akış 2 kat aynı yönde (trend takibi).
+    if (v.sig === 'KIRILIM') { const p60 = midAgo(x, 60e3, now); if (!p60) return false; const ch = mid / p60 - 1, f = flow(x, now - 10e3, now);
+      return v.side === 'LONG' ? (ch >= 0.005 && mid >= hiR(x, 60e3, now) && f.b >= 2 * Math.max(f.s, 1)) : (ch <= -0.005 && mid <= lo(x, 60e3, now) && f.s >= 2 * Math.max(f.b, 1)); }
+    // IGNE: 5 sn'de %0,8+ ani hareket ve son 1 sn'de yeni uç yok -> dönüş (aşağı iğne AL, yukarı iğne SAT)
+    if (v.sig === 'IGNE') { const p5 = midAgo(x, 5e3, now); if (!p5) return false; const ch5 = mid / p5 - 1;
+      return v.side === 'LONG' ? (ch5 <= -0.008 && mid > lo(x, 1e3, now)) : (ch5 >= 0.008 && mid < hiR(x, 1e3, now)); }
+    // VWAP: fiyat son 5 dk hacim ağırlıklı ortalamadan %0,6+ uzak ve son 5 sn akış dönmüş -> ortalamaya dönüş
+    if (v.sig === 'VWAP') { let qv = 0, q = 0; for (const t of x.trades) if (now - t.t <= 300e3) { qv += t.qv; q += t.qv / t.p; } if (!(q > 0)) return false; const dev = mid / (qv / q) - 1, f = flow(x, now - 5e3, now);
+      return v.side === 'LONG' ? (dev <= -0.006 && f.b >= f.s && f.b > 0) : (dev >= 0.006 && f.s >= f.b && f.s > 0); }
+    // BUYUK_EMIR: son 2 sn'de tek işlem 5 dk ortalamasının 8 katı ve en az 5000 $; fiyat 10 sn'de %0,3'ten az kıpırdamış (kovalama yok) -> o yönde
+    if (v.sig === 'BUYUK_EMIR') { let sum = 0, cnt = 0; for (const t of x.trades) if (now - t.t <= 300e3) { sum += t.qv; cnt++; } if (cnt < 50) return false; const avg = sum / cnt, p10 = midAgo(x, 10e3, now);
+      if (!p10 || Math.abs(mid / p10 - 1) >= 0.003) return false; for (let i = x.trades.length - 1; i >= 0 && now - x.trades[i].t <= 2000; i--) { const t = x.trades[i];
+        if (t.qv >= Math.max(5000, 8 * avg) && (v.side === 'LONG' ? !t.sell : t.sell)) return true; } return false; }
+    // SIKISMA: 60 sn aralığı 5 dk aralığının üçte birinden dar; fiyat dar aralığın ucunda ve son 5 sn akış 1,5 kat o yönde -> kırılım
+    if (v.sig === 'SIKISMA') { if (now - x.mids[0].t < 300e3) return false; const h60 = hiR(x, 60e3, now), l60 = lo(x, 60e3, now), h5 = hiR(x, 300e3, now), l5 = lo(x, 300e3, now);
+      if (!(h5 > l5) || (h60 - l60) >= (h5 - l5) / 3) return false; const f = flow(x, now - 5e3, now);
+      return v.side === 'LONG' ? (mid >= h60 && f.b >= 1.5 * Math.max(f.s, 1)) : (mid <= l60 && f.s >= 1.5 * Math.max(f.b, 1)); }
+    // EMILIM: son 10 sn'de satış alışın 2 katı (en az 10 000 $) ama fiyat düşmemiş -> alıcı emiyor -> AL (tersi SAT)
+    if (v.sig === 'EMILIM') { const p10 = midAgo(x, 10e3, now); if (!p10) return false; const ch = mid / p10 - 1, f = flow(x, now - 10e3, now);
+      return v.side === 'LONG' ? (f.s >= 2 * Math.max(f.b, 1) && f.s >= 10000 && ch >= 0) : (f.b >= 2 * Math.max(f.s, 1) && f.b >= 10000 && ch <= 0); }
     if (v.sig === 'TUKENIS') { const p60 = midAgo(x, 60e3, now); if (!p60 || mid / p60 - 1 < 0.015) return false; const a = flow(x, now - 10e3, now), b = flow(x, now - 20e3, now - 10e3); return b.b > 0 && a.b < 0.5 * b.b; }
     return false;
   }
@@ -123,7 +161,11 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     return { chg10s: r4(pc(10e3)), chg60s: r4(pc(60e3)), chg5m: r4(pc(300e3)), alisPay10s: r4(fr(10e3)), alisPay60s: r4(fr(60e3)), defterAlisPay: bv + av > 0 ? r4(bv / (bv + av)) : null,
       spreadBps: r4((x.ask / x.bid - 1) * 1e4), tasfiye10s: liq, goxelAleyhte: gr && Number.isFinite(gr.against) ? gr.against : null, jevIzni: p && now - p.at <= cfg.permitSec * 1000 ? (side === 'LONG' ? p.long : p.short) === true : null, saat: new Date(now).getUTCHours() }; }
   function openPos(g, v, sym, entry, feeIn, now, f = null) { const L = v.side === 'LONG';
-    open.set(g + '|' + v.k + '|' + sym, { g, v, sym, entry, feeIn, at: now, f: f || facts(sym, v.side, now), tpPx: L ? entry * (1 + v.tp) : entry * (1 - v.tp), slPx: L ? entry * (1 - v.sl) : entry * (1 + v.sl) }); }
+    const ff = f || facts(sym, v.side, now);
+    // R2544.202: seçilen kapı açtığı AN gerçek/kâğıt lot (beklemeden; yürütücü kendi kapılarını uygular: anahtar, arm, en çok 5, coin dolu)
+    if (executor && g === cfg.exec.gate) { const x = S.get(sym); try { executor.open({ key: g + '|' + v.k + '|' + sym, sym, side: v.side, variant: v.k, gate: g, tpPct: v.tp, slPct: v.sl, maxMs: v.max,
+      px: x ? (L ? x.ask : x.bid) : entry, facts: ff }).then(r => { if (r && r.ok) execOpened++; }).catch(() => {}); } catch {} }
+    open.set(g + '|' + v.k + '|' + sym, { g, v, sym, entry, feeIn, at: now, f: ff, tpPx: L ? entry * (1 + v.tp) : entry * (1 - v.tp), slPx: L ? entry * (1 - v.sl) : entry * (1 + v.sl) }); }
   function close(key, o, exit, feeOut, why, now) {
     const qty = NOTIONAL / o.entry, L = o.v.side === 'LONG', gross = L ? (exit - o.entry) * qty : (o.entry - exit) * qty, fee = o.feeIn * NOTIONAL + feeOut * exit * qty, n = gross - fee, s = stats[o.g][o.v.k];
     s.n++; if (n > 0) s.win++; s.gross += gross; s.fee += fee; s.net += n; s.best = Math.max(s.best, n); s.list.push(n); if (s.list.length > 5000) s.list.shift();
@@ -134,6 +176,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     open.delete(key); cool.set(key, now);
   }
   function onPrint(sym, p, now) {
+    try { ordu.onPrint(sym, p, now); } catch {}
     for (const [key, o] of [...pend]) { if (o.sym !== sym) continue; if ((o.v.side === 'LONG' && p < o.price) || (o.v.side === 'SHORT' && p > o.price)) { pend.delete(key); openPos(o.g, o.v, sym, o.price, MAKER, now, o.f); } }
     const x = S.get(sym);
     for (const [key, o] of [...open]) { if (o.sym !== sym) continue; const L = o.v.side === 'LONG';
@@ -149,6 +192,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
           if (!gatePass(g, sym, v.side, now, v.k)) continue;
           if (v.entry === 'TAKER') openPos(g, v, sym, v.side === 'LONG' ? x.ask : x.bid, TAKER, now);
           else pend.set(key, { g, v, sym, price: v.side === 'LONG' ? x.bid : x.ask, exp: now + v.exp, f: facts(sym, v.side, now) }); } } }
+    try { ordu.tick(now, top); } catch (e) { log('ORDU TICK ' + String(e?.message || e).slice(0, 80)); }
   }
   function coinFacts(sym, now) {
     const x = S.get(sym); if (!x || !(x.bid > 0)) return null; const mid = (x.bid + x.ask) / 2, pct = ms => { const p = midAgo(x, ms, now); return p ? r4((mid / p - 1) * 100) : null; };
@@ -163,7 +207,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
   function karneDigest() { const out = {}; for (const v of VARIANTS) { const k = stats.KURAL[v.k], j = stats.JEV[v.k], last = k.list.slice(-KARNE.last);
       out[v.k] = { side: v.side, ...(v.mirrorOf ? { mirrorOf: v.mirrorOf } : {}), ruleOnly: { n: k.n, netUsd: r4(k.net), last30NetUsd: r4(last.reduce((a, b) => a + b, 0)) }, withYourPermit: { n: j.n, netUsd: r4(j.net), winPct: j.n ? Math.round(100 * j.win / j.n) : null } }; }
     return { note: 'net USD after fees per 400 USD trade, measured in THIS lane since start (forward, no backfill)', variants: out,
-      brain: { note: 'which entry conditions separated better and worse rule-only trades (median split, both halves >= 8 trades; a hint, not proof)', findings: nedenler(2) } }; }
+      brain: { note: 'which entry conditions separated better and worse rule-only trades (median split, both halves >= 8 trades; a hint, not proof)', findings: nedenler(2) }, army: ordu.karne(6) }; }
   async function jevRound() {
     if (jevBusy || typeof jevPreauth !== 'function' || !top.length) return; jevBusy = true; const t0 = clock();
     try {
@@ -207,7 +251,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     t.onerror = () => {}; t.onclose = () => { if (tws === t && running) { net.reconnects++; setTimeout(() => running && connect(want), 300); } };
   }
   async function refreshTop() { try { const t = await pickTop(); const keep = [...new Set([...open.values()].map(o => o.sym))]; const u = [...new Set([...t, ...keep])];
-    top = t; if (u.join() !== want.join()) connect(u); } catch (e) { log('ANLIK TOP FAIL ' + String(e?.message || e).slice(0, 80)); } }
+    top = t; if (u.join() !== want.join()) connect(u); if (executor) executor.warm(t).catch(() => {}); } catch (e) { log('ANLIK TOP FAIL ' + String(e?.message || e).slice(0, 80)); } }
   async function start() {
     cfg = readConfig(root); if (!cfg.enabled || running) return status(); running = true; startedAt = clock(); net.lastBook = net.lastTrade = clock();
     await refreshTop(); log('ANLIK GOLGE başladı ' + top.join(','));
@@ -230,19 +274,22 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
   }
   function status() {
     const now = clock();
-    return { ok: true, version: ANLIK_VERSION, shadow: true, orders: false, enabled: cfg.enabled, running, startedAt: startedAt ? new Date(startedAt).toISOString() : null,
+    const ex = executor ? executor.status() : null;
+    return { ok: true, version: ANLIK_VERSION, shadow: true, orders: !!(ex && ex.activeNow), enabled: cfg.enabled, running, startedAt: startedAt ? new Date(startedAt).toISOString() : null,
       minutes: startedAt ? Number(((now - startedAt) / 60000).toFixed(1)) : 0, coins: top, config: cfg, fees: { makerPct: MAKER * 100, takerPct: TAKER * 100 }, notionalUsd: NOTIONAL,
       streams: { reconnects: net.reconnects, maxBookGapSec: r4(net.gapMsMax / 1000), bookMsgs: net.book, tradeMsgs: net.trades, liquidations: net.liq || 0 },
       jev: { ...jevStats, permits: [...perm.entries()].filter(([, p]) => now - p.at <= cfg.permitSec * 1000).map(([s, p]) => ({ s, long: p.long, short: p.short, by: p.by || 'JEV', ageSec: Math.round((now - p.at) / 1000) })) },
       goxel: { ...gxStats, fresh: [...gx.entries()].filter(([, z]) => now - z.at <= cfg.goxelEverySec * 2000).length },
       open: open.size, pending: pend.size, results: results(),
-      live: { available: false, reason: 'GERCEK_EMIR_YURUTUCUSU_YOK', note: 'Bu hat yalnız gölgede ölçer; gerçek emir yürütücüsü yok. CANLI ancak ölçüm ücret sonrası artıya dönünce ve kullanıcı onayıyla kurulur.' },
+      live: ex ? { available: true, reason: null, note: 'Yürütücü hazır. TEST ve CANLI anahtarı ayrı; ikisini de kullanıcı açar.' }
+        : { available: false, reason: 'GERCEK_EMIR_YURUTUCUSU_YOK', note: 'Bu hat yalnız gölgede ölçer; gerçek emir yürütücüsü bağlı değil.' },
+      executor: ex, execOpened, ordu: ordu.status(15),
       brain: { ornek: Object.fromEntries(Object.entries(brain).map(([k, a]) => [k, a.length])), nedenler: nedenler(3) },
       ters: Object.fromEntries(VARIANTS.filter(v => !v.mirrorOf && VARIANTS.some(m => m.mirrorOf === v.k)).map(v => { const a = stats.KURAL[v.k], b = stats.KURAL[v.k + '_TERS'];
         return [v.k, { asil: { n: a.n, brutUsd: r4(a.gross), netUsd: r4(a.net) }, ters: { n: b.n, brutUsd: r4(b.gross), netUsd: r4(b.net) } }]; })),
       series: series.slice(-360), recentTrades: recentTrades.slice(-30).reverse(), recentDecisions: recentDecisions.slice(-15).reverse() };
   }
   return { start, stop, status, readConfig: () => readConfig(root), setConfig: patch => { const c = writeConfig(root, patch); cfg = c; if (!c.enabled && running) stop(); return c; },
-    _test: { onBook, onAgg, onForce, karneDigest, sample, nedenler, facts, brain, tick, jevRound, goxelRound, setTop: t => { top = t; }, perm, gx, coinFacts } };
+    _test: { ordu, signal, onBook, onAgg, onForce, karneDigest, sample, nedenler, facts, brain, tick, jevRound, goxelRound, setTop: t => { top = t; }, perm, gx, coinFacts } };
 }
 module.exports = { createAnlikLane, readConfig, writeConfig, VARIANTS, GATES, KARNE, ANLIK_VERSION, MAKER, TAKER };

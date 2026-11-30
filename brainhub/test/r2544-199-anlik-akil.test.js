@@ -45,7 +45,7 @@ test('R2544.199 JEV kendi karnesini görür (coin/yön sonucu + kural karnesi + 
   assert.ok(seen.coins[0].yourRecord && 'long' in seen.coins[0].yourRecord, 'coin/yön kendi sonucu gider');
   assert.ok(seen.coins[0].liquidations10s, 'tasfiye akışı gider');
   const src = fs.readFileSync(path.join(__dirname, '..', 'jev-decision.js'), 'utf8');
-  assert.match(src, /YOU ARE MEASURED: coins\[\]\.yourRecord/); assert.match(src, /Be SELECTIVE/); assert.match(src, /contract:'R2544\.201_ANLIK_PREAUTH',permitSec,fees:\{makerPct:0\.02,takerPct:0\.05\},karne:/);
+  assert.match(src, /YOU ARE MEASURED: coins\[\]\.yourRecord/); assert.match(src, /Be SELECTIVE/); assert.match(src, /contract:'R2544\.202_ANLIK_PREAUTH',permitSec,fees:\{makerPct:0\.02,takerPct:0\.05\},karne:/);
   assert.equal(l.status().jev.permits[0].by, 'JEV');
 });
 test('R2544.199 JEV cevap veremezse kurul yedeği izin verir (kimden geldiği kayıtlı); ikisi de veremezse izin yok', async () => {

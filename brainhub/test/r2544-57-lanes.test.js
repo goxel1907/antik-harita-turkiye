@@ -142,8 +142,9 @@ test('R57 İlk 3 margin/leverage: validated, LIVE needs the confirmation, effect
 
 test('R57 İlk 3 lots never use the core lane slots; the core review label names both own-manager lanes',()=>{
   const lc=fs.readFileSync(path.join(__dirname,'..','live-controller.js'),'utf8');
-  assert.ok(lc.includes("const slots=capacity({open:(ledgerState.open||[]).filter(p=>!activeTop3For(p.symbol)),pending:pendingOrders,max,now:clock()});"));
-  assert.ok(lc.includes('const coreSlots=capacity({open:active.filter(x=>!activeTop3For(x?.symbol))'));
+  // R2544.202: ANLIK lotları da çekirdek hattın yerini kullanmaz
+  assert.ok(lc.includes("const slots=capacity({open:(ledgerState.open||[]).filter(p=>!activeTop3For(p.symbol)&&!activeAnlikFor(p.symbol)),pending:pendingOrders,max,now:clock()});"));
+  assert.ok(lc.includes('const coreSlots=capacity({open:active.filter(x=>!activeTop3For(x?.symbol)&&!activeAnlikFor(x?.symbol))'));
   assert.ok(lc.includes('openPositions:coreSlots.used'));
   assert.ok(lc.includes("if(Object.keys(top3State.active||{}).length||(top3State.pendingCloses||[]).length)w.push('TOP3_CLOSE_PENDING');"),'mode switches wait for İlk 3 closes to be booked');
   assert.ok(lc.includes("YALNIZ VUR-KAÇ / İLK 3 POZİSYONU"));

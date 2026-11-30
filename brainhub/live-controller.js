@@ -8,6 +8,8 @@ const { sameExecutionClose } = require('./close-idempotency');
 const { marketStream } = require('./market');
 const { capacity } = require('./capacity-accounting');
 const path = require('node:path');
+const {createAnlikExecutor}=require('./anlik-yurutucu'); // R2544.202 ANLIK yürütücü (TEST kâğıt / CANLI Binance, anahtarlar kullanıcıda)
+const anlikLib=require('./anlik-hat');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { LiveAuthorizationRegistry } = require('./live-authorization');
@@ -405,6 +407,8 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
   // journaled): the lane trades only symbols the system can book, like every other lane.
   const top3SymbolOk=s=>/^[A-Z0-9]{2,24}USDT$/.test(String(s||''));
   const activeTop3For=symbol=>{const s=String(symbol||'').toUpperCase();return Object.values(top3State.active||{}).find(a=>String(a?.symbol||'').toUpperCase()===s)||null;};
+  // R2544.202: ANLIK lotu kendi yürütücüsünce yönetilir (10-60 sn); Normal sistemin incelemesi ve lot sayımı ona karışmaz
+  let anlikExec=null;const activeAnlikFor=symbol=>!!(anlikExec&&anlikExec.hasOpen(symbol));
   let top3Busy=false,top3CloseCache={at:0,rows:null};
   // R2544.57 lane selection (user 13.10.2026: "normal sistem seçildiğinde yalnız JEV karar vererek; İlk 3 Avcısı JEV'li ya da
   // JEV'siz; ayrı ayrı, istenildiğinde CANLI'ya"). OTO is the normal lane's on/off while the run is on (STOP turns it off),
@@ -2201,7 +2205,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
       }
       // R2544.48: a live burst lot has its own JEV exit manager; the core review must not also judge it
       // (05.10 21:35 the core review asked JEV about the GRIFFAIN burst as a "15m" trade).
-      const reviewable=open.positions.filter(p=>{const row=leaderAnalysisState.bySymbol?.[p.symbol];return String(row?.state||'').toUpperCase()==='ACTIVE'||(!activeBurstFor(p.symbol)&&!activeTop3For(p.symbol));});
+      const reviewable=open.positions.filter(p=>{const row=leaderAnalysisState.bySymbol?.[p.symbol];return String(row?.state||'').toUpperCase()==='ACTIVE'||(!activeBurstFor(p.symbol)&&!activeTop3For(p.symbol)&&!activeAnlikFor(p.symbol));});
       if(!reviewable.length){
         positionManagerState.lastReview={action:'HOLD',actionTr:'YALNIZ VUR-KAÇ / İLK 3 POZİSYONU (kendi yöneticileri)',checkedAt:new Date(clock()).toISOString()};
         return {ok:true,skipped:true,reason:'BURST_LOT_OWN_MANAGER'};
@@ -2810,7 +2814,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     // 90 sn'den eskiyse dinlenilmez (analiz sürer; emirde risk kapısı yine korur).
     const ledgerAge=ledgerState.at?clock()-Date.parse(ledgerState.at):Infinity;
     if(!ledgerState.ok||!(ledgerAge>=0&&ledgerAge<=90000)){endRest('LEDGER_STALE');return false;}
-    const slots=capacity({open:(ledgerState.open||[]).filter(p=>!activeTop3For(p.symbol)),pending:pendingOrders,max,now:clock()}); // R2544.57: İlk 3 lots have their own slots
+    const slots=capacity({open:(ledgerState.open||[]).filter(p=>!activeTop3For(p.symbol)&&!activeAnlikFor(p.symbol)),pending:pendingOrders,max,now:clock()}); // R2544.57: İlk 3 lots have their own slots
     const open=slots.used;
     const at=new Date(clock()).toISOString();
     const full=open>=max;
@@ -3176,7 +3180,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
       burstSlots:1,
       effectiveLeverage:effective?.leverage ?? c.leverage ?? null,
       effectiveMaxOpenPositions:effective?.maxOpenPositions ?? c.maxOpenPositions ?? null,
-      capacity:{...capacity({open:(ledgerState.open||[]).filter(p=>!activeTop3For(p.symbol)),pending:pendingOrders,max:c.maxOpenPositions||2,now:clock()}),known:ledgerState.ok&&clock()-Date.parse(ledgerState.at)<=90000},
+      capacity:{...capacity({open:(ledgerState.open||[]).filter(p=>!activeTop3For(p.symbol)&&!activeAnlikFor(p.symbol)),pending:pendingOrders,max:c.maxOpenPositions||2,now:clock()}),known:ledgerState.ok&&clock()-Date.parse(ledgerState.at)<=90000},
       sizingAuthority:effective?.sizingAuthority || 'USER_PANEL_EXACT',
       sizingAdjustments:[],
       allowLong:c.allowLong === true,
@@ -4257,7 +4261,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     const slots=capacity({open:active,pending:pendingOrders,max:policy.limits.maxOpenPositions,symbol:order?.symbol,now:clock()});
     if(['SYMBOL_POSITION_ALREADY_OPEN','SYMBOL_ORDER_PENDING','PENDING_STATE_UNAVAILABLE'].includes(slots.reason))throw new Error(slots.reason);
     // R2544.57: the core lane's position cap counts core lots only (İlk 3 has its own maxActive); same-symbol stays blocked above
-    const coreSlots=capacity({open:active.filter(x=>!activeTop3For(x?.symbol)),pending:pendingOrders,max:policy.limits.maxOpenPositions,now:clock()});
+    const coreSlots=capacity({open:active.filter(x=>!activeTop3For(x?.symbol)&&!activeAnlikFor(x?.symbol)),pending:pendingOrders,max:policy.limits.maxOpenPositions,now:clock()});
     const currentExposure = active.reduce((sum, x) => {
       const direct = finite(x?.notional);
       if (direct !== null) return sum + Math.abs(direct);
@@ -8027,6 +8031,9 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
   return { userSizingStatus, configureUserSizing, kesifStatus, configureKesif, userCloseLot, realWalletSummary, updateCredentials, pnlRefresh, tradingModeStatus, setTradingMode, runControl, runStatus, testSupervisorTick, top3Tick, top3Status, top3ChartView, configureTop3, z5Tick, z5Status, configureZ5, moverAuditTick, moverAuditStatus, _testZ5State:()=>z5State(), _testTop3CloseRecord:(c,inc,path)=>top3CloseRecord(c,inc,path), laneStatus, selectLanes, rememberNormalLane, _testSubLaneGate:subLaneGate,    _testTopUp:testTopUp,_testOpenSnapshot:top3OpenSnapshot,_testArmState:()=>({...armState}),
     decisionAdvisors,
     // R2544.198 ANLIK HAT (gölge): Goxel PRO'nun giriş öncesi 9 ekran okuması, iki yön; yalnız okuma (REST), emir yok
+    anlikExec:(anlikExec=createAnlikExecutor({transport,credentials:()=>currentCredentials(),credentialsReady,armed:()=>armedNow(),testMode:()=>testModeNow(),
+      readExec:()=>anlikLib.readConfig(root).exec,topUp:m=>testTopUp(m,'ANLIK'),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},clock,dataDir:path.join(root,'data'),
+      symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));}})),
     anlikGoxel:async sym=>{if(!/^[A-Z0-9]{1,28}USDT$/.test(String(sym||'')))return null;const {sc,pk}=await gxScreens(sym,clock());return {L:KESIF.goxelEntry('LONG',sc,pk),S:KESIF.goxelEntry('SHORT',sc,pk)};},
     _testKesifTick:()=>kesifTick(), _testKesifState:()=>kesifState, _testTop3Settle:()=>top3Settle(), _testUserCloseTick:n=>userCloseTick(n), _testGoxelLive:()=>goxelLiveTick(), _testDeskLooks:()=>deskLooks,
     _testTop3State:()=>top3State, _testDeskTick:()=>positionDeskTick(), _testDeskGuard:o=>Object.assign(DESK_GUARD,o||{}), _testTop3Ranks:()=>top3Ranks, _testTop3Cooldown:(s,side)=>top3Cooldown(s,side,top3Lib.readTop3Config(root)), testModeActive:testModeNow, _testPaper:()=>paper, _testBurstLossPause:()=>{burstLossCache={at:0,value:null};return burstLossPause();}, _testBurstCloseRecord:burstCloseRecord, _testQueueBurstClose:queueBurstClose, _testBurstClosePending:()=>burstClosePending.map(x=>({...x})), _testRestoreBurstCloses:restoreBurstClosesFromJournal, _testLossStreakPause:lossStreakPause, _testNoteClosedForStreak:noteClosedForStreak, _testReentryBlock:reentryBlock, status, accountSummary, binanceRecoveryProbe, liveReadiness, arm, disarm, execute, executeLeader, configureLeaderAuto, leaderAutoStatus, leaderAutoTick, planWorkerTick, activePositionReviewTick, hasPendingUrgentReview, positionManagerStatus, runnerTick, runnerStatus:runnerSummary, guardStatus:guardSummary, _testRegisterRunner:registerRunner, scalpFastLaneTick, fastLaneStatus:fastLaneSummary, burstArmTick, burstScalpTick, burstStatus, positionLedgerTick, positionsStatus, backfillClosedOutcomes, positionRestStatus, _testState:()=>({leaderAnalysisState,runnerState,burst:burstStatus()}), readPolicy:() => publicPolicy(readPolicy(root)),

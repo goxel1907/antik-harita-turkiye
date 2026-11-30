@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.177-R2544.201-JEV-Brain';
+const OFFICE_VERSION = '2.5.178-R2544.202-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -119,8 +119,10 @@ const CONTROL_ROUTES = { '/api/control/close': '/live/position/close', '/api/con
 // Only these fields ever reach the core; anything else in the Office request is dropped (OTO sizing, burst switch etc.
 // stay with the user's existing config).
 const CONTROL_BODY = {
-  // R2544.200 ANLIK HAT (gölge): yalnız aç / kapa
-  '/api/control/anlik': b => (typeof b.enabled === 'boolean' ? { enabled: b.enabled } : {}),
+  // R2544.200 ANLIK HAT (gölge): aç / kapa; R2544.202 yürütücü: yalnız bu alanlar (TEST/CANLI anahtarı, kapı, marj, en çok lot, kaldıraç)
+  '/api/control/anlik': b => { const e = b.exec && typeof b.exec === 'object' ? b.exec : null, ex = e ? Object.fromEntries(Object.entries(e).filter(([k, v]) => (['test', 'live'].includes(k) && typeof v === 'boolean') ||
+    (k === 'gate' && typeof v === 'string' && /^[A-Z_]{3,12}$/.test(v)) || (['marginQuote', 'maxPositions', 'leverage'].includes(k) && Number.isFinite(Number(v))))) : null;
+    return { ...(typeof b.enabled === 'boolean' ? { enabled: b.enabled } : {}), ...(ex && Object.keys(ex).length ? { exec: ex } : {}) }; },
   // R2544.148 KEŞİF (gölge): only the on / off switch, the cadence and the provider set
   '/api/control/kesif': b => ({ ...(typeof b.enabled === 'boolean' ? { enabled: b.enabled } : {}), ...(Number.isFinite(Number(b.cadenceMin)) && b.cadenceMin != null ? { cadenceMin: Number(b.cadenceMin) } : {}), ...(b.providers === 'ALL' || b.providers === 'WIDE' ? { providers: b.providers } : {}), ...(b.soz && typeof b.soz === 'object' ? { soz: { ...(typeof b.soz.enabled === 'boolean' ? { enabled: b.soz.enabled } : {}), ...(typeof b.soz.goxelExit === 'boolean' ? { goxelExit: b.soz.goxelExit } : {}) } } : {}), source: 'OFFICE' }),
   '/api/control/mode': b => {
@@ -361,6 +363,10 @@ function eventDetail(kind, p) {
       case 'TOP3_SIGNAL': return `${p.side || ''} ${p.rule || ''}`.trim();
       case 'TOP3_BLOCKED': case 'ZIRVE5_BLOCKED': return `${p.side || ''} açılmadı: ${p.reason || p.result?.reason || '?'}${p.result?.reasonDetail ? ' (' + p.result.reasonDetail + ')' : ''}`.trim();
       case 'ANLIK_DERS': return (Array.isArray(p.bulgular) ? p.bulgular : []).slice(0, 3).map(b => `${b.tur}: ${b.kosul} ${b.ayirma === 'evet/hayır' ? (b.farkUsd > 0 ? 'evetken' : 'hayırken') : (b.farkUsd > 0 ? 'yüksekken' : 'düşükken')} daha iyi (fark ${Math.abs(Number(b.farkUsd) || 0).toFixed(2)} $/işlem, n${b.dusukN}+${b.yuksekN})`).join(' • ');
+      case 'ORDU_TERFI': case 'ORDU_SOZ': case 'ORDU_DUSTU': return `${clip(p.id, 60)} • ${p.n ?? p.oosN ?? '?'} işlem ${Number(p.netUsd ?? p.oosNetUsd ?? 0).toFixed(2)} $`;
+      case 'ANLIK_GERCEK_ACILDI': return `${p.mode || ''} ${p.side || ''} ${clip(p.variant, 60)} • ${p.marginQuote ?? '?'} $ × ${p.leverage ?? '?'}x • ${p.latencyMs ?? '?'} ms`;
+      case 'ANLIK_GERCEK_KAPANDI': return `${p.mode || ''} ${p.side || ''} ${p.why || ''} • ${p.sec ?? '?'} sn • net ${Number(p.netUsd || 0).toFixed(2)} $`;
+      case 'ANLIK_YURUTUCU_AYAR': return `TEST ${p.after?.test ? 'AÇIK' : 'KAPALI'} • CANLI ${p.after?.live ? 'AÇIK' : 'KAPALI'} • kapı ${p.after?.gate || '?'} • ${p.after?.marginQuote ?? '?'} $ × ${p.after?.leverage ?? '?'}x • en çok ${p.after?.maxPositions ?? '?'}`;
       case 'ANLIK_JEV_IZIN': return `${p.by || 'JEV'}: ${(Array.isArray(p.allowed) ? p.allowed : []).join(' • ') || 'hepsi YOK'}`;
       case 'TOP3_LESSONS_REPAIRED': return `${p.repaired ?? '?'} ders onarıldı (${clip(p.reason, 40)})`;
       default: return '';

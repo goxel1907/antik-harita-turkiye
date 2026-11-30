@@ -1,0 +1,149 @@
+'use strict';
+// R2544.202 ANLIK YÜRÜTÜCÜ (kullanıcı 30.11: "SEN HAZIRLA, biz onu kârlı duruma getireceğiz, koordineyi sağlayacağız").
+// Gölge ANLIK hattında SEÇİLEN KAPI (varsayılan JEV + karne) bir işlem açtığı ANDA gerçek lot açar:
+//   TEST = kâğıt borsa, CANLI = Binance; ikisi de AYNI çağrılar (TEST = CANLI). Anahtarlar ayrı: exec.test / exec.live, ikisi de varsayılan KAPALI;
+//   açıp kapatan kullanıcıdır (Office kartı). Sistemin çalışma izni (arm) yoksa açmaz.
+// Hız (kullanıcı: "gecikmeye asla müsaade yok"): sembol bilgisi, pozisyon kipi ve kaldıraç ÖNCEDEN hazırlanır; sinyalde tek piyasa emri,
+//   ardından borsada stop + hedef aynı anda. LLM emir yolunda beklenmez (JEV izni önceden verilmiş olur).
+// Çıkış: borsadaki stop / hedef ya da süre dolunca (10-60 sn) piyasa emriyle. Stop konamazsa lot hemen kapatılır.
+// Marj = kullanıcının rakamı (varsayılan 15 $), kaldıraç 10x..20x (kullanıcı seçer), en çok 5 açık lot, coin başına 1 lot.
+const fs = require('fs'), path = require('path'), crypto = require('crypto');
+
+const EXEC_VERSION = 'R2544.202-ANLIK-YURUTUCU';
+const finite = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };
+const r4 = v => Number.isFinite(v) ? Number(v.toFixed(4)) : null;
+const floorStep = (v, s) => (v > 0 && s > 0 ? Number((Math.floor(v / s + 1e-10) * s).toPrecision(15)) : null);
+const tickPx = (v, t, mode) => { if (!(v > 0 && t > 0)) return null; const q = mode === 'down' ? Math.floor(v / t + 1e-10) : Math.ceil(v / t - 1e-10); return Number((q * t).toPrecision(15)); };
+function filtersOf(si) {
+  const fl = Array.isArray(si?.filters) ? si.filters : [], by = t => fl.find(x => x?.filterType === t) || {};
+  const lot = by('MARKET_LOT_SIZE').stepSize ? by('MARKET_LOT_SIZE') : by('LOT_SIZE');
+  return { lotStep: finite(lot.stepSize), minQty: finite(lot.minQty) || 0, maxQty: finite(lot.maxQty), tickSize: finite(by('PRICE_FILTER').tickSize), minNotional: finite(by('MIN_NOTIONAL').notional) || 0 };
+}
+
+function createAnlikExecutor({ transport, credentials = () => null, credentialsReady = c => !!c, armed = () => false, testMode = () => true, readExec = () => ({}),
+  symbolBusy = () => false, topUp = async () => {}, journal = () => {}, log = () => {}, clock = () => Date.now(), dataDir = null, autoTimers = true } = {}) {
+  const dir = dataDir ? path.join(dataDir, 'anlik') : null; if (dir) try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+  const openFile = dir ? path.join(dir, 'yurutucu-acik.json') : null;
+  const lots = new Map(), inflight = new Set(), recent = [], skips = {}, prep = new Map();
+  const stats = { TEST: { n: 0, win: 0, gross: 0, fee: 0, net: 0 }, LIVE: { n: 0, win: 0, gross: 0, fee: 0, net: 0 } };
+  let filters = { at: 0, map: null }, hedge = { at: 0, mode: null, v: false }, lastError = null, timers = [], managing = false, lastPosCheck = 0;
+  if (openFile) try { const a = JSON.parse(fs.readFileSync(openFile, 'utf8')); if (Array.isArray(a)) for (const l of a) if (l && l.id && l.sym) lots.set(l.id, { ...l, status: 'OPEN' }); } catch {}
+  const save = () => { if (openFile) try { fs.writeFileSync(openFile, JSON.stringify([...lots.values()])); } catch {} };
+  const skip = r => { skips[r] = (skips[r] || 0) + 1; return { ok: false, reason: r }; };
+  const modeNow = () => (testMode() ? 'TEST' : 'LIVE');
+  const cfgNow = () => { const c = readExec() || {}; return { test: c.test === true, live: c.live === true, gate: c.gate || 'JEV_KARNE', marginQuote: finite(c.marginQuote) ?? 15,
+    maxPositions: finite(c.maxPositions) ?? 5, leverage: Math.max(10, Math.min(20, finite(c.leverage) ?? 10)) }; };
+  const enabledNow = c => (modeNow() === 'TEST' ? c.test : c.live);
+  const call = (m, ep, params, signed = true) => transport._fetchJson(m, ep, { params, credentials: credentials(), signed });
+
+  async function symInfo(sym) {
+    const now = clock();
+    if (!filters.map || now - filters.at > 600e3) { const info = await transport._fetchJson('GET', '/fapi/v1/exchangeInfo'); const m = new Map();
+      for (const si of Array.isArray(info?.symbols) ? info.symbols : []) m.set(si.symbol, filtersOf(si)); filters = { at: now, map: m }; }
+    return filters.map.get(sym) || null;
+  }
+  async function hedgeMode() { const now = clock(), mode = modeNow(); if (hedge.mode !== mode || now - hedge.at > 600e3) { const r = await call('GET', '/fapi/v1/positionSide/dual', {}); hedge = { at: now, mode, v: r?.dualSidePosition === true }; } return hedge.v; }
+  // Kaldıraç önceden ayarlanır (coin listeye girince). Başka hattın açık lotu olan coinde kaldıraca dokunulmaz.
+  async function prepare(sym, c) {
+    const mode = modeNow(), k = mode + '|' + sym, p = prep.get(k), now = clock();
+    if (p && p.want === c.leverage && now - p.at < 1800e3) return p;
+    if (symbolBusy(sym)) return { ok: false, reason: 'ANLIK_SYMBOL_BUSY' };
+    const f = await symInfo(sym); if (!f || !(f.lotStep > 0 && f.tickSize > 0)) { const x = { ok: false, reason: 'ANLIK_SYMBOL_INFO_MISSING', at: now, want: c.leverage }; prep.set(k, x); return x; }
+    let lev = null;
+    for (const want of [...new Set([c.leverage, 10])]) { try { const a = await call('POST', '/fapi/v1/leverage', { symbol: sym, leverage: String(want) }); if (finite(a?.leverage) === want) { lev = want; break; } } catch {} }
+    const x = lev ? { ok: true, f, leverage: lev, at: now, want: c.leverage } : { ok: false, reason: 'ANLIK_LEVERAGE_UNDER_10X', at: now, want: c.leverage }; prep.set(k, x); return x;
+  }
+  async function warm(symbols) { const c = cfgNow(); if (!enabledNow(c) || !credentialsReady(credentials())) return; try { await hedgeMode(); } catch {}
+    for (const s of (symbols || []).slice(0, 20)) { try { await prepare(s, c); } catch (e) { lastError = String(e?.message || e).slice(0, 120); } } }
+
+  async function open({ key = null, sym, side, variant, gate, tpPct, slPct, maxMs, px, facts = null } = {}) {
+    const c = cfgNow(), mode = modeNow();
+    if (!enabledNow(c)) return skip(mode === 'TEST' ? 'ANLIK_EXEC_TEST_OFF' : 'ANLIK_EXEC_LIVE_OFF');
+    if (gate !== c.gate) return skip('ANLIK_GATE_NOT_SELECTED');
+    if (!armed()) return skip('LIVE_NOT_ARMED');
+    const creds = credentials(); if (!credentialsReady(creds)) return skip('BINANCE_CREDENTIALS_REQUIRED');
+    if (!['LONG', 'SHORT'].includes(side) || !(px > 0) || !(tpPct > 0) || !(slPct > 0) || !(maxMs > 0)) return skip('ANLIK_INPUT_INVALID');
+    if (lots.size + inflight.size >= c.maxPositions) return skip('ANLIK_MAX_POSITIONS');
+    if (inflight.has(sym) || [...lots.values()].some(l => l.sym === sym) || symbolBusy(sym)) return skip('ANLIK_SYMBOL_BUSY');
+    inflight.add(sym); const t0 = clock();
+    try {
+      const p = await prepare(sym, c); if (!p.ok) return skip(p.reason);
+      const f = p.f, notional = c.marginQuote * p.leverage, qty = floorStep(notional / px, f.lotStep);
+      if (!(qty > 0) || qty < f.minQty || (f.maxQty && qty > f.maxQty) || qty * px < f.minNotional) return skip('ANLIK_QUANTITY_INVALID');
+      if (mode === 'TEST') { try { await topUp(c.marginQuote); } catch {} } // TEST'te marj yüzünden fren yok (sabit kural A)
+      const hm = await hedgeMode(), id = 'an' + crypto.randomBytes(6).toString('hex');
+      let entry; try { entry = await call('POST', '/fapi/v1/order', { symbol: sym, side: side === 'LONG' ? 'BUY' : 'SELL', positionSide: hm ? side : 'BOTH', type: 'MARKET', quantity: String(qty), newClientOrderId: 'ANE' + id, newOrderRespType: 'RESULT' }); }
+      catch (e) { lastError = String(e?.message || 'ANLIK_ENTRY_FAILED').slice(0, 120); return skip('ANLIK_ENTRY_REJECTED'); }
+      const executed = finite(entry?.executedQty);
+      if (!(executed > 0)) { journal('ANLIK_GERCEK_BELIRSIZ', sym, { id, mode, side, variant, orderId: entry?.orderId ?? null, note: 'dolum belirsiz; elle kontrol' }); return skip('ANLIK_FILL_UNCLEAR'); }
+      const ep = finite(entry?.avgPrice) > 0 ? finite(entry.avgPrice) : px, L = side === 'LONG';
+      const stopPx = tickPx(L ? ep * (1 - slPct) : ep * (1 + slPct), f.tickSize, L ? 'down' : 'up'), tpPx = tickPx(L ? ep * (1 + tpPct) : ep * (1 - tpPct), f.tickSize, L ? 'down' : 'up');
+      const [stop, tp] = await Promise.all([
+        transport.placeRunnerStop({ symbol: sym, side, hedgeMode: hm, quantity: executed, triggerPrice: stopPx, clientAlgoId: 'ANS' + id, credentials: creds }),
+        transport.placeTakeProfit({ symbol: sym, side, hedgeMode: hm, quantity: executed, triggerPrice: tpPx, clientAlgoId: 'ANT' + id, credentials: creds })]);
+      const lot = { id, key, sym, side, variant, gate, mode, qty: executed, entryPrice: ep, signalPx: px, stopPx, tpPx, stopAlgoId: stop.ok ? stop.algoId : null, tpAlgoId: tp.ok ? tp.algoId : null,
+        hedge: hm, leverage: p.leverage, marginQuote: c.marginQuote, openedAt: clock(), signalAt: t0, maxMs, facts, status: 'OPEN' };
+      if (!stop.ok) { // stopsuz lot yaşamaz
+        lots.set(id, lot); const r = await closeLot(lot, 'STOP_KONAMADI'); journal('ANLIK_GERCEK_IPTAL', sym, { id, mode, side, variant, stop: stop.reason || null, close: r });
+        return { ok: false, reason: 'ANLIK_STOP_PROTECTION_FAILED', orderPlaced: true };
+      }
+      lots.set(id, lot); save();
+      journal('ANLIK_GERCEK_ACILDI', sym, { id, mode, side, variant, gate, qty: executed, entry: ep, stop: stopPx, target: tpPx, leverage: p.leverage, marginQuote: c.marginQuote, latencyMs: clock() - t0, tp: tp.ok ? 'BORSADA' : (tp.reason || 'YOK') });
+      return { ok: true, id, entryPrice: ep, latencyMs: clock() - t0 };
+    } catch (e) { lastError = String(e?.message || e).slice(0, 120); return skip('ANLIK_OPEN_ERROR'); }
+    finally { inflight.delete(sym); }
+  }
+
+  async function cancelAlgos(l) { const creds = credentials();
+    await Promise.all([l.stopAlgoId, l.tpAlgoId].filter(x => x !== null && x !== undefined).map(a => transport.cancelAlgoOrder({ algoId: a, credentials: creds }).catch(() => null))); }
+  async function closeLot(l, why) {
+    if (l.status !== 'OPEN') return { ok: false, reason: 'ANLIK_ALREADY_CLOSING' }; l.status = 'CLOSING'; l.lastTry = clock();
+    let gone = false, err = null; // önce kapat, sonra borsadaki stop/hedefi sil: kapanış başarısızsa lot stopsuz kalmaz
+    try { await call('POST', '/fapi/v1/order', { symbol: l.sym, side: l.side === 'LONG' ? 'SELL' : 'BUY', positionSide: l.hedge ? l.side : 'BOTH', type: 'MARKET', quantity: String(l.qty), ...(l.hedge ? {} : { reduceOnly: 'true' }), newClientOrderId: 'ANX' + l.id, newOrderRespType: 'RESULT' }); }
+    catch (e) { const code = Number(e?.body?.code ?? e?.code); if (code === -2022) gone = true; else err = String(e?.message || e).slice(0, 120); }
+    if (err) { l.status = 'OPEN'; l.closeError = err; l.closeTries = (l.closeTries || 0) + 1; lastError = err; save(); return { ok: false, reason: err }; } // bir sonraki turda yeniden
+    return finalize(l, gone ? 'BORSA' : why);
+  }
+  async function finalize(l, why) {
+    let gross = 0, fee = 0, exitQty = 0, exitVal = 0;
+    try { const tr = await call('GET', '/fapi/v1/userTrades', { symbol: l.sym, startTime: String(Math.floor(l.openedAt - 2000)), limit: '100' });
+      for (const t of Array.isArray(tr) ? tr : []) { if (finite(t.time) < l.openedAt - 2000) continue; gross += finite(t.realizedPnl) || 0; fee += finite(t.commission) || 0;
+        const exitSide = l.side === 'LONG' ? 'SELL' : 'BUY'; if (String(t.side).toUpperCase() === exitSide) { exitQty += finite(t.qty) || 0; exitVal += (finite(t.qty) || 0) * (finite(t.price) || 0); } } }
+    catch (e) { lastError = 'userTrades: ' + String(e?.message || e).slice(0, 80); }
+    const exit = exitQty > 0 ? exitVal / exitQty : null, L = l.side === 'LONG';
+    if (why === 'BORSA' && exit) why = (L ? exit >= l.tpPx * 0.999 : exit <= l.tpPx * 1.001) ? 'HEDEF' : (L ? exit <= l.stopPx * 1.001 : exit >= l.stopPx * 0.999) ? 'STOP' : 'BORSA';
+    await cancelAlgos(l);
+    const net = gross - fee, s = stats[l.mode] || (stats[l.mode] = { n: 0, win: 0, gross: 0, fee: 0, net: 0 }); s.n++; if (net > 0) s.win++; s.gross += gross; s.fee += fee; s.net += net;
+    const rec = { id: l.id, mode: l.mode, sym: l.sym, side: l.side, variant: l.variant, gate: l.gate, entryAt: new Date(l.openedAt).toISOString(), exitAt: new Date(clock()).toISOString(),
+      sec: Math.round((clock() - l.openedAt) / 100) / 10, entry: l.entryPrice, exit: r4(exit), qty: l.qty, leverage: l.leverage, marginQuote: l.marginQuote, why,
+      grossUsd: r4(gross), feeUsd: r4(fee), netUsd: r4(net), facts: l.facts || null };
+    recent.push(rec); while (recent.length > 60) recent.shift(); lots.delete(l.id); save();
+    if (dir) try { fs.appendFileSync(path.join(dir, 'gercek-' + new Date(clock()).toISOString().slice(0, 10) + '.jsonl'), JSON.stringify(rec) + '\n'); } catch {}
+    journal('ANLIK_GERCEK_KAPANDI', l.sym, rec); return { ok: true, ...rec };
+  }
+  // Yönetim: süre dolan lot hemen kapanır (bekleme kapısı yok); borsada stop/hedef çalıştıysa lot kapanmış sayılır, artan emir silinir.
+  async function manage() {
+    if (managing || !lots.size) return; managing = true;
+    try { const now = clock();
+      for (const l of [...lots.values()]) if (l.status === 'OPEN' && now - l.openedAt >= l.maxMs && !(l.closeError && now - (l.lastTry || 0) < 2000)) await closeLot(l, 'SURE'); // hata varsa 2 sn arayla yeniden
+      if (lots.size && now - lastPosCheck >= 2000) { lastPosCheck = now; let rows = null; try { rows = await call('GET', '/fapi/v3/positionRisk', {}); } catch (e) { lastError = 'positionRisk: ' + String(e?.message || e).slice(0, 80); }
+        if (Array.isArray(rows)) for (const l of [...lots.values()]) { if (l.status !== 'OPEN' || clock() - l.openedAt < 3000) continue;
+          const amt = rows.filter(r => r.symbol === l.sym && (!l.hedge || r.positionSide === l.side)).reduce((a, r) => a + (finite(r.positionAmt) || 0), 0);
+          if (!(l.side === 'LONG' ? amt > 0 : amt < 0)) { l.status = 'CLOSING'; await finalize(l, 'BORSA'); } } }
+    } catch (e) { lastError = String(e?.message || e).slice(0, 120); }
+    finally { managing = false; }
+  }
+  function hasOpen(sym) { const s = String(sym || '').toUpperCase(); return inflight.has(s) || [...lots.values()].some(l => l.sym === s); }
+  function status() { const c = cfgNow(), mode = modeNow();
+    return { version: EXEC_VERSION, mode, armed: armed() === true, enabled: { test: c.test, live: c.live }, activeNow: enabledNow(c) && armed() === true, gate: c.gate, marginQuote: c.marginQuote,
+      maxPositions: c.maxPositions, leverage: c.leverage, open: [...lots.values()].map(l => ({ id: l.id, mode: l.mode, sym: l.sym, side: l.side, variant: l.variant, entry: l.entryPrice, stop: l.stopPx, target: l.tpPx,
+        qty: l.qty, leverage: l.leverage, sec: Math.round((clock() - l.openedAt) / 100) / 10, maxSec: l.maxMs / 1000, stopOnExchange: l.stopAlgoId !== null, targetOnExchange: l.tpAlgoId !== null, status: l.status })),
+      recent: recent.slice(-30).reverse(), stats: Object.fromEntries(Object.entries(stats).map(([k, s]) => [k, { n: s.n, kazananPct: s.n ? Math.round(100 * s.win / s.n) : null, brutUsd: r4(s.gross), ucretUsd: r4(s.fee), netUsd: r4(s.net) }])),
+      skips: { ...skips }, lastError };
+  }
+  function start() { if (!autoTimers || timers.length) return; timers.push(setInterval(() => { manage(); }, 500)); for (const t of timers) t.unref?.(); }
+  function stop() { for (const t of timers) clearInterval(t); timers = []; }
+  return { open, manage, warm, hasOpen, status, start, stop, _test: { lots, prep, closeLot, finalize, cfgNow } };
+}
+
+module.exports = { createAnlikExecutor, EXEC_VERSION, filtersOf };

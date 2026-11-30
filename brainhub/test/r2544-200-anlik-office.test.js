@@ -6,7 +6,8 @@ const srv = fs.readFileSync(path.join(__dirname, '..', 'office-dashboard', 'offi
 const A = require('../anlik-hat');
 test('R2544.200 Office sunucusu: /live/anlik okunur, yalnız aç/kapa yazılır', () => {
   assert.match(srv, /'\/live\/anlik'/); assert.match(srv, /'\/api\/control\/anlik': '\/live\/anlik'/);
-  assert.match(srv, /'\/api\/control\/anlik': b => \(typeof b\.enabled === 'boolean' \? \{ enabled: b\.enabled \} : \{\}\)/);
+  // R2544.202: aç/kapa + yalnız izinli yürütücü alanları (ayrıntılı sınama r2544-202)
+  assert.match(srv, /'\/api\/control\/anlik': b => \{ const e = b\.exec/); assert.match(srv, /\.\.\.\(typeof b\.enabled === 'boolean' \? \{ enabled: b\.enabled \} : \{\}\)/);
   assert.match(srv, /anlik: anlik\?\.ok === true \? scrub\(anlik\.data\) : null/);
 });
 test('R2544.200 kart: grafik, kapılar, sinyal türleri, JEV/kurul izinleri, son kararlar, son işlemler, akış; her kipte görünür', () => {
