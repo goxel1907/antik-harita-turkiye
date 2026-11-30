@@ -8032,7 +8032,11 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     decisionAdvisors,
     // R2544.198 ANLIK HAT (gölge): Goxel PRO'nun giriş öncesi 9 ekran okuması, iki yön; yalnız okuma (REST), emir yok
     anlikExec:(anlikExec=createAnlikExecutor({transport,credentials:()=>currentCredentials(),credentialsReady,armed:()=>armedNow(),testMode:()=>testModeNow(),
-      readExec:()=>anlikLib.readConfig(root).exec,topUp:m=>testTopUp(m,'ANLIK'),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},clock,dataDir:path.join(root,'data'),
+      readExec:()=>anlikLib.readConfig(root).exec,topUp:m=>testTopUp(m,'ANLIK'),
+      // R2544.203 CANLI'ya hazırlık: bakiye yalnız önbellekten (ağ çağrısı yok); 'CANLI'ya geç' ile hangi hatların da başlayacağı
+      balance:()=>{const v=accountSummaryCache.value;return v&&v.ok?{ok:true,kip:testModeNow()?'TEST':'LIVE',available:finite(v.availableBalance),wallet:finite(v.walletBalance),yasSn:Math.round((clock()-accountSummaryCache.at)/1000)}:{ok:false,kip:testModeNow()?'TEST':'LIVE',reason:String((v?.reasons||[])[0]||'HENUZ_OKUNMADI').slice(0,60)};},
+      lanes:()=>{const l=readLanes();let t3=false,z5=false,soz=false;try{t3=top3Lib.readTop3Config(root).enabled===true;}catch{}try{z5=z5Lib.readConfig(root).enabled===true;}catch{}try{soz=readSozConfig().enabled===true;}catch{}
+        return {normal:l.normal===true,ilk3:t3,zirve5:z5,kesifSoz:soz};},journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},clock,dataDir:path.join(root,'data'),
       symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));}})),
     anlikGoxel:async sym=>{if(!/^[A-Z0-9]{1,28}USDT$/.test(String(sym||'')))return null;const {sc,pk}=await gxScreens(sym,clock());return {L:KESIF.goxelEntry('LONG',sc,pk),S:KESIF.goxelEntry('SHORT',sc,pk)};},
     _testKesifTick:()=>kesifTick(), _testKesifState:()=>kesifState, _testTop3Settle:()=>top3Settle(), _testUserCloseTick:n=>userCloseTick(n), _testGoxelLive:()=>goxelLiveTick(), _testDeskLooks:()=>deskLooks,

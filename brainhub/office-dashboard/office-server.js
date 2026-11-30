@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.178-R2544.202-JEV-Brain';
+const OFFICE_VERSION = '2.5.179-R2544.203-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -120,7 +120,7 @@ const CONTROL_ROUTES = { '/api/control/close': '/live/position/close', '/api/con
 // stay with the user's existing config).
 const CONTROL_BODY = {
   // R2544.200 ANLIK HAT (gölge): aç / kapa; R2544.202 yürütücü: yalnız bu alanlar (TEST/CANLI anahtarı, kapı, marj, en çok lot, kaldıraç)
-  '/api/control/anlik': b => { const e = b.exec && typeof b.exec === 'object' ? b.exec : null, ex = e ? Object.fromEntries(Object.entries(e).filter(([k, v]) => (['test', 'live'].includes(k) && typeof v === 'boolean') ||
+  '/api/control/anlik': b => { const e = b.exec && typeof b.exec === 'object' ? b.exec : null, ex = e ? Object.fromEntries(Object.entries(e).filter(([k, v]) => (['test', 'live', 'autoLive'].includes(k) && typeof v === 'boolean') ||
     (k === 'gate' && typeof v === 'string' && /^[A-Z_]{3,12}$/.test(v)) || (['marginQuote', 'maxPositions', 'leverage'].includes(k) && Number.isFinite(Number(v))))) : null;
     return { ...(typeof b.enabled === 'boolean' ? { enabled: b.enabled } : {}), ...(ex && Object.keys(ex).length ? { exec: ex } : {}) }; },
   // R2544.148 KEŞİF (gölge): only the on / off switch, the cadence and the provider set
@@ -366,7 +366,8 @@ function eventDetail(kind, p) {
       case 'ORDU_TERFI': case 'ORDU_SOZ': case 'ORDU_DUSTU': return `${clip(p.id, 60)} • ${p.n ?? p.oosN ?? '?'} işlem ${Number(p.netUsd ?? p.oosNetUsd ?? 0).toFixed(2)} $`;
       case 'ANLIK_GERCEK_ACILDI': return `${p.mode || ''} ${p.side || ''} ${clip(p.variant, 60)} • ${p.marginQuote ?? '?'} $ × ${p.leverage ?? '?'}x • ${p.latencyMs ?? '?'} ms`;
       case 'ANLIK_GERCEK_KAPANDI': return `${p.mode || ''} ${p.side || ''} ${p.why || ''} • ${p.sec ?? '?'} sn • net ${Number(p.netUsd || 0).toFixed(2)} $`;
-      case 'ANLIK_YURUTUCU_AYAR': return `TEST ${p.after?.test ? 'AÇIK' : 'KAPALI'} • CANLI ${p.after?.live ? 'AÇIK' : 'KAPALI'} • kapı ${p.after?.gate || '?'} • ${p.after?.marginQuote ?? '?'} $ × ${p.after?.leverage ?? '?'}x • en çok ${p.after?.maxPositions ?? '?'}`;
+      case 'ANLIK_OTO_CANLI_ACILDI': case 'ANLIK_OTO_CANLI_KAPANDI': return `${p.neden ? p.neden + ' • ' : ''}kapı ${p.gate || '?'} • ${p.kanit?.n ?? '?'} işlem • toplam ${Number(p.kanit?.netUsd || 0).toFixed(2)} $ • son 60 ${Number(p.kanit?.son60Usd || 0).toFixed(2)} $`;
+      case 'ANLIK_YURUTUCU_AYAR': return `OTO ön onay ${p.after?.autoLive ? 'VAR' : 'YOK'} • TEST ${p.after?.test ? 'AÇIK' : 'KAPALI'} • CANLI ${p.after?.live ? 'AÇIK' : 'KAPALI'} • kapı ${p.after?.gate || '?'} • ${p.after?.marginQuote ?? '?'} $ × ${p.after?.leverage ?? '?'}x • en çok ${p.after?.maxPositions ?? '?'}`;
       case 'ANLIK_JEV_IZIN': return `${p.by || 'JEV'}: ${(Array.isArray(p.allowed) ? p.allowed : []).join(' • ') || 'hepsi YOK'}`;
       case 'TOP3_LESSONS_REPAIRED': return `${p.repaired ?? '?'} ders onarıldı (${clip(p.reason, 40)})`;
       default: return '';

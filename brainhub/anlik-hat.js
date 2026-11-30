@@ -8,7 +8,7 @@
 // Ücret: maker %0,02 (bekleyen emir, yalnız fiyat emrin İÇİNDEN geçerse dolar), taker %0,05 (stop / süre). İşlem tutarı 400 $.
 const fs = require('fs'), path = require('path'), { createOrdu } = require('./anlik-ordu');
 
-const ANLIK_VERSION = 'R2544.202-ANLIK';
+const ANLIK_VERSION = 'R2544.203-ANLIK';
 const MAKER = 0.0002, TAKER = 0.0005, NOTIONAL = 400;
 const VARIANTS = [
   { k: 'DONUS_MAKER_60S', sig: 'DONUS', entry: 'MAKER', side: 'LONG', tp: 0.004, sl: 0.004, max: 60e3, exp: 5e3 },
@@ -36,10 +36,17 @@ const DEFAULTS = { enabled: true, topN: 10, minQuoteVolume: 5e6, jevEverySec: 90
 // R2544.202 yürütücü: TEST ve CANLI anahtarı ayrı, ikisi de varsayılan KAPALI (kullanıcı açar). Marj kullanıcının rakamı; kaldıraç 10x..20x; en çok 5 lot.
 // LIDER = ordunun SÖZ verdiği kurgu (seçimden önce ve SONRA artıda); JEV_LIDER = + o coin/yön için taze JEV izni. Varsayılan JEV_LIDER (koordineli).
 const EXEC_GATES = ['KURAL', 'GOXEL', 'JEV', 'JEV_GOXEL', 'KARNE', 'JEV_KARNE', 'LIDER', 'JEV_LIDER'];
-const EXEC_DEFAULTS = { test: false, live: false, gate: 'JEV_LIDER', marginQuote: 15, maxPositions: 5, leverage: 10 };
+const EXEC_DEFAULTS = { test: false, live: false, gate: 'JEV_LIDER', marginQuote: 15, maxPositions: 5, leverage: 10, autoLive: false, liveBy: null, autoLiveAt: null };
+// R2544.203 OTO CANLI (kullanıcı 30.11: "tek tık ile CANLI'ya alacak şekilde; sonuçlar iyi olursa sen CANLI açacak gibi ayarlamış ol"):
+// kullanıcının TEK TIKLIK ÖN ONAYI (exec.autoLive) varsa ve seçili kapının POLİTİKA GÖLGESİ (yürütücünün açacağı işlemlerin aynısı, gölgede, ücret
+// sonrası) şu eşiklerin HEPSİNİ geçerse CANLI anahtarı kendiliğinden açılır: en az 60 işlem; toplam > 0; en iyi işlem hariç > 0; ilk yarı > 0 ve ikinci yarı > 0.
+// Aynı kural tersinden: son 60 gölge işlem < 0 YA DA son 20 gerçek CANLI işlem < 0 -> CANLI kendiliğinden kapanır (yalnız OTO açtıysa; kullanıcının açtığına dokunmaz).
+// Çalışma izni (arm) ve diğer hatlar kullanıcıdadır: OTO arm etmez, başka hatta dokunmaz. Eşikler baştan sabit.
+const OTO = { minN: 60, offWindow: 60, realWindow: 20, keep: 2000 };
 function readExecConfig(raw) { const e = raw && typeof raw === 'object' ? raw : {}, n = (v, lo, hi, d) => { const x = Number(v); return Number.isFinite(x) && x >= lo && x <= hi ? x : d; };
   return { test: e.test === true, live: e.live === true, gate: EXEC_GATES.includes(e.gate) ? e.gate : EXEC_DEFAULTS.gate, marginQuote: n(e.marginQuote, 5, 1000, EXEC_DEFAULTS.marginQuote),
-    maxPositions: Math.round(n(e.maxPositions, 1, 5, EXEC_DEFAULTS.maxPositions)), leverage: Math.round(n(e.leverage, 10, 20, EXEC_DEFAULTS.leverage)) }; }
+    maxPositions: Math.round(n(e.maxPositions, 1, 5, EXEC_DEFAULTS.maxPositions)), leverage: Math.round(n(e.leverage, 10, 20, EXEC_DEFAULTS.leverage)),
+    autoLive: e.autoLive === true, liveBy: e.live === true && ['USER', 'OTO'].includes(e.liveBy) ? e.liveBy : null, autoLiveAt: e.autoLive === true && typeof e.autoLiveAt === 'string' ? e.autoLiveAt.slice(0, 30) : null }; }
 const configFile = root => path.join(root, 'config', 'anlik.json');
 function readConfig(root) {
   let raw = {}; try { raw = JSON.parse(fs.readFileSync(configFile(root), 'utf8').replace(/^﻿/, '')); } catch {}
@@ -84,11 +91,29 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
       found.sort((a, b) => Math.abs(b.farkUsd) - Math.abs(a.farkUsd)); if (found.length) out[v.k] = { n: rows.length, ortUsd: r4(rows.reduce((p, q) => p + q.net, 0) / rows.length), isaretler: found.slice(0, limit) }; }
     return out; }
   let lastDersAt = 0, execOpened = 0;
+  // R2544.203 POLİTİKA GÖLGESİ: her kapı için yürütücünün açacağı işlemlerin gölge sonuçları (ücret sonrası, 400 $). Diske yazılır; kurulum sıfırlamaz.
+  const policy = {}, polFile = dataDir ? path.join(dataDir, 'anlik', 'politika-karne.json') : null;
+  if (polFile) try { const j = JSON.parse(fs.readFileSync(polFile, 'utf8')); for (const [g, a] of Object.entries(j?.policy || {})) if (Array.isArray(a)) policy[g] = a.filter(x => Array.isArray(x) && Number.isFinite(x[1])).slice(-OTO.keep); } catch {}
+  const polPush = (g, net, now) => { const a = policy[g] || (policy[g] = []); a.push([now, Number(net.toFixed(4))]); if (a.length > OTO.keep) a.shift(); };
+  const polSave = () => { if (!polFile) return; try { fs.mkdirSync(path.dirname(polFile), { recursive: true }); fs.writeFileSync(polFile + '.tmp', JSON.stringify({ version: ANLIK_VERSION, savedAt: new Date(clock()).toISOString(), policy })); fs.renameSync(polFile + '.tmp', polFile); } catch {} };
+  function kanit(g) { const a = (policy[g] || []).map(x => x[1]), n = a.length, sum = a.reduce((p, q) => p + q, 0), best = n ? Math.max(...a) : 0, h = Math.floor(n / 2);
+    const h1 = a.slice(0, h).reduce((p, q) => p + q, 0), h2 = a.slice(h).reduce((p, q) => p + q, 0), last = a.slice(-OTO.offWindow).reduce((p, q) => p + q, 0), exBest = sum - Math.max(0, best);
+    return { gate: g, n, gerekenN: OTO.minN, netUsd: r4(sum), enIyiHaricUsd: r4(exBest), ilkYariUsd: r4(h1), ikinciYariUsd: r4(h2), son60Usd: r4(last),
+      gecti: n >= OTO.minN && sum > 0 && exBest > 0 && h1 > 0 && h2 > 0 }; }
+  function otoCanli(now = clock()) { const c = cfg.exec; if (!c.autoLive) return null; const k = kanit(c.gate);
+    if (!c.live && k.gecti) { cfg = writeConfig(root, { exec: { live: true, liveBy: 'OTO' } }); journal('ANLIK_OTO_CANLI_ACILDI', null, { gate: c.gate, kanit: k }); log('ANLIK OTO CANLI AÇILDI ' + c.gate); return 'ACILDI'; }
+    if (c.live && c.liveBy === 'OTO') { const real = executor ? ((executor.status() || {}).recent || []).filter(r => r.mode === 'LIVE').slice(0, OTO.realWindow) : [], realSum = real.reduce((p, r) => p + (Number(r.netUsd) || 0), 0);
+      const realBad = real.length >= OTO.realWindow && realSum < 0, shadowBad = k.n >= OTO.offWindow && k.son60Usd < 0;
+      if (realBad || shadowBad) { cfg = writeConfig(root, { exec: { live: false, liveBy: null } }); journal('ANLIK_OTO_CANLI_KAPANDI', null, { gate: c.gate, neden: realBad ? 'SON_20_GERCEK_EKSI' : 'SON_60_GOLGE_EKSI', kanit: k, gercekSon20Usd: r4(realSum) });
+        log('ANLIK OTO CANLI KAPANDI ' + c.gate); return 'KAPANDI'; } }
+    return null; }
   // R2544.202 ORDU: 1782 kurgu aynı veride; SÖZ sahibi kurgu (HEMEN/TEYİT girişli) açtığı AN yürütücüye gider (LIDER / JEV_LIDER kapısı)
   const permFresh = (sym, side, now) => { const p = perm.get(sym); return !!(p && now - p.at <= cfg.permitSec * 1000 && (side === 'LONG' ? p.long : p.short) === true); };
   const ordu = createOrdu({ market: { get: s => S.get(s), signal: (sig, side, x, now) => signal({ sig, side }, x, now) }, clock, dataDir, journal,
-    onOpen: (k, sym, lot, s) => { const g = cfg.exec.gate; if (!executor || (g !== 'LIDER' && g !== 'JEV_LIDER') || s.phase !== 'SOZ' || k.giris === 'BEKLE') return;
-      if (g === 'JEV_LIDER' && !permFresh(sym, k.side, lot.at)) return; const x = S.get(sym);
+    onClose: (lot, net, now) => { for (const g of lot.policy || []) polPush(g, net, now); },
+    onOpen: (k, sym, lot, s) => { if (s.phase !== 'SOZ' || k.giris === 'BEKLE') return; // politika: SÖZ sahibi + piyasa emirli çalışan
+      lot.policy = ['LIDER', ...(permFresh(sym, k.side, lot.at) ? ['JEV_LIDER'] : [])]; const g = cfg.exec.gate;
+      if (!executor || !lot.policy.includes(g)) return; const x = S.get(sym);
       try { executor.open({ key: 'ORDU|' + k.id + '|' + sym, sym, side: k.side, variant: k.id, gate: g, tpPct: lot.d * k.hedef, slPct: lot.d, maxMs: k.sure,
         px: x ? (k.side === 'LONG' ? x.ask : x.bid) : lot.entry, facts: facts(sym, k.side, lot.at) }).then(r => { if (r && r.ok) execOpened++; }).catch(() => {}); } catch {} } });
   const series = [], recentTrades = [], recentDecisions = []; // R2544.200 Office kartı: kapı başına birikimli net (dakikalık), son işlemler, son izin kararları
@@ -170,6 +195,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     const qty = NOTIONAL / o.entry, L = o.v.side === 'LONG', gross = L ? (exit - o.entry) * qty : (o.entry - exit) * qty, fee = o.feeIn * NOTIONAL + feeOut * exit * qty, n = gross - fee, s = stats[o.g][o.v.k];
     s.n++; if (n > 0) s.win++; s.gross += gross; s.fee += fee; s.net += n; s.best = Math.max(s.best, n); s.list.push(n); if (s.list.length > 5000) s.list.shift();
     { const r = symRec(o.g, o.sym, o.v.side); r.n++; r.net += n; if (n > 0) r.win++; }
+    polPush(o.g, n, now); // R2544.203 politika gölgesi: bu kapı seçiliyse yürütücü bu işlemi açardı
     if (o.g === 'KURAL' && o.f) { const b = brain[o.v.k] || (brain[o.v.k] = []); b.push({ f: o.f, net: n }); if (b.length > 600) b.shift(); } // beyin: kapısız örnek (seçim etkisi yok)
     recentTrades.push({ t: now, g: o.g, k: o.v.k, sym: o.sym, side: o.v.side, sec: Math.round((now - o.at) / 100) / 10, why, netUsd: r4(n) }); while (recentTrades.length > 60) recentTrades.shift();
     if (dir) try { fs.appendFileSync(path.join(dir, 'islemler-' + new Date(now).toISOString().slice(0, 10) + '.jsonl'), JSON.stringify({ g: o.g, k: o.v.k, sym: o.sym, side: o.v.side, f: o.f || null, entryAt: new Date(o.at).toISOString(), exitAt: new Date(now).toISOString(), entry: o.entry, exit, why, grossUsd: r4(gross), feeUsd: r4(fee), netUsd: r4(n) }) + '\n'); } catch {}
@@ -258,6 +284,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     if (autoTimers) timers = [setInterval(() => { try { tick(); } catch {} }, 250), setInterval(refreshTop, 5 * 60e3),
       setInterval(() => { jevRound().catch(() => {}); }, cfg.jevEverySec * 1000), setInterval(() => { goxelRound().catch(() => {}); }, cfg.goxelEverySec * 1000),
       setInterval(() => { const now = clock(); if (want.length && (now - net.lastBook > 5000 || now - net.lastTrade > 15000)) { net.reconnects++; net.lastBook = net.lastTrade = now; connect(want); } }, 1000),
+      setInterval(() => { try { otoCanli(); polSave(); } catch (e) { log('ANLIK OTO ' + String(e?.message || e).slice(0, 80)); } }, 60e3),
       setInterval(() => { const now = clock(); if (now - lastDersAt >= 600e3) { lastDersAt = now; const nd = nedenler(1), ks = Object.keys(nd); if (ks.length) journal('ANLIK_DERS', null, { bulgular: ks.slice(0, 6).map(k => ({ tur: k, ...nd[k].isaretler[0] })) }); } }, 60e3),
       setInterval(() => { sample(); if (dir) try { fs.writeFileSync(path.join(dir, 'ozet.json'), JSON.stringify(status(), null, 1)); } catch {} }, 60e3)];
     if (autoTimers) { setTimeout(() => goxelRound().catch(() => {}), 2000); setTimeout(() => jevRound().catch(() => {}), Math.min(cfg.warmSec * 1000, 120e3)); }
@@ -284,12 +311,14 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
       live: ex ? { available: true, reason: null, note: 'Yürütücü hazır. TEST ve CANLI anahtarı ayrı; ikisini de kullanıcı açar.' }
         : { available: false, reason: 'GERCEK_EMIR_YURUTUCUSU_YOK', note: 'Bu hat yalnız gölgede ölçer; gerçek emir yürütücüsü bağlı değil.' },
       executor: ex, execOpened, ordu: ordu.status(15),
+      oto: { kurallar: OTO, onay: cfg.exec.autoLive, onayAt: cfg.exec.autoLiveAt, canliAcan: cfg.exec.liveBy, kanit: kanit(cfg.exec.gate),
+        kapilar: Object.fromEntries(Object.keys(policy).map(g => [g, (({ n, netUsd, gecti }) => ({ n, netUsd, gecti }))(kanit(g))])) },
       brain: { ornek: Object.fromEntries(Object.entries(brain).map(([k, a]) => [k, a.length])), nedenler: nedenler(3) },
       ters: Object.fromEntries(VARIANTS.filter(v => !v.mirrorOf && VARIANTS.some(m => m.mirrorOf === v.k)).map(v => { const a = stats.KURAL[v.k], b = stats.KURAL[v.k + '_TERS'];
         return [v.k, { asil: { n: a.n, brutUsd: r4(a.gross), netUsd: r4(a.net) }, ters: { n: b.n, brutUsd: r4(b.gross), netUsd: r4(b.net) } }]; })),
       series: series.slice(-360), recentTrades: recentTrades.slice(-30).reverse(), recentDecisions: recentDecisions.slice(-15).reverse() };
   }
   return { start, stop, status, readConfig: () => readConfig(root), setConfig: patch => { const c = writeConfig(root, patch); cfg = c; if (!c.enabled && running) stop(); return c; },
-    _test: { ordu, signal, onBook, onAgg, onForce, karneDigest, sample, nedenler, facts, brain, tick, jevRound, goxelRound, setTop: t => { top = t; }, perm, gx, coinFacts } };
+    _test: { ordu, signal, kanit, otoCanli, policy, polSave, polPush, onBook, onAgg, onForce, karneDigest, sample, nedenler, facts, brain, tick, jevRound, goxelRound, setTop: t => { top = t; }, perm, gx, coinFacts } };
 }
 module.exports = { createAnlikLane, readConfig, writeConfig, VARIANTS, GATES, KARNE, ANLIK_VERSION, MAKER, TAKER };

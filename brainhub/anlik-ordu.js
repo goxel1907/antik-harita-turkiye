@@ -31,7 +31,7 @@ for (const b of SIGNALS) for (const yon of DIMS.yon) for (const stop of DIMS.sto
 const r4 = v => Number.isFinite(v) ? Number(v.toFixed(4)) : null;
 const blank = () => ({ n: 0, win: 0, gross: 0, fee: 0, net: 0, best: -Infinity, phase: 'ADAY', promotedAt: null, p1n: 0, p1net: 0, oos: { n: 0, net: 0, best: -Infinity, last: [] }, iptal: 0, sozAt: null, droppedAt: null });
 
-function createOrdu({ market, clock = () => Date.now(), dataDir = null, journal = () => {}, onOpen = null } = {}) {
+function createOrdu({ market, clock = () => Date.now(), dataDir = null, journal = () => {}, onOpen = null, onClose = null } = {}) {
   const dir = dataDir ? path.join(dataDir, 'anlik') : null, file = dir ? path.join(dir, 'ordu-karne.json') : null;
   const st = new Map(KURGU.map(k => [k.id, blank()])), bySig = new Map();
   for (const k of KURGU) { const key = k.sig + '|' + k.sigSide; if (!bySig.has(key)) bySig.set(key, []); bySig.get(key).push(k); }
@@ -50,7 +50,7 @@ function createOrdu({ market, clock = () => Date.now(), dataDir = null, journal 
     if (s.phase !== 'DUSTU' && o.n >= RULES.sozN && lastSum < 0) { s.phase = 'DUSTU'; s.droppedAt = now; journal('ORDU_DUSTU', null, { id: k.id, oosN: o.n, oosNetUsd: r4(o.net) }); return; }
     if (s.phase === 'TERFI' && o.n >= RULES.sozN && o.net > 0 && o.net - Math.max(0, o.best) > 0) { s.phase = 'SOZ'; s.sozAt = now; journal('ORDU_SOZ', null, { id: k.id, oosN: o.n, oosNetUsd: r4(o.net) }); } }
   function close(sym, lot, exit, why, now) { const L = lot.k.side === 'LONG', q = NOTIONAL / lot.entry, gross = (L ? exit - lot.entry : lot.entry - exit) * q, fee = lot.feeIn * NOTIONAL + TAKER * exit * q;
-    record(lot.k, gross - fee, gross, fee, now); pos.get(sym)?.delete(lot.k.id); cool.set(lot.k.id + '|' + sym, now); }
+    record(lot.k, gross - fee, gross, fee, now); if (onClose) { try { onClose(lot, gross - fee, now); } catch {} } pos.get(sym)?.delete(lot.k.id); cool.set(lot.k.id + '|' + sym, now); }
   function onPrint(sym, p, now) { const x = market.get(sym);
     const w = wait.get(sym); if (w) for (const [id, o] of [...w]) if (o.giris === 'BEKLE' && (o.k.side === 'LONG' ? p < o.price : p > o.price)) { w.delete(id); openLot(o.k, sym, o.price, MAKER, o.d, now); }
     const m = pos.get(sym); if (!m || !x) return;

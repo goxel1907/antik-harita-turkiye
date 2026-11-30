@@ -1836,12 +1836,15 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='POST'&&u.pathname==='/live/anlik'){
       let body;try{body=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
       // R2544.202: gölge aç/kapa ve/veya yürütücü ayarı (TEST/CANLI anahtarı, kapı, marj, en çok lot, kaldıraç). Anahtarları kullanıcı Office'ten değiştirir.
-      const ex=body?.exec&&typeof body.exec==='object'?Object.fromEntries(Object.entries(body.exec).filter(([k,v])=>(['test','live'].includes(k)&&typeof v==='boolean')||(k==='gate'&&typeof v==='string')||(['marginQuote','maxPositions','leverage'].includes(k)&&Number.isFinite(Number(v))))):null;
+      const ex=body?.exec&&typeof body.exec==='object'?Object.fromEntries(Object.entries(body.exec).filter(([k,v])=>(['test','live','autoLive'].includes(k)&&typeof v==='boolean')||(k==='gate'&&typeof v==='string')||(['marginQuote','maxPositions','leverage'].includes(k)&&Number.isFinite(Number(v))))):null;
       if(typeof body?.enabled!=='boolean'&&!(ex&&Object.keys(ex).length))return send(res,400,{ok:false,error:'enabled boolean or exec object required'});
       // marj = kullanıcının rakamı (sabit kural 1): aralık dışı değer sessizce değiştirilmez, reddedilir
       if(ex){const bad=[];if('marginQuote' in ex&&!(Number(ex.marginQuote)>=5&&Number(ex.marginQuote)<=1000))bad.push('marj 5-1000 $');if('maxPositions' in ex&&!(Number.isInteger(Number(ex.maxPositions))&&Number(ex.maxPositions)>=1&&Number(ex.maxPositions)<=5))bad.push('en çok lot 1-5');
         if('leverage' in ex&&!(Number.isInteger(Number(ex.leverage))&&Number(ex.leverage)>=10&&Number(ex.leverage)<=20))bad.push('kaldıraç 10-20x');if('gate' in ex&&!['KURAL','GOXEL','JEV','JEV_GOXEL','KARNE','JEV_KARNE','LIDER','JEV_LIDER'].includes(ex.gate))bad.push('kapı');
         if(bad.length)return send(res,400,{ok:false,error:'ANLIK_EXEC_INVALID: '+bad.join(', ')});}
+      // R2544.203: CANLI'yı kim açtı (SEN / OTO); ön onay zamanı; ön onay geri alınırsa OTO'nun açtığı CANLI da kapanır
+      if(ex&&'live' in ex)ex.liveBy=ex.live?'USER':null;
+      if(ex&&'autoLive' in ex){ex.autoLiveAt=ex.autoLive?new Date().toISOString():null;if(ex.autoLive===false&&anlik.readConfig().exec.liveBy==='OTO'){ex.live=false;ex.liveBy=null;}}
       if(ex&&Object.keys(ex).length){const before=anlik.readConfig().exec;anlik.setConfig({exec:ex});try{store.journal('ANLIK_YURUTUCU_AYAR',null,{before,after:anlik.readConfig().exec,by:'OFFICE'});}catch{}}
       if(typeof body?.enabled==='boolean'){anlik.setConfig({enabled:body.enabled});if(body.enabled)await anlik.start();}
       return send(res,200,anlik.status());
@@ -2701,7 +2704,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.202';
+const RUNTIME_RELEASE='R2544.203';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

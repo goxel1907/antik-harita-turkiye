@@ -40,7 +40,7 @@ const lotArgs = (o = {}) => ({ sym: 'XUSDT', side: 'LONG', variant: 'V1', gate: 
 const orders = tx => tx.calls.filter(c => c[0] === 'POST' && c[1] === '/fapi/v1/order');
 
 test('R2544.202 yürütücü: anahtarlar varsayılan KAPALI; TEST anahtarı CANLI\'yı açmaz; arm yoksa emir yok', async () => {
-  assert.deepEqual(A.readConfig(fs.mkdtempSync(path.join(os.tmpdir(), 'x202-'))).exec, { test: false, live: false, gate: 'JEV_LIDER', marginQuote: 15, maxPositions: 5, leverage: 10 });
+  assert.deepEqual(A.readConfig(fs.mkdtempSync(path.join(os.tmpdir(), 'x202-'))).exec, { test: false, live: false, gate: 'JEV_LIDER', marginQuote: 15, maxPositions: 5, leverage: 10, autoLive: false, liveBy: null, autoLiveAt: null });
   let t = exec({ exec: { test: false } }); assert.equal((await t.ex.open(lotArgs())).reason, 'ANLIK_EXEC_TEST_OFF'); assert.equal(orders(t.tx).length, 0);
   t = exec(); t.box.test = false; assert.equal((await t.ex.open(lotArgs())).reason, 'ANLIK_EXEC_LIVE_OFF', 'TEST açık, sistem CANLI: emir yok'); assert.equal(orders(t.tx).length, 0);
   t = exec(); t.box.armed = false; assert.equal((await t.ex.open(lotArgs())).reason, 'LIVE_NOT_ARMED'); assert.equal(orders(t.tx).length, 0);
