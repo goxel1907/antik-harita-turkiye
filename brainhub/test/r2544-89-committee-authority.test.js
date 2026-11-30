@@ -21,6 +21,8 @@ function scenario(side,lastOpen){
 }
 const FAKE={apiKey:'fake-test-key-r89',apiSecret:'fake-test-secret-r89'}; // made-up, never real
 const ok=body=>({ok:true,status:200,async text(){return JSON.stringify(body);}});
+// R2544.197: masa artık girişte bakar; masa emrini ELLE veren ya da 'ilk bakış sonra' diye kurulu senaryolar eski 2 dk beklemeyi açıkça sabitler (girişte bakış r2544-197'de sınanır)
+const desk2min=f=>{const d=require('path').join(f.root,'config');require('fs').writeFileSync(require('path').join(d,'position-desk.json'),JSON.stringify({firstAfterMin:2}));};
 function fixture({side='SHORT',z5={enabled:true},top3={},deskJudges=null,extra={}}={}){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'r89-'));fs.mkdirSync(path.join(root,'config'));
   fs.writeFileSync(path.join(root,'config','live-policy.json'),JSON.stringify({armMinutes:1440,expectedLeverage:5,maxEntryDeviationPct:1,limits:{maxRiskPctPerTrade:1,maxNotionalPctPerTrade:20,maxDailyLossPct:100,maxOpenPositions:3,maxFamilyExposurePct:40},apiPermissions:{configured:true,futuresEnabled:true,withdrawalsEnabled:false,ipRestricted:true}}));
@@ -108,7 +110,7 @@ test('R2544.89 entry gate: KURUL mode -> the committee must say TAKE (veto only)
 
 test('R2544.89 desk authority: EXIT closes the lot at market and cancels its orders; it only runs while armed and once',async()=>{
   require('../binance-rate-limit').resetForTests();
-  const f=fixture({z5:{enabled:true,committeeMode:true},deskJudges:{committee:cm(TAKE)}});await f.controller.testSupervisorTick();
+  const f=fixture({z5:{enabled:true,committeeMode:true},deskJudges:{committee:cm(TAKE)}});desk2min(f);await f.controller.testSupervisorTick();
   assert.equal((await f.controller.z5Tick()).entries,1);const a=f.lot(),R=a.stopPrice-a.entryPrice;
   await f.beat(a.entryPrice-0.3*R);assert.ok(f.lot());
   f.lot().deskOrder={action:'EXIT',at:f.state.now,by:'COMMITTEE'};
@@ -120,7 +122,7 @@ test('R2544.89 desk authority: EXIT closes the lot at market and cancels its ord
 
 test('R2544.89 desk authority: TIGHTEN_STOP moves the stop only TOWARD profit and never through the price; an expired order is dropped',async()=>{
   require('../binance-rate-limit').resetForTests();
-  const f=fixture({z5:{enabled:true,committeeMode:true},deskJudges:{committee:cm(TAKE)}});await f.controller.testSupervisorTick();
+  const f=fixture({z5:{enabled:true,committeeMode:true},deskJudges:{committee:cm(TAKE)}});desk2min(f);await f.controller.testSupervisorTick();
   assert.equal((await f.controller.z5Tick()).entries,1);const a=JSON.parse(JSON.stringify(f.lot())),R=a.stopPrice-a.entryPrice;
   await f.beat(a.entryPrice-0.6*R);
   // wider (worse) stop for a SHORT = higher: refused
@@ -141,7 +143,7 @@ test('R2544.89 desk authority: TIGHTEN_STOP moves the stop only TOWARD profit an
 
 test('R2544.89 desk authority: TAKE_PARTIAL takes the planned kâr koruma NOW, then the rest goes to break-even by the existing logic',async()=>{
   require('../binance-rate-limit').resetForTests();
-  const f=fixture({z5:{enabled:true,committeeMode:true},deskJudges:{committee:cm(TAKE)}});await f.controller.testSupervisorTick();
+  const f=fixture({z5:{enabled:true,committeeMode:true},deskJudges:{committee:cm(TAKE)}});desk2min(f);await f.controller.testSupervisorTick();
   assert.equal((await f.controller.z5Tick()).entries,1);const a=JSON.parse(JSON.stringify(f.lot())),R=a.stopPrice-a.entryPrice;
   assert.ok(a.part&&!a.part.done&&a.part.qty>0);
   await f.beat(a.entryPrice-0.5*R);
@@ -438,6 +440,7 @@ test('R2544.147 the user Kapat works while the run is stopped (no arm): the redu
   assert.equal(f.kinds('TOP3_CLOSED').at(-1).p.exitReason,'TOP3_USER_CLOSE');
 });
 
+
 test('R2544.187 JEV + Kurul: kurul PARALEL — JEV beklemez; ikinci bakışta JEV kurulun son görüşünü görür; paralel kurul emir üretmez',async()=>{
   require('../binance-rate-limit').resetForTests();
   const vote=(m,action)=>({member:m,ok:true,seat:null,vote:{ok:true,action,stopChoice:'KEEP',reason:'MOMENTUM_FADING',confidence:60,reasonTr:m,watchTr:''}});
@@ -445,7 +448,7 @@ test('R2544.187 JEV + Kurul: kurul PARALEL — JEV beklemez; ikinci bakışta JE
   let cmDone=0;const slow=o=>o.field==='action'?new Promise(r=>setTimeout(()=>{cmDone++;r(deskExit);},250)):TAKE; // kurul yavaş (250 ms gerçek süre)
   const c=cm(slow);const jevSeen=[];
   const jev=async({packet})=>{jevSeen.push(packet.advisors&&packet.advisors.committee);return {ok:true,action:'HOLD',stopChoice:'KEEP',reason:'STRUCTURE_INTACT',model:'jev'};};
-  const f=fixture({z5:{enabled:true,committeeMode:true,jevMode:true},deskJudges:{committee:c,jev},extra:{zirve5Judge:async()=>({ok:true,called:true,decision:'APPROVE_ENTRY'})}});await f.controller.testSupervisorTick();
+  const f=fixture({z5:{enabled:true,committeeMode:true,jevMode:true},deskJudges:{committee:c,jev},extra:{zirve5Judge:async()=>({ok:true,called:true,decision:'APPROVE_ENTRY'})}});desk2min(f);await f.controller.testSupervisorTick();
   assert.equal((await f.controller.z5Tick()).entries,1);const a=f.lot(),R=a.stopPrice-a.entryPrice;
   f.controller._testDeskGuard({protectR:-99});await f.beat(a.entryPrice-0.4*R);f.state.now+=31*60000;
   const t0=Date.now();let r=null;for(let i=0;i<100&&!r;i++){r=await f.controller._testDeskTick();if(!r)await new Promise(z=>setTimeout(z,10));}
@@ -469,7 +472,7 @@ test('R2544.191 (Codex 17.11) paralel kurul: Goxel/giriş notunu görür; tek oy
   const one={ok:true,final:'HOLD',consensus:'SINGLE_VOTER_DEFAULT',rounds:1,voters:1,votes:[vote('a','EXIT')]};
   const prompts=[];const c=cm(o=>{if(o.field==='action'){prompts.push(o.prompt);return new Promise(r=>setTimeout(()=>r(one),30));}return TAKE;});const jevSeen=[];
   const jev=async({packet})=>{jevSeen.push(packet.advisors&&packet.advisors.committee);return {ok:true,action:'HOLD',stopChoice:'KEEP',reason:'STRUCTURE_INTACT',model:'jev'};};
-  const f=fixture({z5:{enabled:true,committeeMode:true,jevMode:true},deskJudges:{committee:c,jev},extra:{zirve5Judge:async()=>({ok:true,called:true,decision:'APPROVE_ENTRY'})}});await f.controller.testSupervisorTick();
+  const f=fixture({z5:{enabled:true,committeeMode:true,jevMode:true},deskJudges:{committee:c,jev},extra:{zirve5Judge:async()=>({ok:true,called:true,decision:'APPROVE_ENTRY'})}});desk2min(f);await f.controller.testSupervisorTick();
   assert.equal((await f.controller.z5Tick()).entries,1);const a=f.lot(),R=a.stopPrice-a.entryPrice;
   f.controller._testDeskGuard({protectR:-99});await f.beat(a.entryPrice-0.4*R);f.state.now+=31*60000;
   let r=null;for(let i=0;i<100&&!r;i++){r=await f.controller._testDeskTick();if(!r)await new Promise(z=>setTimeout(z,10));}
@@ -490,7 +493,7 @@ test('R2544.191 (Codex 17.11) JEV masada 402: İLK turda da sonraki turda da par
   const hold={ok:true,final:'HOLD',consensus:'UNANIMOUS',rounds:1,voters:2,votes:[vote('a','HOLD'),vote('b','HOLD')]};
   let calls=0;const c=cm(o=>{if(o.field==='action'){calls++;return hold;}return TAKE;});
   const jev=async()=>({ok:false,called:true,reason:'OPENROUTER_402'});
-  const f=fixture({z5:{enabled:true,committeeMode:true,jevMode:true},deskJudges:{committee:c,jev},extra:{zirve5Judge:async()=>({ok:true,called:true,decision:'APPROVE_ENTRY'})}});await f.controller.testSupervisorTick();
+  const f=fixture({z5:{enabled:true,committeeMode:true,jevMode:true},deskJudges:{committee:c,jev},extra:{zirve5Judge:async()=>({ok:true,called:true,decision:'APPROVE_ENTRY'})}});desk2min(f);await f.controller.testSupervisorTick();
   assert.equal((await f.controller.z5Tick()).entries,1);const a=f.lot(),R=a.stopPrice-a.entryPrice;
   f.controller._testDeskGuard({protectR:-99});await f.beat(a.entryPrice-0.4*R);f.state.now+=31*60000;
   let r=null;for(let i=0;i<100&&!r;i++){r=await f.controller._testDeskTick();if(!r)await new Promise(z=>setTimeout(z,10));}

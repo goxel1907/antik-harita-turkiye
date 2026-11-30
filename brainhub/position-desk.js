@@ -18,7 +18,7 @@ const REASON_TR = { STRUCTURE_INTACT:'yapı sağlam', MOMENTUM_FADING:'ivme zay�
   OPPOSITE_FLOW_STRONG:'karşı akış güçlü', VOLUME_CLIMAX:'hacim doruğu', TIME_DECAY:'süre doluyor', NO_EDGE:'belirgin avantaj yok' };
 // R2544.86: 9Router (Kiro'daki ücretsiz Claude Sonnet/Haiku, DeepSeek, GLM) önce, OpenRouter ücretsiz sonra; CANLI'da JEV en önde
 // R2544.163 (kullanıcı 12.11: "giriş anından itibaren bir trader işlemi takip eder"): first look 2 min after the entry, then every 10 min or a 0.5R move
-const DEFAULT_CONFIG = { enabled:true, cadenceMin:10, firstAfterMin:2, moveTriggerR:0.5, // R2544.117: 15/5/0.5 -> 30/30/0.8 (kota; gürültüde inceleme yok)
+const DEFAULT_CONFIG = { enabled:true, cadenceMin:10, firstAfterMin:0, moveTriggerR:0.5, // R2544.197: ilk bakış girişte (sabit kural 10: açık işlem girişten itibaren izlenir, bekleme kapısı yok) // R2544.117: 15/5/0.5 -> 30/30/0.8 (kota; gürültüde inceleme yok)
   freeDailyCap:300, routerDailyCap:300, testJudges:['COMMITTEE', 'FREE'], liveJudges:['JEV', 'COMMITTEE', 'FREE'], authority:false };
 const finite = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 const configFile = root => path.join(root, 'config', 'position-desk.json');
@@ -28,7 +28,7 @@ function readConfig(root) {
   const num = (v, lo, hi, d) => { const n = finite(v); return n !== null && n >= lo && n <= hi ? n : d; };
   const judges = (v, d) => Array.isArray(v) ? v.filter(x => ['FREE', 'JEV', 'ROUTER', 'COMMITTEE'].includes(x)) : d;
   // authority stays false in this build: the desk is shadow-only until it is measured
-  return { enabled:c.enabled !== false, cadenceMin:num(c.cadenceMin, 5, 120, 10), firstAfterMin:num(c.firstAfterMin, 1, 60, 2), moveTriggerR:num(c.moveTriggerR, 0.2, 3, 0.5),
+  return { enabled:c.enabled !== false, cadenceMin:num(c.cadenceMin, 5, 120, 10), firstAfterMin:num(c.firstAfterMin, 0, 60, 0), moveTriggerR:num(c.moveTriggerR, 0.2, 3, 0.5),
     freeDailyCap:num(c.freeDailyCap, 0, 2000, 300), routerDailyCap:num(c.routerDailyCap, 0, 2000, 300), testJudges:judges(c.testJudges, DEFAULT_CONFIG.testJudges), liveJudges:judges(c.liveJudges, DEFAULT_CONFIG.liveJudges), authority:false };
 }
 const rows = k => (Array.isArray(k) ? k : []).map(r => ({ t:Number(r[0]), o:+r[1], h:+r[2], l:+r[3], c:+r[4], v:+r[5], tb:r.length > 9 ? +r[9] : null })).filter(r => Number.isFinite(r.t) && r.c > 0);
@@ -231,7 +231,7 @@ const DESK_FAST={early:true,round2Ms:60000};
 const SMART = { eventGapMs:2 * 60000, activeMin:10, calmMin:30, stepR:0.5, budget:80, hardX:2 };
 const bucketOf = R => Number.isFinite(R) ? Math.floor(R / SMART.stepR) : null;
 function smartDue({ openedAt, now, markR, desk = null, gx = null, cfg = {}, looksToday = 0 } = {}) {
-  const first = (Number(cfg.firstAfterMin) || 2) * 60000;
+  const fm = Number(cfg.firstAfterMin), first = (Number.isFinite(fm) && fm >= 0 ? fm : 0) * 60000; // R2544.197: 0 geçerli (eskiden ||2 sıfırı 2 dk yapıyordu)
   if (!Number.isFinite(openedAt) || now - openedAt < first) return { due:false, why:'WAIT_FIRST' };
   if (looksToday >= SMART.budget * SMART.hardX) return { due:false, why:'BUDGET_HARD_STOP' };
   if (!desk || !desk.lastAt) return { due:true, why:'FIRST_LOOK', event:true };
