@@ -11,7 +11,7 @@ const engine = require('./engine'), chartReadoutLib = require('./chart-readout')
 const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 
-const SPARTACUS_VERSION = 'R2544.218-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.219-SPARTACUS';
 const DEFAULT_CFG = {
   enabled: true,
   test: false,
@@ -34,7 +34,7 @@ const DEFAULT_CFG = {
   cooldownMin: 15
 };
 const TRAIL = { beAtR: 0.8, beFeeBuf: 0.0015, trailStartR: 1.5, trailGapR: 0.6, tightAtR: 2.5, tightGapR: 0.4, jevTightGapR: 0.3, minStepR: 0.15, curRoomPct: 0.0006, moveCoolMs: 3000, partialFrac: 0.4 };
-const SETUP_TYPES = ['SWEEP_RECLAIM', 'FIBO_OTE_PULLBACK', 'SQUEEZE_EXPANSION'];
+const SETUP_TYPES = ['SWEEP_RECLAIM', 'FIBO_OTE_PULLBACK', 'OB_FVG_FORMATION', 'SQUEEZE_EXPANSION'];
 const STUB_RE = /no information|do not contain information|does not contain|cannot be verified from|no closed-candle formation data|no verifiable/i;
 
 const finite = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };
@@ -56,9 +56,9 @@ function normalizeConfig(raw = {}) {
     shortEnabled: c.shortEnabled !== false,
     jevEnabled: c.jevEnabled !== false,
     committeeEnabled: c.committeeEnabled !== false,
-    marginQuote: clamp(finite(c.marginQuote) ?? DEFAULT_CFG.marginQuote, 5, 5000),
-    leverage: Math.round(clamp(finite(c.leverage) ?? DEFAULT_CFG.leverage, 10, 25)),
-    maxPositions: Math.round(clamp(finite(c.maxPositions) ?? DEFAULT_CFG.maxPositions, 1, 5)),
+    marginQuote: clamp(finite(c.marginQuote) ?? DEFAULT_CFG.marginQuote, 1, 100000),
+    leverage: Math.round(clamp(finite(c.leverage) ?? DEFAULT_CFG.leverage, 1, 50)),
+    maxPositions: Math.round(clamp(finite(c.maxPositions) ?? DEFAULT_CFG.maxPositions, 1, 20)),
     entryMode: c.entryMode === 'MARKET' ? 'MARKET' : 'SMART_LIMIT',
     maxSpreadBps: clamp(finite(c.maxSpreadBps) ?? DEFAULT_CFG.maxSpreadBps, 2, 25),
     minQuoteVolume: clamp(finite(c.minQuoteVolume) ?? DEFAULT_CFG.minQuoteVolume, 1e6, 5e8),
@@ -121,6 +121,59 @@ function normCandles(v) {
   if (Array.isArray(v.candles)) return v.candles;
   return null;
 }
+// R2544.219 İNSAN GÖZÜ GRAFİK OKUMA ÖZETİ: tüm formasyonlar, Order Bloklar, FVG CE50, Fibo OTE, onaylı trend çizgileri ve likidite havuzları
+function extractHumanChart(analyzed, fibo, px) {
+  const a15 = analyzed?.['15m'] || {}, a5 = analyzed?.['5m'] || {}, a1h = analyzed?.['1h'] || {};
+  const patList = arr => (Array.isArray(arr) ? arr : []).filter(p => p && (p.name || p.type || p.pattern)).slice(0, 4).map(p => ({
+    name: String(p.name || p.type || p.pattern),
+    side: p.side || p.direction || null,
+    status: p.status || p.state || null
+  }));
+  const formations = [...patList(a15.patterns), ...patList(a5.patterns)].slice(0, 6);
+  const obsRaw = Array.isArray(a15.orderBlocks) ? a15.orderBlocks : (Array.isArray(a5.orderBlocks) ? a5.orderBlocks : []);
+  const orderBlocks = obsRaw.filter(o => o && finite(o.low) > 0 && finite(o.high) > 0).slice(-4).map(o => ({
+    side: String(o.side || o.type || '').toUpperCase().includes('BEAR') ? 'BEAR' : 'BULL',
+    low: r4(o.low), high: r4(o.high), near: px >= o.low * 0.996 && px <= o.high * 1.004
+  }));
+  const fvgsRaw = Array.isArray(a15.recentFairValueGaps) ? a15.recentFairValueGaps : (Array.isArray(a5.recentFairValueGaps) ? a5.recentFairValueGaps : []);
+  const fvg = fvgsRaw.filter(g => g && finite(g.low) > 0 && finite(g.high) > 0).slice(-3).map(g => ({
+    side: String(g.side || g.direction || '').toUpperCase().includes('BEAR') ? 'BEAR' : 'BULL',
+    low: r4(g.low), high: r4(g.high), ce50: r4(g.ce50 ?? ((g.low + g.high) / 2)),
+    near: px >= g.low * 0.996 && px <= g.high * 1.004
+  }));
+  const smc15 = a15.smcContext || {};
+  const fibZones = (Array.isArray(fibo?.zones) ? fibo.zones : []).slice(-3).map(z => ({
+    side: z.side || z.kind || null, low: r4(Math.min(z.low, z.high)), high: r4(Math.max(z.low, z.high)),
+    inZone: px >= Math.min(z.low, z.high) * 0.998 && px <= Math.max(z.low, z.high) * 1.002
+  }));
+  const tlRaw = a15.swingStructure?.trendLines || a5.swingStructure?.trendLines || null;
+  const trendLines = [];
+  if (tlRaw && typeof tlRaw === 'object') {
+    for (const k of ['support', 'resistance', 'bull', 'bear']) {
+      const t = tlRaw[k];
+      if (t && (finite(t.currentPrice ?? t.price ?? t.projected) > 0)) {
+        trendLines.push({ kind: k, price: r4(t.currentPrice ?? t.price ?? t.projected), broken: t.broken === true });
+      }
+    }
+  }
+  const liq15 = a15.liquidity || {};
+  return {
+    formations,
+    orderBlocks,
+    fvg,
+    fiboOte: { zone: smc15.zone || null, inOte: smc15.inOte === true || fibZones.some(z => z.inZone), zones: fibZones, dealingHigh: r4(smc15.dealingRange?.high), dealingLow: r4(smc15.dealingRange?.low) },
+    trendLines,
+    liquidity: {
+      equalHigh: r4(liq15.equalHigh?.price), equalLow: r4(liq15.equalLow?.price),
+      buySide: r4(a15.buySideLiquidity), sellSide: r4(a15.sellSideLiquidity),
+      lastSweep: liq15.lastSweep || a5.liquidity?.lastSweep || null
+    },
+    bos: { m5: a5.breakOfStructure || null, m15: a15.breakOfStructure || null, h1: a1h.breakOfStructure || null },
+    squeeze: String(a5.readout?.squeeze?.state || a15.readout?.squeeze?.state || 'OFF').toUpperCase(),
+    stretch: String(a5.readout?.stretch?.state || a15.readout?.stretch?.state || 'NORMAL').toUpperCase()
+  };
+}
+
 function evaluateCandidate({ sym, frames, ticker = null, cfg = DEFAULT_CFG } = {}) {
   const k5 = normCandles(frames?.['5m']), k15 = normCandles(frames?.['15m']), k1h = normCandles(frames?.['1h']), k4h = normCandles(frames?.['4h']);
   if (!sym || !Array.isArray(k5) || k5.length < 25 || !Array.isArray(k15) || k15.length < 25) {
@@ -151,6 +204,7 @@ function evaluateCandidate({ sym, frames, ticker = null, cfg = DEFAULT_CFG } = {
   const atr5 = (() => { try { const a = fiboLib.atrSeries(k5, 14); return finite(a[a.length - 1]); } catch { return null; } })();
   const atrPct = atr5 && px > 0 ? atr5 / px : 0.004;
   const ro5 = analyzed?.['5m']?.readout || (() => { try { return chartReadoutLib.chartReadout(k5, atr5 || px * 0.004, engine.pivots(k5), '5m'); } catch { return null; } })();
+  const humanChart = extractHumanChart(analyzed, fibo, px);
 
   // Her iki yönü bağımsız değerlendir (LONG + SHORT simetrik; kovalama yok)
   const candidates = [];
@@ -189,7 +243,17 @@ function evaluateCandidate({ sym, frames, ticker = null, cfg = DEFAULT_CFG } = {
     const confirm5 = L ? (last5.close > last5.open && last5.close > prev5.close) : (last5.close < last5.open && last5.close < prev5.close);
     const fiboHit = htfAlign && !hardAgainst && inZone && confirm5;
 
-    // Kurulum 3: SQUEEZE_EXPANSION — sıkışma kırılımı + hacim + yön hizası
+    // Kurulum 3: OB_FVG_FORMATION — Order Block veya FVG CE50 bölgesinde formasyon / BOS teyitli tepki
+    const obNear = humanChart.orderBlocks.some(o => o.near && (L ? o.side === 'BULL' : o.side === 'BEAR'));
+    const fvgNear = humanChart.fvg.some(g => g.near && (L ? g.side === 'BULL' : g.side === 'BEAR'));
+    const formAlign = humanChart.formations.some(f => {
+      const sd = String(f.side || '').toUpperCase();
+      return L ? (sd.includes('BULL') || sd.includes('LONG') || sd.includes('UP')) : (sd.includes('BEAR') || sd.includes('SHORT') || sd.includes('DOWN'));
+    });
+    const bosAlign = L ? (humanChart.bos.m5 === 'UP' || humanChart.bos.m15 === 'UP') : (humanChart.bos.m5 === 'DOWN' || humanChart.bos.m15 === 'DOWN');
+    const obFvgHit = !hardAgainst && (obNear || fvgNear) && (confirm5 || formAlign || bosAlign);
+
+    // Kurulum 4: SQUEEZE_EXPANSION — sıkışma kırılımı + hacim + yön hizası
     const sqState = String(ro?.squeeze?.state || '').toUpperCase();
     const avgVol = win12.slice(0, -1).reduce((a, c) => a + (finite(c.volume) || 0), 0) / Math.max(1, win12.length - 1);
     const volBurst = avgVol > 0 && (finite(last5.volume) || 0) >= avgVol * 1.4;
@@ -197,7 +261,7 @@ function evaluateCandidate({ sym, frames, ticker = null, cfg = DEFAULT_CFG } = {
       : (last5.close < Math.min(...win12.slice(-6, -1).map(c => c.low)) && last5.close < last5.open);
     const squeezeHit = !hardAgainst && (sqState.startsWith('ON') || sqState === 'EXPANDING') && break5 && volBurst;
 
-    const setup = sweepHit ? 'SWEEP_RECLAIM' : (fiboHit ? 'FIBO_OTE_PULLBACK' : (squeezeHit ? 'SQUEEZE_EXPANSION' : null));
+    const setup = sweepHit ? 'SWEEP_RECLAIM' : (fiboHit ? 'FIBO_OTE_PULLBACK' : (obFvgHit ? 'OB_FVG_FORMATION' : (squeezeHit ? 'SQUEEZE_EXPANSION' : null)));
     if (!setup) continue;
 
     // Yapısal stop (salınım ötesi + 0.15% tampon; [minStopPct, maxStopPct] aralığında)
@@ -208,17 +272,20 @@ function evaluateCandidate({ sym, frames, ticker = null, cfg = DEFAULT_CFG } = {
     const targetPct = stopPct * cfg.minRR;
     const targetPx = L ? px * (1 + targetPct) : px * (1 - targetPct);
 
-    // Kaldıraç güvenlik kontrolü: tasfiye her zaman stoptan sonra (sabit kural 2)
-    const levSafe = safeLeverage(cfg.leverage, stopPct, 25);
+    // Kaldıraç güvenlik kontrolü: tasfiye her zaman stoptan sonra (sabit kural 2 — kullanıcının seçtiği kaldıraç üst sınır)
+    const levSafe = safeLeverage(cfg.leverage, stopPct, Math.max(25, cfg.leverage));
     if (!levSafe) continue;
 
     // Birleşik puan (sıralama için — karar JEV + kural + Goxel + mikroyapıda)
     let score = 50;
     if (setup === 'SWEEP_RECLAIM') score += 15;
     if (setup === 'FIBO_OTE_PULLBACK') score += 12;
+    if (setup === 'OB_FVG_FORMATION') score += 13;
     if (htfAlign) score += 12;
     if (!hardAgainst) score += 8;
     if (inZone) score += 8;
+    if (obNear || fvgNear) score += 7;
+    if (formAlign) score += 6;
     if (volBurst) score += 6;
     if (ro?.displacement?.ok) score += 6;
 
@@ -226,12 +293,14 @@ function evaluateCandidate({ sym, frames, ticker = null, cfg = DEFAULT_CFG } = {
       sym, side, setup, score, px: r4(px), stopPx: r4(stopPx), targetPx: r4(targetPx),
       stopPct: r4(stopPct), targetPct: r4(targetPct), rr: r2(targetPct / stopPct),
       safeLev: levSafe, bias, rsi15: r2(rsi15), atrPct: r4(atrPct),
+      tier: ticker?.tier || null, rank: ticker?.rank ?? null,
+      humanChart,
       readout: { chase: chase || 'LOW', stretch: stretchState || 'NORMAL', squeeze: sqState || 'OFF', liquidity: liqState || 'NONE' }
     });
   }
-  if (!candidates.length) return { ok: false, reason: 'SPARTACUS_NO_SETUP', bias, rsi15: r2(rsi15) };
+  if (!candidates.length) return { ok: false, reason: 'SPARTACUS_NO_SETUP', bias, rsi15: r2(rsi15), humanChart };
   candidates.sort((a, b) => b.score - a.score);
-  return { ok: true, best: candidates[0], all: candidates };
+  return { ok: true, best: candidates[0], all: candidates, humanChart };
 }
 
 // ÇARK 4 — Birleşik Kalıcı Otopsi Beyni: tüm gerçek/TEST Spartacus derslerini diske yazar,
@@ -323,8 +392,8 @@ function createSpartacus({
   root, dataDir = null, transport = null, credentials = () => null, credentialsReady = c => !!c,
   armed = () => false, testMode = () => true, topUp = async () => {}, symbolBusy = () => false,
   fetchFrames = null, fetchBook = null, fetchUniverse = null, goxelCheck = null,
-  microstructureOf = null, liquidationsOf = null, committeeVote = null,
-  jevEntry = null, jevManage = null, balance = () => null,
+  microstructureOf = null, liquidationsOf = null, committeeVote = null, committeeStatus = null,
+  jevEntry = null, jevManage = null, jevStatus = null, balance = () => null,
   journal = () => {}, recordLearning = () => {}, log = () => {}, clock = () => Date.now(), autoTimers = true
 } = {}) {
   const dir = dataDir ? path.join(dataDir, 'spartacus') : null;
@@ -335,6 +404,7 @@ function createSpartacus({
   const lots = new Map(), inflight = new Set(), cooldown = new Map(), recentDecisions = [];
   let filters = { at: 0, map: null }, hedge = { at: 0, mode: null, v: false };
   let timers = [], scanning = false, managing = false, lastPosCheck = 0, lastError = null;
+  let lastUniverse = [], lastChart = null, lastCommittee = null, lastJevVerdict = null;
   let knowledge = loadCleanKnowledge(dataDir);
   const telemetry = {
     startedAt: clock(), scans: 0, lastScanAt: null, lastUniverseCount: 0, setupsFound: 0,
@@ -371,7 +441,7 @@ function createSpartacus({
     return hedge.v;
   }
   async function setLeverageSafe(sym, wantLev) {
-    for (const lev of [...new Set([wantLev, ...[20, 15, 12, 10].filter(x => x < wantLev)])]) {
+    for (const lev of [...new Set([wantLev, ...[35, 25, 20, 15, 12, 10, 5, 3, 1].filter(x => x < wantLev)])]) {
       try { const a = await call('POST', '/fapi/v1/leverage', { symbol: sym, leverage: String(lev) }); if (finite(a?.leverage) === lev) return lev; } catch {}
     }
     return null;
@@ -676,9 +746,21 @@ function createSpartacus({
       const list = (Array.isArray(uni) ? uni : []).slice(0, 12);
       telemetry.lastUniverseCount = list.length;
       if (!list.length) return { ok: true, scanned: 0 };
+      const uniRows = list.map((it, idx) => ({
+        sym: String(it?.symbol || it || '').toUpperCase(),
+        tier: it?.tier || (idx < 6 ? 'TOP6' : 'ADAY'),
+        rank: finite(it?.rank) ?? (idx + 1),
+        chg24: finite(it?.priceChangePercent) !== null ? r2(Number(it.priceChangePercent)) : null,
+        volM: finite(it?.quoteVolume) !== null ? r2(Number(it.quoteVolume) / 1e6) : null,
+        velocity: finite(it?.velocity),
+        approach: it?.approach || null,
+        spreadBps: null, setup: null, side: null, formations: 0
+      }));
+      lastUniverse = uniRows;
 
-      for (const item of list) {
-        const sym = String(item?.symbol || item || '').toUpperCase();
+      for (let idx = 0; idx < list.length; idx++) {
+        const item = list[idx], uRow = uniRows[idx];
+        const sym = uRow.sym;
         if (!/^[A-Z0-9]{1,28}USDT$/.test(sym)) continue;
         if (lots.size + inflight.size >= cfg.maxPositions) break;
         if (hasOpen(sym) || symbolBusy(sym) || (clock() - (cooldown.get(sym) || 0) < cfg.cooldownMin * 60e3)) continue;
@@ -686,13 +768,20 @@ function createSpartacus({
         const book = typeof fetchBook === 'function' ? await fetchBook(sym).catch(() => null) : null;
         if (book) {
           const lc = liquidityCheck({ bid: book.bid, ask: book.ask, bq: book.bq, aq: book.aq, quoteVolume: finite(item?.quoteVolume), notional: cfg.marginQuote * cfg.leverage, cfg });
+          uRow.spreadBps = lc.spreadBps;
           if (!lc.ok) { block(lc.reason, sym, lc); continue; }
         }
         const frames = await fetchFrames(sym).catch(() => null);
         const ev = evaluateCandidate({ sym, frames, ticker: item, cfg });
+        if (ev?.humanChart) {
+          uRow.formations = (ev.humanChart.formations || []).length;
+          if (!lastChart || ev.ok || idx === 0) lastChart = { sym, at: clock(), tier: uRow.tier, rank: uRow.rank, humanChart: ev.humanChart };
+        }
         if (!ev.ok) continue;
         telemetry.setupsFound++;
         const cand = ev.best;
+        uRow.setup = cand.setup; uRow.side = cand.side;
+        lastChart = { sym, at: clock(), tier: uRow.tier, rank: uRow.rank, side: cand.side, setup: cand.setup, humanChart: cand.humanChart };
 
         // Çark 3: Goxel 9-ekran + Mikroyapı + Likidasyon kalkanı
         let gx = null;
@@ -708,10 +797,14 @@ function createSpartacus({
         }
         const liq = typeof liquidationsOf === 'function' ? await Promise.resolve(liquidationsOf(sym, cand.px)).catch(() => null) : null;
 
-        // Çark 5: Ücretsiz kurul oyu (isteğe bağlı / yedek)
+        // Çark 5: Ücretsiz kurul oyu — tüm sağlıklı & tutarlı modeller masada!
         let comm = null;
         if (cfg.committeeEnabled && typeof committeeVote === 'function') {
-          try { telemetry.committeeCalls++; comm = await committeeVote({ sym, cand, gx, micro, liq }); } catch {}
+          try {
+            telemetry.committeeCalls++;
+            comm = await committeeVote({ sym, cand, gx, micro, liq });
+            if (comm) lastCommittee = { at: clock(), sym, side: cand.side, setup: cand.setup, ...comm };
+          } catch {}
         }
 
         // Çark 7: JEV Ana Beyin Son Kararı (sabit kural 4: JEV "girme" derse ASLA açılmaz!)
@@ -725,15 +818,17 @@ function createSpartacus({
           } catch (e) { jev = { ok: false, reason: String(e?.message || e).slice(0, 100) }; }
           if (jev && jev.ok) {
             telemetry.jevOk++;
+            lastJevVerdict = { at: clock(), sym, side: cand.side, setup: cand.setup, decision: jev.decision, entryStyle: jev.entryStyle, reason: jev.reason || null };
             if (jev.decision === 'REJECT') {
               telemetry.jevRejects++;
               block('SPARTACUS_JEV_REJECTED', sym, { side: cand.side, setup: cand.setup, why: jev.reason || null });
               continue;
             }
             if (jev.entryStyle === 'MARKET_NOW' || jev.entryStyle === 'SMART_LIMIT') entryStyle = jev.entryStyle;
-            if (finite(jev.leverage) >= 10 && finite(jev.leverage) <= cfg.leverage) levWant = finite(jev.leverage);
+            if (finite(jev.leverage) >= 1 && finite(jev.leverage) <= cfg.leverage) levWant = finite(jev.leverage);
           } else {
             // R2544.218 Fail-Closed: JEV cevap veremezse (kredi/ağ) kör açılmaz; yalnız Kurul APPROVE çoğunluğu (en az 2 oy) varsa geçer.
+            lastJevVerdict = { at: clock(), sym, side: cand.side, setup: cand.setup, decision: 'UNAVAILABLE', reason: jev?.reason || 'NO_RESPONSE' };
             const commOk = cfg.committeeEnabled && comm && comm.majority === 'APPROVE' && (comm.approve || 0) >= 2;
             if (!commOk) {
               block('SPARTACUS_JEV_UNAVAILABLE_NO_COMMITTEE_APPROVAL', sym, { side: cand.side, setup: cand.setup, jevErr: jev?.reason || 'NO_RESPONSE', comm: comm || null });
@@ -773,20 +868,49 @@ function createSpartacus({
     const now = clock(), mode = modeNow();
     let hesap = null; try { hesap = balance(); } catch {}
     const testDig = brain.digest('TEST'), liveDig = brain.digest('LIVE'), allDig = brain.digest();
+    let commTable = null; try { commTable = typeof committeeStatus === 'function' ? committeeStatus() : null; } catch {}
+    let jevSt = null; try { jevSt = typeof jevStatus === 'function' ? jevStatus() : null; } catch {}
+    const top6Cnt = lastUniverse.filter(x => x.tier === 'TOP6').length;
+    const adayCnt = lastUniverse.filter(x => x.tier === 'ADAY').length;
+    const healthyModels = commTable?.healthy ?? 0;
+    const totalModels = commTable?.total ?? 0;
     const gears = [
-      { id: 'EVREN', ad: 'Evren & Likidite Kalkanı', ok: telemetry.scans > 0 || cfg.enabled, ozet: `tarama ${telemetry.scans} • son ${telemetry.lastUniverseCount} coin • spread ≤ ${cfg.maxSpreadBps} bps • hacim ≥ ${Math.round(cfg.minQuoteVolume / 1e6)}M $` },
-      { id: 'SMC', ad: '9TF Yapı • SMC • Fibo • Grafik', ok: true, ozet: `LONG ${cfg.longEnabled ? 'AÇIK' : 'KAPALI'} • SHORT ${cfg.shortEnabled ? 'AÇIK' : 'KAPALI'} • bulunan kurulum ${telemetry.setupsFound} • min ${cfg.minRR}R` },
-      { id: 'MIKRO', ad: 'Mikroyapı • Likidasyon • Goxel', ok: true, ozet: `Goxel okuma ${telemetry.goxelChecks} • tuzak/karşı engel ${(telemetry.blocked.SPARTACUS_GOXEL_OPPOSED || 0) + (telemetry.blocked.SPARTACUS_MICRO_TRAP || 0)}` },
-      { id: 'KURUL', ad: 'Ücretsiz Model Kurulu', ok: cfg.committeeEnabled, ozet: cfg.committeeEnabled ? `oy ${telemetry.committeeCalls}` : 'kapalı' },
+      { id: 'EVREN', ad: 'Top 6 + Aday Avı & Likidite', ok: telemetry.scans > 0 || cfg.enabled, ozet: `Top 6 (${top6Cnt}) + Aday (${adayCnt}) • tarama ${telemetry.scans} • spread ≤ ${cfg.maxSpreadBps} bps • hacim ≥ ${Math.round(cfg.minQuoteVolume / 1e6)}M $` },
+      { id: 'SMC', ad: 'İnsan Gözü Grafik • OB • FVG • Fibo • Trend', ok: true, ozet: `LONG ${cfg.longEnabled ? 'AÇIK' : 'KAPALI'} • SHORT ${cfg.shortEnabled ? 'AÇIK' : 'KAPALI'} • kurulum ${telemetry.setupsFound} • min ${cfg.minRR}R` },
+      { id: 'MIKRO', ad: 'Goxel 9-Ekran • Mikroyapı • Tasfiye', ok: true, ozet: `Goxel ${telemetry.goxelChecks} okuma • tuzak/karşı engel ${(telemetry.blocked.SPARTACUS_GOXEL_OPPOSED || 0) + (telemetry.blocked.SPARTACUS_MICRO_TRAP || 0)}` },
+      { id: 'KURUL', ad: 'Ücretsiz Model Masası', ok: cfg.committeeEnabled && (healthyModels > 0 || totalModels === 0), ozet: cfg.committeeEnabled ? `masada ${healthyModels}/${totalModels} sağlıklı model • oy turu ${telemetry.committeeCalls}` : 'kapalı' },
       { id: 'GITHUB', ad: 'GitHub Bilgi Süzgeci', ok: knowledge.usable > 0, ozet: `${knowledge.usable} aktif kural (${knowledge.filteredStubs} boş kırıntı elendi)` },
-      { id: 'JEV', ad: 'JEV Ana Beyin (Son Karar)', ok: cfg.jevEnabled && (telemetry.jevCalls === 0 || telemetry.jevOk > 0), ozet: cfg.jevEnabled ? `çağrı ${telemetry.jevCalls} • cevap ${telemetry.jevOk} • ret ${telemetry.jevRejects}` : 'kapalı' },
+      { id: 'JEV', ad: 'JEV Komutanı (Son Karar)', ok: cfg.jevEnabled && (jevSt?.ok !== false) && (telemetry.jevCalls === 0 || telemetry.jevOk > 0), ozet: cfg.jevEnabled ? `çağrı ${telemetry.jevCalls} • cevap ${telemetry.jevOk} • ret ${telemetry.jevRejects}` : 'kapalı' },
       { id: 'KAR', ad: 'Kâr Takibi & Gerçek Dolum', ok: true, ozet: `${cfg.entryMode === 'SMART_LIMIT' ? 'Akıllı Limit (maker)' : 'Piyasa'} • stop taşıma ${telemetry.stopMoves} • kısmi kâr ${telemetry.partialTps}` },
       { id: 'BEYIN', ad: 'Kalıcı Otopsi Beyni', ok: true, ozet: `${allDig.total.n} Spartacus dersi • geçmiş arşiv ${allDig.legacy.top3 + allDig.legacy.zirve5 + allDig.legacy.anlik} ders` }
+    ];
+    const jevQuote = !cfg.jevEnabled ? 'JEV komuta yetkisi kapalı — yalnız deterministik kurallar devrede.'
+      : lots.size > 0 ? `Savaş alanında ${lots.size} açık pozisyon var — her 60 sn izliyorum, kârı koruyorum, bozulanı keserim.`
+      : lastJevVerdict?.decision === 'APPROVE' ? `Son hüküm: ${lastJevVerdict.sym} ${lastJevVerdict.side} ONAYLANDI (${lastJevVerdict.entryStyle}).`
+      : lastJevVerdict?.decision === 'REJECT' ? `Son hüküm: ${lastJevVerdict.sym} ${lastJevVerdict.side} REDDEDİLDİ — sermayeyi korudum.`
+      : lastJevVerdict?.decision === 'UNAVAILABLE' ? `JEV bağlantısı kesintide (${lastJevVerdict.reason}) — Kurul çoğunluğu olmadan emir yasak.`
+      : (enabledNow(cfg) && armed()) ? `Top 6 + Top 1-2-3 adayları taranıyor — OB, FVG, Fibo ve formasyon teyidi olmadan tek kuruş riske atmam.`
+      : `Komuta hazır bekliyor — yetki verildiğinde Top 6 + Aday avı başlar.`;
+    const agents = [
+      { id: 'TARAYICI', rol: 'Top 6 + Aday Keşif Ajanı', durum: scanning ? 'TARIYOR' : (cfg.enabled ? 'AKTIF' : 'KAPALI'), not: `${top6Cnt} Top-6 + ${adayCnt} yükselen aday • ${telemetry.scans} tur` },
+      { id: 'GRAFIK', rol: 'İnsan Gözü Grafik Okuyucu', durum: lastChart ? 'AKTIF' : 'HAZIR', not: lastChart ? `${lastChart.sym}: ${(lastChart.humanChart?.formations || []).length} formasyon • ${(lastChart.humanChart?.orderBlocks || []).length} OB • ${(lastChart.humanChart?.fvg || []).length} FVG • ${(lastChart.humanChart?.trendLines || []).length} trend` : 'ilk tarama bekleniyor' },
+      { id: 'GOXEL', rol: 'Goxel 9-Ekran Gözcüsü', durum: 'AKTIF', not: `${telemetry.goxelChecks} okuma • ${telemetry.blocked.SPARTACUS_GOXEL_OPPOSED || 0} karşı giriş engellendi` },
+      { id: 'MIKRO', rol: 'Mikroyapı & Tasfiye Bekçisi', durum: 'AKTIF', not: `${telemetry.blocked.SPARTACUS_MICRO_TRAP || 0} tuzak engellendi` },
+      { id: 'KURUL', rol: 'Ücretsiz Model Masası', durum: cfg.committeeEnabled ? (healthyModels > 0 ? 'AKTIF' : 'UYARI') : 'KAPALI', not: `${healthyModels}/${totalModels} sağlıklı & tutarlı model masada` },
+      { id: 'GITHUB', rol: 'GitHub Strateji Arşivcisi', durum: knowledge.usable > 0 ? 'AKTIF' : 'UYARI', not: `${knowledge.usable} doğrulanmış kural aktif` },
+      { id: 'JEV', rol: 'JEV — SPARTACUS Komutanı', durum: cfg.jevEnabled ? (jevSt?.budgetBlocked ? 'BUTCE' : jevSt?.configured === false ? 'ANAHTAR_YOK' : 'AKTIF') : 'KAPALI', not: jevSt?.remainingUsd != null ? `kalan bütçe ${Number(jevSt.remainingUsd).toFixed(3)} $ • ${telemetry.jevOk}/${telemetry.jevCalls} karar` : `${telemetry.jevOk}/${telemetry.jevCalls} karar` },
+      { id: 'YURUTUCU', rol: 'Akıllı Emir & Kâr Takip Ajanı', durum: lots.size > 0 ? 'POZ_YONETIYOR' : (enabledNow(cfg) && armed() ? 'HAZIR' : 'BEKLEMEDE'), not: `açık ${lots.size}/${cfg.maxPositions} • ${cfg.marginQuote} $ × ${cfg.leverage}x • ${cfg.entryMode}` },
+      { id: 'BEYIN', rol: 'Birleşik Otopsi & Öğrenme Beyni', durum: 'AKTIF', not: `${allDig.total.n} Spartacus otopsisi • ${allDig.legacy.top3 + allDig.legacy.zirve5 + allDig.legacy.anlik} arşiv dersi` }
     ];
     return {
       ok: true, version: SPARTACUS_VERSION, mode, armed: armed() === true,
       activeNow: enabledNow(cfg) && armed() === true, config: cfg, hesap,
-      gears, knowledge: { total: knowledge.total, usable: knowledge.usable, filteredStubs: knowledge.filteredStubs },
+      gears, agents,
+      universe: lastUniverse,
+      lastChart,
+      committeeTable: { ...(commTable || { healthy: 0, total: 0, models: [] }), lastVote: lastCommittee },
+      jevLive: { ...(jevSt || {}), quote: jevQuote, lastVerdict: lastJevVerdict, calls: telemetry.jevCalls, okCalls: telemetry.jevOk, rejects: telemetry.jevRejects },
+      knowledge: { total: knowledge.total, usable: knowledge.usable, filteredStubs: knowledge.filteredStubs },
       telemetry: { ...telemetry, minutes: r2((now - telemetry.startedAt) / 60000) },
       open: [...lots.values()].map(l => ({
         id: l.id, mode: l.mode, sym: l.sym, side: l.side, setup: l.setup, fillType: l.fillType,
@@ -812,6 +936,6 @@ function createSpartacus({
 }
 
 module.exports = {
-  createSpartacus, createSpartacusBrain, evaluateCandidate, liquidityCheck, loadCleanKnowledge,
+  createSpartacus, createSpartacusBrain, evaluateCandidate, extractHumanChart, liquidityCheck, loadCleanKnowledge,
   readConfig, writeConfig, normalizeConfig, DEFAULT_CFG, TRAIL, SETUP_TYPES, SPARTACUS_VERSION
 };

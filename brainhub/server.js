@@ -1780,15 +1780,67 @@ async function anlikCommitteePreauth({coins=[],permitSec=150,karne=null}={}){
   return {ok:true,perms,voters:votes.length};
 }
 const anlik=createAnlikLane({root:ROOT,jevPreauth:jev.sovereignAnlikPreauth,goxelCheck:s=>live.anlikGoxel(s),committeePreauth:anlikCommitteePreauth,executor:live.anlikExec,jevDuayen:jev.sovereignAnlikDuayen,journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data')});
-// R2544.217 SPARTACUS STRATEJİSİ — Evren + 9TF SMC/Fibo/Grafik + Mikroyapı + 24s Likidasyon + Goxel + Kurul + GitHub Bilgi + Kalıcı Otopsi Beyni + JEV tek makinede
+// R2544.219 SPARTACUS STRATEJİSİ — Top 6 + Top 1-2-3 Aday Avı + İnsan Gözü Grafik (OB/FVG/Fibo/Trend/Formasyon) + Goxel + Mikroyapı + Tüm Sağlıklı Ücretsiz Modeller + Temiz GitHub + Kalıcı Otopsi Beyni + JEV Komutanı
 async function spartacusCommitteeVote({sym,cand,gx,micro,liq}={}){
-  const system='You are a free-model trading committee member for SPARTACUS. Evaluate this '+cand.side+' '+cand.setup+' setup on '+sym+'. Reply ONLY JSON: {"vote":"APPROVE|REJECT","why":"short"}';
-  const prompt=JSON.stringify({sym,cand,gx,micro,liq});
+  const system='You are a consistent free-model member on the SPARTACUS trading table. Evaluate this '+cand.side+' '+cand.setup+' setup on '+sym+' using its human-eye chart reading (formations, Order Blocks, FVG, Fibo OTE, trendlines, liquidity), Goxel, microstructure and liquidations. Reply ONLY JSON: {"vote":"APPROVE|REJECT","why":"short"}';
+  const prompt=JSON.stringify({sym,tier:cand.tier||null,rank:cand.rank??null,cand:{side:cand.side,setup:cand.setup,px:cand.px,stopPx:cand.stopPx,targetPx:cand.targetPx,rr:cand.rr,bias:cand.bias,rsi15:cand.rsi15},humanChart:cand.humanChart||null,gx,micro,liq});
   const parse=t=>{try{const m=String(t||'').match(/\{[\s\S]*\}/);const j=JSON.parse(m?m[0]:'');const v=String(j?.vote||'').toUpperCase();return ['APPROVE','REJECT'].includes(v)?{ok:true,vote:v,why:String(j?.why||'').slice(0,80)}:{ok:false};}catch{return {ok:false};}};
-  const r=await deskCommittee.poll({system,prompt,validate:t=>parse(t).ok,parse,size:3,callTimeoutMs:25000});
+  const st=deskCommittee.status?.()||{};
+  const healthyCnt=(Array.isArray(st.members)?st.members:[]).filter(m=>m&&m.healthy).length;
+  const tableSize=Math.max(3,Math.min(7,healthyCnt||5));
+  const r=await deskCommittee.poll({system,prompt,validate:t=>parse(t).ok,parse,size:tableSize,callTimeoutMs:25000});
   const vs=(r&&r.votes||[]).filter(v=>v.ok&&v.vote);if(!vs.length)return null;
   const app=vs.filter(v=>v.vote.vote==='APPROVE').length,rej=vs.filter(v=>v.vote.vote==='REJECT').length;
-  return {voters:vs.length,approve:app,reject:rej,majority:app>rej?'APPROVE':(rej>app?'REJECT':'SPLIT')};
+  const votes=vs.map(v=>({m:String(v.member||v.id||'?').replace(/^ROUTER:|^FREE:|^OR:/,'').replace(/:free$/,'').split('/').pop().slice(0,28),vote:v.vote.vote,why:v.vote.why||''}));
+  return {voters:vs.length,tableSize,approve:app,reject:rej,majority:app>rej?'APPROVE':(rej>app?'REJECT':'SPLIT'),votes};
+}
+function spartacusCommitteeStatus(){
+  try{
+    const st=deskCommittee.status?.()||{};
+    const members=Array.isArray(st.members)?st.members:[];
+    const team=new Set(Array.isArray(st.team)?st.team:[]);
+    const models=members.slice(0,18).map(m=>({
+      id:String(m.id||'?').replace(/^ROUTER:|^FREE:|^OR:/,'').replace(/:free$/,'').split('/').pop().slice(0,30),
+      healthy:m.healthy===true,inTeam:team.has(m.id)||m.healthy===true,
+      state:m.healthy?'SAGLIKLI':(m.quota?(m.quota.kind==='RATE'?'YOGUN':'KOTA'):'HASTA'),
+      why:m.healthy?null:String(m.lastError||'').slice(0,50)
+    }));
+    return {healthy:models.filter(x=>x.healthy).length,total:models.length,models};
+  }catch{return {healthy:0,total:0,models:[]};}
+}
+function spartacusJevStatus(){
+  try{
+    const l=jev.localStatus?.()||{},b=jev.budgetStatus?.()||{};
+    return {configured:l.configured===true,model:l.model||null,ok:l.configured===true&&b.budgetCallBlocked!==true,budgetBlocked:b.budgetCallBlocked===true||b.canReserveNextCall===false,remainingUsd:b.remainingUsd??null,spentUsd:b.spentUsd??null,dailyCapUsd:b.dailyCapUsd??null,failoverWired:l.decisionFailover?.wired===true};
+  }catch{return {configured:false,ok:false};}
+}
+async function spartacusFetchUniverse(c){
+  const r=await (await fetch('https://fapi.binance.com/fapi/v1/ticker/24hr',{signal:AbortSignal.timeout(8000)})).json();
+  const ok=(Array.isArray(r)?r:[]).filter(x=>/USDT$/.test(x.symbol)&&Number(x.quoteVolume)>=c.minQuoteVolume);
+  const bySym=new Map(ok.map(x=>[x.symbol,x]));
+  const sorted=[...ok].sort((a,b)=>Number(b.priceChangePercent)-Number(a.priceChangePercent));
+  const out=[],seen=new Set();
+  // 1) TOP 6 GAINERS (yükseliş devamı LONG + tepe dönüşü erken SHORT)
+  for(let i=0;i<Math.min(6,sorted.length);i++){
+    const x=sorted[i]; seen.add(x.symbol);
+    out.push({...x,tier:'TOP6',rank:i+1,velocity:null,approach:null});
+  }
+  // 2) TOP 1-2-3 / TOP 6 ADAYLARI (erken yükseliş radarı: approach + tırmanan hız + sıra 7-24)
+  const lad=scanner.lastScan?.()?.gainerLadder||null;
+  const apRows=Array.isArray(lad?.approach)?lad.approach:[];
+  const ladRows=Array.isArray(lad?.rows)?lad.rows:[];
+  const addAday=(sym,meta={})=>{
+    if(out.length>=12||seen.has(sym))return;
+    const tk=bySym.get(sym); if(!tk)return;
+    seen.add(sym);
+    out.push({...tk,tier:'ADAY',rank:meta.rank??null,velocity:meta.velocity??null,approach:meta.approach||'TOP6_ADAY'});
+  };
+  for(const a of apRows)addAday(a.symbol,{rank:a.rank,velocity:a.velocity,approach:a.approach||'TOP3_CANDIDATE'});
+  for(const row of [...ladRows].filter(x=>Number(x.velocity)>0).sort((a,b)=>Number(b.velocity)-Number(a.velocity)))addAday(row.symbol,{rank:row.rank,velocity:row.velocity,approach:'HIZLA_TIRMANIYOR'});
+  for(let i=6;i<Math.min(24,sorted.length)&&out.length<12;i++){
+    const x=sorted[i]; if(Number(x.priceChangePercent)>0)addAday(x.symbol,{rank:i+1,velocity:null,approach:'TOP6_ADAY'});
+  }
+  return out;
 }
 const spFrameCache=new Map();
 async function spartacusFetchFrames(sym){
@@ -1804,15 +1856,12 @@ async function spartacusFetchFrames(sym){
 }
 const spartacus=createSpartacus({
   root:ROOT,dataDir:require('path').join(ROOT,'data'),...live.spartacusDeps(),
-  fetchUniverse:async c=>{const r=await (await fetch('https://fapi.binance.com/fapi/v1/ticker/24hr',{signal:AbortSignal.timeout(8000)})).json();const ok=(Array.isArray(r)?r:[]).filter(x=>/USDT$/.test(x.symbol)&&Number(x.quoteVolume)>=c.minQuoteVolume);
-    const up=[...ok].sort((a,b)=>Number(b.priceChangePercent)-Number(a.priceChangePercent)).slice(0,6);
-    const dn=[...ok].sort((a,b)=>Number(a.priceChangePercent)-Number(b.priceChangePercent)).slice(0,6);
-    const seen=new Set();return [...up,...dn].filter(x=>!seen.has(x.symbol)&&seen.add(x.symbol));},
+  fetchUniverse:spartacusFetchUniverse,
   fetchFrames:spartacusFetchFrames,
   fetchBook:async sym=>{const r=await (await fetch('https://fapi.binance.com/fapi/v1/ticker/bookTicker?symbol='+encodeURIComponent(sym))).json();return r&&Number(r.bidPrice)>0?{bid:Number(r.bidPrice),ask:Number(r.askPrice),bq:Number(r.bidQty)||null,aq:Number(r.askQty)||null}:null;},
   microstructureOf:(sym,side)=>{try{const st=market.marketStream?.snapshotForSymbol?.(sym);return st?.preEntryAdverseSelection?.[side==='LONG'?'long':'short']||null;}catch{return null;}},
   liquidationsOf:(sym,px)=>{try{return market.liquidationHistory?.zonesForSymbol?.(sym,px)||null;}catch{return null;}},
-  committeeVote:spartacusCommitteeVote,jevEntry:jev.sovereignSpartacusEntry,jevManage:jev.sovereignSpartacusManage,log
+  committeeVote:spartacusCommitteeVote,committeeStatus:spartacusCommitteeStatus,jevEntry:jev.sovereignSpartacusEntry,jevManage:jev.sovereignSpartacusManage,jevStatus:spartacusJevStatus,log
 });
 live.registerSpartacus(spartacus);
 
@@ -1894,9 +1943,9 @@ const server=http.createServer(async(req,res)=>{
       const p=body&&typeof body==='object'?Object.fromEntries(Object.entries(body).filter(([k])=>allow.includes(k))):{};
       if(!Object.keys(p).length)return send(res,400,{ok:false,error:'spartacus patch required'});
       const bad=[];
-      if('marginQuote' in p&&!(Number(p.marginQuote)>=5&&Number(p.marginQuote)<=5000))bad.push('marj 5-5000 $');
-      if('leverage' in p&&!(Number.isInteger(Number(p.leverage))&&Number(p.leverage)>=10&&Number(p.leverage)<=25))bad.push('kaldıraç 10-25x');
-      if('maxPositions' in p&&!(Number.isInteger(Number(p.maxPositions))&&Number(p.maxPositions)>=1&&Number(p.maxPositions)<=5))bad.push('en çok lot 1-5');
+      if('marginQuote' in p&&!(Number(p.marginQuote)>=1&&Number(p.marginQuote)<=100000))bad.push('marj 1-100000 $');
+      if('leverage' in p&&!(Number.isInteger(Number(p.leverage))&&Number(p.leverage)>=1&&Number(p.leverage)<=50))bad.push('kaldıraç 1-50x');
+      if('maxPositions' in p&&!(Number.isInteger(Number(p.maxPositions))&&Number(p.maxPositions)>=1&&Number(p.maxPositions)<=20))bad.push('en çok lot 1-20');
       if('entryMode' in p&&!['SMART_LIMIT','MARKET'].includes(String(p.entryMode)))bad.push('giriş tipi');
       if(bad.length)return send(res,400,{ok:false,error:'SPARTACUS_INVALID: '+bad.join(', ')});
       const before=spartacus.readConfig(),after=spartacus.setConfig(p);
@@ -2758,7 +2807,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.218';
+const RUNTIME_RELEASE='R2544.219';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

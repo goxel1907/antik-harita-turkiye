@@ -48,15 +48,19 @@ test('R2544.217 SPARTACUS: defaults fail-closed and config clamps margin/leverag
   assert.equal(d.shortEnabled, true);
   assert.equal(d.entryMode, 'SMART_LIMIT');
 
-  const saved = spLib.writeConfig(root, { marginQuote: 25, leverage: 40, maxPositions: 9, maxSpreadBps: 99, entryMode: 'MARKET', test: true });
+  const saved = spLib.writeConfig(root, { marginQuote: 25, leverage: 80, maxPositions: 25, maxSpreadBps: 99, entryMode: 'MARKET', test: true });
   assert.equal(saved.marginQuote, 25);
-  assert.equal(saved.leverage, 25, 'leverage clamped to 25');
-  assert.equal(saved.maxPositions, 5, 'maxPositions clamped to 5');
+  assert.equal(saved.leverage, 50, 'leverage clamped to 50');
+  assert.equal(saved.maxPositions, 20, 'maxPositions clamped to 20');
   assert.equal(saved.maxSpreadBps, 25, 'maxSpreadBps clamped to 25');
+  const custom = spLib.writeConfig(root, { marginQuote: 120, leverage: 35, maxPositions: 8 });
+  assert.equal(custom.marginQuote, 120, 'user exact margin accepted');
+  assert.equal(custom.leverage, 35, 'user custom leverage 1-50x accepted');
+  assert.equal(custom.maxPositions, 8, 'user custom maxPositions 1-20 accepted');
   assert.equal(saved.entryMode, 'MARKET');
   assert.equal(saved.test, true);
   assert.equal(saved.live, false, 'live stays false unless explicitly set');
-  assert.equal(spLib.readConfig(root).marginQuote, 25, 'persisted to disk');
+  assert.equal(spLib.readConfig(root).marginQuote, 120, 'persisted to disk');
 });
 
 test('R2544.217 SPARTACUS: liquidityCheck rejects wide spread, low volume, and thin book', () => {
@@ -333,9 +337,31 @@ test('R2544.218 SPARTACUS fail-closed: JEV unavailable blocks unless Committee a
 
   // mobileStatus projects compact spartacus for Android APK
   const m = mobileStatus({ spartacus: st2 });
-  assert.equal(m.mobileFeatures, 'R2544.218');
+  assert.equal(m.mobileFeatures, 'R2544.219');
   assert.ok(m.spartacus && m.spartacus.cfg && m.spartacus.gears.length === 8);
+  assert.ok(Array.isArray(m.spartacus.agents) && m.spartacus.agents.length >= 8, 'agents projected to APK');
+  assert.ok(Array.isArray(m.spartacus.universe) && m.spartacus.universe.length === 1, 'universe projected to APK');
+  assert.ok(m.spartacus.jev && typeof m.spartacus.jev.quote === 'string', 'JEV commander status projected to APK');
+  assert.ok(m.spartacus.chart && typeof m.spartacus.chart.ob === 'number', 'human-eye chart summary projected to APK');
   assert.equal(m.spartacus.cfg.marginQuote, 20);
   assert.equal(m.spartacus.cfg.leverage, 15);
   assert.ok(Array.isArray(m.spartacus.decisions) && m.spartacus.decisions.length >= 1);
+});
+
+test('R2544.219 SPARTACUS Studio: humanChart extracts OB/FVG/Fibo/trendlines/formations, Top6+Aday radar (no losers), Studio Focus UI & JEV Commander SVG', () => {
+  const bh = path.join(__dirname, '..');
+  const srv = fs.readFileSync(path.join(bh, 'server.js'), 'utf8');
+  const html = fs.readFileSync(path.join(bh, 'office-dashboard', 'public', 'office.html'), 'utf8');
+  assert.match(srv, /function spartacusFetchUniverse/, 'dedicated Top6 + Aday universe builder');
+  assert.match(srv, /tier:'TOP6'/);
+  assert.match(srv, /tier:'ADAY'/);
+  assert.match(srv, /tableSize=Math\.max\(3,Math\.min\(7,healthyCnt\|\|5\)\)/, 'all healthy free models seated up to 7');
+  assert.match(html, /body\.sp-studio-focus/, 'clean Studio focus mode hides redundant legacy cards by default');
+  assert.match(html, /function spCommanderSvg\(/, 'fearsome respected JEV Commander SVG portrait');
+  assert.match(html, /id="spTvImg"/, 'embedded interactive TradingView-style chart inside SPARTACUS card');
+
+  const c5 = mkCandles(36, 100, 0.15, { sweep: 'LOW', volSpike: true });
+  const c15 = mkCandles(36, 95, 0.25);
+  const ev = spLib.evaluateCandidate({ sym: 'SOLUSDT', frames: { '5m': c5, '15m': c15 }, ticker: { tier: 'ADAY', rank: 8 } });
+  assert.ok(ev.humanChart && Array.isArray(ev.humanChart.formations) && Array.isArray(ev.humanChart.orderBlocks) && Array.isArray(ev.humanChart.fvg) && Array.isArray(ev.humanChart.trendLines));
 });
