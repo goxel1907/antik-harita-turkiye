@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.192-R2544.216-JEV-Brain';
+const OFFICE_VERSION = '2.5.193-R2544.217-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -38,7 +38,8 @@ const ALLOWED_BRAIN_PATHS = new Set([
   '/live/zirve5', // R2544.64 ZİRVE-5 SHORT status
   '/live/movers', // R2544.65 kaçan hareket denetimi
   '/live/kesif', // R2544.148 KEŞİF: modellerin kendi tahmini + karne
-  '/live/anlik' // R2544.200 ANLIK HAT (gölge): kapılar, JEV/kurul izinleri, Goxel, grafik
+  '/live/anlik', // R2544.200 ANLIK HAT (gölge): kapılar, JEV/kurul izinleri, Goxel, grafik
+  '/live/spartacus' // R2544.217 SPARTACUS: tek ana strateji + birleşik beyin + çift yön yürütme
 ]);
 
 const cache = new Map();
@@ -115,10 +116,18 @@ async function getJson(url, { timeoutMs = 8000, headers = {} } = {}) {
   }
 }
 
-const CONTROL_ROUTES = { '/api/control/close': '/live/position/close', '/api/control/sizing': '/live/sizing', '/api/control/system': '/system/shutdown', '/api/control/mode': '/live/mode', '/api/control/arm': '/live/arm', '/api/control/disarm': '/live/disarm', '/api/control/oto': '/live/leader-auto', '/api/control/run': '/live/run', '/api/control/top3': '/live/top3', '/api/control/lanes': '/live/lanes', '/api/control/zirve5': '/live/zirve5', '/api/control/kesif': '/live/kesif', '/api/control/anlik': '/live/anlik' };
+const CONTROL_ROUTES = { '/api/control/close': '/live/position/close', '/api/control/sizing': '/live/sizing', '/api/control/system': '/system/shutdown', '/api/control/mode': '/live/mode', '/api/control/arm': '/live/arm', '/api/control/disarm': '/live/disarm', '/api/control/oto': '/live/leader-auto', '/api/control/run': '/live/run', '/api/control/top3': '/live/top3', '/api/control/lanes': '/live/lanes', '/api/control/zirve5': '/live/zirve5', '/api/control/kesif': '/live/kesif', '/api/control/anlik': '/live/anlik', '/api/control/spartacus': '/live/spartacus' };
 // Only these fields ever reach the core; anything else in the Office request is dropped (OTO sizing, burst switch etc.
 // stay with the user's existing config).
 const CONTROL_BODY = {
+  // R2544.217 SPARTACUS: tek ana strateji — yalnız izinli aç/kapa, yön, JEV/kurul, marj, kaldıraç, lot ve giriş tipi alanları
+  '/api/control/spartacus': b => {
+    const out = {};
+    for (const k of ['enabled', 'test', 'live', 'longEnabled', 'shortEnabled', 'jevEnabled', 'committeeEnabled']) if (typeof b[k] === 'boolean') out[k] = b[k];
+    for (const k of ['marginQuote', 'leverage', 'maxPositions', 'maxSpreadBps']) if (b[k] != null && Number.isFinite(Number(b[k]))) out[k] = Number(b[k]);
+    if (b.entryMode === 'SMART_LIMIT' || b.entryMode === 'MARKET') out.entryMode = b.entryMode;
+    return out;
+  },
   // R2544.200 ANLIK HAT (gölge): aç / kapa; R2544.202 yürütücü: yalnız bu alanlar (TEST/CANLI anahtarı, kapı, marj, en çok lot, kaldıraç)
   '/api/control/anlik': b => { const e = b.exec && typeof b.exec === 'object' ? b.exec : null, ex = e ? Object.fromEntries(Object.entries(e).filter(([k, v]) => (['test', 'live', 'autoLive'].includes(k) && typeof v === 'boolean') ||
     (k === 'gate' && typeof v === 'string' && /^[A-Z_]{3,12}$/.test(v)) || (['marginQuote', 'maxPositions', 'leverage', 'maxLeverage'].includes(k) && Number.isFinite(Number(v))))) : null;
@@ -376,6 +385,12 @@ function eventDetail(kind, p) {
       case 'ANLIK_OTO_CANLI_ACILDI': case 'ANLIK_OTO_CANLI_KAPANDI': return `${p.neden ? p.neden + ' • ' : ''}kapı ${p.gate || '?'} • ${p.kanit?.n ?? '?'} işlem • toplam ${Number(p.kanit?.netUsd || 0).toFixed(2)} $ • son 60 ${Number(p.kanit?.son60Usd || 0).toFixed(2)} $`;
       case 'ANLIK_YURUTUCU_AYAR': return `OTO ön onay ${p.after?.autoLive ? 'VAR' : 'YOK'} • TEST ${p.after?.test ? 'AÇIK' : 'KAPALI'} • CANLI ${p.after?.live ? 'AÇIK' : 'KAPALI'} • kapı ${p.after?.gate || '?'} • ${p.after?.marginQuote ?? '?'} $ × ${p.after?.leverage ?? '?'}x • en çok ${p.after?.maxPositions ?? '?'}`;
       case 'ANLIK_JEV_IZIN': return `${p.by || 'JEV'}: ${(Array.isArray(p.allowed) ? p.allowed : []).join(' • ') || 'hepsi YOK'}`;
+      case 'SPARTACUS_ACILDI': return `${p.mode || ''} ${p.side || ''} ${p.setup || ''} • ${p.marginQuote ?? '?'} $ × ${p.leverage ?? '?'}x • ${p.fillType || ''} • kayma ${p.slippageBps ?? '?'} bps`;
+      case 'SPARTACUS_KAPANDI': return `${p.mode || ''} ${p.side || ''} ${p.setup || ''} • ${p.why || ''} • ${p.sec ?? '?'} sn • net ${Number(p.netUsd || 0).toFixed(2)} $ (${fmtR193(p.rMultiple)})`;
+      case 'SPARTACUS_STOP_TASINDI': return `${p.mode || ''} ${p.side || ''} ${p.from ?? '?'} → ${p.to ?? '?'} (${p.phase || ''}, ${p.reason || ''})`;
+      case 'SPARTACUS_KISMI_KAR': return `${p.mode || ''} ${p.side || ''} kısmi %${Math.round((Number(p.fraction) || 0) * 100)} • +${Number(p.realizedNet || 0).toFixed(2)} $`;
+      case 'SPARTACUS_STOP_IPTAL': return `${p.mode || ''} ${p.side || ''} ${p.reason || 'koruyucu stop emri kurulamadı'}`;
+      case 'SPARTACUS_AYAR': return `TEST ${p.after?.test ? 'AÇIK' : 'KAPALI'} • CANLI ${p.after?.live ? 'AÇIK' : 'KAPALI'} • LONG ${p.after?.longEnabled ? 'AÇIK' : 'KAPALI'} • SHORT ${p.after?.shortEnabled ? 'AÇIK' : 'KAPALI'} • ${p.after?.marginQuote ?? '?'} $ × ${p.after?.leverage ?? '?'}x`;
       case 'TOP3_LESSONS_REPAIRED': return `${p.repaired ?? '?'} ders onarıldı (${clip(p.reason, 40)})`;
       default: return '';
     }
@@ -695,6 +710,7 @@ async function buildSnapshot() {
   const zirve5 = await cached('zirve5', 5000, () => brainGet('/live/zirve5'));
   const kesif = await cached('kesif', 15000, () => brainGet('/live/kesif')); // R2544.148
   const anlik = await cached('anlik', 5000, () => brainGet('/live/anlik')); // R2544.200
+  const spartacus = await cached('spartacus', 4000, () => brainGet('/live/spartacus')); // R2544.217 SPARTACUS
   const movers = await cached('movers', 15000, () => brainGet('/live/movers'));
   // R2544.66 referans projeler ve test sonuçları (Office klasöründeki kayıt; sonuçlar raporlardan, elle güncellenir)
   const research = await cached('research', 60000, async () => { try { return JSON.parse(fs.readFileSync(path.join(HERE, 'research-registry.json'), 'utf8')); } catch { return null; } });
@@ -738,6 +754,7 @@ async function buildSnapshot() {
     zirve5: zirve5?.ok === true ? scrub(zirve5.data) : null,
     kesif: kesif?.ok === true ? scrub(kesif.data) : null, // R2544.148 KEŞİF
     anlik: anlik?.ok === true ? scrub(anlik.data) : null, // R2544.200 ANLIK HAT
+    spartacus: spartacus?.ok === true ? scrub(spartacus.data) : null, // R2544.217 SPARTACUS
     movers: movers?.ok === true ? scrub(movers.data) : null,
     research,
     plans: journalSummary.plans.slice(0, 40),
@@ -801,7 +818,7 @@ const server = http.createServer(async (req, res) => {
       try { parsed = raw ? JSON.parse(raw) : {}; } catch { return send(res, 400, { ok: false, error: 'invalid json' }); }
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parsed = {};
       const r = await brainPost(CONTROL_ROUTES[u.pathname], JSON.stringify(CONTROL_BODY[u.pathname](parsed)));
-      for (const k of ['status', 'account', 'positions', 'burst', 'top3', 'zirve5']) cache.delete(k); cache.delete('kesif'); // R2544.148 // the next snapshot shows the new state
+      for (const k of ['status', 'account', 'positions', 'burst', 'top3', 'zirve5']) cache.delete(k); cache.delete('kesif'); cache.delete('anlik'); cache.delete('spartacus'); // R2544.148/217 // the next snapshot shows the new state
       return send(res, r.status || 502, scrub(r.data || { ok: false, error: r.error || 'core unavailable' }));
     }
     if (req.method !== 'GET') return send(res, 405, { ok: false, error: 'read-only' });

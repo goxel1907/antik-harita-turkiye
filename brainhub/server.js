@@ -11,6 +11,7 @@ const pipeline=require('./pipeline');
 const {openStore}=require('./store');
 const {createLiveController}=require('./live-controller');
 const {createAnlikLane}=require('./anlik-hat'); // R2544.198 ANLIK HAT (gölge, emir yok)
+const {createSpartacus}=require('./spartacus'); // R2544.217 SPARTACUS tek ana strateji & beyin
 const {createJevClient}=require('./jev-decision');
 const {createCommitteeFallback}=require('./decision-failover');
 const {createOpenRouterFreeWorker}=require('./openrouter-free-worker');
@@ -1779,6 +1780,41 @@ async function anlikCommitteePreauth({coins=[],permitSec=150,karne=null}={}){
   return {ok:true,perms,voters:votes.length};
 }
 const anlik=createAnlikLane({root:ROOT,jevPreauth:jev.sovereignAnlikPreauth,goxelCheck:s=>live.anlikGoxel(s),committeePreauth:anlikCommitteePreauth,executor:live.anlikExec,jevDuayen:jev.sovereignAnlikDuayen,journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data')});
+// R2544.217 SPARTACUS STRATEJİSİ — Evren + 9TF SMC/Fibo/Grafik + Mikroyapı + 24s Likidasyon + Goxel + Kurul + GitHub Bilgi + Kalıcı Otopsi Beyni + JEV tek makinede
+async function spartacusCommitteeVote({sym,cand,gx,micro,liq}={}){
+  const system='You are a free-model trading committee member for SPARTACUS. Evaluate this '+cand.side+' '+cand.setup+' setup on '+sym+'. Reply ONLY JSON: {"vote":"APPROVE|REJECT","why":"short"}';
+  const prompt=JSON.stringify({sym,cand,gx,micro,liq});
+  const parse=t=>{try{const m=String(t||'').match(/\{[\s\S]*\}/);const j=JSON.parse(m?m[0]:'');const v=String(j?.vote||'').toUpperCase();return ['APPROVE','REJECT'].includes(v)?{ok:true,vote:v,why:String(j?.why||'').slice(0,80)}:{ok:false};}catch{return {ok:false};}};
+  const r=await deskCommittee.poll({system,prompt,validate:t=>parse(t).ok,parse,size:3,callTimeoutMs:25000});
+  const vs=(r&&r.votes||[]).filter(v=>v.ok&&v.vote);if(!vs.length)return null;
+  const app=vs.filter(v=>v.vote.vote==='APPROVE').length,rej=vs.filter(v=>v.vote.vote==='REJECT').length;
+  return {voters:vs.length,approve:app,reject:rej,majority:app>rej?'APPROVE':(rej>app?'REJECT':'SPLIT')};
+}
+const spFrameCache=new Map();
+async function spartacusFetchFrames(sym){
+  const now=Date.now(),c=spFrameCache.get(sym);
+  if(c&&now-c.at<25000)return c.frames;
+  const eng=require('./engine'),out={};
+  await Promise.all(['5m','15m','1h','4h'].map(async tf=>{
+    try{const r=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=${tf}&limit=80`,{signal:AbortSignal.timeout(8000)});
+      if(r.ok){const raw=await r.json();out[tf]=eng.parseKlines(raw,Date.now());}}catch{}
+  }));
+  if(out['5m']&&out['15m']){spFrameCache.set(sym,{at:now,frames:out});if(spFrameCache.size>60){const k=spFrameCache.keys().next().value;spFrameCache.delete(k);}}
+  return out;
+}
+const spartacus=createSpartacus({
+  root:ROOT,dataDir:require('path').join(ROOT,'data'),...live.spartacusDeps(),
+  fetchUniverse:async c=>{const r=await (await fetch('https://fapi.binance.com/fapi/v1/ticker/24hr',{signal:AbortSignal.timeout(8000)})).json();const ok=(Array.isArray(r)?r:[]).filter(x=>/USDT$/.test(x.symbol)&&Number(x.quoteVolume)>=c.minQuoteVolume);
+    const up=[...ok].sort((a,b)=>Number(b.priceChangePercent)-Number(a.priceChangePercent)).slice(0,6);
+    const dn=[...ok].sort((a,b)=>Number(a.priceChangePercent)-Number(b.priceChangePercent)).slice(0,6);
+    const seen=new Set();return [...up,...dn].filter(x=>!seen.has(x.symbol)&&seen.add(x.symbol));},
+  fetchFrames:spartacusFetchFrames,
+  fetchBook:async sym=>{const r=await (await fetch('https://fapi.binance.com/fapi/v1/ticker/bookTicker?symbol='+encodeURIComponent(sym))).json();return r&&Number(r.bidPrice)>0?{bid:Number(r.bidPrice),ask:Number(r.askPrice),bq:Number(r.bidQty)||null,aq:Number(r.askQty)||null}:null;},
+  microstructureOf:(sym,side)=>{try{const st=market.marketStream?.snapshotForSymbol?.(sym);return st?.preEntryAdverseSelection?.[side==='LONG'?'long':'short']||null;}catch{return null;}},
+  liquidationsOf:(sym,px)=>{try{return market.liquidationHistory?.zonesForSymbol?.(sym,px)||null;}catch{return null;}},
+  committeeVote:spartacusCommitteeVote,jevEntry:jev.sovereignSpartacusEntry,jevManage:jev.sovereignSpartacusManage,log
+});
+live.registerSpartacus(spartacus);
 
 const server=http.createServer(async(req,res)=>{
   try{
@@ -1848,6 +1884,23 @@ const server=http.createServer(async(req,res)=>{
       if(ex&&Object.keys(ex).length){const before=anlik.readConfig().exec;anlik.setConfig({exec:ex});try{store.journal('ANLIK_YURUTUCU_AYAR',null,{before,after:anlik.readConfig().exec,by:'OFFICE'});}catch{}}
       if(typeof body?.enabled==='boolean'){anlik.setConfig({enabled:body.enabled});if(body.enabled)await anlik.start();}
       return send(res,200,anlik.status());
+    }
+    // R2544.217 SPARTACUS STRATEJİSİ — durum + ayar (marj, kaldıraç, LONG/SHORT, TEST/CANLI, JEV, giriş tipi)
+    if(req.method==='GET'&&u.pathname==='/live/spartacus'){return send(res,200,spartacus.status());}
+    if(req.method==='POST'&&u.pathname==='/live/spartacus'){
+      let body;try{body=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
+      const allow=['enabled','test','live','longEnabled','shortEnabled','jevEnabled','committeeEnabled','marginQuote','leverage','maxPositions','entryMode','maxSpreadBps'];
+      const p=body&&typeof body==='object'?Object.fromEntries(Object.entries(body).filter(([k])=>allow.includes(k))):{};
+      if(!Object.keys(p).length)return send(res,400,{ok:false,error:'spartacus patch required'});
+      const bad=[];
+      if('marginQuote' in p&&!(Number(p.marginQuote)>=5&&Number(p.marginQuote)<=5000))bad.push('marj 5-5000 $');
+      if('leverage' in p&&!(Number.isInteger(Number(p.leverage))&&Number(p.leverage)>=10&&Number(p.leverage)<=25))bad.push('kaldıraç 10-25x');
+      if('maxPositions' in p&&!(Number.isInteger(Number(p.maxPositions))&&Number(p.maxPositions)>=1&&Number(p.maxPositions)<=5))bad.push('en çok lot 1-5');
+      if('entryMode' in p&&!['SMART_LIMIT','MARKET'].includes(String(p.entryMode)))bad.push('giriş tipi');
+      if(bad.length)return send(res,400,{ok:false,error:'SPARTACUS_INVALID: '+bad.join(', ')});
+      const before=spartacus.readConfig(),after=spartacus.setConfig(p);
+      try{store.journal('SPARTACUS_AYAR',null,{before,after,by:'OFFICE'});}catch{}
+      return send(res,200,spartacus.status());
     }
     if(req.method==='GET'&&u.pathname==='/live/kesif'){
       return send(res,200,live.kesifStatus());
@@ -2635,7 +2688,7 @@ const server=http.createServer(async(req,res)=>{
 
 server.listen(PORT,HOST,()=>{
   log('BrainHub listening on http://'+HOST+':'+PORT);
-  if(process.env.BRAINHUB_ANLIK!=='0'&&!process.env.NODE_TEST_CONTEXT){anlik.start().catch(e=>log('ANLIK START FAIL '+String(e?.message||e).slice(0,120)));live.anlikExec?.start?.();} // R2544.198 gölge hat + R2544.202 yürütücü bekçisi
+  if(process.env.BRAINHUB_ANLIK!=='0'&&!process.env.NODE_TEST_CONTEXT){anlik.start().catch(e=>log('ANLIK START FAIL '+String(e?.message||e).slice(0,120)));live.anlikExec?.start?.();spartacus.start();} // R2544.198 gölge hat + R2544.202 yürütücü + R2544.217 SPARTACUS
   // CLAUDE_R2544_15_LIQUIDATION_HISTORY: tüm piyasa likidasyon kaydı açılışta başlar (analiz beklemeden birikir).
   try{if(process.env.BRAINHUB_LIQ_HISTORY!=='0'&&!process.env.NODE_TEST_CONTEXT){market.liquidationHistory.start();log('LIQUIDATION_HISTORY started '+JSON.stringify(market.liquidationHistory.health()));}}catch(e){log('LIQUIDATION_HISTORY FAIL '+String(e.message||e));}
 });
@@ -2704,7 +2757,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.216';
+const RUNTIME_RELEASE='R2544.217';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

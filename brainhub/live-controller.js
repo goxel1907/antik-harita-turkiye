@@ -10,6 +10,7 @@ const { capacity } = require('./capacity-accounting');
 const path = require('node:path');
 const {createAnlikExecutor,buildAnlikLesson}=require('./anlik-yurutucu'); // R2544.202 ANLIK yürütücü (TEST kâğıt / CANLI Binance, anahtarlar kullanıcıda)
 const anlikLib=require('./anlik-hat');
+const spartacusLib=require('./spartacus'); // R2544.217 SPARTACUS tek ana strateji & beyin
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { LiveAuthorizationRegistry } = require('./live-authorization');
@@ -408,7 +409,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
   const top3SymbolOk=s=>/^[A-Z0-9]{2,24}USDT$/.test(String(s||''));
   const activeTop3For=symbol=>{const s=String(symbol||'').toUpperCase();return Object.values(top3State.active||{}).find(a=>String(a?.symbol||'').toUpperCase()===s)||null;};
   // R2544.202: ANLIK lotu kendi yürütücüsünce yönetilir (10-60 sn); Normal sistemin incelemesi ve lot sayımı ona karışmaz
-  let anlikExec=null;const activeAnlikFor=symbol=>!!(anlikExec&&anlikExec.hasOpen(symbol));
+  let anlikExec=null,spartacusInst=null;const activeAnlikFor=symbol=>!!((anlikExec&&anlikExec.hasOpen(symbol))||(spartacusInst&&spartacusInst.hasOpen(symbol)));
   let top3Busy=false,top3CloseCache={at:0,rows:null};
   // R2544.57 lane selection (user 13.10.2026: "normal sistem seçildiğinde yalnız JEV karar vererek; İlk 3 Avcısı JEV'li ya da
   // JEV'siz; ayrı ayrı, istenildiğinde CANLI'ya"). OTO is the normal lane's on/off while the run is on (STOP turns it off),
@@ -3497,8 +3498,10 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     const sozC=readSozConfig(),sozLive=sozC.enabled===true&&sozWired(); // R2544.158 KEŞİF-SÖZ is a lane of its own (both CANLI buttons carry it)
     // R2544.211 (kullanıcı 01.12: sağ tarafı yalnız başına CANLI'ya alabilmek): ANLIK'ın CANLI anahtarı açıksa ANLIK de bir hattır; gereken bakiye ANLIK marjından
     let anlikLive=false,anlikMargin=null;try{const ac=anlikLib.readConfig(root);anlikLive=ac.enabled===true&&ac.exec?.live===true;anlikMargin=finite(ac.exec?.marginQuote);}catch{}
+    let spLive=false,spMargin=null;try{const sc=spartacusLib.readConfig(root);if(sc.enabled===true&&sc.live===true){spLive=true;anlikLive=true;spMargin=finite(sc.marginQuote);}}catch{}
     if(!normalLive&&!t3Live&&!z5Live&&!sozLive&&!anlikLive)return {ok:false,reasons:['LANES_NONE_SELECTED']};
     const sizes=userSizingStatus(),selected=[...(normalLive?[sizes.normal]:[]),...(normalLive&&lanes.burst?[sizes.burst]:[]),...(t3Live?[sizes.top3]:[]),...(z5Live?[sizes.zirve5]:[]),...(sozLive?[sizes.kesif]:[]),...(anlikLive&&anlikMargin>0?[{marginQuote:anlikMargin}]:[])];
+    if(spLive&&spMargin>0)selected.push({marginQuote:spMargin});
     // Automatic lanes have no fixed margin; the entry still computes their actual size.
     const need=Math.max(0,...selected.filter(x=>finite(x.marginQuote)>0).map(x=>userSizing.balanceRequirement(x.marginQuote,0).requiredAvailable));
     let acc,rows;
@@ -8047,6 +8050,13 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
         return {normal:l.normal===true,ilk3:t3,zirve5:z5,kesifSoz:soz};},journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},clock,dataDir:path.join(root,'data'),
       symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));}})),
     anlikGoxel:async sym=>{if(!/^[A-Z0-9]{1,28}USDT$/.test(String(sym||'')))return null;const {sc,pk}=await gxScreens(sym,clock());return {L:KESIF.goxelEntry('LONG',sc,pk),S:KESIF.goxelEntry('SHORT',sc,pk)};},
+    registerSpartacus:sp=>{spartacusInst=sp;},
+    spartacusDeps:()=>({transport,credentials:()=>currentCredentials(),credentialsReady,armed:()=>armedNow(),testMode:()=>testModeNow(),
+      topUp:m=>testTopUp(m,'SPARTACUS'),
+      balance:()=>{const v=accountSummaryCache.value;return v&&v.ok?{ok:true,kip:testModeNow()?'TEST':'LIVE',available:finite(v.availableBalance),wallet:finite(v.walletBalance),yasSn:Math.round((clock()-accountSummaryCache.at)/1000)}:{ok:false,kip:testModeNow()?'TEST':'LIVE',reason:String((v?.reasons||[])[0]||'HENUZ_OKUNMADI').slice(0,60)};},
+      symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(anlikExec&&anlikExec.hasOpen(s))||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));},
+      goxelCheck:async sym=>{if(!/^[A-Z0-9]{1,28}USDT$/.test(String(sym||'')))return null;const {sc,pk}=await gxScreens(sym,clock());return {L:KESIF.goxelEntry('LONG',sc,pk),S:KESIF.goxelEntry('SHORT',sc,pk)};},
+      journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},recordLearning:(k,s,p)=>{try{store.recordLearning?.(k,s,p);}catch{}},clock}),
     _testKesifTick:()=>kesifTick(), _testKesifState:()=>kesifState, _testTop3Settle:()=>top3Settle(), _testUserCloseTick:n=>userCloseTick(n), _testGoxelLive:()=>goxelLiveTick(), _testDeskLooks:()=>deskLooks,
     _testTop3State:()=>top3State, _testDeskTick:()=>positionDeskTick(), _testDeskGuard:o=>Object.assign(DESK_GUARD,o||{}), _testTop3Ranks:()=>top3Ranks, _testTop3Cooldown:(s,side)=>top3Cooldown(s,side,top3Lib.readTop3Config(root)), testModeActive:testModeNow, _testPaper:()=>paper, _testBurstLossPause:()=>{burstLossCache={at:0,value:null};return burstLossPause();}, _testBurstCloseRecord:burstCloseRecord, _testQueueBurstClose:queueBurstClose, _testBurstClosePending:()=>burstClosePending.map(x=>({...x})), _testRestoreBurstCloses:restoreBurstClosesFromJournal, _testLossStreakPause:lossStreakPause, _testNoteClosedForStreak:noteClosedForStreak, _testReentryBlock:reentryBlock, status, accountSummary, binanceRecoveryProbe, liveReadiness, arm, disarm, execute, executeLeader, configureLeaderAuto, leaderAutoStatus, leaderAutoTick, planWorkerTick, activePositionReviewTick, hasPendingUrgentReview, positionManagerStatus, runnerTick, runnerStatus:runnerSummary, guardStatus:guardSummary, _testRegisterRunner:registerRunner, scalpFastLaneTick, fastLaneStatus:fastLaneSummary, burstArmTick, burstScalpTick, burstStatus, positionLedgerTick, positionsStatus, backfillClosedOutcomes, positionRestStatus, _testState:()=>({leaderAnalysisState,runnerState,burst:burstStatus()}), readPolicy:() => publicPolicy(readPolicy(root)),
     // CLAUDE_R2543: saf yardımcılar testten doğrulanabilsin (davranış değiştirmez, salt okunur).

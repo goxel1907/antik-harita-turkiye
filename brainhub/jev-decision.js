@@ -2164,6 +2164,47 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     const av=choiceValue(a.ask_committee),ai=/^C(\d{1,2})$/.exec(String(av||''));
     return {ok:true,called:true,plans,perms,posActions,ask:ai&&list[Number(ai[1])-1]?list[Number(ai[1])-1].s:null,model:cfg.model,durationMs:out.durationMs,costUsd:out.costUsd,budget:out.budget};
   }
+  // R2544.217 SPARTACUS STRATEJİSİ — Tek Ana Beyin giriş ve aktif pozisyon yönetimi (LONG + SHORT, < 44 kB)
+  async function sovereignSpartacusEntry({sym,candidate,book=null,goxel=null,microstructure=null,liquidations=null,committee=null,brain=null,knowledge=[],userSettings=null}={}){
+    if(!configured)return {ok:false,configured:false,called:false,reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
+    if(!sym||!candidate||!['LONG','SHORT'].includes(candidate.side))return {ok:false,called:false,reason:'SPARTACUS_INPUT_INVALID'};
+    const state={description:'JEV SPARTACUS MASTER BRAIN (FINAL AUTHORITY). One unified strategy combining 9TF SMC/Fibo/Chart Readout, microstructure, 24h observed liquidations, Goxel 9-screen, free committee, cleaned GitHub knowledge, and persistent autopsy brain. '+
+      'Evaluate this '+candidate.side+' '+candidate.setup+' setup on '+sym+'. Fees and slippage destroyed short-horizon market noise; only approve when structural R:R (>=2R), liquidity, flow, and higher-TF context align. '+
+      'Prefer SMART_LIMIT (maker 0.02%, zero slippage) unless momentum clearly demands MARKET_NOW. Never widen stop.',
+      record:{contract:'R2544.217_SPARTACUS_ENTRY',sym,candidate,book,goxel,microstructure,liquidations,committee,brain,knowledge:(Array.isArray(knowledge)?knowledge:[]).slice(0,6),userSettings}};
+    const questions={
+      decision:{type:'choice',instructions:sym+' '+candidate.side+' ('+candidate.setup+', stop '+((candidate.stopPct||0)*100).toFixed(2)+'%, target '+candidate.rr+'R): approve or reject entry?',
+        criteria:{APPROVE:'Approve entry with the structural stop and profit-tracking management.',REJECT:'Reject entry: risk/context/flow/liquidity is not favorable.'}},
+      entry_style:{type:'choice',instructions:'If approved, entry execution style?',
+        criteria:{SMART_LIMIT:'Limit order at top of book (maker 0.02%, avoids market slippage).',MARKET_NOW:'Immediate market order (0.05% taker; use only if fast move justifies slippage).'}},
+      leverage:{type:'choice',instructions:'If approved, leverage (bounded by user setting and liquidation safety)?',
+        criteria:{LEV_10:'10x',LEV_12:'12x',LEV_15:'15x',LEV_20:'20x',LEV_25:'25x'}}
+    };
+    const out=await decisions({model:cfg.model,state,questions},{reserve:true});
+    if(!out.ok)return {ok:false,called:out.called!==false,reason:out.reason||'JEV_FAILED',budget:out.budget};
+    const a=out.data?.answers||{},dec=String(choiceValue(a.decision)||'').toUpperCase();
+    if(!['APPROVE','REJECT'].includes(dec))return {ok:false,called:true,reason:'SPARTACUS_JEV_SCHEMA_MISMATCH',budget:out.budget};
+    const stChoice=String(choiceValue(a.entry_style)||'').toUpperCase();
+    const lv=/^LEV_(10|12|15|20|25)$/.exec(String(choiceValue(a.leverage)||''));
+    return {ok:true,called:true,decision:dec,entryStyle:['SMART_LIMIT','MARKET_NOW'].includes(stChoice)?stChoice:'SMART_LIMIT',leverage:lv?Number(lv[1]):null,costUsd:out.costUsd,durationMs:out.durationMs,budget:out.budget};
+  }
+  async function sovereignSpartacusManage({openPositions=[],brain=null}={}){
+    if(!configured)return {ok:false,configured:false,called:false,reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
+    const list=(Array.isArray(openPositions)?openPositions:[]).filter(p=>p&&p.id&&['LONG','SHORT'].includes(p.side)).slice(0,5);
+    if(!list.length)return {ok:true,called:false,posActions:[]};
+    const state={description:'JEV SPARTACUS ACTIVE POSITION MANAGER. No fixed 60 s timer; profitable trades stay open with breakeven/trailing stop until stopped or you choose EXIT_NOW. '+
+      'For each open position choose HOLD, TIGHTEN (immediately tighten stop), PARTIAL_TP (take 40% profit and move stop to breakeven), or EXIT_NOW (close immediately at market).',
+      record:{contract:'R2544.217_SPARTACUS_MANAGE',openPositions:list,brain}};
+    const questions={};
+    list.forEach((p,i)=>{questions['pos_'+(i+1)]={type:'choice',
+      instructions:p.sym+' '+p.side+' ('+p.setup+', age '+p.ageSec+'s, pnl '+p.pnlR+'R / '+p.pnlPct+'%, mfe '+p.mfeR+'R, stop '+p.stopPhase+'): action?',
+      criteria:{HOLD:'Keep holding with active profit-tracking stop.',TIGHTEN:'Immediately tighten stop closer to lock profit.',PARTIAL_TP:'Close 40% now and lock breakeven stop on remainder.',EXIT_NOW:'Close entire position immediately at market.'}};});
+    const out=await decisions({model:cfg.model,state,questions},{reserve:true});
+    if(!out.ok)return {ok:false,called:out.called!==false,reason:out.reason||'JEV_FAILED',budget:out.budget};
+    const a=out.data?.answers||{},posActions=[];
+    list.forEach((p,i)=>{const act=String(choiceValue(a['pos_'+(i+1)])||'').toUpperCase();if(['HOLD','TIGHTEN','PARTIAL_TP','EXIT_NOW'].includes(act))posActions.push({id:p.id,sym:p.sym,side:p.side,action:act});});
+    return {ok:true,called:true,posActions,costUsd:out.costUsd,durationMs:out.durationMs,budget:out.budget};
+  }
   async function sovereignZirve5Gate({symbol:requestedSymbol=null,signal,features,candle=null,chartContext=null,experience=null}={}){
     if(!configured)return {ok:false,configured:false,called:false,decision:'REJECT_ENTRY',reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
     const symbol=String(requestedSymbol||chartContext?.symbol||'').toUpperCase()||null;
@@ -2502,6 +2543,6 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
   return {config:cfg,localStatus,remoteStatus,billingStatus,billingSnapshot,probe,judge,judgeExit,
     sovereignPass1:routed(sovereignPass1),sovereignFinal:routed(sovereignFinal),sovereignLesson,sovereignKnowledgeReview,
     sovereignBurstArm:routed(sovereignBurstArm),sovereignBurstExit:routed(sovereignBurstExit),sovereignTop3Gate,
-    sovereignPositionDesk,sovereignZirve5Gate,sovereignAnlikPreauth,sovereignAnlikDuayen,sovereignExit:routed(sovereignExit),budgetStatus};
+    sovereignPositionDesk,sovereignZirve5Gate,sovereignAnlikPreauth,sovereignAnlikDuayen,sovereignSpartacusEntry,sovereignSpartacusManage,sovereignExit:routed(sovereignExit),budgetStatus};
 }
 module.exports={prepareDecisionRequest,rankKnowledgeByPacket,compactPass1Questions,compactMemoryForPass1Routing,compactPass2Questions,compactPass2Record,compactMemoryForPass2Final,compactPass2QuestionsResidual,compactPass2RecordResidual,compactMemoryForPass2Residual,MAX_DECISION_REQUEST_BYTES,PASS1_TARGET_BYTES,PASS2_TARGET_BYTES,OTHER_TARGET_BYTES,protectedCoreTruth,compactChartNarrative,compactCortexReference,compactMemoryForDecision,CHECKS,EXIT_CHECKS,SOVEREIGN_EVIDENCE,decisionQuestions,exitDecisionQuestions,DEFAULTS,normalizeConfig,sanitizedKeyMetadata,noulProbability,choiceValue,compactDecisionRecord,compactSovereignEvidence,compactExperienceMemory,compactSignature,dynamicKnowledgeReference,sovereignFinalConsistency,createJevClient};
