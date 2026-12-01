@@ -98,7 +98,7 @@ test('R2544.206 menü (R2544.204 düzeltmesi): fazı ne olursa olsun karnesi en 
 });
 
 test('R2544.204 bağlantı ve Office: sunucu JEV duayeni hatta verir; kapı listesinde ilk JEV duayen; kart planı, menüyü, kurulu, maliyeti gösterir', () => {
-  assert.match(srv, /executor:live\.anlikExec,jevDuayen:jev\.sovereignAnlikDuayen,/); assert.match(srv, /\['JEV_DUAYEN','KURAL','GOXEL'/);
+  assert.match(srv, /executor:live\.anlikExec,jevDuayen:jev\.sovereignAnlikDuayen,/); assert.match(srv, /\['JEV_DUAYEN','BULGU','KURAL','GOXEL'/); /* R2544.210 BULGU kapısı */
   assert.match(html, /eg=\[\['JEV_DUAYEN','JEV duayen \(son söz JEV\)'\]/);
   for (const x of ['👑 JEV DUAYEN — son karar JEV', 'günlük ≈', 'menü (JEV\'e: kanıtlanmış en iyi 8 + en çok 4 yeni; seçen JEV)', 'JEV kurula sordu', 'JEV kendisi (şimdi gir)', '<b>JEV karar verir</b>']) assert.ok(html.includes(x), x);
   assert.match(html, /ANLIK_DUAYEN_PLAN:\['s','JEV duayen planı'\]/); assert.match(osrv, /case 'ANLIK_DUAYEN_PLAN':/);

@@ -8,7 +8,7 @@
 // Ücret: maker %0,02 (bekleyen emir, yalnız fiyat emrin İÇİNDEN geçerse dolar), taker %0,05 (stop / süre). İşlem tutarı 400 $.
 const fs = require('fs'), path = require('path'), { createOrdu } = require('./anlik-ordu'), { safeLeverage } = require('./anlik-yurutucu');
 
-const ANLIK_VERSION = 'R2544.209-ANLIK';
+const ANLIK_VERSION = 'R2544.210-ANLIK';
 const MAKER = 0.0002, TAKER = 0.0005, NOTIONAL = 400;
 const VARIANTS = [
   { k: 'DONUS_MAKER_60S', sig: 'DONUS', entry: 'MAKER', side: 'LONG', tp: 0.004, sl: 0.004, max: 60e3, exp: 5e3 },
@@ -37,7 +37,9 @@ const DEFAULTS = { enabled: true, topN: 10, minQuoteVolume: 5e6, jevEverySec: 60
 // R2544.202 yürütücü: TEST ve CANLI anahtarı ayrı, ikisi de varsayılan KAPALI (kullanıcı açar). Marj kullanıcının rakamı; kaldıraç 10x..20x; en çok 5 lot.
 // LIDER = ordunun SÖZ verdiği kurgu (seçimden önce ve SONRA artıda); JEV_LIDER = + o coin/yön için taze JEV izni. Varsayılan JEV_LIDER (koordineli).
 // JEV_DUAYEN = JEV'in planı (son söz JEV): menüdeki çalışanı izle ya da şimdi gir. Varsayılan.
-const EXEC_GATES = ['JEV_DUAYEN', 'KURAL', 'GOXEL', 'JEV', 'JEV_GOXEL', 'KARNE', 'JEV_KARNE', 'LIDER', 'JEV_LIDER'];
+// R2544.210 (kullanıcı 01.12: "sağ taraf kârlı; sağ tarafı CANLI'da seçmek için ne yapacağız?"): BULGU = sağdaki sanal cüzdanın çalışanı
+// (emilim tersi • hemen • 60 sn) doğrudan işler; JEV bu kapıda karar vermez, kaldıraç = varsayılan ayar.
+const EXEC_GATES = ['JEV_DUAYEN', 'BULGU', 'KURAL', 'GOXEL', 'JEV', 'JEV_GOXEL', 'KARNE', 'JEV_KARNE', 'LIDER', 'JEV_LIDER'];
 // R2544.208 (kullanıcı 01.12): kaldıraç en az 10x, en çok 25x, JEV seçer; 'leverage' = JEV seçmezse kullanılan varsayılan
 const EXEC_DEFAULTS = { test: false, live: false, gate: 'JEV_DUAYEN', marginQuote: 15, maxPositions: 5, leverage: 10, maxLeverage: 25, autoLive: false, liveBy: null, autoLiveAt: null };
 // R2544.203 OTO CANLI (kullanıcı 30.11: "tek tık ile CANLI'ya alacak şekilde; sonuçlar iyi olursa sen CANLI açacak gibi ayarlamış ol"):
@@ -147,6 +149,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
       if (lot.duayen) { const r = duayenRec[lot.duayen] || (duayenRec[lot.duayen] = { n: 0, win: 0, net: 0 }); r.n++; r.net += net; if (net > 0) r.win++;
         const q = ((duayenSym[lot.sym] || (duayenSym[lot.sym] = {}))[lot.k.side] || (duayenSym[lot.sym][lot.k.side] = { n: 0, net: 0 })); q.n++; q.net += net; } },
     onOpen: (k, sym, lot, s) => { const pol = [];
+      if (k.id === SANAL.bulguId) pol.push('BULGU'); // R2544.210 sağdaki sanal cüzdanın çalışanı
       if (s.phase === 'SOZ' && k.giris !== 'BEKLE' && !k.jev) { pol.push('LIDER'); if (permFresh(sym, k.side, lot.at)) pol.push('JEV_LIDER'); } // politika: SÖZ sahibi + piyasa emirli
       const p = plan.get(sym); if (p && p.id === k.id && lot.at - p.at <= cfg.permitSec * 1000) { pol.push('JEV_DUAYEN'); p.used = (p.used || 0) + 1; lot.duayen = p.kind; } // R2544.204 JEV'in planı
       const planLev = p && p.id === k.id && lot.at - p.at <= cfg.permitSec * 1000 && Number.isFinite(p.leverage) ? p.leverage : null; // R2544.208 JEV'in kaldıracı
