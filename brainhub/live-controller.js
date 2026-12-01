@@ -8,7 +8,7 @@ const { sameExecutionClose } = require('./close-idempotency');
 const { marketStream } = require('./market');
 const { capacity } = require('./capacity-accounting');
 const path = require('node:path');
-const {createAnlikExecutor}=require('./anlik-yurutucu'); // R2544.202 ANLIK yürütücü (TEST kâğıt / CANLI Binance, anahtarlar kullanıcıda)
+const {createAnlikExecutor,buildAnlikLesson}=require('./anlik-yurutucu'); // R2544.202 ANLIK yürütücü (TEST kâğıt / CANLI Binance, anahtarlar kullanıcıda)
 const anlikLib=require('./anlik-hat');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
@@ -8035,6 +8035,12 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     // R2544.198 ANLIK HAT (gölge): Goxel PRO'nun giriş öncesi 9 ekran okuması, iki yön; yalnız okuma (REST), emir yok
     anlikExec:(anlikExec=createAnlikExecutor({transport,credentials:()=>currentCredentials(),credentialsReady,armed:()=>armedNow(),testMode:()=>testModeNow(),
       readExec:()=>anlikLib.readConfig(root).exec,topUp:m=>testTopUp(m,'ANLIK'),
+      // R2544.212 ANLIK HAFIZASI: kapanan her gerçek/kâğıt ANLIK lotu ana beyne ders (kendi hafızası, en çok 500; olay akışı + öğrenim kaydı)
+      onLesson:rec=>{const lesson=buildAnlikLesson(rec,top3Lib.buildLesson);
+        const file=path.join(root,'data','anlik','anlik-dersler.json');let list=[];try{list=JSON.parse(fs.readFileSync(file,'utf8'));if(!Array.isArray(list))list=[];}catch{}
+        if(!list.some(l=>l.id===lesson.id)){list.push(lesson);if(list.length>500)list=list.slice(-500);try{fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file+'.tmp',JSON.stringify(list));fs.renameSync(file+'.tmp',file);}catch{}}
+        try{store.journal('ANLIK_LESSON',rec.sym,lesson);}catch{}
+        try{store.recordLearning?.('ANLIK_LESSON',rec.sym,{...lesson,setup:'ANLIK_'+rec.variant,outcomePct:lesson.resultPct!==null?lesson.resultPct*100:null,authority:'ANLIK_LANE_MEMORY'});}catch{}},
       // R2544.203 CANLI'ya hazırlık: bakiye yalnız önbellekten (ağ çağrısı yok); 'CANLI'ya geç' ile hangi hatların da başlayacağı
       balance:()=>{const v=accountSummaryCache.value;return v&&v.ok?{ok:true,kip:testModeNow()?'TEST':'LIVE',available:finite(v.availableBalance),wallet:finite(v.walletBalance),yasSn:Math.round((clock()-accountSummaryCache.at)/1000)}:{ok:false,kip:testModeNow()?'TEST':'LIVE',reason:String((v?.reasons||[])[0]||'HENUZ_OKUNMADI').slice(0,60)};},
       lanes:()=>{const l=readLanes();let t3=false,z5=false,soz=false;try{t3=top3Lib.readTop3Config(root).enabled===true;}catch{}try{z5=z5Lib.readConfig(root).enabled===true;}catch{}try{soz=readSozConfig().enabled===true;}catch{}

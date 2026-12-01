@@ -9,7 +9,7 @@
 // Marj = kullanıcının rakamı (varsayılan 15 $), kaldıraç 10x..20x (kullanıcı seçer), en çok 5 açık lot, coin başına 1 lot.
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 
-const EXEC_VERSION = 'R2544.209-ANLIK-YURUTUCU';
+const EXEC_VERSION = 'R2544.212-ANLIK-YURUTUCU';
 const finite = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 const r4 = v => Number.isFinite(v) ? Number(v.toFixed(4)) : null;
 // R2544.208 (kullanıcı 01.12: "min 10x max 25x; kaldıraca JEV karar verecek"): JEV'in seçtiği kaldıraç; tasfiye her zaman stoptan sonra (sabit kural 2):
@@ -24,7 +24,7 @@ function filtersOf(si) {
   return { lotStep: finite(lot.stepSize), minQty: finite(lot.minQty) || 0, maxQty: finite(lot.maxQty), tickSize: finite(by('PRICE_FILTER').tickSize), minNotional: finite(by('MIN_NOTIONAL').notional) || 0 };
 }
 
-function createAnlikExecutor({ transport, credentials = () => null, credentialsReady = c => !!c, armed = () => false, testMode = () => true, readExec = () => ({}), balance = () => null, lanes = () => null,
+function createAnlikExecutor({ transport, credentials = () => null, credentialsReady = c => !!c, armed = () => false, testMode = () => true, readExec = () => ({}), balance = () => null, lanes = () => null, onLesson = null,
   symbolBusy = () => false, topUp = async () => {}, journal = () => {}, log = () => {}, clock = () => Date.now(), dataDir = null, autoTimers = true } = {}) {
   const dir = dataDir ? path.join(dataDir, 'anlik') : null; if (dir) try { fs.mkdirSync(dir, { recursive: true }); } catch {}
   const openFile = dir ? path.join(dir, 'yurutucu-acik.json') : null;
@@ -88,7 +88,7 @@ function createAnlikExecutor({ transport, credentials = () => null, credentialsR
         transport.placeRunnerStop({ symbol: sym, side, hedgeMode: hm, quantity: executed, triggerPrice: stopPx, clientAlgoId: 'ANS' + id, credentials: creds }),
         transport.placeTakeProfit({ symbol: sym, side, hedgeMode: hm, quantity: executed, triggerPrice: tpPx, clientAlgoId: 'ANT' + id, credentials: creds })]);
       const lot = { id, key, sym, side, variant, gate, mode, qty: executed, entryPrice: ep, signalPx: px, stopPx, tpPx, stopAlgoId: stop.ok ? stop.algoId : null, tpAlgoId: tp.ok ? tp.algoId : null,
-        hedge: hm, leverage: p.leverage, leverageWant: finite(leverage), leverageBy: levBy, marginQuote: c.marginQuote, openedAt: clock(), signalAt: t0, maxMs, facts, status: 'OPEN' };
+        hedge: hm, leverage: p.leverage, leverageWant: finite(leverage), leverageBy: levBy, marginQuote: c.marginQuote, slPct, tpPct, openedAt: clock(), signalAt: t0, maxMs, facts, status: 'OPEN' };
       if (!stop.ok) { // stopsuz lot yaşamaz
         lots.set(id, lot); const r = await closeLot(lot, 'STOP_KONAMADI'); journal('ANLIK_GERCEK_IPTAL', sym, { id, mode, side, variant, stop: stop.reason || null, close: r });
         return { ok: false, reason: 'ANLIK_STOP_PROTECTION_FAILED', orderPlaced: true };
@@ -125,7 +125,10 @@ function createAnlikExecutor({ transport, credentials = () => null, credentialsR
       grossUsd: r4(gross), feeUsd: r4(fee), netUsd: r4(net), facts: l.facts || null };
     recent.push(rec); while (recent.length > 60) recent.shift(); lots.delete(l.id); save();
     if (dir) try { fs.appendFileSync(path.join(dir, 'gercek-' + new Date(clock()).toISOString().slice(0, 10) + '.jsonl'), JSON.stringify(rec) + '\n'); } catch {}
-    journal('ANLIK_GERCEK_KAPANDI', l.sym, rec); return { ok: true, ...rec };
+    journal('ANLIK_GERCEK_KAPANDI', l.sym, rec);
+    // R2544.212 (sabit kural A: "açılan bütün işlemler beyne yazılır"; kullanıcı 01.12: "bunca işlem beyne doğru iletiliyor mu?"): ders olarak ana beyne
+    if (typeof onLesson === 'function') { try { onLesson({ ...rec, stopPx: l.stopPx, tpPx: l.tpPx, slPct: l.slPct ?? null, openedAt: l.openedAt, closedAt: clock(), leverageBy: l.leverageBy || null }); } catch (e) { lastError = 'ders: ' + String(e?.message || e).slice(0, 80); } }
+    return { ok: true, ...rec };
   }
   // Yönetim: süre dolan lot hemen kapanır (bekleme kapısı yok); borsada stop/hedef çalıştıysa lot kapanmış sayılır, artan emir silinir.
   async function manage() {
@@ -154,4 +157,10 @@ function createAnlikExecutor({ transport, credentials = () => null, credentialsR
   return { open, manage, warm, hasOpen, status, start, stop, _test: { lots, prep, closeLot, finalize, cfgNow } };
 }
 
-module.exports = { createAnlikExecutor, EXEC_VERSION, filtersOf, safeLeverage };
+// R2544.212 ANLIK dersi: ana beynin ders biçimi (top3 buildLesson) + ANLIK alanları; R = net / (lot × stop mesafesi)
+const ANLIK_XT = { HEDEF: 'TOP3_TAKE_PROFIT', STOP: 'TOP3_STOP', SURE: 'TOP3_TIME_EXIT', BORSA: 'TOP3_STOP_OR_EXTERNAL', STOP_KONAMADI: 'TOP3_SYSTEM_CLOSE' };
+function buildAnlikLesson(rec, buildLesson) { const notional = (finite(rec.marginQuote) || 0) * (finite(rec.leverage) || 0), risk = notional * (finite(rec.slPct) || 0);
+  const lot = { id: 'anlik-' + rec.id, symbol: rec.sym, side: rec.side, rule: 'ANLIK_' + String(rec.variant || '').slice(0, 60), mode: rec.mode, entryPrice: rec.entry, exitPrice: rec.exit, stopPct: finite(rec.slPct), tpPrice: finite(rec.tpPx), openedAt: rec.openedAt, closedAt: rec.closedAt };
+  return { ...buildLesson(lot, { netPnl: rec.netUsd, rMultiple: risk > 0 ? Number((rec.netUsd / risk).toFixed(3)) : null, exitType: ANLIK_XT[rec.why] || 'TOP3_SYSTEM_CLOSE' }, null),
+    lane: 'ANLIK', variant: rec.variant, gate: rec.gate, leverage: rec.leverage, leverageBy: rec.leverageBy || null, marginQuote: rec.marginQuote, feeUsd: rec.feeUsd, why: rec.why, sec: rec.sec, screenFacts: rec.facts || null }; }
+module.exports = { createAnlikExecutor, EXEC_VERSION, filtersOf, safeLeverage, buildAnlikLesson };

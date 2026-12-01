@@ -2131,8 +2131,8 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       // JEV'e ölçülmüş veri gider, yorum ve kota gitmez. Karar JEV'in.
       'Fees: taker 0.05% each way, about 0.40 USD per 400 USD trade; every record you see is already after fees. The office-wide average was negative on 30.11-01.12, while some employees in record.menu stayed profitable after they were selected - judge each on its own record and the live facts. '+
       'NONE, FOLLOW and NOW are equally valid answers; there is no quota in either direction - decide each coin yourself. '+
-      'record.karne.yourPlans = the after-fee results of YOUR plans so far (forward, never backfilled) - learn from them. ask_committee: name ONE coin if you want the committee\'s view in your next round (it never trades).',
-      record:{contract:'R2544.211_ANLIK_DUAYEN',planSec,fees:{takerPct:0.05,roundTripUsdPer400:0.4},menu:mn,karne:karne&&typeof karne==='object'?karne:null,coins:list}};
+      'record.karne.yourPlans = the after-fee results of YOUR plans so far (forward, never backfilled) - learn from them; record.karne.brain.findings = entry conditions that separated better from worse trades (hint); record.karne.executed = the executor\'s real/paper trades. ask_committee: name ONE coin if you want the committee\'s view in your next round (it never trades).',
+      record:{contract:'R2544.212_ANLIK_DUAYEN',planSec,fees:{takerPct:0.05,roundTripUsdPer400:0.4},menu:mn,karne:karne&&typeof karne==='object'?karne:null,coins:list}};
     const questions={};
     list.forEach((c,i)=>{const crit={NONE:'No trade on this coin now.'};
       for(const m of mn)crit[m.key]='Follow '+m.key+': '+m.side+' '+m.method+(m.mirror?' (mirror)':'')+', hold '+m.holdSec+' s'+((m.firingNow||[]).includes(String(c.s).replace(/USDT$/,''))?' - FIRING NOW here':'');

@@ -6,9 +6,9 @@
 // coin başına ön izin: LONG/SHORT/İKİSİ/YOK, 150 sn geçerli) -> yürütücü (250 ms'de bir; izin olan coinde koşul oluşunca HEMEN).
 // Aynı sinyaller dört kapıyla AYNI ANDA ölçülür: KURAL (kapısız), GOXEL, JEV, JEV_GOXEL (koordineli). JEV cevap veremezse izin yok.
 // Ücret: maker %0,02 (bekleyen emir, yalnız fiyat emrin İÇİNDEN geçerse dolar), taker %0,05 (stop / süre). İşlem tutarı 400 $.
-const fs = require('fs'), path = require('path'), { createOrdu } = require('./anlik-ordu'), { safeLeverage } = require('./anlik-yurutucu');
+const fs = require('fs'), path = require('path'), { createOrdu } = require('./anlik-ordu'), { safeLeverage, buildAnlikLesson } = require('./anlik-yurutucu'), top3Lib = require('./top3-hunter');
 
-const ANLIK_VERSION = 'R2544.211-ANLIK';
+const ANLIK_VERSION = 'R2544.212-ANLIK';
 const MAKER = 0.0002, TAKER = 0.0005, NOTIONAL = 400;
 const VARIANTS = [
   { k: 'DONUS_MAKER_60S', sig: 'DONUS', entry: 'MAKER', side: 'LONG', tp: 0.004, sl: 0.004, max: 60e3, exp: 5e3 },
@@ -100,6 +100,12 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
       found.sort((a, b) => Math.abs(b.farkUsd) - Math.abs(a.farkUsd)); if (found.length) out[v.k] = { n: rows.length, ortUsd: r4(rows.reduce((p, q) => p + q.net, 0) / rows.length), isaretler: found.slice(0, limit) }; }
     return out; }
   let lastDersAt = 0, execOpened = 0;
+  // R2544.212 GÖLGE HAFIZASI (JEV planları + Bulgu): ana beyin ders biçimi, 400 $ işlem ölçeği, en çok 2000; dakikada bir diske, 10 dakikada bir olay akışına özet
+  const golgeFile = dataDir ? path.join(dataDir, 'anlik', 'anlik-golge-dersler.json') : null; let golgeDers = [], golgeSay = 0, golgeYeni = 0, golgeOzetAt = 0;
+  if (golgeFile) try { const j = JSON.parse(fs.readFileSync(golgeFile, 'utf8')); if (Array.isArray(j)) golgeDers = j.slice(-2000); } catch {}
+  function golgeKaydet(now = clock()) { if (golgeFile && golgeYeni) { try { fs.mkdirSync(path.dirname(golgeFile), { recursive: true }); fs.writeFileSync(golgeFile + '.tmp', JSON.stringify(golgeDers)); fs.renameSync(golgeFile + '.tmp', golgeFile); } catch {} }
+    if (golgeYeni && now - golgeOzetAt >= 600e3) { golgeOzetAt = now; const son = golgeDers.slice(-golgeYeni), by = {}; for (const l of son) { const b = by[l.gate] || (by[l.gate] = { n: 0, win: 0, netUsd: 0 }); b.n++; if (l.verdict === 'WIN') b.win++; b.netUsd += Number(l.netPnl) || 0; }
+      journal('ANLIK_GOLGE_DERS', null, { yeni: son.length, kapilar: Object.fromEntries(Object.entries(by).map(([g, b]) => [g, { n: b.n, kazananPct: Math.round(100 * b.win / b.n), netUsd: Number(b.netUsd.toFixed(2)) }])) }); golgeYeni = 0; } }
   // R2544.205 sanal cüzdanlar (disk: data/anlik/sanal-cuzdan.json; yeniden açılışta açık sanal lotlar kapanmış sayılmaz, serbest bırakılır)
   const walFile = dataDir ? path.join(dataDir, 'anlik', 'sanal-cuzdan.json') : null;
   const walDefs = [{ id: 'DUAYEN', ad: "JEV duayen — yürütücünün kapısı (şu an " + cfg.exec.gate + ')', match: i => i.policies.includes(cfg.exec.gate) },
@@ -145,7 +151,12 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
   // R2544.202 ORDU: 1782 kurgu aynı veride; SÖZ sahibi kurgu (HEMEN/TEYİT girişli) açtığı AN yürütücüye gider (LIDER / JEV_LIDER kapısı)
   const permFresh = (sym, side, now) => { const p = perm.get(sym); return !!(p && now - p.at <= cfg.permitSec * 1000 && (side === 'LONG' ? p.long : p.short) === true); };
   const ordu = createOrdu({ market: { get: s => S.get(s), signal: (sig, side, x, now) => signal({ sig, side }, x, now) }, clock, dataDir, journal, protectedIds: [SANAL.bulguId],
-    onClose: (lot, net, now) => { for (const g of lot.policy || []) polPush(g, net, now); if (lot.wallets && lot.wallets.length) walClose(lot.wallets, 'ORDU|' + lot.k.id + '|' + lot.sym, net, now);
+    onClose: (lot, net, now, x = {}) => { for (const g of lot.policy || []) polPush(g, net, now);
+      // R2544.212 (kullanıcı 01.12: "bu da test değil mi, neden yazılmıyor?"): gölgenin ÖNEMLİ işlemleri (JEV'in planları + Bulgu) ana beyin biçiminde
+      // ayrı GÖLGE hafızasına ders olarak yazılır (dakikada ~5 000 gölge işlemin hepsi değil: gerçek derslerin hafızasını silerdi).
+      const dg = (lot.policy || []).find(g => g === 'JEV_DUAYEN' || g === 'BULGU'); if (dg) { try { golgeDers.push(buildAnlikLesson({ id: 'g' + lot.at.toString(36) + '-' + lot.sym + '-' + lot.k.id.length + '-' + golgeSay++, mode: 'GOLGE', sym: lot.sym, side: lot.k.side,
+        variant: lot.k.id, gate: dg, entry: lot.entry, exit: x.exit ?? null, why: x.why || null, netUsd: Number(net.toFixed(4)), feeUsd: Number((x.fee || 0).toFixed(4)), marginQuote: 40, leverage: 10, slPct: lot.d,
+        tpPx: lot.tp, openedAt: lot.at, closedAt: now, sec: Math.round((now - lot.at) / 100) / 10, facts: null }, top3Lib.buildLesson)); if (golgeDers.length > 2000) golgeDers.splice(0, golgeDers.length - 2000); golgeYeni++; } catch {} } if (lot.wallets && lot.wallets.length) walClose(lot.wallets, 'ORDU|' + lot.k.id + '|' + lot.sym, net, now);
       if (lot.duayen) { const r = duayenRec[lot.duayen] || (duayenRec[lot.duayen] = { n: 0, win: 0, net: 0 }); r.n++; r.net += net; if (net > 0) r.win++;
         const q = ((duayenSym[lot.sym] || (duayenSym[lot.sym] = {}))[lot.k.side] || (duayenSym[lot.sym][lot.k.side] = { n: 0, net: 0 })); q.n++; q.net += net; } },
     onOpen: (k, sym, lot, s) => { const pol = [];
@@ -277,7 +288,11 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
       committee: (() => { const k = kurulGorus.get(sym); return k && now - k.at <= 600e3 ? { ageSec: Math.round((now - k.at) / 1000), long: k.long, short: k.short, votes: k.votes ?? null } : null; })() };
   }
   function duayenKarne() { return { yourPlans: { ...kanit('JEV_DUAYEN'), byKind: Object.fromEntries(Object.entries(duayenRec).map(([k, r]) => [k === 'IZLE' ? 'FOLLOW' : 'NOW', { n: r.n, netUsd: r4(r.net), winPct: r.n ? Math.round(100 * r.win / r.n) : null }])) },
-    army: ordu.karne(3) }; }
+    army: ordu.karne(3),
+    // R2544.212 (kullanıcı 01.12: "bunca işlem beyne doğru iletiliyor mu?"): R2544.204'ten beri JEV'e gitmeyen beyin bulguları + yürütücünün gerçek/kâğıt sonuçları
+    brain: { note: 'which entry conditions separated better and worse trades (median split, both halves >= 8; a hint, not proof)', findings: nedenler(2) },
+    executed: (() => { const ex = executor ? executor.status() : null; if (!ex) return null; const r = (ex.recent || []).slice(0, 10).map(t => ({ mode: t.mode, sym: t.sym, side: t.side, variant: t.variant, why: t.why, sec: t.sec, netUsd: t.netUsd, leverage: t.leverage }));
+      return { note: 'real (LIVE) / paper (TEST) ANLIK trades of the executor, after fees; each is also stored as a lesson in the brain', stats: ex.stats || null, last10: r }; })() }; }
   function karneDigest() { const out = {}; for (const v of VARIANTS) { const k = stats.KURAL[v.k], j = stats.JEV[v.k], last = k.list.slice(-KARNE.last);
       out[v.k] = { side: v.side, ...(v.mirrorOf ? { mirrorOf: v.mirrorOf } : {}), ruleOnly: { n: k.n, netUsd: r4(k.net), last30NetUsd: r4(last.reduce((a, b) => a + b, 0)) }, withYourPermit: { n: j.n, netUsd: r4(j.net), winPct: j.n ? Math.round(100 * j.win / j.n) : null } }; }
     return { note: 'net USD after fees per 400 USD trade, measured in THIS lane since start (forward, no backfill)', variants: out,
@@ -338,7 +353,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     if (autoTimers) timers = [setInterval(() => { try { tick(); } catch {} }, 250), setInterval(refreshTop, 5 * 60e3),
       setInterval(() => { jevRound().catch(() => {}); }, cfg.jevEverySec * 1000), setInterval(() => { goxelRound().catch(() => {}); }, cfg.goxelEverySec * 1000),
       setInterval(() => { const now = clock(); if (want.length && (now - net.lastBook > 5000 || now - net.lastTrade > 15000)) { net.reconnects++; net.lastBook = net.lastTrade = now; connect(want); } }, 1000),
-      setInterval(() => { try { otoCanli(); polSave(); walSample(); } catch (e) { log('ANLIK OTO ' + String(e?.message || e).slice(0, 80)); } }, 60e3),
+      setInterval(() => { try { otoCanli(); polSave(); walSample(); golgeKaydet(); } catch (e) { log('ANLIK OTO ' + String(e?.message || e).slice(0, 80)); } }, 60e3),
       setInterval(() => { const now = clock(); if (now - lastDersAt >= 600e3) { lastDersAt = now; const nd = nedenler(1), ks = Object.keys(nd); if (ks.length) journal('ANLIK_DERS', null, { bulgular: ks.slice(0, 6).map(k => ({ tur: k, ...nd[k].isaretler[0] })) }); } }, 60e3),
       setInterval(() => { sample(); if (dir) try { fs.writeFileSync(path.join(dir, 'ozet.json'), JSON.stringify(status(), null, 1)); } catch {} }, 60e3)];
     if (autoTimers) { setTimeout(() => goxelRound().catch(() => {}), 2000); setTimeout(() => jevRound().catch(() => {}), Math.min(cfg.warmSec * 1000, 120e3)); }
@@ -369,6 +384,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
         lastPlans, menu: lastMenu, karne: duayenKarne().yourPlans, jevKendisi: ordu.jevKendisi(), kurul: [...kurulGorus.entries()].map(([s, k]) => ({ s, long: k.long, short: k.short, ageSec: Math.round((now - k.at) / 1000) })),
         maliyet: (() => { const per = jevStats.ok ? jevStats.costUsd / jevStats.ok : null; return { cagri: jevStats.calls, cevap: jevStats.ok, toplamUsd: r4(jevStats.costUsd), cagriBasiUsd: per === null ? null : Number(per.toFixed(6)),
           gunlukTahminUsd: per === null ? null : r4(per * 86400 / cfg.jevEverySec), aylikTahminUsd: per === null ? null : r4(per * 86400 * 30 / cfg.jevEverySec) }; })() },
+      golgeHafiza: { ders: golgeDers.length, sonDers: golgeDers.slice(-5).reverse().map(l => ({ gate: l.gate, symbol: l.symbol, side: l.side, verdict: l.verdict, netPnl: l.netPnl, exitType: l.exitType })) },
       sanal: walStatus(now),
       oto: { kurallar: OTO, onay: cfg.exec.autoLive, onayAt: cfg.exec.autoLiveAt, canliAcan: cfg.exec.liveBy, kanit: kanit(cfg.exec.gate),
         kapilar: Object.fromEntries(Object.keys(policy).map(g => [g, (({ n, netUsd, gecti }) => ({ n, netUsd, gecti }))(kanit(g))])) },
@@ -378,6 +394,6 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
       series: series.slice(-360), recentTrades: recentTrades.slice(-30).reverse(), recentDecisions: recentDecisions.slice(-15).reverse() };
   }
   return { start, stop, status, readConfig: () => readConfig(root), setConfig: patch => { const c = writeConfig(root, patch); cfg = c; if (!c.enabled && running) stop(); return c; },
-    _test: { wallets, walSample, walStatus, walOpen, walClose, plan, duayenRec, kurulGorus, duayenKarne, ordu, signal, kanit, otoCanli, policy, polSave, polPush, onBook, onAgg, onForce, karneDigest, sample, nedenler, facts, brain, tick, jevRound, goxelRound, setTop: t => { top = t; }, perm, gx, coinFacts } };
+    _test: { golgeDers: () => golgeDers, golgeKaydet, wallets, walSample, walStatus, walOpen, walClose, plan, duayenRec, kurulGorus, duayenKarne, ordu, signal, kanit, otoCanli, policy, polSave, polPush, onBook, onAgg, onForce, karneDigest, sample, nedenler, facts, brain, tick, jevRound, goxelRound, setTop: t => { top = t; }, perm, gx, coinFacts } };
 }
 module.exports = { createAnlikLane, readConfig, writeConfig, VARIANTS, GATES, KARNE, ANLIK_VERSION, MAKER, TAKER };

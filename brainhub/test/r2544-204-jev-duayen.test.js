@@ -28,7 +28,7 @@ test('R2544.204 JEV duayen sorusu: coin başına girme / menüdeki çalışanı 
   assert.equal(r.ok, true); const q = seen.body.questions;
   assert.deepEqual(Object.keys(q.coin_1.criteria), ['NONE', 'P1', 'P2', 'LONG_NOW_60S', 'LONG_NOW_300S', 'SHORT_NOW_60S', 'SHORT_NOW_300S']);
   assert.match(q.coin_1.criteria.P1, /FIRING NOW here/, 'tetikteki çalışan o coinde işaretli'); assert.doesNotMatch(q.coin_2.criteria.P1, /FIRING NOW/);
-  assert.ok(q.ask_committee.criteria.C2.includes('C2USDT')); assert.equal(seen.body.state.record.contract, 'R2544.211_ANLIK_DUAYEN'); assert.match(seen.body.state.description, /FINAL decision maker/);
+  assert.ok(q.ask_committee.criteria.C2.includes('C2USDT')); assert.equal(seen.body.state.record.contract, 'R2544.212_ANLIK_DUAYEN'); assert.match(seen.body.state.description, /FINAL decision maker/);
   assert.deepEqual(r.plans.C1USDT, { choice: 'P1', kind: 'IZLE', side: 'LONG', id: 'IGNE_L|ASIL|OYN2|H1|300s|HEMEN', leverage: null });
   assert.deepEqual(r.plans.C2USDT, { choice: 'LONG_NOW_300S', kind: 'SIMDI', side: 'LONG', id: 'JEV_SIMDI_L|300s', leverage: null });
   assert.deepEqual(r.plans.C5USDT, { choice: 'SHORT_NOW_60S', kind: 'SIMDI', side: 'SHORT', id: 'JEV_SIMDI_S|60s', leverage: null }); /* R2544.208: kaldıraç cevabı yoksa null */
