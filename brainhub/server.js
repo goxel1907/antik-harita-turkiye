@@ -1858,7 +1858,7 @@ const server=http.createServer(async(req,res)=>{
       // R2544.57: the APK also gets the lanes (in tradingMode.run) and a compact İlk 3 summary
       // R2544.78: the phone also gets the balance (15 s cache: the phone's polling adds at most one account read per 15 s)
       if(u.searchParams.get('compact')==='1'){let account=null;try{account=await live.accountSummary({maxAgeMs:15000});}catch(e){account={ok:false,reasons:[String(e?.message||e)]};}
-        return send(res,200,require('./mobile-status').mobileStatus({...report,top3:live.top3Status(),zirve5:live.z5Status(),kesif:live.kesifStatus(),account}));}
+        return send(res,200,require('./mobile-status').mobileStatus({...report,top3:live.top3Status(),zirve5:live.z5Status(),kesif:live.kesifStatus(),spartacus:spartacus.status(),account}));}
       return send(res,200,report);
     }
     // CLAUDE_V113_POSITION_LEDGER: açık pozisyonlar (Binance) + kapanan işlemler (sonuç, R, çıkış, giriş nedeni). Salt-okunur.
@@ -1899,7 +1899,7 @@ const server=http.createServer(async(req,res)=>{
       if('entryMode' in p&&!['SMART_LIMIT','MARKET'].includes(String(p.entryMode)))bad.push('giriş tipi');
       if(bad.length)return send(res,400,{ok:false,error:'SPARTACUS_INVALID: '+bad.join(', ')});
       const before=spartacus.readConfig(),after=spartacus.setConfig(p);
-      try{store.journal('SPARTACUS_AYAR',null,{before,after,by:'OFFICE'});}catch{}
+      try{store.journal('SPARTACUS_AYAR',null,{before,after,by:body?.source==='APK'?'APK':'OFFICE'});}catch{}
       return send(res,200,spartacus.status());
     }
     if(req.method==='GET'&&u.pathname==='/live/kesif'){
@@ -2757,7 +2757,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.217';
+const RUNTIME_RELEASE='R2544.218';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

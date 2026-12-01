@@ -89,6 +89,24 @@ function mobileStatus(status={}){
       ogr:ks.learning?{st:ks.learning.state,t:ks.learning.tr,n:ks.learning.all?.n||0}:null,
       ogr2:ks.learning2?{st:ks.learning2.state,t:ks.learning2.tr,n:ks.learning2.all?.n||0}:null,suru:ks.herd?.avg??null,soz:ks.soz?{e:ks.soz.enabled===true,g:ks.soz.goxelExit===true,h:(ks.soz.holders||[]).length,a:(ks.soz.active||[]).length,r:(ks.soz.recent||[])[0]?{s:ks.soz.recent[0].symbol,d:ks.soz.recent[0].side,o:ks.soz.recent[0].opened===true,w:ks.soz.recent[0].reason||null}:null}:null,
       iz:ks.iz?{at:ks.iz.last?.at||null,c:ks.iz.last?.coins??0,o:ks.iz.open??0,f:(ks.iz.last?.fired||[]).slice(0,8).map(x=>({d:x.d,s:String(x.s||'').replace(/USDT$/,''),side:x.side,st:x.stop}))}:null};}
-  out.compact=true;out.mobileContract='R2544.78_PC_STATUS';out.mobileFeatures='R2544.217';return out;
+  // R2544.218 SPARTACUS for the phone: compact config, 8 gears, open lots, TEST/LIVE scorecards, side/setup matrix, recent decisions/autopsies
+  const sp=status.spartacus;
+  if(sp&&typeof sp==='object'&&sp.ok!==false){
+    const c=sp.config||{},stOf=x=>x?{n:x.n??0,w:x.winPct??null,net:x.netUsd??0,gross:x.grossUsd??0,fee:x.feeUsd??0,R:x.sumR??0,avgR:x.avgR??null,medR:x.medR??null,exBest:x.exBestUsd??0,h1:x.h1Usd??0,h2:x.h2Usd??0,slip:x.avgSlipBps??null}:null;
+    out.spartacus={
+      version:sp.version||null,mode:sp.mode||null,armed:sp.armed===true,active:sp.activeNow===true,
+      cfg:pick(c,['enabled','test','live','longEnabled','shortEnabled','jevEnabled','committeeEnabled','marginQuote','leverage','maxPositions','entryMode','maxSpreadBps']),
+      gears:(sp.gears||[]).slice(0,8).map(g=>({id:g.id,ad:g.ad,ok:g.ok===true,ozet:String(g.ozet||'').slice(0,90)})),
+      open:(sp.open||[]).slice(0,5).map(l=>pick(l,['id','mode','sym','side','setup','fillType','entry','curPx','stop','target','leverage','marginQuote','sec','pnlPct','pnlR','mfeR','slippageBps','stopPhase','partialDone'])),
+      stats:{test:stOf(sp.stats?.TEST),live:stOf(sp.stats?.LIVE),all:stOf(sp.stats?.ALL)},
+      bySide:{LONG:stOf(sp.bySide?.LONG),SHORT:stOf(sp.bySide?.SHORT)},
+      bySetup:Object.fromEntries(Object.entries(sp.bySetup||{}).slice(0,5).map(([k,v])=>[k,stOf(v)])),
+      kb:sp.knowledge?{usable:sp.knowledge.usable??0,filtered:sp.knowledge.filteredStubs??0}:null,
+      decisions:(sp.recentDecisions||[]).slice(0,6).map(d=>({at:d.at,sym:String(d.sym||'').replace(/USDT$/,''),side:d.side||null,setup:d.setup||null,act:d.action||null,why:String(d.reason||d.jev||'').slice(0,80)})),
+      autopsies:(sp.recentAutopsies||[]).slice(0,5).map(a=>({at:a.at,sym:String(a.sym||'').replace(/USDT$/,''),side:a.side||null,mode:a.mode||null,why:a.why||null,net:a.netUsd??0,R:a.rMultiple??null,txt:String(a.autopsyTr||'').slice(0,140)})),
+      err:sp.lastError||null
+    };
+  }
+  out.compact=true;out.mobileContract='R2544.78_PC_STATUS';out.mobileFeatures='R2544.218';return out;
 }
 module.exports={mobileStatus};

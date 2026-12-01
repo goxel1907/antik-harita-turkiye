@@ -11,7 +11,7 @@ const engine = require('./engine'), chartReadoutLib = require('./chart-readout')
 const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 
-const SPARTACUS_VERSION = 'R2544.217-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.218-SPARTACUS';
 const DEFAULT_CFG = {
   enabled: true,
   test: false,
@@ -732,6 +732,14 @@ function createSpartacus({
             }
             if (jev.entryStyle === 'MARKET_NOW' || jev.entryStyle === 'SMART_LIMIT') entryStyle = jev.entryStyle;
             if (finite(jev.leverage) >= 10 && finite(jev.leverage) <= cfg.leverage) levWant = finite(jev.leverage);
+          } else {
+            // R2544.218 Fail-Closed: JEV cevap veremezse (kredi/ağ) kör açılmaz; yalnız Kurul APPROVE çoğunluğu (en az 2 oy) varsa geçer.
+            const commOk = cfg.committeeEnabled && comm && comm.majority === 'APPROVE' && (comm.approve || 0) >= 2;
+            if (!commOk) {
+              block('SPARTACUS_JEV_UNAVAILABLE_NO_COMMITTEE_APPROVAL', sym, { side: cand.side, setup: cand.setup, jevErr: jev?.reason || 'NO_RESPONSE', comm: comm || null });
+              continue;
+            }
+            pushDecision({ at: clock(), sym, side: cand.side, setup: cand.setup, action: 'COMMITTEE_FAILOVER_APPROVE', score: cand.score, reason: 'JEV cevapsız • Kurul çoğunluğu onayladı (' + comm.approve + '/' + comm.voters + ')' });
           }
         }
 

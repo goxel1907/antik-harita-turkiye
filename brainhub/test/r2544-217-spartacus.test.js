@@ -290,3 +290,52 @@ test('R2544.217 SPARTACUS: wiring in server.js, live-controller.js, office-serve
   assert.match(html, /SPARTACUS STRATEJİSİ/);
   assert.match(html, /function renderSpartacus/);
 });
+
+test('R2544.218 SPARTACUS fail-closed: JEV unavailable blocks unless Committee approves >= 2; mobileStatus projects spartacus', async () => {
+  const { mobileStatus } = require('../mobile-status');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-fc-'));
+  spLib.writeConfig(root, { enabled: true, test: true, live: false, jevEnabled: true, committeeEnabled: true, marginQuote: 20, leverage: 15, entryMode: 'MARKET' });
+
+  const c5L = mkCandles(36, 100, 0.15, { sweep: 'LOW', volSpike: true });
+  const c15L = mkCandles(36, 95, 0.25);
+  const c1hL = mkCandles(36, 90, 0.35);
+
+  let opened = 0;
+  const spNoComm = spLib.createSpartacus({
+    root, dataDir: path.join(root, 'data'),
+    testMode: () => true, armed: () => true, autoTimers: false,
+    fetchUniverse: async () => [{ symbol: 'SOLUSDT', quoteVolume: 80e6, priceChangePercent: 5 }],
+    fetchBook: async () => ({ bid: 100, ask: 100.02, bq: 50, aq: 50 }),
+    fetchFrames: async () => ({ '5m': c5L, '15m': c15L, '1h': c1hL }),
+    jevEntry: async () => ({ ok: false, reason: 'HTTP_402_NO_CREDITS' }),
+    committeeVote: async () => ({ voters: 3, approve: 1, reject: 2, majority: 'REJECT' }),
+    transport: { _fetchJson: async () => { opened++; return {}; } }
+  });
+  await spNoComm.scanTick();
+  assert.equal(opened, 0, 'JEV unavailable + committee REJECT MUST block fail-closed');
+  assert.equal(spNoComm.status().telemetry.blocked.SPARTACUS_JEV_UNAVAILABLE_NO_COMMITTEE_APPROVAL, 1);
+
+  // When JEV is unavailable BUT Committee has >= 2 APPROVE majority -> failover records COMMITTEE_FAILOVER_APPROVE
+  const root2 = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-fc2-'));
+  spLib.writeConfig(root2, { enabled: true, test: false, live: false, jevEnabled: true, committeeEnabled: true, marginQuote: 20, leverage: 15 });
+  const spCommOk = spLib.createSpartacus({
+    root: root2, dataDir: path.join(root2, 'data'),
+    testMode: () => true, armed: () => true, autoTimers: false,
+    fetchUniverse: async () => [{ symbol: 'SOLUSDT', quoteVolume: 80e6, priceChangePercent: 5 }],
+    fetchBook: async () => ({ bid: 100, ask: 100.02, bq: 50, aq: 50 }),
+    fetchFrames: async () => ({ '5m': c5L, '15m': c15L, '1h': c1hL }),
+    jevEntry: async () => ({ ok: false, reason: 'TIMEOUT' }),
+    committeeVote: async () => ({ voters: 3, approve: 2, reject: 1, majority: 'APPROVE' })
+  });
+  await spCommOk.scanTick();
+  const st2 = spCommOk.status();
+  assert.ok(st2.recentDecisions.some(d => d.action === 'COMMITTEE_FAILOVER_APPROVE'), 'committee failover approve recorded');
+
+  // mobileStatus projects compact spartacus for Android APK
+  const m = mobileStatus({ spartacus: st2 });
+  assert.equal(m.mobileFeatures, 'R2544.218');
+  assert.ok(m.spartacus && m.spartacus.cfg && m.spartacus.gears.length === 8);
+  assert.equal(m.spartacus.cfg.marginQuote, 20);
+  assert.equal(m.spartacus.cfg.leverage, 15);
+  assert.ok(Array.isArray(m.spartacus.decisions) && m.spartacus.decisions.length >= 1);
+});
