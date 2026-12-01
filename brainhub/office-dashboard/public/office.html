@@ -1862,7 +1862,7 @@ function renderAnlik(s){
   const dec=(a.recentDecisions||[]).map(d=>`<tr><td>${fmtTime(d.t)}</td><td>${esc(d.by)}</td><td>${d.ms!=null?(d.ms/1000).toFixed(1)+' sn':'—'}</td><td style="text-align:left;white-space:normal">${d.reason?esc(d.reason):esc((d.allowed||[]).join(' • ')||'hepsi YOK')}</td></tr>`).join('');
   const tr=(a.recentTrades||[]).map(t=>`<tr><td>${fmtTime(t.t)}</td><td>${esc((AN_GATES.find(x=>x[0]===t.g)||[0,t.g])[1])}</td><td>${esc(anVarName(t.k))}</td><td>${esc(String(t.sym).replace(/USDT$/,''))} ${esc(t.side)}</td><td>${t.sec} sn</td><td>${esc(t.why)}</td><td>${anUsd(t.netUsd)}</td></tr>`).join('');
   const ex=a.executor,eg=[['JEV_DUAYEN','JEV duayen (son söz JEV)'],['JEV_LIDER','JEV + ofis lideri (SÖZ)'],['LIDER','Ofis lideri (SÖZ)'],...AN_GATES.map(([g,n])=>[g,n])];
-  const exBar=ex?`<div class="an-ex" role="group" aria-label="Gerçek yürütücü"><b>Gerçek yürütücü</b>`+
+  const exBar=ex?`<div class="an-ex" id="anExBar" role="group" aria-label="Gerçek yürütücü"><b>Gerçek yürütücü</b>`+
     `<button id="anExTest" class="${ex.enabled?.test?'on':''}">TEST (kâğıt): ${ex.enabled?.test?'AÇIK':'KAPALI'}</button>`+
     `<button id="anExLive" class="live ${ex.enabled?.live?'on':''}">CANLI (Binance): ${ex.enabled?.live?'AÇIK'+(ex.liveBy==='OTO'?' (OTO açtı)':' (sen açtın)'):'KAPALI — tek tık'}</button>`+
     `<button id="anExAuto" class="${ex.autoLive?'on':''}" title="Sonuçlar baştan sabit eşikleri geçerse CANLI kendiliğinden açılır; aynı kural tersinden kapatır">OTO CANLI ön onayı: ${ex.autoLive?'VAR — geri al':'YOK — ver'}</button>`+
@@ -1918,7 +1918,11 @@ function renderAnlik(s){
     `<table><tr><th>kip</th><th>açık lot</th><th>süre</th><th>giriş</th><th>stop (borsada)</th><th>hedef</th><th>kaldıraç</th></tr>${xo||'<tr><td colspan="7">açık lot yok</td></tr>'}</table>`+
     `<table style="margin-top:6px"><tr><th>saat</th><th>kip</th><th>çalışan</th><th>coin</th><th>süre</th><th>çıkış</th><th>net</th></tr>${xr||'<tr><td colspan="7">henüz gerçek/kâğıt işlem yok</td></tr>'}</table>`+
     `<div class="an-mut">Atlananlar: ${esc(Object.entries(ex.skips||{}).map(([k,v])=>k.replace(/^ANLIK_/,'')+' '+v).join(' • ')||'yok')}${ex.lastError?' • son hata: '+esc(ex.lastError):''}. Yürütücü yalnız piyasa emriyle girer (hemen / teyitli çalışanlar); stop ve hedef borsada; süre dolunca kapatır.</div></div>`:'';
-  el.innerHTML=top+exBar+`<div class="an-grid">`+svBox+duBox+hzBox+ofBox+exBox+
+  // R2544.209 (kullanıcı 01.12: "marj/poz/kaldıraç değiştirmek istediğimde panel yenileniyor, Kaydet yapılmıyor"): kart 5 sn'de bir baştan
+  // çiziliyordu; yazılan rakam sunucudakiyle eziliyordu. Kullanıcı bir kutuya yazıyorsa (odakta ya da kaydedilmemiş değişiklik) yürütücü satırı
+  // Kaydet'e kadar yeniden çizilmez; kartın geri kalanı akmaya devam eder (diğer kartlardaki 'dataset.dirty' kuralıyla aynı).
+  const oldBar=document.getElementById('anExBar'),keepBar=!!(ex&&oldBar&&(oldBar.dataset.dirty==='1'||oldBar.contains(document.activeElement)));
+  el.innerHTML=top+(keepBar?'<div id="anExBarSlot"></div>':exBar)+`<div class="an-grid">`+svBox+duBox+hzBox+ofBox+exBox+
     `<div class="an-box"><h4>Birikimli net, ücret sonrası (kapı başına)</h4>${anChart(a.series)}</div>`+
     `<div class="an-box"><h4>Kapılar — aynı sinyaller, aynı anda</h4><table><tr><th>kapı</th><th>işlem</th><th>kazanan</th><th>ücret</th><th>net</th><th>işlem başı</th></tr>${gRows}</table>`+
       `<div class="an-mut" style="margin-top:6px">Ölçüm, kanıt değil: en az birkaç gün ve en iyi işlem hariç de artı kalmadan CANLI açılmaz.</div></div>`+
@@ -1937,6 +1941,8 @@ function renderAnlik(s){
   const bt=document.getElementById('anExTest');if(bt)bt.onclick=()=>anExec({test:!(a.executor?.enabled?.test)});
   const bl=document.getElementById('anExLive');if(bl)bl.onclick=()=>anExec({live:!(a.executor?.enabled?.live)},true);
   const ba=document.getElementById('anExAuto');if(ba)ba.onclick=()=>anExec({autoLive:!(a.executor?.autoLive)},false,true);
+  if(keepBar){const sl=document.getElementById('anExBarSlot');if(sl)sl.replaceWith(oldBar);}
+  const nb=document.getElementById('anExBar');if(nb)nb.oninput=()=>{nb.dataset.dirty='1';const sv=document.getElementById('anExSave');if(sv){sv.classList.add('on');sv.textContent='Kaydet • kaydedilmedi';}};
   const bs=document.getElementById('anExSave');if(bs)bs.onclick=()=>anExec({gate:document.getElementById('anExGate').value,marginQuote:Number(document.getElementById('anExMargin').value),maxPositions:Number(document.getElementById('anExMax').value),leverage:Number(document.getElementById('anExLev').value),maxLeverage:Number(document.getElementById('anExMaxLev').value)});
 }
 function anLaneBtn(s){const a=s?.anlik;if(!a)return '';const on=a.enabled===true&&a.running===true;
@@ -1949,7 +1955,7 @@ async function anExec(patch,liveSwitch,autoSwitch){
     if(!confirm(`OTO CANLI ÖN ONAYI vermek üzeresin (gerçek para, Binance).\n\nKural (baştan sabit): seçili kapının politika gölgesi en az 60 işlemde ücret sonrası artı, en iyi işlem hariç de artı, ilk yarı ve ikinci yarı ayrı ayrı artı olursa ANLIK CANLI anahtarı KENDİLİĞİNDEN açılır. Son 60 gölge işlem ya da son 20 gerçek CANLI işlem ekside kalırsa kendiliğinden kapanır.\n\nŞu an: ${kn.n??0}/60 işlem, toplam ${kn.netUsd??0} $, ${kn.gecti?'GEÇTİ':'BEKLİYOR'}. Kenar kanıtlı DEĞİL; bu bir ölçüm kuralıdır, söz değildir.\n\nBir işlem: ${m} $ × ${lev}x = ${m*lev} $; %0,3 stop ≈ ${(m*lev*0.003).toFixed(2)} $ + ücret ≈ ${(m*lev*0.001).toFixed(2)} $; en çok ${ex?.maxPositions??5} lot.\nÇalışma izni (arm) ve diğer hatlar yine sende: OTO arm etmez.\n\nOnaylıyor musun?`))return;}
   if(liveSwitch&&patch.live===true){const sel=o?.secilenlerSonra||{},m=ex?.marginQuote??15,lev=ex?.leverage??10;
     if(!confirm(`CANLI yürütücüyü AÇMAK üzeresin (gerçek para, Binance).\n\nKenar kanıtlı mı? Ofiste SÖZ sahibi çalışan: ${o?.soz??0}. Seçilenlerin seçimden SONRAKİ toplamı: ${sel.n??0} işlem, ${sel.netUsd??0} $ (400 $ işlemde). Bu kanıt değil, ölçümdür.\n\nBir işlem: ${m} $ marj × ${lev}x = ${m*lev} $ (JEV en çok ${ex?.maxLeverage??25}x seçebilir: ${m} $ × ${ex?.maxLeverage??25}x = ${m*(ex?.maxLeverage??25)} $; %2 stop marjın yarısı). %0,3 stop ≈ ${(m*lev*0.003).toFixed(2)} $ + ücret ≈ ${(m*lev*0.001).toFixed(2)} $. En çok ${ex?.maxPositions??5} lot aynı anda.\n\nKarar senin. Açayım mı?`))return;}
-  try{const x=await wcPost('/api/control/anlik',{exec:patch});if(!x.ok)alert('ANLIK yürütücü: yapılmadı — '+wcWhy(x));else{if(last&&x.d&&x.d.version)last.anlik=x.d;renderAnlik(last);}}
+  try{const x=await wcPost('/api/control/anlik',{exec:patch});if(!x.ok)alert('ANLIK yürütücü: yapılmadı — '+wcWhy(x));else{const b=document.getElementById('anExBar');if(b){delete b.dataset.dirty;if(b.contains(document.activeElement))document.activeElement.blur();}if(last&&x.d&&x.d.version)last.anlik=x.d;renderAnlik(last);}}
   catch(e){alert('ANLIK yürütücü: yapılmadı — '+String(e?.message||e));}
 }
 async function anToggle(a){

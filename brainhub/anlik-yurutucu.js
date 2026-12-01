@@ -9,7 +9,7 @@
 // Marj = kullanıcının rakamı (varsayılan 15 $), kaldıraç 10x..20x (kullanıcı seçer), en çok 5 açık lot, coin başına 1 lot.
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 
-const EXEC_VERSION = 'R2544.208-ANLIK-YURUTUCU';
+const EXEC_VERSION = 'R2544.209-ANLIK-YURUTUCU';
 const finite = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 const r4 = v => Number.isFinite(v) ? Number(v.toFixed(4)) : null;
 // R2544.208 (kullanıcı 01.12: "min 10x max 25x; kaldıraca JEV karar verecek"): JEV'in seçtiği kaldıraç; tasfiye her zaman stoptan sonra (sabit kural 2):
@@ -144,7 +144,7 @@ function createAnlikExecutor({ transport, credentials = () => null, credentialsR
     let hesap = null, diger = null; try { hesap = balance(); } catch {} try { diger = lanes(); } catch {}
     return { version: EXEC_VERSION, mode, armed: armed() === true, enabled: { test: c.test, live: c.live }, activeNow: enabledNow(c) && armed() === true, gate: c.gate, marginQuote: c.marginQuote,
       autoLive: c.autoLive, liveBy: c.liveBy, hesap, digerHatlar: diger, credentials: credentialsReady(credentials()) === true,
-      maxPositions: c.maxPositions, leverage: c.leverage, open: [...lots.values()].map(l => ({ id: l.id, mode: l.mode, sym: l.sym, side: l.side, variant: l.variant, entry: l.entryPrice, stop: l.stopPx, target: l.tpPx,
+      maxPositions: c.maxPositions, leverage: c.leverage, maxLeverage: c.maxLeverage, open: [...lots.values()].map(l => ({ id: l.id, mode: l.mode, sym: l.sym, side: l.side, variant: l.variant, entry: l.entryPrice, stop: l.stopPx, target: l.tpPx,
         qty: l.qty, leverage: l.leverage, sec: Math.round((clock() - l.openedAt) / 100) / 10, maxSec: l.maxMs / 1000, stopOnExchange: l.stopAlgoId !== null, targetOnExchange: l.tpAlgoId !== null, status: l.status })),
       recent: recent.slice(-30).reverse(), stats: Object.fromEntries(Object.entries(stats).map(([k, s]) => [k, { n: s.n, kazananPct: s.n ? Math.round(100 * s.win / s.n) : null, brutUsd: r4(s.gross), ucretUsd: r4(s.fee), netUsd: r4(s.net) }])),
       skips: { ...skips }, lastError };
