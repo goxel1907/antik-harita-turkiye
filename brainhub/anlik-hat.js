@@ -8,7 +8,7 @@
 // Ücret: maker %0,02 (bekleyen emir, yalnız fiyat emrin İÇİNDEN geçerse dolar), taker %0,05 (stop / süre). İşlem tutarı 400 $.
 const fs = require('fs'), path = require('path'), { createOrdu } = require('./anlik-ordu'), { safeLeverage, buildAnlikLesson } = require('./anlik-yurutucu'), top3Lib = require('./top3-hunter');
 
-const ANLIK_VERSION = 'R2544.212-ANLIK';
+const ANLIK_VERSION = 'R2544.213-ANLIK';
 const MAKER = 0.0002, TAKER = 0.0005, NOTIONAL = 400;
 const VARIANTS = [
   { k: 'DONUS_MAKER_60S', sig: 'DONUS', entry: 'MAKER', side: 'LONG', tp: 0.004, sl: 0.004, max: 60e3, exp: 5e3 },
@@ -39,7 +39,8 @@ const DEFAULTS = { enabled: true, topN: 10, minQuoteVolume: 5e6, jevEverySec: 60
 // JEV_DUAYEN = JEV'in planı (son söz JEV): menüdeki çalışanı izle ya da şimdi gir. Varsayılan.
 // R2544.210 (kullanıcı 01.12: "sağ taraf kârlı; sağ tarafı CANLI'da seçmek için ne yapacağız?"): BULGU = sağdaki sanal cüzdanın çalışanı
 // (emilim tersi • hemen • 60 sn) doğrudan işler; JEV bu kapıda karar vermez, kaldıraç = varsayılan ayar.
-const EXEC_GATES = ['JEV_DUAYEN', 'BULGU', 'KURAL', 'GOXEL', 'JEV', 'JEV_GOXEL', 'KARNE', 'JEV_KARNE', 'LIDER', 'JEV_LIDER'];
+// R2544.213 LIG = koltuk ligindeki 8 çalışanın işlemleri (koltuk sonrası sonuçla yer değişir); LISTE = JEV listesindeki kanıtlanmış 8 (yalnız gölge karşılaştırma).
+const EXEC_GATES = ['JEV_DUAYEN', 'BULGU', 'LIG', 'KURAL', 'GOXEL', 'JEV', 'JEV_GOXEL', 'KARNE', 'JEV_KARNE', 'LIDER', 'JEV_LIDER'];
 // R2544.208 (kullanıcı 01.12): kaldıraç en az 10x, en çok 25x, JEV seçer; 'leverage' = JEV seçmezse kullanılan varsayılan
 const EXEC_DEFAULTS = { test: false, live: false, gate: 'JEV_DUAYEN', marginQuote: 15, maxPositions: 5, leverage: 10, maxLeverage: 25, autoLive: false, liveBy: null, autoLiveAt: null };
 // R2544.203 OTO CANLI (kullanıcı 30.11: "tek tık ile CANLI'ya alacak şekilde; sonuçlar iyi olursa sen CANLI açacak gibi ayarlamış ol"):
@@ -109,7 +110,8 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
   // R2544.205 sanal cüzdanlar (disk: data/anlik/sanal-cuzdan.json; yeniden açılışta açık sanal lotlar kapanmış sayılmaz, serbest bırakılır)
   const walFile = dataDir ? path.join(dataDir, 'anlik', 'sanal-cuzdan.json') : null;
   const walDefs = [{ id: 'DUAYEN', ad: "JEV duayen — yürütücünün kapısı (şu an " + cfg.exec.gate + ')', match: i => i.policies.includes(cfg.exec.gate) },
-    { id: 'BULGU', ad: 'Bulgu: emilim tersi • hemen • 60 sn (01.12 sabitlendi)', match: i => i.kid === SANAL.bulguId }];
+    { id: 'BULGU', ad: 'Bulgu: emilim tersi • hemen • 60 sn (01.12 sabitlendi)', match: i => i.kid === SANAL.bulguId },
+    { id: 'LIG', ad: 'Koltuk Ligi: 8 koltuk, koltuk sonrası sonuçla yer değişir', match: i => i.policies.includes('LIG') }]; // R2544.213
   const walNew = (id, now) => ({ id, start: SANAL.baslangic, realized: 0, fee: 0, n: 0, win: 0, peak: SANAL.baslangic, maxDD: 0, open: {}, skip: {}, last: [], series: [], kayitAt: now, yenidenAcilis: 0 });
   const wallets = {}; for (const d of walDefs) wallets[d.id] = walNew(d.id, clock());
   if (walFile) try { const j = JSON.parse(fs.readFileSync(walFile, 'utf8')); for (const d of walDefs) { const w = j?.w?.[d.id]; if (w && Number.isFinite(w.realized)) wallets[d.id] = { ...walNew(d.id, w.kayitAt || clock()), ...w, open: {}, yenidenAcilis: (w.yenidenAcilis || 0) + (Object.keys(w.open || {}).length ? 1 : 0) }; } } catch {}
@@ -162,6 +164,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     onOpen: (k, sym, lot, s) => { const pol = [];
       if (k.id === SANAL.bulguId) pol.push('BULGU'); // R2544.210 sağdaki sanal cüzdanın çalışanı
       if (s.phase === 'SOZ' && k.giris !== 'BEKLE' && !k.jev) { pol.push('LIDER'); if (permFresh(sym, k.side, lot.at)) pol.push('JEV_LIDER'); } // politika: SÖZ sahibi + piyasa emirli
+      if (k.giris !== 'BEKLE' && !k.jev) { if (ordu.isSeated(k.id)) pol.push('LIG'); if (ordu.inListe(k.id, lot.at)) pol.push('LISTE'); } // R2544.213 koltuk ligi / eski liste (gölge yarışı)
       const p = plan.get(sym); if (p && p.id === k.id && lot.at - p.at <= cfg.permitSec * 1000) { pol.push('JEV_DUAYEN'); p.used = (p.used || 0) + 1; lot.duayen = p.kind; } // R2544.204 JEV'in planı
       const planLev = p && p.id === k.id && lot.at - p.at <= cfg.permitSec * 1000 && Number.isFinite(p.leverage) ? p.leverage : null; // R2544.208 JEV'in kaldıracı
       lot.wallets = walOpen({ key: 'ORDU|' + k.id + '|' + sym, sym, side: k.side, kid: k.id, at: lot.at, policies: pol, slPct: lot.d, leverage: planLev }); // R2544.205 sanal cüzdan
@@ -386,6 +389,8 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
           gunlukTahminUsd: per === null ? null : r4(per * 86400 / cfg.jevEverySec), aylikTahminUsd: per === null ? null : r4(per * 86400 * 30 / cfg.jevEverySec) }; })() },
       golgeHafiza: { ders: golgeDers.length, sonDers: golgeDers.slice(-5).reverse().map(l => ({ gate: l.gate, symbol: l.symbol, side: l.side, verdict: l.verdict, netPnl: l.netPnl, exitType: l.exitType })) },
       sanal: walStatus(now),
+      lig: { ...ordu.ligStatus(now), karsilastirma: { LIG: kanit('LIG'), LISTE: kanit('LISTE') },
+        not: "Gölge yarışı: JEV'in listesi değişmez. Eski liste = JEV listesindeki kanıtlanmış 8 (ömür boyu karne); lig = koltuk sonrası sonuç. Aynı işlem ölçeği (400 $), ücret sonrası." },
       oto: { kurallar: OTO, onay: cfg.exec.autoLive, onayAt: cfg.exec.autoLiveAt, canliAcan: cfg.exec.liveBy, kanit: kanit(cfg.exec.gate),
         kapilar: Object.fromEntries(Object.keys(policy).map(g => [g, (({ n, netUsd, gecti }) => ({ n, netUsd, gecti }))(kanit(g))])) },
       brain: { ornek: Object.fromEntries(Object.entries(brain).map(([k, a]) => [k, a.length])), nedenler: nedenler(3) },
@@ -396,4 +401,4 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
   return { start, stop, status, readConfig: () => readConfig(root), setConfig: patch => { const c = writeConfig(root, patch); cfg = c; if (!c.enabled && running) stop(); return c; },
     _test: { golgeDers: () => golgeDers, golgeKaydet, wallets, walSample, walStatus, walOpen, walClose, plan, duayenRec, kurulGorus, duayenKarne, ordu, signal, kanit, otoCanli, policy, polSave, polPush, onBook, onAgg, onForce, karneDigest, sample, nedenler, facts, brain, tick, jevRound, goxelRound, setTop: t => { top = t; }, perm, gx, coinFacts } };
 }
-module.exports = { createAnlikLane, readConfig, writeConfig, VARIANTS, GATES, KARNE, ANLIK_VERSION, MAKER, TAKER };
+module.exports = { createAnlikLane, readConfig, writeConfig, VARIANTS, GATES, EXEC_GATES, KARNE, ANLIK_VERSION, MAKER, TAKER };

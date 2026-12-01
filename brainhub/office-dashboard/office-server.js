@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.188-R2544.212-JEV-Brain';
+const OFFICE_VERSION = '2.5.189-R2544.213-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -363,6 +363,7 @@ function eventDetail(kind, p) {
       case 'TOP3_SIGNAL': return `${p.side || ''} ${p.rule || ''}`.trim();
       case 'TOP3_BLOCKED': case 'ZIRVE5_BLOCKED': return `${p.side || ''} açılmadı: ${p.reason || p.result?.reason || '?'}${p.result?.reasonDetail ? ' (' + p.result.reasonDetail + ')' : ''}`.trim();
       case 'ANLIK_DERS': return (Array.isArray(p.bulgular) ? p.bulgular : []).slice(0, 3).map(b => `${b.tur}: ${b.kosul} ${b.ayirma === 'evet/hayır' ? (b.farkUsd > 0 ? 'evetken' : 'hayırken') : (b.farkUsd > 0 ? 'yüksekken' : 'düşükken')} daha iyi (fark ${Math.abs(Number(b.farkUsd) || 0).toFixed(2)} $/işlem, n${b.dusukN}+${b.yuksekN})`).join(' • ');
+      case 'ORDU_LIG': { const o = p.olaylar || [], d = o.filter(x => x.type === 'DUSTU'), g = o.filter(x => x.type === 'GIRDI'); return o.some(x => x.type === 'BASLADI') ? `koltuk ligi başladı • ${(p.koltuklar || []).length} koltuk` : `${d.length} koltuğunu kaybetti • ${g.length} koltuğa oturdu${g[0] ? ' • örn. ' + clip(g[0].id, 60) : ''}`; }
       case 'ORDU_ISE_ALIM': return `işe alınan ${(p.alinan || []).length} • emekli ${(p.emekli || []).length}${(p.alinan || [])[0] ? ' • örn. ' + clip(p.alinan[0].id, 50) : ''}`;
       case 'ORDU_TERFI': case 'ORDU_SOZ': case 'ORDU_DUSTU': return `${clip(p.id, 60)} • ${p.n ?? p.oosN ?? '?'} işlem ${Number(p.netUsd ?? p.oosNetUsd ?? 0).toFixed(2)} $`;
       case 'ANLIK_GERCEK_ACILDI': return `${p.mode || ''} ${p.side || ''} ${clip(p.variant, 60)} • ${p.marginQuote ?? '?'} $ × ${p.leverage ?? '?'}x • ${p.latencyMs ?? '?'} ms`;

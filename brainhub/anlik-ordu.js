@@ -13,7 +13,7 @@
 //   SÖZ/TERFİ -> DÜŞTÜ: terfi sonrası son 30 işlemin toplamı < 0 (en az 20 işlemde). Düşen yeniden terfi etmez (bu çalışma boyunca).
 // Ücret: giriş HEMEN/TEYİT taker %0,05, BEKLE maker %0,02; çıkış her zaman taker %0,05 (gerçek yürütücü gibi). İşlem 400 $.
 const fs = require('fs'), path = require('path');
-const ORDU_VERSION = 'R2544.211-ORDU';
+const ORDU_VERSION = 'R2544.213-ORDU';
 const MAKER = 0.0002, TAKER = 0.0005, NOTIONAL = 400;
 const RULES = { promoteN: 30, sozN: 20, dropN: 30, cooldownMs: 60e3, teyitMs: 2000, teyitAgainst: 0.5, bekleMs: 5000, minStop: 0.0015, maxStop: 0.02 };
 const SIGNALS = [
@@ -38,9 +38,17 @@ const JEV_KURGU = [['L', 60e3], ['L', 300e3], ['S', 60e3], ['S', 300e3]].map(([s
 // JEV'in listesi: 8 kanıtlanmış (en az 50 işlem) + en çok 4 yeni çalışan (en az 30 işlem, özgeçmişiyle) — şanslı çırak kanıtlanmışın yerini kapmasın.
 const HR = { everyMs: 3600e3, fireMinN: 200, fireMax: 20, parentMinN: 100, parentTop: 10, newMinN: 30, newSlots: 4,
   sure: [10e3, 30e3, 60e3, 120e3, 180e3, 300e3, 600e3], stop: ['OYN0.5', 'OYN0.75', 'OYN1', 'OYN1.5', 'OYN2', 'OYN3'], hedef: [0.5, 0.75, 1, 1.5, 2, 3] };
+// R2544.213 KOLTUK LİGİ (kullanıcı 01.12: "işe alınan başarılılar daha başarılı olmak için çok çalışmalı; işten atılma tehdidi, yerini kaybetme korkusu;
+// alttan gelenlerin de koltuğu kapma isteği"). Çalışan bir kuraldır, korkmaz; lig SEÇER. Koltuğun ölçüsü koltuğa oturduktan SONRAKİ sonuçtur:
+// ömür boyu biriken toplam koltuğu korumaz (01.12 14:38: JEV listesindeki 8 koltuğun 6'sı son 30 işlemde eksiydi, koltuğu ömür toplamıyla tutuyordu).
+// Eşikler baştan sabit: 8 koltuk; başlangıçta JEV listesindeki kanıtlanmış 8 (eski liste) oturur. Saatte bir: koltukta en az 20 işlem yapmış ve
+// koltuktaki son 30 işlemi en kötü olan çalışan; son 30 işlemi ondan iyi VE artıda olan, en az 50 işlemli, son 24 saatte çalışmış en iyi adayla yer
+// değiştirir (saatte en çok 2; aynı yöntem-yönden en çok 2 koltuk; boş koltuk artıdaki en iyi adayla dolar). Düşen kalıcı dışlanmaz, yeniden aday olur
+// (faz önemli değil). Koltuktaki çalışan emekli edilmez. JEV'in listesi DEĞİŞMEZ: lig gölgede eski listeyle yarışır (politika kapıları LIG / LISTE).
+const LIG = { seats: 8, everyMs: 3600e3, minSeatN: 20, formN: 30, formMinN: 20, minN: 50, freshMs: 24 * 3600e3, maxSwaps: 2, famMax: 2, listeMs: 60e3 };
 const kidOf = k => `${k.sig}_${k.sigSide[0]}|${k.yon}|${k.stop}|H${k.hedef}|${k.sure / 1000}s|${k.giris}`;
 const r4 = v => Number.isFinite(v) ? Number(v.toFixed(4)) : null;
-const blank = () => ({ n: 0, win: 0, gross: 0, fee: 0, net: 0, best: -Infinity, phase: 'ADAY', promotedAt: null, p1n: 0, p1net: 0, oos: { n: 0, net: 0, best: -Infinity, last: [] }, iptal: 0, sozAt: null, droppedAt: null });
+const blank = () => ({ n: 0, win: 0, gross: 0, fee: 0, net: 0, best: -Infinity, phase: 'ADAY', promotedAt: null, p1n: 0, p1net: 0, oos: { n: 0, net: 0, best: -Infinity, last: [] }, iptal: 0, sozAt: null, droppedAt: null, son: [], lastAt: null });
 
 function createOrdu({ market, clock = () => Date.now(), dataDir = null, journal = () => {}, onOpen = null, onClose = null, protectedIds = [] } = {}) {
   const korunan = new Set(protectedIds); // R2544.211: sağdaki sanal cüzdanın çalışanı (Bulgu) emekli edilmez
@@ -52,9 +60,17 @@ function createOrdu({ market, clock = () => Date.now(), dataDir = null, journal 
   function addHire(spec) { if (!spec || KB[spec.id]) return false; KB[spec.id] = spec; hires.push(spec); if (!st.has(spec.id)) st.set(spec.id, blank());
     const key = spec.sig + '|' + spec.sigSide; if (!bySig.has(key)) bySig.set(key, []); bySig.get(key).push(spec); return true; }
   function retire(id) { if (!KB[id] || retired.has(id)) return false; retired.add(id); const k = KB[id], key = k.sig + '|' + k.sigSide, l = bySig.get(key); if (l) bySig.set(key, l.filter(x => x.id !== id)); return true; }
+  // R2544.213 koltuk ligi durumu (diskte ordu-karne.json içinde 'lig')
+  const seats = [], ligLog = []; let ligStart = null, lastLig = 0, ligSwaps = 0, liste = { at: -Infinity, ids: new Set() };
+  function ligLoad(L) { if (!L || typeof L !== 'object') return;
+    for (const x of Array.isArray(L.seats) ? L.seats : []) if (x && KB[x.id] && !retired.has(x.id) && !seats.some(q => q.id === x.id) && seats.length < LIG.seats)
+      seats.push({ id: x.id, at: Number(x.at) || clock(), n: Number(x.n) || 0, win: Number(x.win) || 0, net: Number(x.net) || 0, son: Array.isArray(x.son) ? x.son.filter(Number.isFinite).slice(-LIG.formN) : [] });
+    if (Array.isArray(L.log)) ligLog.push(...L.log.slice(-60)); if (Number.isFinite(L.startedAt)) ligStart = L.startedAt; if (Number.isFinite(L.lastLig)) lastLig = L.lastLig; if (Number.isFinite(L.swaps)) ligSwaps = L.swaps; }
   if (file) try { const j0 = JSON.parse(fs.readFileSync(file, 'utf8')); for (const h of Array.isArray(j0?.hires) ? j0.hires : []) addHire(h); for (const id of Array.isArray(j0?.retired) ? j0.retired : []) retire(id);
-    if (Array.isArray(j0?.hrLog)) hrLog.push(...j0.hrLog.slice(-100)); if (Number.isFinite(j0?.lastHr)) lastHr = j0.lastHr; } catch {}
+    if (Array.isArray(j0?.hrLog)) hrLog.push(...j0.hrLog.slice(-100)); if (Number.isFinite(j0?.lastHr)) lastHr = j0.lastHr; ligLoad(j0?.lig); } catch {}
   if (file) try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); for (const [id, s] of Object.entries(j?.v || {})) if (st.has(id)) st.set(id, { ...blank(), ...s, best: s.best ?? -Infinity, oos: { ...blank().oos, ...(s.oos || {}), best: s.oos?.best ?? -Infinity } }); } catch {}
+  // R2544.213: her çalışanın son 30 işlemi (koltuk adaylığı). Eski dosyada yoksa seçilenlerin son 30'u (oos.last) zaten en son işlemleridir.
+  for (const s of st.values()) if (!Array.isArray(s.son) || !s.son.length) s.son = Array.isArray(s.oos?.last) ? s.oos.last.filter(Number.isFinite).slice(-LIG.formN) : [];
   const pos = new Map(), wait = new Map(), cool = new Map(); // sym -> Map(key -> lot)
   const symMap = (m, sym) => { let x = m.get(sym); if (!x) { x = new Map(); m.set(sym, x); } return x; };
   let trades = 0, lastSave = 0;
@@ -63,6 +79,7 @@ function createOrdu({ market, clock = () => Date.now(), dataDir = null, journal 
   function openLot(k, sym, entry, feeIn, d, now) { const L = k.side === 'LONG'; const lot = { k, sym, entry, feeIn, at: now, d, tp: L ? entry * (1 + d * k.hedef) : entry * (1 - d * k.hedef), sl: L ? entry * (1 - d) : entry * (1 + d) };
     symMap(pos, sym).set(k.id, lot); if (onOpen) { try { onOpen(k, sym, lot, st.get(k.id)); } catch {} } }
   function record(k, n, gross, fee, now) { const s = st.get(k.id); s.n++; trades++; if (n > 0) s.win++; s.gross += gross; s.fee += fee; s.net += n; s.best = Math.max(s.best, n);
+    if (!Array.isArray(s.son)) s.son = []; s.son.push(r4(n)); if (s.son.length > LIG.formN) s.son.shift(); s.lastAt = now; ligRecord(k.id, n); // R2544.213
     if (s.phase === 'ADAY') { s.p1n++; s.p1net += n; if (s.p1n >= RULES.promoteN && s.p1net > 0 && s.p1net - Math.max(0, s.best) > 0) { s.phase = 'TERFI'; s.promotedAt = now; journal('ORDU_TERFI', null, { id: k.id, n: s.p1n, netUsd: r4(s.p1net) }); } return; }
     const o = s.oos; o.n++; o.net += n; o.best = Math.max(o.best, n); o.last.push(r4(n)); if (o.last.length > RULES.dropN) o.last.shift();
     const lastSum = o.last.reduce((a, b) => a + b, 0);
@@ -93,12 +110,13 @@ function createOrdu({ market, clock = () => Date.now(), dataDir = null, journal 
           else if (k.giris === 'BEKLE') symMap(wait, sym).set(k.id, { k, giris: 'BEKLE', price: L ? x.bid : x.ask, due: now + RULES.bekleMs, d });
           else symMap(wait, sym).set(k.id, { k, giris: 'TEYIT', ref: mid, due: now + RULES.teyitMs, d }); } } }
     if (now - lastHr >= HR.everyMs) { lastHr = now; try { hrCycle(now); } catch {} }
+    if (now - lastLig >= LIG.everyMs) { try { ligCycle(now); } catch {} } // R2544.213 koltuk ligi: ilk turda eski listenin 8'i oturur, sonra saatte bir
     if (file && now - lastSave >= 60e3) { lastSave = now; save(now); } }
   // İşe alım turu: önce kaç yeni çalışan alınabileceği bulunur, sonra o kadar kötü giden emekli olur (ofis küçülmez, büyümez)
   function hrCycle(now = clock()) {
     const active = id => KB[id] && !retired.has(id) && !KB[id].jev, per = ([, s]) => s.net / s.n, menuIds = new Set(menu(8, now).map(m => m.id));
     const parents = [...st.entries()].filter(([id, s]) => active(id) && KB[id].giris !== 'BEKLE' && s.n >= HR.parentMinN && s.net > 0).sort((a, b) => per(b) - per(a)).slice(0, HR.parentTop);
-    const bad = [...st.entries()].filter(([id, s]) => active(id) && !korunan.has(id) && s.n >= HR.fireMinN && s.net < 0 && s.phase !== 'SOZ' && !menuIds.has(id)).sort((a, b) => per(a) - per(b));
+    const bad = [...st.entries()].filter(([id, s]) => active(id) && !korunan.has(id) && s.n >= HR.fireMinN && s.net < 0 && s.phase !== 'SOZ' && !menuIds.has(id) && !seats.some(x => x.id === id)).sort((a, b) => per(a) - per(b));
     const want = Math.min(HR.fireMax, bad.length), out = [];
     for (let round = 0; out.length < want && round < 40; round++) for (const [pid, ps] of parents) { if (out.length >= want) break; const p = KB[pid];
       const dims = [HR.sure.filter(v => v !== p.sure).map(v => ({ sure: v })), HR.stop.filter(v => v !== p.stop).map(v => ({ stop: v })), HR.hedef.filter(v => v !== p.hedef).map(v => ({ hedef: v })), [p.giris === 'HEMEN' ? { giris: 'TEYIT' } : { giris: 'HEMEN' }]];
@@ -111,9 +129,33 @@ function createOrdu({ market, clock = () => Date.now(), dataDir = null, journal 
     while (hrLog.length > 100) hrLog.shift();
     if (out.length || fired.length) journal('ORDU_ISE_ALIM', null, { alinan: out.map(h => ({ id: h.id, ebeveyn: h.cv.parent, ebeveynIslemBasiUsd: h.cv.parentPerTradeUsd })), emekli: fired });
     return { alinan: out.length, emekli: fired.length }; }
+  // R2544.213 KOLTUK LİGİ (bkz. LIG). Koltuktakinin ölçüsü koltuktaki son 30 işlemi; adayınki kendi son 30 işlemi (en az 20).
+  const formOf = x => (x.son || []).reduce((a, b) => a + b, 0), famOf = id => KB[id].sig + '_' + KB[id].side, newSeat = (id, now) => ({ id, at: now, n: 0, win: 0, net: 0, son: [] });
+  function ligRecord(id, n) { const x = seats.find(q => q.id === id); if (!x) return; x.n++; x.net += n; if (n > 0) x.win++; x.son.push(r4(n)); if (x.son.length > LIG.formN) x.son.shift(); }
+  // eski liste = JEV'e giden listenin kanıtlanmış 8'i (yeni işe alınanlar hariç); dakikada bir hesaplanır
+  function listeIds(now = clock()) { if (now - liste.at >= LIG.listeMs || now < liste.at) liste = { at: now, ids: new Set(menu(LIG.seats, now).filter(m => m.group !== 'YENI').map(m => m.id)) }; return liste.ids; }
+  function adaylar(now = clock()) { return [...st.entries()].filter(([id, s]) => KB[id] && !retired.has(id) && !KB[id].jev && KB[id].giris !== 'BEKLE' && s.n >= LIG.minN && (s.son || []).length >= LIG.formMinN
+      && Number.isFinite(s.lastAt) && now - s.lastAt <= LIG.freshMs && !seats.some(x => x.id === id)).map(([id, s]) => ({ id, s, form: formOf(s) })).sort((a, b) => b.form - a.form); }
+  function ligCycle(now = clock()) { const out = [];
+    for (let i = seats.length - 1; i >= 0; i--) if (!KB[seats[i].id] || retired.has(seats[i].id)) out.push({ t: now, type: 'BOSALDI', id: seats.splice(i, 1)[0].id });
+    if (ligStart === null) { ligStart = now; for (const id of listeIds(now)) if (seats.length < LIG.seats && !seats.some(x => x.id === id)) seats.push(newSeat(id, now)); out.push({ t: now, type: 'BASLADI', ids: seats.map(x => x.id) }); }
+    const cands = adaylar(now).filter(c => c.form > 0), fam = skip => { const f = {}; for (const x of seats) if (x !== skip) f[famOf(x.id)] = (f[famOf(x.id)] || 0) + 1; return f; };
+    while (seats.length < LIG.seats) { const f = fam(null), i = cands.findIndex(c => (f[famOf(c.id)] || 0) < LIG.famMax); if (i < 0) break; const c = cands.splice(i, 1)[0];
+      seats.push(newSeat(c.id, now)); out.push({ t: now, type: 'GIRDI', id: c.id, son30Usd: r4(c.form), neden: 'BOS_KOLTUK' }); }
+    let swaps = 0; const hold = seats.filter(x => x.n >= LIG.minSeatN).sort((a, b) => formOf(a) - formOf(b));
+    for (const h of hold) { if (swaps >= LIG.maxSwaps) break; const hf = formOf(h), f = fam(h), i = cands.findIndex(c => c.form > hf && (f[famOf(c.id)] || 0) < LIG.famMax); if (i < 0) continue;
+      const c = cands.splice(i, 1)[0]; seats[seats.indexOf(h)] = newSeat(c.id, now); swaps++; ligSwaps++;
+      out.push({ t: now, type: 'DUSTU', id: h.id, koltuktaN: h.n, koltuktaNetUsd: r4(h.net), son30Usd: r4(hf), yerine: c.id }, { t: now, type: 'GIRDI', id: c.id, son30Usd: r4(c.form), neden: 'GECTI', yerine: h.id }); }
+    lastLig = now; if (out.length) { ligLog.push(...out); while (ligLog.length > 60) ligLog.shift(); journal('ORDU_LIG', null, { olaylar: out, koltuklar: seats.map(x => x.id) }); }
+    return { degisim: swaps, olay: out.length, koltuk: seats.length }; }
+  function ligStatus(now = clock()) { const lid = listeIds(now);
+    return { kurallar: LIG, baslangic: ligStart ? new Date(ligStart).toISOString() : null, sonTur: lastLig ? new Date(lastLig).toISOString() : null, degisim: ligSwaps,
+      koltuklar: seats.map((x, i) => { const s = st.get(x.id) || blank(); return { koltuk: i + 1, id: x.id, oturdu: new Date(x.at).toISOString(), koltuktaN: x.n, koltuktaNetUsd: r4(x.net), koltuktaSon30Usd: r4(formOf(x)),
+        kazananPct: x.n ? Math.round(100 * x.win / x.n) : null, omurN: s.n, omurIslemBasiUsd: s.n ? r4(s.net / s.n) : null, faz: s.phase, eskiListede: lid.has(x.id) }; }),
+      eskiListe: [...lid], adaylar: adaylar(now).slice(0, 5).map(a => ({ id: a.id, son30Usd: r4(a.form), n: a.s.n, faz: a.s.phase })), sonOlaylar: ligLog.slice(-20).reverse() }; }
   function save(now = clock()) { if (!file) return; try { fs.mkdirSync(path.dirname(file), { recursive: true });
     const v = {}; for (const [id, s] of st) if (s.n || s.iptal) v[id] = { ...s, best: Number.isFinite(s.best) ? s.best : null, oos: { ...s.oos, best: Number.isFinite(s.oos.best) ? s.oos.best : null } };
-    fs.writeFileSync(file + '.tmp', JSON.stringify({ version: ORDU_VERSION, savedAt: new Date(now).toISOString(), v, hires, retired: [...retired], hrLog, lastHr })); fs.renameSync(file + '.tmp', file); } catch {} }
+    fs.writeFileSync(file + '.tmp', JSON.stringify({ version: ORDU_VERSION, savedAt: new Date(now).toISOString(), v, hires, retired: [...retired], hrLog, lastHr, lig: { seats, log: ligLog, startedAt: ligStart, lastLig, swaps: ligSwaps } })); fs.renameSync(file + '.tmp', file); } catch {} }
   const isSoz = id => st.get(id)?.phase === 'SOZ';
   // R2544.204 DUAYEN MENÜSÜ: JEV'e sunulan en iyi oyun planları (yalnız piyasa emirli = yürütücüyle aynı). Önce SÖZ (seçimden sonra artı), sonra
   // ücret sonrası işlem başı en iyiler (en az 50 işlem). Çeşitlilik: aynı yöntem-yönden en çok 2; mümkünse hem AL hem SAT. Her planın karnesi ve şu an tetikte olduğu coinler.
@@ -154,7 +196,8 @@ function createOrdu({ market, clock = () => Date.now(), dataDir = null, journal 
   function karne(limit = 8) { const s = status(limit); return { note: 'army of ' + s.kurgu + ' rule variants measured forward; SOZ = profitable both before AND after promotion (after-fee USD per 400 USD trade)',
     soz: s.sozler.map(r => ({ id: r.id, afterN: r.sonraN, afterNetUsd: r.sonraNetUsd })), promotedAfterTotal: s.secilenlerSonra }; }
   function jevKendisi() { return JEV_KURGU.map(k => row(k.id, st.get(k.id))); }
-  return { tick, onPrint, status, karne, isSoz, save, menu, openNow, jevKendisi, hrCycle, _test: { st, pos, wait, record, fired, KB, retired, hires, hrLog, addHire, retire } };
+  return { tick, onPrint, status, karne, isSoz, save, menu, openNow, jevKendisi, hrCycle, ligCycle, ligStatus, isSeated: id => seats.some(x => x.id === id), inListe: (id, now = clock()) => listeIds(now).has(id),
+    _test: { st, pos, wait, record, fired, KB, retired, hires, hrLog, addHire, retire, seats, ligLog, listeIds, adaylar } };
 }
 const KURGU_BY = Object.fromEntries(KURGU.map(k => [k.id, k]));
-module.exports = { createOrdu, KURGU, JEV_KURGU, RULES, HR, ORDU_VERSION, SIGNALS };
+module.exports = { createOrdu, KURGU, JEV_KURGU, RULES, HR, LIG, ORDU_VERSION, SIGNALS };

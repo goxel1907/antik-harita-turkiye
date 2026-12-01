@@ -14,7 +14,7 @@ function lane(exec = {}, extra = {}, root = null) {
 
 test('R2544.205 iki sanal cüzdan 150 $ ile başlar: JEV duayen (yürütücünün kapısı) ve önceden sabitlenen bulgu', () => {
   const { l } = lane(); const c = l.status().sanal.cuzdanlar;
-  assert.deepEqual(c.map(x => [x.id, x.bakiyeUsd, x.islem]), [['DUAYEN', 150, 0], ['BULGU', 150, 0]]);
+  assert.deepEqual(c.map(x => [x.id, x.bakiyeUsd, x.islem]), [['DUAYEN', 150, 0], ['BULGU', 150, 0], ['LIG', 150, 0]]); /* R2544.213: koltuk ligi cüzdanı */
   assert.match(c[0].ad, /JEV_DUAYEN/); assert.match(c[1].ad, /emilim tersi/); assert.match(l.status().sanal.not, /Gerçek değil/);
 });
 
@@ -57,7 +57,7 @@ test('R2544.205 diske yazılır; yeniden açılışta bakiye korunur, yarım kal
 
 test('R2544.205 Office: sanal cüzdan kutusu en üstte; bakiye, getiri, eğri, son işlemler, atlananlar; "gerçek değil" açık yazılı', () => {
   for (const x of ['💰 SANAL CÜZDAN —', 'gerçek değil: para yok, emir yok', 'en büyük düşüş', "aria-label=\"sanal bakiye eğrisi\"", "BAKIYE_YETMEZ:'bakiye yetmedi'"]) assert.ok(html.includes(x), x);
-  assert.match(html, /el\.innerHTML=top\+anGuide\(a,s\)\+\(keepBar\?'<div id="anExBarSlot"><\/div>':exBar\)\+`<div class="an-grid">`\+svBox\+duBox\+/); /* R2544.209: yürütücü satırı korunabilir */
+  assert.match(html, /el\.innerHTML=top\+anGuide\(a,s\)\+\(keepBar\?'<div id="anExBarSlot"><\/div>':exBar\)\+`<div class="an-grid">`\+svBox\+ligBox\+duBox\+/); /* R2544.209: yürütücü satırı korunabilir; R2544.213: lig kutusu cüzdanların altında */
 });
 
 test('R2544.205 mod çubuğu: sistem durdurulmuşken seçili hat "AÇIK" değil "SEÇİLİ — durduruldu, işlem yok" yazar', () => {
