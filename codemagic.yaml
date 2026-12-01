@@ -751,6 +751,16 @@ workflows:
           grep -q 'private void v95152ApplySections()' /tmp/futures15m-build/Futures15mAlarm/app/src/main/java/com/futuresalarm/app/MainActivity.java
           grep -q "versionName '9.5.145-r2544.185-bolumler'" /tmp/futures15m-build/Futures15mAlarm/app/build.gradle
           echo V95152_R2544_185_BOLUMLER_OK
+          python3 "$CM_BUILD_DIR/futures15m_alarm/v95153_r2544_218_spartacus.py"
+          python3 "$CM_BUILD_DIR/futures15m_alarm/test_spartacus.py"
+          grep -q 'private void v95153InstallSpartacusCard()' /tmp/futures15m-build/Futures15mAlarm/app/src/main/java/com/futuresalarm/app/MainActivity.java
+          grep -q 'r2544_218_spartacus' /tmp/futures15m-build/Futures15mAlarm/app/src/main/java/com/futuresalarm/app/BrainHubClient.java
+          grep -q "versionName '9.5.146-r2544.218-spartacus'" /tmp/futures15m-build/Futures15mAlarm/app/build.gradle
+          if grep -q 'post(c, "/live/execute", intent, true)' /tmp/futures15m-build/Futures15mAlarm/app/src/main/java/com/futuresalarm/app/BrainHubClient.java; then
+            echo 'R2544_218_SPARTACUS_ANDROID_ORDER_INITIATION_FORBIDDEN'
+            exit 1
+          fi
+          echo V95153_R2544_218_SPARTACUS_OK
           echo 'CLAUDE_V113_PC_OK'
           echo 'V95113_CLAUDE_ANDROID_IDENTITY_OK'
           echo 'V95110_MULTILANE_BASE_OK'
