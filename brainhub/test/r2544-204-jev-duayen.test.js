@@ -28,7 +28,7 @@ test('R2544.204 JEV duayen sorusu: coin başına girme / menüdeki çalışanı 
   assert.equal(r.ok, true); const q = seen.body.questions;
   assert.deepEqual(Object.keys(q.coin_1.criteria), ['NONE', 'P1', 'P2', 'LONG_NOW_60S', 'LONG_NOW_300S', 'SHORT_NOW_60S', 'SHORT_NOW_300S']);
   assert.match(q.coin_1.criteria.P1, /FIRING NOW here/, 'tetikteki çalışan o coinde işaretli'); assert.doesNotMatch(q.coin_2.criteria.P1, /FIRING NOW/);
-  assert.ok(q.ask_committee.criteria.C2.includes('C2USDT')); assert.equal(seen.body.state.record.contract, 'R2544.204_ANLIK_DUAYEN'); assert.match(seen.body.state.description, /FINAL decision maker/);
+  assert.ok(q.ask_committee.criteria.C2.includes('C2USDT')); assert.equal(seen.body.state.record.contract, 'R2544.206_ANLIK_DUAYEN'); assert.match(seen.body.state.description, /FINAL decision maker/);
   assert.deepEqual(r.plans.C1USDT, { choice: 'P1', kind: 'IZLE', side: 'LONG', id: 'IGNE_L|ASIL|OYN2|H1|300s|HEMEN' });
   assert.deepEqual(r.plans.C2USDT, { choice: 'LONG_NOW_300S', kind: 'SIMDI', side: 'LONG', id: 'JEV_SIMDI_L|300s' });
   assert.deepEqual(r.plans.C5USDT, { choice: 'SHORT_NOW_60S', kind: 'SIMDI', side: 'SHORT', id: 'JEV_SIMDI_S|60s' });
@@ -78,16 +78,21 @@ test('R2544.204 JEV cevap veremezse kurul yalnız izin verir, plan vermez (son s
   assert.equal(l.status().jev.byKurul, 1); assert.equal(t.plan.size, 0); assert.equal(opens.filter(a => a.gate === 'JEV_DUAYEN').length, 0);
 });
 
-test('R2544.204 menü: yalnız SÖZ ya da ücret sonrası artıda olan, piyasa emirli, düşmemiş çalışan; aynı yöntem-yönden en çok 2; tetikteki coinler', () => {
+test('R2544.206 menü (R2544.204 düzeltmesi): fazı ne olursa olsun karnesi en iyi, piyasa emirli, en az 50 işlemli çalışanlar; düşen de JEV\'e gider; aynı yöntem-yönden en çok 2; tetikteki coinler', () => {
   const o = O.createOrdu({ market: { get: () => null, signal: () => false } }), st = o._test.st, set = (id, s) => Object.assign(st.get(id), s);
   set('IGNE_L|ASIL|OYN2|H1|300s|HEMEN', { n: 60, net: 30, win: 35, phase: 'SOZ', promotedAt: 1, oos: { n: 25, net: 20, best: 3, last: [] } });
   set('IGNE_L|ASIL|OYN2|H1|60s|HEMEN', { n: 70, net: 10, win: 40 }); set('IGNE_L|ASIL|OYN1|H1|60s|HEMEN', { n: 70, net: 9, win: 40 });
   set('KIRILIM_S|ASIL|OYN1|H2|60s|TEYIT', { n: 80, net: 4, win: 30 }); set('VWAP_L|ASIL|OYN1|H1|60s|BEKLE', { n: 90, net: 50, win: 50 }, 'BEKLE');
   set('EMILIM_L|ASIL|OYN1|H1|60s|HEMEN', { n: 90, net: -5, win: 20 }); set('DONUS_L|ASIL|OYN1|H1|60s|HEMEN', { n: 90, net: 40, win: 50, phase: 'DUSTU' });
   o._test.fired.set('IGNE|LONG|ABCUSDT', Date.now());
-  const m = o.menu(6), ids = m.map(x => x.id);
-  assert.equal(ids[0], 'IGNE_L|ASIL|OYN2|H1|300s|HEMEN', 'SÖZ önce'); assert.ok(!ids.includes('VWAP_L|ASIL|OYN1|H1|60s|BEKLE'), 'bekleyen emirli yok');
-  assert.ok(!ids.includes('EMILIM_L|ASIL|OYN1|H1|60s|HEMEN'), 'eksidekiler yok'); assert.ok(!ids.includes('DONUS_L|ASIL|OYN1|H1|60s|HEMEN'), 'düşen yok');
+  set('GERICEKILME_L|ASIL|OYN1|H1|60s|HEMEN', { n: 40, net: 40, win: 30 }); // 50 işlemden az: menüye girmez
+  const m = o.menu(8), ids = m.map(x => x.id);
+  assert.equal(ids[0], 'IGNE_L|ASIL|OYN2|H1|300s|HEMEN', 'işlem başı en iyi önce (0,50 $)'); assert.equal(ids[1], 'DONUS_L|ASIL|OYN1|H1|60s|HEMEN', 'düşen ama karnesi iyi olan JEV\'e gider');
+  assert.equal(m[1].phase, 'DUSTU', 'fazı JEV görür'); assert.ok(!ids.includes('VWAP_L|ASIL|OYN1|H1|60s|BEKLE'), 'bekleyen emirli yok (yürütücü piyasa emriyle girer)');
+  assert.ok(!ids.includes('GERICEKILME_L|ASIL|OYN1|H1|60s|HEMEN'), '50 işlemden az yok'); assert.ok(ids.includes('EMILIM_L|ASIL|OYN1|H1|60s|HEMEN'), 'eksideki de karnesiyle görünür; JEV tartar');
+  assert.ok(m.findIndex(x => x.id === 'EMILIM_L|ASIL|OYN1|H1|60s|HEMEN') > m.findIndex(x => x.id === 'KIRILIM_S|ASIL|OYN1|H2|60s|TEYIT'), 'sıra işlem başı karneye göre');
+  const bos = O.createOrdu({ market: { get: () => null, signal: () => false } }); Object.assign(bos._test.st.get('DONUS_L|ASIL|SABIT|H1|60s|HEMEN'), { n: 60, net: -3, win: 20, phase: 'DUSTU' });
+  assert.equal(bos.menu(8).length, 1, 'SÖZ yokken de menü boş kalmaz');
   assert.equal(m.filter(x => x.method === 'IGNE_L').length, 2, 'aynı yöntem-yönden en çok 2'); assert.ok(m.some(x => x.side === 'SHORT'), 'SAT da var');
   assert.deepEqual(m[0].firingNow, ['ABC']); assert.deepEqual(m.map(x => x.key), m.map((_, i) => 'P' + (i + 1)));
 });
@@ -95,6 +100,6 @@ test('R2544.204 menü: yalnız SÖZ ya da ücret sonrası artıda olan, piyasa e
 test('R2544.204 bağlantı ve Office: sunucu JEV duayeni hatta verir; kapı listesinde ilk JEV duayen; kart planı, menüyü, kurulu, maliyeti gösterir', () => {
   assert.match(srv, /executor:live\.anlikExec,jevDuayen:jev\.sovereignAnlikDuayen,/); assert.match(srv, /\['JEV_DUAYEN','KURAL','GOXEL'/);
   assert.match(html, /eg=\[\['JEV_DUAYEN','JEV duayen \(son söz JEV\)'\]/);
-  for (const x of ['👑 JEV DUAYEN — son karar JEV', 'günlük ≈', 'menü (JEV\'e sunulan)', 'JEV kurula sordu', 'JEV kendisi (şimdi gir)', '<b>JEV karar verir</b>']) assert.ok(html.includes(x), x);
+  for (const x of ['👑 JEV DUAYEN — son karar JEV', 'günlük ≈', 'menü (JEV\'e sunulan en iyi 8; seçen JEV)', 'JEV kurula sordu', 'JEV kendisi (şimdi gir)', '<b>JEV karar verir</b>']) assert.ok(html.includes(x), x);
   assert.match(html, /ANLIK_DUAYEN_PLAN:\['s','JEV duayen planı'\]/); assert.match(osrv, /case 'ANLIK_DUAYEN_PLAN':/);
 });

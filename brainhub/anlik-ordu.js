@@ -13,7 +13,7 @@
 //   SÖZ/TERFİ -> DÜŞTÜ: terfi sonrası son 30 işlemin toplamı < 0 (en az 20 işlemde). Düşen yeniden terfi etmez (bu çalışma boyunca).
 // Ücret: giriş HEMEN/TEYİT taker %0,05, BEKLE maker %0,02; çıkış her zaman taker %0,05 (gerçek yürütücü gibi). İşlem 400 $.
 const fs = require('fs'), path = require('path');
-const ORDU_VERSION = 'R2544.204-ORDU';
+const ORDU_VERSION = 'R2544.206-ORDU';
 const MAKER = 0.0002, TAKER = 0.0005, NOTIONAL = 400;
 const RULES = { promoteN: 30, sozN: 20, dropN: 30, cooldownMs: 60e3, teyitMs: 2000, teyitAgainst: 0.5, bekleMs: 5000, minStop: 0.0015, maxStop: 0.02 };
 const SIGNALS = [
@@ -83,13 +83,15 @@ function createOrdu({ market, clock = () => Date.now(), dataDir = null, journal 
   const isSoz = id => st.get(id)?.phase === 'SOZ';
   // R2544.204 DUAYEN MENÜSÜ: JEV'e sunulan en iyi oyun planları (yalnız piyasa emirli = yürütücüyle aynı). Önce SÖZ (seçimden sonra artı), sonra
   // ücret sonrası işlem başı en iyiler (en az 50 işlem). Çeşitlilik: aynı yöntem-yönden en çok 2; mümkünse hem AL hem SAT. Her planın karnesi ve şu an tetikte olduğu coinler.
-  function menu(limit = 6, now = clock()) { const rows = [...st.entries()].filter(([id, s]) => KURGU_BY[id] && KURGU_BY[id].giris !== 'BEKLE' && s.n >= 30 && s.phase !== 'DUSTU');
-    const score = ([, s]) => s.phase === 'SOZ' ? 1e6 + s.oos.net : s.n >= 50 && s.net > 0 ? s.net / s.n : -1e6; // menüde yalnız SÖZ ya da ücret sonrası artıda olan
-    rows.sort((a, b) => score(b) - score(a)); const out = [], fam = {};
-    const take = r => { const k = KURGU_BY[r[0]], f = k.sig + '_' + k.side; if ((fam[f] || 0) >= 2 || out.length >= limit || score(r) <= -1e6) return; fam[f] = (fam[f] || 0) + 1; out.push(r); };
-    for (const r of rows) take(r); for (const side of ['LONG', 'SHORT']) if (!out.some(([id]) => KURGU_BY[id].side === side)) { const r = rows.find(([id]) => KURGU_BY[id].side === side && score([id, st.get(id)]) > -1e6); if (r) { if (out.length >= limit) out.pop(); out.push(r); } }
+  // R2544.206 (kullanıcı 01.12: "binlerce ofis çalışanı için bu saçma"): menü BOŞ KALMAZ ve süzgeç JEV'in yerine karar vermez. Ücret sonrası işlem başı
+  // karnesi en iyi çalışanlar (en az 50 işlem, piyasa emirli), fazı ne olursa olsun (SÖZ / terfi / aday / düştü) karneleriyle JEV'e gider; seçen JEV'dir.
+  // (Hata: R2544.204 menüsü yalnız SÖZ/artıyı alıyor, düşeni kalıcı dışlıyordu -> 01.12 sabahı menü boş, JEV her coinde 'girme'.)
+  function menu(limit = 8, now = clock()) { const rows = [...st.entries()].filter(([id, s]) => KURGU_BY[id] && KURGU_BY[id].giris !== 'BEKLE' && s.n >= 50);
+    const score = ([, s]) => s.net / s.n; rows.sort((a, b) => score(b) - score(a)); const out = [], fam = {};
+    const take = r => { const k = KURGU_BY[r[0]], f = k.sig + '_' + k.side; if ((fam[f] || 0) >= 2 || out.length >= limit) return; fam[f] = (fam[f] || 0) + 1; out.push(r); };
+    for (const r of rows) take(r); for (const side of ['LONG', 'SHORT']) if (!out.some(([id]) => KURGU_BY[id].side === side)) { const r = rows.find(([id]) => KURGU_BY[id].side === side); if (r) { if (out.length >= limit) out.pop(); out.push(r); } }
     return out.map(([id, s], i) => { const k = KURGU_BY[id]; return { key: 'P' + (i + 1), id, side: k.side, method: k.sig + '_' + k.sigSide[0], mirror: k.yon === 'TERS', stop: k.stop, targetX: k.hedef, holdSec: k.sure / 1000, entry: k.giris,
-      phase: s.phase, n: s.n, netUsd: r4(s.net), perTradeUsd: r4(s.net / s.n), winPct: Math.round(100 * s.win / s.n), afterSelection: s.promotedAt ? { n: s.oos.n, netUsd: r4(s.oos.net) } : null,
+      phase: s.phase, n: s.n, netUsd: r4(s.net), perTradeUsd: r4(s.net / s.n), winPct: Math.round(100 * s.win / s.n), afterSelection: s.promotedAt ? { n: s.oos.n, netUsd: r4(s.oos.net), last30Usd: r4((s.oos.last || []).reduce((a, b) => a + b, 0)) } : null,
       firingNow: [...fired.entries()].filter(([key, t]) => key.startsWith(k.sig + '|' + k.sigSide + '|') && now - t <= 60e3).map(([key]) => key.split('|')[2].replace(/USDT$/, '')) }; }); }
   // JEV'in kendi doğrudan girişi ("şimdi gir"): piyasa emri, stop 2×oynaklık, hedef 1× stop, 60 sn ya da 5 dk
   function openNow(id, sym, now = clock()) { const k = JEV_KURGU.find(x => x.id === id), x = market.get(sym); if (!k || !x || !(x.bid > 0)) return false; if (pos.get(sym)?.has(k.id)) return false;

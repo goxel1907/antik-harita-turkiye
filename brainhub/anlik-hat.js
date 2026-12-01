@@ -8,7 +8,7 @@
 // Ücret: maker %0,02 (bekleyen emir, yalnız fiyat emrin İÇİNDEN geçerse dolar), taker %0,05 (stop / süre). İşlem tutarı 400 $.
 const fs = require('fs'), path = require('path'), { createOrdu } = require('./anlik-ordu');
 
-const ANLIK_VERSION = 'R2544.205-ANLIK';
+const ANLIK_VERSION = 'R2544.206-ANLIK';
 const MAKER = 0.0002, TAKER = 0.0005, NOTIONAL = 400;
 const VARIANTS = [
   { k: 'DONUS_MAKER_60S', sig: 'DONUS', entry: 'MAKER', side: 'LONG', tp: 0.004, sl: 0.004, max: 60e3, exp: 5e3 },
@@ -279,7 +279,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     if (jevBusy || (typeof jevPreauth !== 'function' && typeof jevDuayen !== 'function') || !top.length) return; jevBusy = true; const t0 = clock();
     try {
       const coins = top.map(s => coinFacts(s, t0)).filter(Boolean); if (!coins.length) return;
-      jevStats.calls++; let r; const duayen = typeof jevDuayen === 'function', karne = duayen ? duayenKarne() : karneDigest(), menu = duayen ? ordu.menu(6, t0) : null; if (menu) lastMenu = menu;
+      jevStats.calls++; let r; const duayen = typeof jevDuayen === 'function', karne = duayen ? duayenKarne() : karneDigest(), menu = duayen ? ordu.menu(8, t0) : null; if (menu) lastMenu = menu;
       try { r = await Promise.race([duayen ? jevDuayen({ coins, menu, planSec: cfg.permitSec, karne }) : jevPreauth({ coins, permitSec: cfg.permitSec, karne }), new Promise(res => setTimeout(() => res({ ok: false, called: true, reason: 'ANLIK_JEV_TIMEOUT' }), 30000))]); }
       catch (e) { r = { ok: false, called: false, reason: String(e?.message || e).slice(0, 120) }; }
       const now = clock(); jevStats.lastAt = new Date(now).toISOString(); jevStats.lastDurationMs = now - t0;
