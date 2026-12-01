@@ -1899,6 +1899,14 @@ function renderAnlik(s){
   const svBox=sv?`<div class="an-box" style="grid-column:1/-1"><h4>💰 SANAL CÜZDAN — ${sv.baslangicUsd} $ yatırılmış gibi (gerçek değil: para yok, emir yok)</h4><div class="an-grid">`+
     (sv.cuzdanlar||[]).filter(c=>c.id!=='LIG').map(walCard).join('')+
     `</div><div class="an-mut" style="margin-top:6px">${esc(sv.not)} Bulgu: ${esc(sv.bulguNot)}</div></div>`:'';
+  // R2544.214 GERÇEK CÜZDAN kutusu (kullanıcı 01.12: "canlı bakiyeden hesaplamıyor; sağ taraf eski test bakiyesi"): CANLI'da en üstte gerçek para
+  const gr=a.gercek,GSK={ANLIK_MAX_POSITIONS:'lot sınırı',ANLIK_SYMBOL_BUSY:'coin dolu',LIVE_NOT_ARMED:'çalışma izni yok',ANLIK_EXEC_LIVE_OFF:'CANLI anahtarı kapalı',ANLIK_STOP_TASFIYEYE_YAKIN:'stop tasfiyeye yakın',BINANCE_CREDENTIALS_REQUIRED:'anahtar yok',ANLIK_INPUT_INVALID:'eksik veri'},GWHY={HEDEF:'hedef',STOP:'stop',SURE:'süre doldu',BORSA:'borsada kapandı',STOP_KONAMADI:'stop konamadı'};
+  const grDt=v=>v?new Date(v).toLocaleString('tr-TR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—',grUsd=v=>v==null?'—':Number(v).toFixed(2)+' $';
+  const gerBox=gr?`<div class="an-box" style="grid-column:1/-1;border-color:${gr.canli?'#2e7d32':'var(--line)'}" id="anGercek"><h4>💵 GERÇEK CÜZDAN — Binance USDⓈ-M • CANLI ${gr.canli?'AÇIK':'KAPALI'} • kapı ${esc(gr.kapi||'—')} • gerçek para</h4>`+
+    `<div class="an-kpi"><span><b>Binance bakiye ${grUsd(gr.bakiyeUsd)}</b></span><span>CANLI başlangıç ${grUsd(gr.baslangicUsd)} (${esc(grDt(gr.baslangicAt))})</span><span>işlem sonucu ${anUsd(gr.netUsd)}${gr.getiriPct!=null?' ('+(gr.getiriPct>0?'+':'')+Number(gr.getiriPct).toFixed(2)+'%)':''}</span>`+
+    `<span>${gr.islem} işlem • kazanan ${gr.kazananPct??'—'}${gr.kazananPct==null?'':'%'}</span><span>ücret ${grUsd(gr.ucretUsd)}</span><span>en büyük düşüş ${grUsd(gr.enBuyukDususUsd)}</span><span>açık ${(gr.acik||[]).length} • marjda ${Number(gr.kullanilanMarjUsd||0).toFixed(0)} $</span></div>`+
+    svLine(gr.seri)+`<table><tr><th>saat</th><th>coin</th><th>süre</th><th>çıkış</th><th>kâr/zarar</th><th>bakiye</th></tr>${(gr.son||[]).map(t=>`<tr><td>${fmtTime(t.t)}</td><td>${esc(String(t.sym).replace(/USDT$/,''))} ${esc(t.side)}</td><td>${t.sec} sn</td><td>${esc(GWHY[t.why]||t.why||'—')}</td><td>${anUsd(t.pnlUsd)}</td><td>${grUsd(t.bakiye)}</td></tr>`).join('')||'<tr><td colspan="6">henüz gerçek işlem yok</td></tr>'}</table>`+
+    `<div class="an-mut">atlanan sinyal: ${esc(Object.entries(gr.atlanan||{}).map(([k,v])=>(GSK[k]||k)+' '+v).join(' • ')||'yok')} • başlangıç: ${esc(gr.baslangicNot||'—')}. ${esc(gr.not||'')} Aşağıdaki sanal cüzdanlar karşılaştırma içindir (gerçek değil).</div></div>`:'';
   // R2544.213 KOLTUK LİGİ kutusu (kullanıcı 01.12: "koltuğunu kaybetme korkusu, alttan gelenlerin koltuğu kapma isteği"): gölgede eski listeyle yarış
   const lg=a.lig,lgK=lg?.karsilastirma||{},lgW=(sv?.cuzdanlar||[]).find(c=>c.id==='LIG'),LGO={BASLADI:'lig başladı: eski listenin 8\'i oturdu',GIRDI:'koltuğa oturdu',DUSTU:'koltuğunu kaybetti',BOSALDI:'koltuk boşaldı (emekli)'};
   const lgRow=(ad,k)=>k?`<tr><td style="text-align:left;white-space:normal">${ad}</td><td>${k.n}</td><td>${anUsd(k.netUsd)}</td><td>${anUsd(k.enIyiHaricUsd)}</td><td>${anUsd(k.ilkYariUsd)}</td><td>${anUsd(k.ikinciYariUsd)}</td><td>${anUsd(k.son60Usd)}</td><td><b>${k.gecti?'GEÇTİ':'bekliyor'}</b></td></tr>`:'';
@@ -1939,7 +1947,7 @@ function renderAnlik(s){
   // Kaydet'e kadar yeniden çizilmez; kartın geri kalanı akmaya devam eder (diğer kartlardaki 'dataset.dirty' kuralıyla aynı).
   const oldBar=document.getElementById('anExBar'),keepBar=!!(ex&&oldBar&&(oldBar.dataset.dirty==='1'||oldBar.contains(document.activeElement)));
   const gOpen=[...document.querySelectorAll('#anGuide details')].map(d=>d.open); // rehberin açık/kapalı bölümleri yenilemede korunur
-  el.innerHTML=top+anGuide(a,s)+(keepBar?'<div id="anExBarSlot"></div>':exBar)+`<div class="an-grid">`+svBox+ligBox+duBox+hzBox+ofBox+exBox+
+  el.innerHTML=top+anGuide(a,s)+(keepBar?'<div id="anExBarSlot"></div>':exBar)+`<div class="an-grid">`+gerBox+svBox+ligBox+duBox+hzBox+ofBox+exBox+
     `<div class="an-box"><h4>Birikimli net, ücret sonrası (kapı başına)</h4>${anChart(a.series)}</div>`+
     `<div class="an-box"><h4>Kapılar — aynı sinyaller, aynı anda</h4><table><tr><th>kapı</th><th>işlem</th><th>kazanan</th><th>ücret</th><th>net</th><th>işlem başı</th></tr>${gRows}</table>`+
       `<div class="an-mut" style="margin-top:6px">Ölçüm, kanıt değil: en az birkaç gün ve en iyi işlem hariç de artı kalmadan CANLI açılmaz.</div></div>`+

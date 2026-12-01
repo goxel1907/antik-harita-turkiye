@@ -156,7 +156,7 @@ test('R2544.213 çekirdek kapı doğrulaması yürütücü kapılarıyla aynı (
 
 test('R2544.213 Office: lig kutusu cüzdanların hemen altında; sağdaki iki cüzdan yerinde; ligin cüzdanı, karşılaştırma, koltuklar, adaylar, olaylar çizilir', () => {
   const html = read('office-dashboard/public/office.html');
-  assert.match(html, /`<div class="an-grid">`\+svBox\+ligBox\+duBox\+/); assert.match(html, /\(sv\.cuzdanlar\|\|\[\]\)\.filter\(c=>c\.id!=='LIG'\)\.map\(walCard\)/);
+  assert.match(html, /`<div class="an-grid">`\+gerBox\+svBox\+ligBox\+duBox\+/); assert.match(html, /\(sv\.cuzdanlar\|\|\[\]\)\.filter\(c=>c\.id!=='LIG'\)\.map\(walCard\)/);
   assert.ok(html.includes("['LIG','Koltuk Ligi: 8 koltuk, koltuk sonrası sonuçla yer değişir']")); assert.ok(html.includes("LIG:'Koltuk Ligi sanal cüzdanının aynısını yapar'"));
   assert.ok(html.includes("{ok:['JEV_DUAYEN','BULGU','LIG'].includes(ex.gate),")); assert.ok(html.includes("ORDU_LIG:['s','KOLTUK LİGİ: koltuk değişimi']"));
   const src = html.slice(html.indexOf('  const sv=a.sanal,svLine='), html.indexOf('  const du=a.duayen,PLN='));
