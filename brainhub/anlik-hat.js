@@ -8,7 +8,7 @@
 // Ücret: maker %0,02 (bekleyen emir, yalnız fiyat emrin İÇİNDEN geçerse dolar), taker %0,05 (stop / süre). İşlem tutarı 400 $.
 const fs = require('fs'), path = require('path'), { createOrdu } = require('./anlik-ordu'), { safeLeverage, buildAnlikLesson } = require('./anlik-yurutucu'), top3Lib = require('./top3-hunter'), { createCikisLab } = require('./anlik-cikis-lab');
 
-const ANLIK_VERSION = 'R2544.215-ANLIK';
+const ANLIK_VERSION = 'R2544.216-ANLIK';
 const MAKER = 0.0002, TAKER = 0.0005, NOTIONAL = 400;
 const VARIANTS = [
   { k: 'DONUS_MAKER_60S', sig: 'DONUS', entry: 'MAKER', side: 'LONG', tp: 0.004, sl: 0.004, max: 60e3, exp: 5e3 },
@@ -164,7 +164,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     return { id: 'GERCEK', canli: g.canli, kapi: g.kapi, bakiyeUsd: g.bakiyeUsd, bakiyeAt: g.bakiyeAt ? new Date(g.bakiyeAt).toISOString() : null, baslangicUsd: start, baslangicNot: g.baslangicNot,
       baslangicAt: new Date(g.basladi).toISOString(), netUsd: r4(g.netUsd), ucretUsd: r4(g.ucretUsd), getiriPct: start ? r4(100 * g.netUsd / start) : null, islem: g.n, kazananPct: g.n ? Math.round(100 * g.win / g.n) : null,
       farkUsd: start !== null && g.bakiyeUsd !== null ? r4(g.bakiyeUsd - start) : null, enBuyukDususUsd: r4(dd), kullanilanMarjUsd: r4(acik.length * (Number(ex?.marginQuote) || 0)),
-      acik: acik.map(l => ({ sym: l.sym, side: l.side, leverage: l.leverage, sn: l.sec })), atlanan: sk, son: rows.slice(-12).reverse().map(x => ({ t: x.t, sym: x.sym, side: x.side, sec: x.sec, why: x.why, pnlUsd: r4(x.netUsd), bakiye: x.bakiye })),
+      acik: acik.map(l => ({ sym: l.sym, side: l.side, leverage: l.leverage, sn: l.sec, pnlPct: l.pnlPct ?? null, bestPct: l.bestPct ?? null, stopPhase: l.stopPhase || null, lastJev: l.lastJev?.action || null })), atlanan: sk, son: rows.slice(-12).reverse().map(x => ({ t: x.t, sym: x.sym, side: x.side, sec: x.sec, why: x.why, pnlUsd: r4(x.netUsd), bakiye: x.bakiye })),
       seri: g.seri.slice(-240), not: 'Gerçek para. İşlem sonucu ücret sonrası (Binance). Para yatırma/çekme Binance bakiyesini değiştirir, işlem sonucunu değiştirmez.' }; }
   // R2544.215 laboratuvar durumu + ayar karşılaştırması: ideal sanal (sağdaki cüzdan) • gerçekçi model (SABIT) • gerçek CANLI (aynı lot ölçeği)
   function labStatus(now = clock()) { const lot = (Number(cfg.exec.marginQuote) || 15) * (Number(cfg.exec.leverage) || 10), s = lab.status(lot, now), w = wallets.BULGU, g = gercek, sb = (s.kurallar || []).find(r => r.kural === 'SABIT');
@@ -212,7 +212,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
       if (!pol.length) return; lot.policy = pol; const g = cfg.exec.gate;
       if (!executor || !lot.policy.includes(g)) return; const x = S.get(sym);
       try { executor.open({ key: 'ORDU|' + k.id + '|' + sym, sym, side: k.side, variant: k.id, gate: g, tpPct: lot.d * k.hedef, slPct: lot.d, maxMs: k.sure,
-        px: x ? (k.side === 'LONG' ? x.ask : x.bid) : lot.entry, facts: facts(sym, k.side, lot.at), leverage: g === 'JEV_DUAYEN' ? planLev : null }).then(r => { if (r && r.ok) execOpened++; }).catch(() => {}); } catch {} } });
+        px: x ? (k.side === 'LONG' ? x.ask : x.bid) : lot.entry, facts: facts(sym, k.side, lot.at), leverage: g === 'JEV_DUAYEN' ? planLev : null, profitManage: true }).then(r => { if (r && r.ok) execOpened++; }).catch(() => {}); } catch {} } });
   const series = [], recentTrades = [], recentDecisions = []; // R2544.200 Office kartı: kapı başına birikimli net (dakikalık), son işlemler, son izin kararları
   function sample(now = clock()) { const p = { t: now }; for (const g of GATES) { let n = 0; for (const v of VARIANTS) n += stats[g][v.k].net; p[g] = r4(n); } series.push(p); while (series.length > 360) series.shift(); return p; }
   const bySym = {}; // R2544.199 JEV karnesi: kapı -> coin -> yön -> {n, net, win}
@@ -226,6 +226,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     x.liq.push({ t: now, side: o.S, usd: (+o.ap || +o.p) * (+o.z || +o.q) }); while (x.liq.length && now - x.liq[0].t > 120e3) x.liq.shift(); }
 
   function onBook(d, now) { const x = st(d.s); x.bid = +d.b; x.ask = +d.a; x.bq = +d.B; x.aq = +d.A; net.book++; net.gapMsMax = Math.max(net.gapMsMax, net.lastBook ? now - net.lastBook : 0); net.lastBook = now;
+    try { executor?.onPrice?.(d.s, x.bid, x.ask, now); } catch {} // R2544.216 anlık kâr takibi
     const lm = x.mids[x.mids.length - 1], m = (x.bid + x.ask) / 2; if (lm && now - lm.t < 100) lm.m = m; else x.mids.push({ t: now, m }); // R2544.202: 100 ms'de bir örnek
     while (x.mids.length && now - x.mids[0].t > 600e3) x.mids.shift(); }
   function onMark(d, now) { const m = +d.p; if (!d.s || !(m > 0)) return; const x = st(d.s); x.mark = m; x.markAt = now; net.marks = (net.marks || 0) + 1; try { lab.onMark(d.s, m, now); } catch {} } // R2544.215
@@ -287,7 +288,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     const ff = f || facts(sym, v.side, now);
     // R2544.202: seçilen kapı açtığı AN gerçek/kâğıt lot (beklemeden; yürütücü kendi kapılarını uygular: anahtar, arm, en çok 5, coin dolu)
     if (executor && g === cfg.exec.gate) { const x = S.get(sym); try { executor.open({ key: g + '|' + v.k + '|' + sym, sym, side: v.side, variant: v.k, gate: g, tpPct: v.tp, slPct: v.sl, maxMs: v.max,
-      px: x ? (L ? x.ask : x.bid) : entry, facts: ff }).then(r => { if (r && r.ok) execOpened++; }).catch(() => {}); } catch {} }
+      px: x ? (L ? x.ask : x.bid) : entry, facts: ff, profitManage: true }).then(r => { if (r && r.ok) execOpened++; }).catch(() => {}); } catch {} }
     const wl = g === cfg.exec.gate ? walOpen({ key: g + '|' + v.k + '|' + sym, sym, side: v.side, kid: v.k, at: now, policies: [g] }) : [];
     open.set(g + '|' + v.k + '|' + sym, { g, v, sym, entry, feeIn, at: now, f: ff, wallets: wl, tpPx: L ? entry * (1 + v.tp) : entry * (1 - v.tp), slPx: L ? entry * (1 - v.sl) : entry * (1 + v.sl) }); }
   function close(key, o, exit, feeOut, why, now) {
@@ -349,7 +350,9 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     try {
       const coins = top.map(s => coinFacts(s, t0)).filter(Boolean); if (!coins.length) return;
       jevStats.calls++; let r; const duayen = typeof jevDuayen === 'function', karne = duayen ? duayenKarne() : karneDigest(), menu = duayen ? ordu.menu(8, t0) : null; if (menu) lastMenu = menu;
-      try { r = await Promise.race([duayen ? jevDuayen({ coins, menu, planSec: cfg.permitSec, karne }) : jevPreauth({ coins, permitSec: cfg.permitSec, karne }), new Promise(res => setTimeout(() => res({ ok: false, called: true, reason: 'ANLIK_JEV_TIMEOUT' }), 30000))]); }
+      // R2544.216 açık ANLIK lotları JEV'e güncel kâr/en iyi kâr + canlı verilerle gider; JEV HOLD / TIGHTEN / EXIT_NOW der
+      const openPositions = duayen && typeof executor?.openForJev === 'function' ? executor.openForJev(t0).map(p => ({ ...p, facts: coinFacts(p.sym, t0) })) : [];
+      try { r = await Promise.race([duayen ? jevDuayen({ coins, menu, planSec: cfg.permitSec, karne, openPositions }) : jevPreauth({ coins, permitSec: cfg.permitSec, karne }), new Promise(res => { const tm = setTimeout(() => res({ ok: false, called: true, reason: 'ANLIK_JEV_TIMEOUT' }), 30000); tm.unref?.(); })]); }
       catch (e) { r = { ok: false, called: false, reason: String(e?.message || e).slice(0, 120) }; }
       const now = clock(); jevStats.lastAt = new Date(now).toISOString(); jevStats.lastDurationMs = now - t0;
       // R2544.199: JEV cevap veremezse kurul (yedek) oylar; o da veremezse izin yok. İznin kimden geldiği kayıtlı.
@@ -365,6 +368,10 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
         if (r.plans && r.by !== 'KURUL') { lastPlans = []; for (const [s, p] of Object.entries(r.plans)) { if (p.choice === 'NONE') { plan.delete(s); lastPlans.push({ s, choice: 'NONE' }); continue; }
             plan.set(s, { ...p, at: nowP, used: 0 }); lastPlans.push({ s, ...p }); if (p.kind === 'SIMDI') ordu.openNow(p.id, s, nowP); }
           journal('ANLIK_DUAYEN_PLAN', null, { plans: lastPlans.filter(p => p.choice !== 'NONE').map(p => p.s.replace(/USDT$/, '') + ':' + p.choice), none: lastPlans.filter(p => p.choice === 'NONE').length, ask: r.ask || null });
+          // R2544.216 JEV açık pozisyon emirleri (HOLD / TIGHTEN / EXIT_NOW) beklemeden anında uygulanır (sabit kural 10)
+          if (Array.isArray(r.posActions) && r.posActions.length && typeof executor?.applyJevAction === 'function') {
+            for (const act of r.posActions) { try { await executor.applyJevAction(act.id, act.action, { now: nowP }); } catch (e) { log('ANLIK JEV POS ' + String(e?.message || e).slice(0, 80)); } }
+          }
           if (r.ask && typeof committeePreauth === 'function') { const c = coins.find(x => x.s === r.ask); if (c) Promise.race([committeePreauth({ coins: [c], permitSec: cfg.permitSec, karne: null }), new Promise(res => setTimeout(() => res({ ok: false }), 90000))])
             .then(k => { const v = k?.perms?.[r.ask]; if (k?.ok && v) kurulGorus.set(r.ask, { long: v.long === true, short: v.short === true, votes: v.votes ?? null, at: clock() }); }).catch(() => {}); } }
         jevStats.lastAllowed = allowed; jevStats.lastError = r.by === 'KURUL' ? 'JEV: ' + (r.jevReason || '?') + ' -> KURUL' : null; journal('ANLIK_JEV_IZIN', null, { by: r.by || 'JEV', coins: coins.length, allowed, durationMs: nowP - t0 }); }
@@ -394,7 +401,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     t.onmessage = ev => { try { const d = JSON.parse(ev.data); if (d && d.e === 'aggTrade') onAgg(d, clock()); else if (d && d.e === 'forceOrder') onForce(d, clock()); else if (d && d.e === 'markPriceUpdate') onMark(d, clock()); } catch {} };
     t.onerror = () => {}; t.onclose = () => { if (tws === t && running) { net.reconnects++; setTimeout(() => running && connect(want), 300); } };
   }
-  async function refreshTop() { try { const t = await pickTop(); const keep = [...new Set([...open.values()].map(o => o.sym))]; const u = [...new Set([...t, ...keep])];
+  async function refreshTop() { try { const t = await pickTop(); const exOpen = (executor?.status?.()?.open || []).map(l => l.sym); const keep = [...new Set([...open.values()].map(o => o.sym).concat(exOpen))]; const u = [...new Set([...t, ...keep])];
     top = t; if (u.join() !== want.join()) connect(u); if (executor) executor.warm(t).catch(() => {}); } catch (e) { log('ANLIK TOP FAIL ' + String(e?.message || e).slice(0, 80)); } }
   async function start() {
     cfg = readConfig(root); if (!cfg.enabled || running) return status(); running = true; startedAt = clock(); net.lastBook = net.lastTrade = clock();

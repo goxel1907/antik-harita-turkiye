@@ -2116,10 +2116,13 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
   // son karar onun; modeller, veriler, ücretsiz modeller, Goxel JEV'in dediğini yapacak"). Tek çağrı: her coin için tek seçim (girme / menüdeki çalışanı izle /
   // şimdi gir) + isterse bir coin için kurul görüşü. Yürütücü planı milisaniyede uygular; LLM emir yolunda beklenmez.
   const DUAYEN_NOW=['LONG_NOW_60S','LONG_NOW_300S','SHORT_NOW_60S','SHORT_NOW_300S'];
-  async function sovereignAnlikDuayen({coins=[],menu=[],planSec=90,karne=null}={}){
+  const DUAYEN_POS_ACTS=['HOLD','TIGHTEN','EXIT_NOW'];
+  async function sovereignAnlikDuayen({coins=[],menu=[],planSec=90,karne=null,openPositions=[]}={}){
     if(!configured)return {ok:false,configured:false,called:false,reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
     const list=(Array.isArray(coins)?coins:[]).filter(c=>/^[A-Z0-9]{1,28}USDT$/.test(String(c?.s||''))).slice(0,12);
     if(!list.length)return {ok:false,called:false,reason:'ANLIK_NO_COINS'};
+    const openList=(Array.isArray(openPositions)?openPositions:[]).filter(p=>p&&p.id&&/^[A-Z0-9]{1,28}USDT$/.test(String(p.sym||''))&&['LONG','SHORT'].includes(p.side)).slice(0,5);
+    const openDesc=openList.length?' record.openPositions = currently OPEN executor positions (no fixed 60 s timer: profitable/good trades stay open with automatic breakeven/trailing profit stop until stopped or you choose EXIT_NOW). For each pos_N decide immediately: HOLD (keep holding with profit-tracking stop), TIGHTEN (immediately tighten stop closer to lock profit), or EXIT_NOW (close at market immediately).':'';
     const mn=(Array.isArray(menu)?menu:[]).filter(m=>/^P\d{1,2}$/.test(String(m?.key||''))&&['LONG','SHORT'].includes(m?.side)).slice(0,12);
     const state={description:'JEV ANLIK DUAYEN. You are the doyen and the FINAL decision maker of a scalping office on today\'s top gainers; everything else only informs you or executes your plan. '+
       '3078 rule-based employees (19 methods: reversal, pullback, book imbalance, exhaustion, liquidation-wave reversal, breakout, spike reversal, VWAP reversion, large-print follow, squeeze breakout, absorption; '+
@@ -2131,8 +2134,8 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       // JEV'e ölçülmüş veri gider, yorum ve kota gitmez. Karar JEV'in.
       'Fees: taker 0.05% each way, about 0.40 USD per 400 USD trade; every record you see is already after fees. The office-wide average was negative on 30.11-01.12, while some employees in record.menu stayed profitable after they were selected - judge each on its own record and the live facts. '+
       'NONE, FOLLOW and NOW are equally valid answers; there is no quota in either direction - decide each coin yourself. '+
-      'record.karne.yourPlans = the after-fee results of YOUR plans so far (forward, never backfilled) - learn from them; record.karne.brain.findings = entry conditions that separated better from worse trades (hint); record.karne.executed = the executor\'s real/paper trades. ask_committee: name ONE coin if you want the committee\'s view in your next round (it never trades).',
-      record:{contract:'R2544.212_ANLIK_DUAYEN',planSec,fees:{takerPct:0.05,roundTripUsdPer400:0.4},menu:mn,karne:karne&&typeof karne==='object'?karne:null,coins:list}};
+      'record.karne.yourPlans = the after-fee results of YOUR plans so far (forward, never backfilled) - learn from them; record.karne.brain.findings = entry conditions that separated better from worse trades (hint); record.karne.executed = the executor\'s real/paper trades. ask_committee: name ONE coin if you want the committee\'s view in your next round (it never trades).'+openDesc,
+      record:{contract:'R2544.212_ANLIK_DUAYEN',planSec,fees:{takerPct:0.05,roundTripUsdPer400:0.4},menu:mn,karne:karne&&typeof karne==='object'?karne:null,coins:list,...(openList.length?{openPositions:openList}:{})}};
     const questions={};
     list.forEach((c,i)=>{const crit={NONE:'No trade on this coin now.'};
       for(const m of mn)crit[m.key]='Follow '+m.key+': '+m.side+' '+m.method+(m.mirror?' (mirror)':'')+', hold '+m.holdSec+' s'+((m.firingNow||[]).includes(String(c.s).replace(/USDT$/,''))?' - FIRING NOW here':'');
@@ -2141,6 +2144,10 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     // R2544.208 (kullanıcı 01.12: "min 10x max 25x; kaldıraca JEV karar verecek")
     list.forEach((c,i)=>{questions['lev_'+(i+1)]={type:'choice',instructions:c.s+': if your plan trades (follow or now), at which leverage? Margin per trade is fixed, so higher leverage = bigger position and bigger loss at the stop; the executor lowers it if the stop would sit too close to liquidation. Ignored for NONE.',
       criteria:{LEV_10:'10x',LEV_12:'12x',LEV_15:'15x',LEV_20:'20x',LEV_25:'25x'}};});
+    // R2544.216 (kullanıcı 01.12: "kârlı işlem iyi ise JEV'e ve verilere göre kâr takibi yapılabilir; JEV çık diyene kadar tutulur")
+    openList.forEach((p,i)=>{questions['pos_'+(i+1)]={type:'choice',
+      instructions:'OPEN POSITION '+p.sym+' '+p.side+' (age '+p.ageSec+'s, pnl '+(p.pnlPct??0)+'%, best '+(p.bestPct??0)+'%, stop '+p.stopPhase+'): hold with profit-tracking stop, tighten stop, or exit now?',
+      criteria:{HOLD:'Keep holding: trend/flow still supports the trade (automatic trailing stop stays active).',TIGHTEN:'Keep holding, but immediately move stop closer to lock profit (risk-reducing only).',EXIT_NOW:'Close at market immediately: flow/structure turned against us or profit is peaking.'}};});
     const ask={NONE:'No question to the committee.'};list.forEach((c,i)=>{ask['C'+(i+1)]='Ask about '+c.s;});
     questions.ask_committee={type:'choice',instructions:'Which ONE coin should the free-model committee assess for your next round?',criteria:ask};
     const out=await decisions({model:cfg.model,state,questions},{reserve:true});
@@ -2152,8 +2159,10 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       else if(DUAYEN_NOW.includes(v)){const side=v.startsWith('LONG')?'LONG':'SHORT';plans[c.s]={choice:v,kind:'SIMDI',side,id:'JEV_SIMDI_'+side[0]+'|'+(v.endsWith('300S')?'300s':'60s')};perms[c.s]={long:side==='LONG',short:side==='SHORT',choice:side+'_OK'};}});
     if(!Object.keys(plans).length)return {ok:false,called:true,reason:'JEV_DUAYEN_SCHEMA_MISMATCH',budget:out.budget};
     list.forEach((c,i)=>{const p=plans[c.s],lv=/^LEV_(10|12|15|20|25)$/.exec(String(choiceValue(a['lev_'+(i+1)])||''));if(p&&p.choice!=='NONE')p.leverage=lv?Number(lv[1]):null;});
+    const posActions=[];
+    openList.forEach((p,i)=>{const act=String(choiceValue(a['pos_'+(i+1)])||'').toUpperCase();if(DUAYEN_POS_ACTS.includes(act))posActions.push({id:p.id,sym:p.sym,side:p.side,action:act});});
     const av=choiceValue(a.ask_committee),ai=/^C(\d{1,2})$/.exec(String(av||''));
-    return {ok:true,called:true,plans,perms,ask:ai&&list[Number(ai[1])-1]?list[Number(ai[1])-1].s:null,model:cfg.model,durationMs:out.durationMs,costUsd:out.costUsd,budget:out.budget};
+    return {ok:true,called:true,plans,perms,posActions,ask:ai&&list[Number(ai[1])-1]?list[Number(ai[1])-1].s:null,model:cfg.model,durationMs:out.durationMs,costUsd:out.costUsd,budget:out.budget};
   }
   async function sovereignZirve5Gate({symbol:requestedSymbol=null,signal,features,candle=null,chartContext=null,experience=null}={}){
     if(!configured)return {ok:false,configured:false,called:false,decision:'REJECT_ENTRY',reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};

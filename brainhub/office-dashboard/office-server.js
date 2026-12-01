@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.191-R2544.215-JEV-Brain';
+const OFFICE_VERSION = '2.5.192-R2544.216-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -370,6 +370,8 @@ function eventDetail(kind, p) {
       case 'ANLIK_GOLGE_DERS': return `${p.yeni ?? 0} yeni ders • ` + Object.entries(p.kapilar || {}).map(([g, b]) => `${g}: ${b.n} işlem, kazanan %${b.kazananPct}, ${Number(b.netUsd) > 0 ? '+' : ''}${b.netUsd} $`).join(' • ');
       case 'ANLIK_LESSON': return `${p.mode || ''} ${p.side || ''} ${clip(p.variant, 50)} • ${p.why || ''} • ${Number(p.netPnl ?? 0) > 0 ? '+' : ''}${Number(p.netPnl ?? 0).toFixed(2)} $ • ${p.verdict || ''}`;
       case 'ANLIK_GERCEK_KAPANDI': return `${p.mode || ''} ${p.side || ''} ${p.why || ''} • ${p.sec ?? '?'} sn • net ${Number(p.netUsd || 0).toFixed(2)} $`;
+      case 'ANLIK_STOP_TASINDI': return `${p.mode || ''} ${p.side || ''} ${p.from ?? '?'} → ${p.to ?? '?'} (${p.phase || ''}, ${p.reason || ''})`;
+      case 'ANLIK_JEV_CIKIS': return `${p.mode || ''} ${p.side || ''} JEV ${p.action || ''}${p.pnlUsd != null ? ' • net ' + Number(p.pnlUsd).toFixed(2) + ' $' : ''}`;
       case 'ANLIK_DUAYEN_PLAN': return `${(Array.isArray(p.plans) ? p.plans : []).slice(0, 6).join(' • ') || 'hepsi girme'}${p.none ? ' • girme ' + p.none : ''}${p.ask ? ' • kurula sordu: ' + String(p.ask).replace(/USDT$/, '') : ''}`;
       case 'ANLIK_OTO_CANLI_ACILDI': case 'ANLIK_OTO_CANLI_KAPANDI': return `${p.neden ? p.neden + ' • ' : ''}kapı ${p.gate || '?'} • ${p.kanit?.n ?? '?'} işlem • toplam ${Number(p.kanit?.netUsd || 0).toFixed(2)} $ • son 60 ${Number(p.kanit?.son60Usd || 0).toFixed(2)} $`;
       case 'ANLIK_YURUTUCU_AYAR': return `OTO ön onay ${p.after?.autoLive ? 'VAR' : 'YOK'} • TEST ${p.after?.test ? 'AÇIK' : 'KAPALI'} • CANLI ${p.after?.live ? 'AÇIK' : 'KAPALI'} • kapı ${p.after?.gate || '?'} • ${p.after?.marginQuote ?? '?'} $ × ${p.after?.leverage ?? '?'}x • en çok ${p.after?.maxPositions ?? '?'}`;
