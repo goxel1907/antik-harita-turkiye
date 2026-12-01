@@ -28,7 +28,7 @@ test('R2544.204 JEV duayen sorusu: coin başına girme / menüdeki çalışanı 
   assert.equal(r.ok, true); const q = seen.body.questions;
   assert.deepEqual(Object.keys(q.coin_1.criteria), ['NONE', 'P1', 'P2', 'LONG_NOW_60S', 'LONG_NOW_300S', 'SHORT_NOW_60S', 'SHORT_NOW_300S']);
   assert.match(q.coin_1.criteria.P1, /FIRING NOW here/, 'tetikteki çalışan o coinde işaretli'); assert.doesNotMatch(q.coin_2.criteria.P1, /FIRING NOW/);
-  assert.ok(q.ask_committee.criteria.C2.includes('C2USDT')); assert.equal(seen.body.state.record.contract, 'R2544.206_ANLIK_DUAYEN'); assert.match(seen.body.state.description, /FINAL decision maker/);
+  assert.ok(q.ask_committee.criteria.C2.includes('C2USDT')); assert.equal(seen.body.state.record.contract, 'R2544.207_ANLIK_DUAYEN'); assert.match(seen.body.state.description, /FINAL decision maker/);
   assert.deepEqual(r.plans.C1USDT, { choice: 'P1', kind: 'IZLE', side: 'LONG', id: 'IGNE_L|ASIL|OYN2|H1|300s|HEMEN' });
   assert.deepEqual(r.plans.C2USDT, { choice: 'LONG_NOW_300S', kind: 'SIMDI', side: 'LONG', id: 'JEV_SIMDI_L|300s' });
   assert.deepEqual(r.plans.C5USDT, { choice: 'SHORT_NOW_60S', kind: 'SIMDI', side: 'SHORT', id: 'JEV_SIMDI_S|60s' });
@@ -100,7 +100,7 @@ test('R2544.206 menü (R2544.204 düzeltmesi): fazı ne olursa olsun karnesi en 
 test('R2544.204 bağlantı ve Office: sunucu JEV duayeni hatta verir; kapı listesinde ilk JEV duayen; kart planı, menüyü, kurulu, maliyeti gösterir', () => {
   assert.match(srv, /executor:live\.anlikExec,jevDuayen:jev\.sovereignAnlikDuayen,/); assert.match(srv, /\['JEV_DUAYEN','KURAL','GOXEL'/);
   assert.match(html, /eg=\[\['JEV_DUAYEN','JEV duayen \(son söz JEV\)'\]/);
-  for (const x of ['👑 JEV DUAYEN — son karar JEV', 'günlük ≈', 'menü (JEV\'e sunulan en iyi 8; seçen JEV)', 'JEV kurula sordu', 'JEV kendisi (şimdi gir)', '<b>JEV karar verir</b>']) assert.ok(html.includes(x), x);
+  for (const x of ['👑 JEV DUAYEN — son karar JEV', 'günlük ≈', 'menü (JEV\'e: kanıtlanmış en iyi 8 + en çok 4 yeni; seçen JEV)', 'JEV kurula sordu', 'JEV kendisi (şimdi gir)', '<b>JEV karar verir</b>']) assert.ok(html.includes(x), x);
   assert.match(html, /ANLIK_DUAYEN_PLAN:\['s','JEV duayen planı'\]/); assert.match(osrv, /case 'ANLIK_DUAYEN_PLAN':/);
 });
 

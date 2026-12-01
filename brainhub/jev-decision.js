@@ -2120,10 +2120,10 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     if(!configured)return {ok:false,configured:false,called:false,reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
     const list=(Array.isArray(coins)?coins:[]).filter(c=>/^[A-Z0-9]{1,28}USDT$/.test(String(c?.s||''))).slice(0,12);
     if(!list.length)return {ok:false,called:false,reason:'ANLIK_NO_COINS'};
-    const mn=(Array.isArray(menu)?menu:[]).filter(m=>/^P\d{1,2}$/.test(String(m?.key||''))&&['LONG','SHORT'].includes(m?.side)).slice(0,8);
+    const mn=(Array.isArray(menu)?menu:[]).filter(m=>/^P\d{1,2}$/.test(String(m?.key||''))&&['LONG','SHORT'].includes(m?.side)).slice(0,12);
     const state={description:'JEV ANLIK DUAYEN. You are the doyen and the FINAL decision maker of a scalping office on today\'s top gainers; everything else only informs you or executes your plan. '+
       '3078 rule-based employees (19 methods: reversal, pullback, book imbalance, exhaustion, liquidation-wave reversal, breakout, spike reversal, VWAP reversion, large-print follow, squeeze breakout, absorption; '+
-      'each with mirror / stop / target / hold / entry variants) trade in SHADOW on live data. record.menu = the 8 best of them by forward after-fee USD per trade (at least 50 trades, market-order entry) WHATEVER their phase (SOZ = still profitable after selection, TERFI = promoted, ADAY = candidate, DUSTU = dropped by a strict streak rule but its record is shown; afterSelection.last30Usd = its last 30 trades) - YOU weigh them; '+
+      'each with mirror / stop / target / hold / entry variants) trade in SHADOW on live data. record.menu = the 8 best of them by forward after-fee USD per trade (at least 50 trades, market-order entry) WHATEVER their phase (SOZ = still profitable after selection, TERFI = promoted, ADAY = candidate, DUSTU = dropped by a strict streak rule but its record is shown; afterSelection.last30Usd = its last 30 trades) - YOU weigh them; items with newHire=true are NEW employees hired from the best ones with one setting changed (cv = their parent\'s record; their own record is short, 30-49 trades) - weigh the cv and the short own record together. '+
       'firingNow = coins where its trigger fired in the last 60 s). coins[].goxel = Goxel PRO 9-screen read per side (ok=false: he would not enter); coins[].committee = the free-model committee view you asked for. '+
       'For EACH coin choose ONE: NONE = no trade; P1..P'+Math.max(1,mn.length)+' = follow that menu employee on this coin for the next '+planSec+' s (the executor enters within milliseconds when its trigger fires, with its own stop / target / hold); '+
       'LONG_NOW_60S / LONG_NOW_300S / SHORT_NOW_60S / SHORT_NOW_300S = enter NOW with a market order (stop = 2x the last 60 s range, target = 1x stop, exit at the hold time). '+
@@ -2132,7 +2132,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       'Fees: taker 0.05% each way, about 0.40 USD per 400 USD trade; every record you see is already after fees. The office-wide average was negative on 30.11-01.12, while some employees in record.menu stayed profitable after they were selected - judge each on its own record and the live facts. '+
       'NONE, FOLLOW and NOW are equally valid answers; there is no quota in either direction - decide each coin yourself. '+
       'record.karne.yourPlans = the after-fee results of YOUR plans so far (forward, never backfilled) - learn from them. ask_committee: name ONE coin if you want the committee\'s view in your next round (it never trades).',
-      record:{contract:'R2544.206_ANLIK_DUAYEN',planSec,fees:{takerPct:0.05,roundTripUsdPer400:0.4},menu:mn,karne:karne&&typeof karne==='object'?karne:null,coins:list}};
+      record:{contract:'R2544.207_ANLIK_DUAYEN',planSec,fees:{takerPct:0.05,roundTripUsdPer400:0.4},menu:mn,karne:karne&&typeof karne==='object'?karne:null,coins:list}};
     const questions={};
     list.forEach((c,i)=>{const crit={NONE:'No trade on this coin now.'};
       for(const m of mn)crit[m.key]='Follow '+m.key+': '+m.side+' '+m.method+(m.mirror?' (mirror)':'')+', hold '+m.holdSec+' s'+((m.firingNow||[]).includes(String(c.s).replace(/USDT$/,''))?' - FIRING NOW here':'');
