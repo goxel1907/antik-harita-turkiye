@@ -1858,7 +1858,8 @@ const server=http.createServer(async(req,res)=>{
       // R2544.57: the APK also gets the lanes (in tradingMode.run) and a compact İlk 3 summary
       // R2544.78: the phone also gets the balance (15 s cache: the phone's polling adds at most one account read per 15 s)
       if(u.searchParams.get('compact')==='1'){let account=null;try{account=await live.accountSummary({maxAgeMs:15000});}catch(e){account={ok:false,reasons:[String(e?.message||e)]};}
-        return send(res,200,require('./mobile-status').mobileStatus({...report,top3:live.top3Status(),zirve5:live.z5Status(),kesif:live.kesifStatus(),spartacus:spartacus.status(),account}));}
+        report.spartacus=spartacus.status();
+        return send(res,200,require('./mobile-status').mobileStatus({...report,top3:live.top3Status(),zirve5:live.z5Status(),kesif:live.kesifStatus(),account}));}
       return send(res,200,report);
     }
     // CLAUDE_V113_POSITION_LEDGER: açık pozisyonlar (Binance) + kapanan işlemler (sonuç, R, çıkış, giriş nedeni). Salt-okunur.
