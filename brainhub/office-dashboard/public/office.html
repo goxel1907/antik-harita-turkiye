@@ -1883,6 +1883,14 @@ function renderAnlik(s){
   const ot=a.oto||{},kn=ot.kanit||{},hs=ex?.hesap||{},dh=ex?.digerHatlar||{},dhN=[['normal','Normal sistem (JEV)'],['ilk3','İlk 3'],['zirve5','ZİRVE-5'],['kesifSoz','KEŞİF-SÖZ']].filter(([k])=>dh[k]).map(x=>x[1]);
   const ok=(b,t)=>`<li><b class="${b?'ok':'no'}">${b?'✓':'✗'}</b> ${t}</li>`;
   // R2544.204 JEV DUAYEN: son karar JEV'in; ofis, Goxel, kurul ve veri ona taşır; yürütücü planı milisaniyede uygular
+  // R2544.205 SANAL CÜZDAN: 150 $ yatırılmış gibi, gerçek ayarlarla (para yok, emir yok)
+  const sv=a.sanal,svLine=seri=>{if(!seri||seri.length<2)return '<div class="an-mut">eğri: dakikada bir nokta</div>';const ys=seri.map(p=>p[1]),lo=Math.min(...ys,sv.baslangicUsd),hi=Math.max(...ys,sv.baslangicUsd),W=260,H=50,sx=i=>i*(W/(seri.length-1)),sy=v=>H-(hi===lo?H/2:(v-lo)/(hi-lo)*H);
+    return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="50" role="img" aria-label="sanal bakiye eğrisi"><line x1="0" x2="${W}" y1="${sy(sv.baslangicUsd)}" y2="${sy(sv.baslangicUsd)}" stroke="currentColor" stroke-opacity=".25" stroke-dasharray="3 3"/><polyline fill="none" stroke="${ys.at(-1)>=sv.baslangicUsd?'#2fa36b':'#e5484d'}" stroke-width="2" points="${seri.map((p,i)=>sx(i).toFixed(1)+','+sy(p[1]).toFixed(1)).join(' ')}"/></svg>`;};
+  const svBox=sv?`<div class="an-box" style="grid-column:1/-1"><h4>💰 SANAL CÜZDAN — ${sv.baslangicUsd} $ yatırılmış gibi (gerçek değil: para yok, emir yok)</h4><div class="an-grid">`+
+    (sv.cuzdanlar||[]).map(c=>`<div><b>${esc(c.ad)}</b><div class="an-kpi" style="margin-top:4px"><span><b>bakiye ${Number(c.bakiyeUsd).toFixed(2)} $</b></span><span>net ${anUsd(c.netUsd)} (${c.getiriPct>0?'+':''}${Number(c.getiriPct).toFixed(2)}%)</span><span>${c.islem} işlem • kazanan ${c.kazananPct??'—'}${c.kazananPct==null?'':'%'}</span><span>en büyük düşüş ${Number(c.enBuyukDususUsd).toFixed(2)} $</span><span>marjda ${Number(c.kullanilanMarjUsd).toFixed(0)} $ • açık ${c.acik.length}</span></div>`+
+      svLine(c.seri)+`<table><tr><th>saat</th><th>coin</th><th>süre</th><th>kâr/zarar</th><th>bakiye</th></tr>${(c.son||[]).map(t=>`<tr><td>${fmtTime(t.t)}</td><td>${esc(String(t.sym).replace(/USDT$/,''))} ${esc(t.side)}</td><td>${t.sec} sn</td><td>${anUsd(t.pnlUsd)}</td><td>${Number(t.bakiye).toFixed(2)} $</td></tr>`).join('')||'<tr><td colspan="5">henüz işlem yok</td></tr>'}</table>`+
+      `<div class="an-mut">atlanan: ${esc(Object.entries(c.atlanan||{}).map(([k,v])=>({LOT_SINIRI:'lot sınırı',COIN_DOLU:'coin dolu',BAKIYE_YETMEZ:'bakiye yetmedi'}[k]||k)+' '+v).join(' • ')||'yok')} • başladı ${esc(new Date(c.baslangicAt).toLocaleString('tr-TR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}))}</div></div>`).join('')+
+    `</div><div class="an-mut" style="margin-top:6px">${esc(sv.not)} Bulgu: ${esc(sv.bulguNot)}</div></div>`:'';
   const du=a.duayen,PLN={NONE:'girme',LONG_NOW_60S:'şimdi AL, 60 sn',LONG_NOW_300S:'şimdi AL, 5 dk',SHORT_NOW_60S:'şimdi SAT, 60 sn',SHORT_NOW_300S:'şimdi SAT, 5 dk'};
   const duName=p=>p.kind==='IZLE'?('izle '+p.choice+': '+ofName(p.id)):(PLN[p.choice]||p.choice);
   const duBox=du?`<div class="an-box" style="grid-column:1/-1"><h4>👑 JEV DUAYEN — son karar JEV'in • ${du.everySec} sn'de bir plan, ${du.planSec} sn geçerli</h4>`+
@@ -1908,7 +1916,7 @@ function renderAnlik(s){
     `<table><tr><th>kip</th><th>açık lot</th><th>süre</th><th>giriş</th><th>stop (borsada)</th><th>hedef</th><th>kaldıraç</th></tr>${xo||'<tr><td colspan="7">açık lot yok</td></tr>'}</table>`+
     `<table style="margin-top:6px"><tr><th>saat</th><th>kip</th><th>çalışan</th><th>coin</th><th>süre</th><th>çıkış</th><th>net</th></tr>${xr||'<tr><td colspan="7">henüz gerçek/kâğıt işlem yok</td></tr>'}</table>`+
     `<div class="an-mut">Atlananlar: ${esc(Object.entries(ex.skips||{}).map(([k,v])=>k.replace(/^ANLIK_/,'')+' '+v).join(' • ')||'yok')}${ex.lastError?' • son hata: '+esc(ex.lastError):''}. Yürütücü yalnız piyasa emriyle girer (hemen / teyitli çalışanlar); stop ve hedef borsada; süre dolunca kapatır.</div></div>`:'';
-  el.innerHTML=top+exBar+`<div class="an-grid">`+duBox+hzBox+ofBox+exBox+
+  el.innerHTML=top+exBar+`<div class="an-grid">`+svBox+duBox+hzBox+ofBox+exBox+
     `<div class="an-box"><h4>Birikimli net, ücret sonrası (kapı başına)</h4>${anChart(a.series)}</div>`+
     `<div class="an-box"><h4>Kapılar — aynı sinyaller, aynı anda</h4><table><tr><th>kapı</th><th>işlem</th><th>kazanan</th><th>ücret</th><th>net</th><th>işlem başı</th></tr>${gRows}</table>`+
       `<div class="an-mut" style="margin-top:6px">Ölçüm, kanıt değil: en az birkaç gün ve en iyi işlem hariç de artı kalmadan CANLI açılmaz.</div></div>`+
@@ -3290,7 +3298,9 @@ function renderMode(s){
   // R2544.57 lanes
   const lanes=run?.lanes||null;
   if(lanes){
-    const lb=(id,label,on,extra)=>{const b=$('#'+id);if(!b)return;b.textContent=`${label}: ${on?'AÇIK':'KAPALI'}${extra||''}`;b.classList.add('lane');b.classList.toggle('on',!!on);b.disabled=modeBusy;b.style.display='';};
+    // R2544.205 (kullanıcı 01.12: "Normal sistem (JEV): AÇIK diyor, test ettiğimiz sistemin adı nedir?"): sistem durdurulmuşken seçili hat işlem yapmaz;
+    // "AÇIK" yerine "SEÇİLİ — durduruldu" yazılır ki çalışıyor sanılmasın. ANLIK (gölge) ayrı: o hep gölgede ölçer.
+    const lb=(id,label,on,extra)=>{const b=$('#'+id);if(!b)return;b.textContent=`${label}: ${on?(armed?'AÇIK':'SEÇİLİ — durduruldu, işlem yok'):'KAPALI'}${extra||''}`;b.title=(b.title||'').replace(/ •• .*$/,'')+(on&&!armed?' •• Seçili ama sistem durdurulmuş: “CANLI’ya geç (seçili hatlar)” basılırsa bu hat da başlar.':'');b.classList.add('lane');b.classList.toggle('on',!!on);b.disabled=modeBusy;b.style.display='';};
     lb('btnLaneNormal','Normal sistem (JEV)',lanes.normal?.selected);
     // R2544.60_SUB_LANES: the normal system's sub-lanes; each one can be on/off before going LIVE (1 or all lanes)
     const sub=lanes.normal?.sub||{};
