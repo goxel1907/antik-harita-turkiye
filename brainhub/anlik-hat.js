@@ -6,9 +6,9 @@
 // coin başına ön izin: LONG/SHORT/İKİSİ/YOK, 150 sn geçerli) -> yürütücü (250 ms'de bir; izin olan coinde koşul oluşunca HEMEN).
 // Aynı sinyaller dört kapıyla AYNI ANDA ölçülür: KURAL (kapısız), GOXEL, JEV, JEV_GOXEL (koordineli). JEV cevap veremezse izin yok.
 // Ücret: maker %0,02 (bekleyen emir, yalnız fiyat emrin İÇİNDEN geçerse dolar), taker %0,05 (stop / süre). İşlem tutarı 400 $.
-const fs = require('fs'), path = require('path'), { createOrdu } = require('./anlik-ordu'), { safeLeverage, buildAnlikLesson } = require('./anlik-yurutucu'), top3Lib = require('./top3-hunter');
+const fs = require('fs'), path = require('path'), { createOrdu } = require('./anlik-ordu'), { safeLeverage, buildAnlikLesson } = require('./anlik-yurutucu'), top3Lib = require('./top3-hunter'), { createCikisLab } = require('./anlik-cikis-lab');
 
-const ANLIK_VERSION = 'R2544.214-ANLIK';
+const ANLIK_VERSION = 'R2544.215-ANLIK';
 const MAKER = 0.0002, TAKER = 0.0005, NOTIONAL = 400;
 const VARIANTS = [
   { k: 'DONUS_MAKER_60S', sig: 'DONUS', entry: 'MAKER', side: 'LONG', tp: 0.004, sl: 0.004, max: 60e3, exp: 5e3 },
@@ -166,6 +166,11 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
       farkUsd: start !== null && g.bakiyeUsd !== null ? r4(g.bakiyeUsd - start) : null, enBuyukDususUsd: r4(dd), kullanilanMarjUsd: r4(acik.length * (Number(ex?.marginQuote) || 0)),
       acik: acik.map(l => ({ sym: l.sym, side: l.side, leverage: l.leverage, sn: l.sec })), atlanan: sk, son: rows.slice(-12).reverse().map(x => ({ t: x.t, sym: x.sym, side: x.side, sec: x.sec, why: x.why, pnlUsd: r4(x.netUsd), bakiye: x.bakiye })),
       seri: g.seri.slice(-240), not: 'Gerçek para. İşlem sonucu ücret sonrası (Binance). Para yatırma/çekme Binance bakiyesini değiştirir, işlem sonucunu değiştirmez.' }; }
+  // R2544.215 laboratuvar durumu + ayar karşılaştırması: ideal sanal (sağdaki cüzdan) • gerçekçi model (SABIT) • gerçek CANLI (aynı lot ölçeği)
+  function labStatus(now = clock()) { const lot = (Number(cfg.exec.marginQuote) || 15) * (Number(cfg.exec.leverage) || 10), s = lab.status(lot, now), w = wallets.BULGU, g = gercek, sb = (s.kurallar || []).find(r => r.kural === 'SABIT');
+    return { ...s, kalibrasyon: { lotUsd: lot, idealSanal: w && w.n ? { n: w.n, islemBasiUsd: r4(w.realized / w.n) } : null, gercekciSabit: sb && sb.n ? { n: sb.n, islemBasiUsd: sb.islemBasiUsd } : null,
+      gercekCanli: g && g.n ? { n: g.n, islemBasiUsd: r4(g.netUsd / g.n) } : null,
+      not: 'İşlem başı, ücret sonrası, aynı lot büyüklüğünde. Gerçekçi model gerçek CANLI\'ya yakınsa laboratuvarın sonuçlarına güvenilir; uzaksa model daha da gerçekçi yapılmalı.' } }; }
   // R2544.204 JEV DUAYEN: coin başına plan (girme / çalışanı izle / şimdi gir), planların sonucu, JEV'in istediği kurul görüşleri
   const plan = new Map(), duayenRec = {}, duayenSym = {}, kurulGorus = new Map(); let lastMenu = [], lastPlans = [];
   // R2544.203 POLİTİKA GÖLGESİ: her kapı için yürütücünün açacağı işlemlerin gölge sonuçları (ücret sonrası, 400 $). Diske yazılır; kurulum sıfırlamaz.
@@ -186,6 +191,8 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     return null; }
   // R2544.202 ORDU: 1782 kurgu aynı veride; SÖZ sahibi kurgu (HEMEN/TEYİT girişli) açtığı AN yürütücüye gider (LIDER / JEV_LIDER kapısı)
   const permFresh = (sym, side, now) => { const p = perm.get(sym); return !!(p && now - p.at <= cfg.permitSec * 1000 && (side === 'LONG' ? p.long : p.short) === true); };
+  // R2544.215 ÇIKIŞ LAB: Bulgu'nun her sinyali 7 çıkış kuralıyla gerçekçi yürütülür (gölge; emir yok). Ayrıntı anlik-cikis-lab.js.
+  const lab = createCikisLab({ market: { get: s => S.get(s) }, clock, dataDir, journal });
   const ordu = createOrdu({ market: { get: s => S.get(s), signal: (sig, side, x, now) => signal({ sig, side }, x, now) }, clock, dataDir, journal, protectedIds: [SANAL.bulguId],
     onClose: (lot, net, now, x = {}) => { for (const g of lot.policy || []) polPush(g, net, now);
       // R2544.212 (kullanıcı 01.12: "bu da test değil mi, neden yazılmıyor?"): gölgenin ÖNEMLİ işlemleri (JEV'in planları + Bulgu) ana beyin biçiminde
@@ -195,7 +202,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
         tpPx: lot.tp, openedAt: lot.at, closedAt: now, sec: Math.round((now - lot.at) / 100) / 10, facts: null }, top3Lib.buildLesson)); if (golgeDers.length > 2000) golgeDers.splice(0, golgeDers.length - 2000); golgeYeni++; } catch {} } if (lot.wallets && lot.wallets.length) walClose(lot.wallets, 'ORDU|' + lot.k.id + '|' + lot.sym, net, now);
       if (lot.duayen) { const r = duayenRec[lot.duayen] || (duayenRec[lot.duayen] = { n: 0, win: 0, net: 0 }); r.n++; r.net += net; if (net > 0) r.win++;
         const q = ((duayenSym[lot.sym] || (duayenSym[lot.sym] = {}))[lot.k.side] || (duayenSym[lot.sym][lot.k.side] = { n: 0, net: 0 })); q.n++; q.net += net; } },
-    onOpen: (k, sym, lot, s) => { const pol = [];
+    onOpen: (k, sym, lot, s) => { const pol = []; if (k.id === SANAL.bulguId) { try { lab.onSignal({ sym, side: k.side, d: lot.d, at: lot.at, kid: k.id }); } catch {} } // R2544.215
       if (k.id === SANAL.bulguId) pol.push('BULGU'); // R2544.210 sağdaki sanal cüzdanın çalışanı
       if (s.phase === 'SOZ' && k.giris !== 'BEKLE' && !k.jev) { pol.push('LIDER'); if (permFresh(sym, k.side, lot.at)) pol.push('JEV_LIDER'); } // politika: SÖZ sahibi + piyasa emirli
       if (k.giris !== 'BEKLE' && !k.jev) { if (ordu.isSeated(k.id)) pol.push('LIG'); if (ordu.inListe(k.id, lot.at)) pol.push('LISTE'); } // R2544.213 koltuk ligi / eski liste (gölge yarışı)
@@ -221,6 +228,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
   function onBook(d, now) { const x = st(d.s); x.bid = +d.b; x.ask = +d.a; x.bq = +d.B; x.aq = +d.A; net.book++; net.gapMsMax = Math.max(net.gapMsMax, net.lastBook ? now - net.lastBook : 0); net.lastBook = now;
     const lm = x.mids[x.mids.length - 1], m = (x.bid + x.ask) / 2; if (lm && now - lm.t < 100) lm.m = m; else x.mids.push({ t: now, m }); // R2544.202: 100 ms'de bir örnek
     while (x.mids.length && now - x.mids[0].t > 600e3) x.mids.shift(); }
+  function onMark(d, now) { const m = +d.p; if (!d.s || !(m > 0)) return; const x = st(d.s); x.mark = m; x.markAt = now; net.marks = (net.marks || 0) + 1; try { lab.onMark(d.s, m, now); } catch {} } // R2544.215
   function onAgg(d, now) { const x = st(d.s), p = +d.p; net.trades++; net.lastTrade = now; x.trades.push({ t: now, p, qv: p * (+d.q), sell: d.m === true }); while (x.trades.length && now - x.trades[0].t > 300e3) x.trades.shift(); onPrint(d.s, p, now); }
   const midAgo = (x, ms, now) => { for (let i = x.mids.length - 1; i >= 0; i--) if (now - x.mids[i].t >= ms) return x.mids[i].m; return null; };
   const flow = (x, from, to) => { let b = 0, s = 0; for (const t of x.trades) if (t.t >= from && t.t < to) { if (t.sell) s += t.qv; else b += t.qv; } return { b, s }; };
@@ -295,6 +303,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
   }
   function onPrint(sym, p, now) {
     try { ordu.onPrint(sym, p, now); } catch {}
+    try { lab.onPrint(sym, p, now); } catch {}
     for (const [key, o] of [...pend]) { if (o.sym !== sym) continue; if ((o.v.side === 'LONG' && p < o.price) || (o.v.side === 'SHORT' && p > o.price)) { pend.delete(key); openPos(o.g, o.v, sym, o.price, MAKER, now, o.f); } }
     const x = S.get(sym);
     for (const [key, o] of [...open]) { if (o.sym !== sym) continue; const L = o.v.side === 'LONG';
@@ -310,6 +319,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
           if (!gatePass(g, sym, v.side, now, v.k)) continue;
           if (v.entry === 'TAKER') openPos(g, v, sym, v.side === 'LONG' ? x.ask : x.bid, TAKER, now);
           else pend.set(key, { g, v, sym, price: v.side === 'LONG' ? x.bid : x.ask, exp: now + v.exp, f: facts(sym, v.side, now) }); } } }
+    try { lab.tick(now); } catch {}
     try { ordu.tick(now, top); } catch (e) { log('ORDU TICK ' + String(e?.message || e).slice(0, 80)); }
   }
   function coinFacts(sym, now) {
@@ -378,8 +388,10 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     b.onmessage = ev => { try { const d = JSON.parse(ev.data).data; if (d) onBook(d, clock()); } catch {} };
     b.onerror = () => {}; b.onclose = () => { if (bws === b && running) { net.reconnects++; setTimeout(() => running && connect(want), 300); } };
     const t = new WebSocketImpl('wss://fstream.binance.com/market/ws'); tws = t;
-    t.onopen = () => { try { t.send(JSON.stringify({ method: 'SUBSCRIBE', params: [...symbols.map(s => s.toLowerCase() + '@aggTrade'), '!forceOrder@arr'], id: 1 })); } catch {} };
-    t.onmessage = ev => { try { const d = JSON.parse(ev.data); if (d && d.e === 'aggTrade') onAgg(d, clock()); else if (d && d.e === 'forceOrder') onForce(d, clock()); } catch {} };
+    t.onopen = () => { try { t.send(JSON.stringify({ method: 'SUBSCRIBE', params: [...symbols.map(s => s.toLowerCase() + '@aggTrade'), '!forceOrder@arr'], id: 1 }));
+      // R2544.215 işaret fiyatı (Binance stop/hedefi bununla tetikler): AYRI abonelik — reddedilirse işlem akışı etkilenmez
+      try { t.send(JSON.stringify({ method: 'SUBSCRIBE', params: symbols.map(s => s.toLowerCase() + '@markPrice@1s'), id: 2 })); } catch {} } catch {} };
+    t.onmessage = ev => { try { const d = JSON.parse(ev.data); if (d && d.e === 'aggTrade') onAgg(d, clock()); else if (d && d.e === 'forceOrder') onForce(d, clock()); else if (d && d.e === 'markPriceUpdate') onMark(d, clock()); } catch {} };
     t.onerror = () => {}; t.onclose = () => { if (tws === t && running) { net.reconnects++; setTimeout(() => running && connect(want), 300); } };
   }
   async function refreshTop() { try { const t = await pickTop(); const keep = [...new Set([...open.values()].map(o => o.sym))]; const u = [...new Set([...t, ...keep])];
@@ -390,7 +402,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     if (autoTimers) timers = [setInterval(() => { try { tick(); } catch {} }, 250), setInterval(refreshTop, 5 * 60e3),
       setInterval(() => { jevRound().catch(() => {}); }, cfg.jevEverySec * 1000), setInterval(() => { goxelRound().catch(() => {}); }, cfg.goxelEverySec * 1000),
       setInterval(() => { const now = clock(); if (want.length && (now - net.lastBook > 5000 || now - net.lastTrade > 15000)) { net.reconnects++; net.lastBook = net.lastTrade = now; connect(want); } }, 1000),
-      setInterval(() => { try { otoCanli(); polSave(); gerSample(); walSample(); golgeKaydet(); } catch (e) { log('ANLIK OTO ' + String(e?.message || e).slice(0, 80)); } }, 60e3),
+      setInterval(() => { try { otoCanli(); polSave(); gerSample(); walSample(); golgeKaydet(); lab.save(); } catch (e) { log('ANLIK OTO ' + String(e?.message || e).slice(0, 80)); } }, 60e3),
       setInterval(() => { const now = clock(); if (now - lastDersAt >= 600e3) { lastDersAt = now; const nd = nedenler(1), ks = Object.keys(nd); if (ks.length) journal('ANLIK_DERS', null, { bulgular: ks.slice(0, 6).map(k => ({ tur: k, ...nd[k].isaretler[0] })) }); } }, 60e3),
       setInterval(() => { sample(); if (dir) try { fs.writeFileSync(path.join(dir, 'ozet.json'), JSON.stringify(status(), null, 1)); } catch {} }, 60e3)];
     if (autoTimers) { setTimeout(() => goxelRound().catch(() => {}), 2000); setTimeout(() => jevRound().catch(() => {}), Math.min(cfg.warmSec * 1000, 120e3)); }
@@ -410,7 +422,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     const ex = executor ? executor.status() : null;
     return { ok: true, version: ANLIK_VERSION, shadow: true, orders: !!(ex && ex.activeNow), enabled: cfg.enabled, running, startedAt: startedAt ? new Date(startedAt).toISOString() : null,
       minutes: startedAt ? Number(((now - startedAt) / 60000).toFixed(1)) : 0, coins: top, config: cfg, fees: { makerPct: MAKER * 100, takerPct: TAKER * 100 }, notionalUsd: NOTIONAL,
-      streams: { reconnects: net.reconnects, maxBookGapSec: r4(net.gapMsMax / 1000), bookMsgs: net.book, tradeMsgs: net.trades, liquidations: net.liq || 0 },
+      streams: { reconnects: net.reconnects, maxBookGapSec: r4(net.gapMsMax / 1000), bookMsgs: net.book, tradeMsgs: net.trades, liquidations: net.liq || 0, marks: net.marks || 0 },
       jev: { ...jevStats, permits: [...perm.entries()].filter(([, p]) => now - p.at <= cfg.permitSec * 1000).map(([s, p]) => ({ s, long: p.long, short: p.short, by: p.by || 'JEV', ageSec: Math.round((now - p.at) / 1000) })) },
       goxel: { ...gxStats, fresh: [...gx.entries()].filter(([, z]) => now - z.at <= cfg.goxelEverySec * 2000).length },
       open: open.size, pending: pend.size, results: results(),
@@ -424,6 +436,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
       golgeHafiza: { ders: golgeDers.length, sonDers: golgeDers.slice(-5).reverse().map(l => ({ gate: l.gate, symbol: l.symbol, side: l.side, verdict: l.verdict, netPnl: l.netPnl, exitType: l.exitType })) },
       sanal: walStatus(now),
       gercek: gerStatus(now), // R2544.214
+      cikisLab: labStatus(now), // R2544.215
       lig: { ...ordu.ligStatus(now), karsilastirma: { LIG: kanit('LIG'), LISTE: kanit('LISTE') },
         not: "Gölge yarışı: JEV'in listesi değişmez. Eski liste = JEV listesindeki kanıtlanmış 8 (ömür boyu karne); lig = koltuk sonrası sonuç. Aynı işlem ölçeği (400 $), ücret sonrası." },
       oto: { kurallar: OTO, onay: cfg.exec.autoLive, onayAt: cfg.exec.autoLiveAt, canliAcan: cfg.exec.liveBy, kanit: kanit(cfg.exec.gate),
@@ -434,6 +447,6 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
       series: series.slice(-360), recentTrades: recentTrades.slice(-30).reverse(), recentDecisions: recentDecisions.slice(-15).reverse() };
   }
   return { start, stop, status, readConfig: () => readConfig(root), setConfig: patch => { const c = writeConfig(root, patch); cfg = c; if (!c.enabled && running) stop(); return c; },
-    _test: { gercek: () => gercek, gerTick, gerSample, gerStatus, golgeDers: () => golgeDers, golgeKaydet, wallets, walSample, walStatus, walOpen, walClose, plan, duayenRec, kurulGorus, duayenKarne, ordu, signal, kanit, otoCanli, policy, polSave, polPush, onBook, onAgg, onForce, karneDigest, sample, nedenler, facts, brain, tick, jevRound, goxelRound, setTop: t => { top = t; }, perm, gx, coinFacts } };
+    _test: { lab, onMark, labStatus, gercek: () => gercek, gerTick, gerSample, gerStatus, golgeDers: () => golgeDers, golgeKaydet, wallets, walSample, walStatus, walOpen, walClose, plan, duayenRec, kurulGorus, duayenKarne, ordu, signal, kanit, otoCanli, policy, polSave, polPush, onBook, onAgg, onForce, karneDigest, sample, nedenler, facts, brain, tick, jevRound, goxelRound, setTop: t => { top = t; }, perm, gx, coinFacts } };
 }
 module.exports = { createAnlikLane, readConfig, writeConfig, VARIANTS, GATES, EXEC_GATES, KARNE, ANLIK_VERSION, MAKER, TAKER };
