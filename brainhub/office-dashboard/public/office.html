@@ -646,10 +646,17 @@ body.cc-compact .cc-extra{display:none !important}
 @media (max-width:1100px){.sp-grid{grid-template-columns:minmax(0,1fr)}}
 .sp-full{grid-column:1 / -1}
 /* R2544.219 SPARTACUS STUDIO — temiz odak modu, korkulan/saygın JEV Komutanı karakteri, ajanlar, model masası, TradingView grafik */
-body.sp-studio-focus #anlikCard,body.sp-studio-focus #ccCard,body.sp-studio-focus #kpis,body.sp-studio-focus #guardStrip,
+body.sp-studio-focus #modeBar,body.sp-studio-focus #walletCard,body.sp-studio-focus #anlikCard,body.sp-studio-focus #ccCard,body.sp-studio-focus #kpis,body.sp-studio-focus #guardStrip,
 body.sp-studio-focus #burstCard,body.sp-studio-focus #top3Card,body.sp-studio-focus #z5Card,body.sp-studio-focus #researchCard,
 body.sp-studio-focus #moverCard,body.sp-studio-focus #secLadder,body.sp-studio-focus #secAnalysis,body.sp-studio-focus #secMirror,
 body.sp-studio-focus details.legacy-jev{display:none!important}
+.sp-action-msg{font:700 12px system-ui,sans-serif;padding:6px 10px;border-radius:8px;margin:4px 0 8px;background:rgba(245,185,66,.12);border:1px solid rgba(245,185,66,.35);color:#ffe299;display:none}
+.sp-action-msg.show{display:block}.sp-action-msg.err{background:rgba(255,77,109,.15);border-color:#ff4d6d;color:#ff9aac}
+.sp-wallet-strip{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;margin:0 0 8px;border-radius:10px;background:rgba(12,18,34,.85);border:1px solid #263254;font-size:12px}
+.sp-wallet-strip span{padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.05);color:#dce4f7}
+.sp-bar button.go-live{border-color:#ff4d6d;background:linear-gradient(135deg,#991b1b,#dc2626);color:#fff}
+.sp-bar button.go-test{border-color:#2bd67b;background:rgba(22,101,52,.65);color:#d1fae5}
+.sp-bar button.go-stop{border-color:#94a3b8;background:#1e293b;color:#f1f5f9}
 .sp-hero{display:grid;grid-template-columns:126px minmax(0,1fr);gap:14px;align-items:center;padding:12px 14px;margin:0 0 10px;border-radius:14px;background:radial-gradient(120% 140% at 8% 20%,rgba(185,28,28,.24),rgba(10,12,24,.96) 58%),linear-gradient(135deg,#120d1a,#090c18);border:1px solid rgba(245,185,66,.48);box-shadow:inset 0 0 36px rgba(220,38,38,.12)}
 @media (max-width:720px){.sp-hero{grid-template-columns:1fr;text-align:center}}
 .sp-crest{width:122px;height:122px;margin:0 auto;display:block;filter:drop-shadow(0 0 14px rgba(245,158,11,.32))}
@@ -2183,11 +2190,21 @@ function renderSpartacus(s){
     `</div>`+
   `</div>`;
 
-  // 2) KONTROL ÇUBUĞU (kullanıcının istediği marj 1-100000 $, kaldıraç 1-50x, max pozisyon 1-20)
+  // 2) GÖMÜLÜ CÜZDAN & SİSTEM ŞERİDİ + TEK TIKLA CANLI / TEST / DURDUR KONTROL ÇUBUĞU (başka hata bağlı değil!)
+  const rw=s.realWallet?.data||null,ac=s.account?.data||null,pm=s.status?.data?.tradingMode?.paper||null;
+  const binWallet=rw?.walletBalance??ac?.walletBalance??sp.hesap?.wallet??null;
+  const binAvail=rw?.availableBalance??ac?.availableBalance??sp.hesap?.available??null;
+  const walletStrip=`<div class="sp-wallet-strip">`+
+    `<span>💰 Binance Cüzdan: <b>${binWallet!=null?Number(binWallet).toFixed(2)+' $':'—'}</b></span>`+
+    `<span>Kullanılabilir: <b>${binAvail!=null?Number(binAvail).toFixed(2)+' $':'—'}</b></span>`+
+    `<span>Kip: <b>${esc(sp.mode||'?')}</b> ${sp.armed?'<b style="color:#2bd67b">● ÇALIŞIYOR</b>':'<b style="color:#f5b942">○ DURDURULDU</b>'}</span>`+
+    (pm&&sp.mode==='TEST'?`<span>TEST Bakiye: <b>${Number(pm.equity||0).toFixed(2)} $</b></span>`:'')+
+    `<span>Diğer hatlardan bağımsız • yalnız SPARTACUS</span>`+
+    `</div><div class="sp-action-msg" id="spActionMsg"></div>`;
   const barHtml=`<div class="sp-bar" id="spBar" role="group" aria-label="SPARTACUS kontrolleri">`+
-    `<button type="button" id="spBtnOn" class="${cfg.enabled?'on':''}">${cfg.enabled?'Motor AÇIK':'Motor KAPALI'}</button>`+
-    `<button type="button" id="spBtnTest" class="${cfg.test?'on':''}">TEST (kâğıt): ${cfg.test?'AÇIK':'KAPALI'}</button>`+
-    `<button type="button" id="spBtnLive" class="live ${cfg.live?'on':''}">CANLI (Binance): ${cfg.live?'AÇIK':'KAPALI'}</button>`+
+    `<button type="button" id="spBtnGoLive" class="go-live">${isLiveOn?'● CANLI ÇALIŞIYOR':'🚀 CANLI BAŞLAT (SPARTACUS)'}</button>`+
+    `<button type="button" id="spBtnGoTest" class="go-test">${isTestOn?'● TEST ÇALIŞIYOR':'▶ TEST BAŞLAT'}</button>`+
+    `<button type="button" id="spBtnStop" class="go-stop">⏹ DURDUR</button>`+
     `<button type="button" id="spBtnLong" class="${cfg.longEnabled?'on':''}">LONG: ${cfg.longEnabled?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnShort" class="${cfg.shortEnabled?'on':''}">SHORT: ${cfg.shortEnabled?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnJev" class="${cfg.jevEnabled?'on':''}">JEV: ${cfg.jevEnabled?'AÇIK':'KAPALI'}</button>`+
@@ -2196,9 +2213,9 @@ function renderSpartacus(s){
     `<label>Kaldıraç <input id="spLev" type="number" min="1" max="50" step="1" value="${esc(lev)}">x</label>`+
     `<label>En çok poz <input id="spMax" type="number" min="1" max="20" step="1" value="${esc(cfg.maxPositions??2)}"></label>`+
     `<label>Maks spread <input id="spSpread" type="number" min="2" max="25" step="1" value="${esc(cfg.maxSpreadBps??8)}"> bps</label>`+
-    `<label>Giriş <select id="spEntry"><option value="SMART_LIMIT"${cfg.entryMode==='SMART_LIMIT'?' selected':''}>Akıllı Limit (maker)</option><option value="MARKET"${cfg.entryMode==='MARKET'?' selected':''}>Piyasa (MARKET)</option></select></label>`+
+    `<label>Giriş <select id="spEntry"><option value="SMART_LIMIT"${cfg.entryMode==='SMART_LIMIT'?' selected':''}>Akıllı Limit (8bps koruma)</option><option value="MARKET"${cfg.entryMode==='MARKET'?' selected':''}>Piyasa (MARKET)</option></select></label>`+
     `<button type="button" id="spSave" class="save">Kaydet</button>`+
-    `<span class="an-mut">Pozisyon: <b>${notional.toFixed(0)} $</b> • 1R stop ≈ ${estRisk} $ • komisyon ≈ ${estFee} $ • kip: <b>${esc(sp.mode||'?')}</b>${sp.armed?' (ÇALIŞIYOR)':' (durduruldu)'}${sp.lastError?' • son hata: '+esc(sp.lastError):''}</span>`+
+    `<span class="an-mut">Pozisyon: <b>${notional.toFixed(0)} $</b> • 1R stop ≈ ${estRisk} $ • komisyon ≈ ${estFee} $${sp.lastError?' • son hata: '+esc(sp.lastError):''}</span>`+
     `</div>`;
 
   // 3) 8 ÇARK ŞERİDİ
@@ -2294,13 +2311,13 @@ function renderSpartacus(s){
 
   const oldBar=document.getElementById('spBar'),keepBar=!!(oldBar&&(oldBar.dataset.dirty==='1'||oldBar.contains(document.activeElement)));
   const oldTv=document.getElementById('spTvBox'),keepTv=!!(oldTv&&SP_TV.z>1);
-  el.innerHTML=heroHtml+(keepBar?'<div id="spBarSlot"></div>':barHtml)+gearHtml+`<div class="sp-grid">`+openBox+(keepTv?'<div id="spTvSlot" class="sp-full"></div>':tvBox)+agentsBox+radarBox+cardStat('TEST Karnesi (kâğıt)',ts,'gerçek fiyat • %0,02/%0,05 ücret')+cardStat('CANLI Karnesi (Binance)',ls,'gerçek para • gerçek dolum & kayma')+matrixBox+decBox+autoBox+`</div>`;
+  el.innerHTML=heroHtml+walletStrip+(keepBar?'<div id="spBarSlot"></div>':barHtml)+gearHtml+`<div class="sp-grid">`+openBox+(keepTv?'<div id="spTvSlot" class="sp-full"></div>':tvBox)+agentsBox+radarBox+cardStat('TEST Karnesi (kâğıt)',ts,'gerçek fiyat • %0,02/%0,05 ücret')+cardStat('CANLI Karnesi (Binance)',ls,'gerçek para • gerçek dolum & kayma')+matrixBox+decBox+autoBox+`</div>`;
   if(keepBar){const sl=document.getElementById('spBarSlot');if(sl)sl.replaceWith(oldBar);}
   if(keepTv){const sl=document.getElementById('spTvSlot');if(sl)sl.replaceWith(oldTv);}
   const wire=(id,fn)=>{const b=document.getElementById(id);if(b)b.onclick=fn;};
-  wire('spBtnOn',()=>spSave({enabled:!cfg.enabled}));
-  wire('spBtnTest',()=>spSave({test:!cfg.test}));
-  wire('spBtnLive',()=>spSave({live:!cfg.live},true));
+  wire('spBtnGoLive',()=>spDirectStart('LIVE'));
+  wire('spBtnGoTest',()=>spDirectStart('TEST'));
+  wire('spBtnStop',()=>spDirectStop());
   wire('spBtnLong',()=>spSave({longEnabled:!cfg.longEnabled}));
   wire('spBtnShort',()=>spSave({shortEnabled:!cfg.shortEnabled}));
   wire('spBtnJev',()=>spSave({jevEnabled:!cfg.jevEnabled}));
@@ -2345,6 +2362,51 @@ function renderSpartacus(s){
   apply();
   if(btn)btn.onclick=()=>{showLegacy=!showLegacy;try{localStorage.setItem('spStudioLegacy',showLegacy?'1':'0');}catch{}apply();};
 })();
+function spShowMsg(txt,err){const m=document.getElementById('spActionMsg');if(!m)return;m.textContent=txt||'';m.className='sp-action-msg'+(txt?' show':'')+(err?' err':'');}
+async function spDirectStart(targetMode){
+  const cfg=last?.spartacus?.config||{};
+  const m=Number(document.getElementById('spMargin')?.value)||Number(cfg.marginQuote)||15;
+  const lev=Number(document.getElementById('spLev')?.value)||Number(cfg.leverage)||10;
+  const mx=Number(document.getElementById('spMax')?.value)||Number(cfg.maxPositions)||2;
+  const spr=Number(document.getElementById('spSpread')?.value)||Number(cfg.maxSpreadBps)||8;
+  const em=document.getElementById('spEntry')?.value||cfg.entryMode||'SMART_LIMIT';
+  if(targetMode==='LIVE'){
+    if(!confirm(`⚔️ SPARTACUS CANLI BAŞLAT (GERÇEK PARA — Binance Futures)\n\n`+
+      `Bu düğme diğer tüm eski hatları (Normal, İlk 3, ZİRVE-5, KEŞİF) kapatır ve YALNIZ SPARTACUS'u doğrudan CANLI'da başlatır.\n\n`+
+      `Ayar: ${m} $ marj × ${lev}x = ${(m*lev).toFixed(0)} $ pozisyon • en çok ${mx} pozisyon • giriş: ${em}.\n`+
+      `Dürüstlük notu: İleriye dönük kârlılık garanti değildir; karar senin.\n\nCANLI başlatılsın mı?`))return;
+  }
+  spShowMsg(targetMode==='LIVE'?'SPARTACUS CANLI başlatılıyor (diğer hatlar kapatılıyor + Binance onayı)…':'SPARTACUS TEST başlatılıyor…');
+  try{
+    // 1) Diğer eski hatları kapat (SPARTACUS tek başına bağımsız çalışsın)
+    await wcPost('/api/control/lanes',{normal:false,top3:false,zirve5:false,kesif:false}).catch(()=>null);
+    // 2) SPARTACUS ayar + CANLI/TEST anahtarını kaydet
+    const sRes=await wcPost('/api/control/spartacus',{enabled:true,live:targetMode==='LIVE',test:targetMode==='TEST',marginQuote:m,leverage:lev,maxPositions:mx,maxSpreadBps:spr,entryMode:em});
+    if(!sRes.ok){spShowMsg('SPARTACUS ayarı kaydedilemedi: '+wcWhy(sRes),true);return;}
+    // 3) Doğrudan çekirdekte GO_LIVE veya GO_TEST + START_TEST çalıştır!
+    if(targetMode==='LIVE'){
+      const r=await runAction({action:'GO_LIVE',confirm:'LIVE'});
+      if(!r.ok){spShowMsg('CANLI başlatılamadı: '+r.text,true);await tick();return;}
+      spShowMsg('⚔️ SPARTACUS CANLI AKTİF — diğer hatlar kapalı, Top 6 + Aday taraması devrede.');
+    }else{
+      if(last?.spartacus?.mode==='LIVE')await runAction({action:'GO_TEST'});
+      const r=await runAction({action:'START_TEST'});
+      if(!r.ok){spShowMsg('TEST başlatılamadı: '+r.text,true);await tick();return;}
+      spShowMsg('⚔️ SPARTACUS TEST AKTİF — diğer hatlar kapalı, kâğıt borsada çalışıyor.');
+    }
+    const b=document.getElementById('spBar');if(b)delete b.dataset.dirty;
+    await tick();
+  }catch(e){spShowMsg('Başlatma hatası: '+String(e?.message||e),true);}
+}
+async function spDirectStop(){
+  spShowMsg('SPARTACUS durduruluyor…');
+  try{
+    await wcPost('/api/control/spartacus',{live:false,test:false}).catch(()=>null);
+    const r=await runAction({action:'STOP'});
+    spShowMsg(r.ok?'⏹ SPARTACUS durduruldu.':'Durdurma uyarısı: '+r.text,!r.ok);
+    await tick();
+  }catch(e){spShowMsg('Durdurma hatası: '+String(e?.message||e),true);}
+}
 async function spSave(patch,liveSwitch){
   const cfg=last?.spartacus?.config||{};
   if(liveSwitch&&patch.live===true){
