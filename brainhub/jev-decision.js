@@ -2125,19 +2125,22 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       '3078 rule-based employees (19 methods: reversal, pullback, book imbalance, exhaustion, liquidation-wave reversal, breakout, spike reversal, VWAP reversion, large-print follow, squeeze breakout, absorption; '+
       'each with mirror / stop / target / hold / entry variants) trade in SHADOW on live data. record.menu = the 8 best of them by forward after-fee USD per trade (at least 50 trades, market-order entry) WHATEVER their phase (SOZ = still profitable after selection, TERFI = promoted, ADAY = candidate, DUSTU = dropped by a strict streak rule but its record is shown; afterSelection.last30Usd = its last 30 trades) - YOU weigh them; items with newHire=true are NEW employees hired from the best ones with one setting changed (cv = their parent\'s record; their own record is short, 30-49 trades) - weigh the cv and the short own record together. '+
       'firingNow = coins where its trigger fired in the last 60 s). coins[].goxel = Goxel PRO 9-screen read per side (ok=false: he would not enter); coins[].committee = the free-model committee view you asked for. '+
-      'For EACH coin choose ONE: NONE = no trade; P1..P'+Math.max(1,mn.length)+' = follow that menu employee on this coin for the next '+planSec+' s (the executor enters within milliseconds when its trigger fires, with its own stop / target / hold); '+
+      'For EACH coin choose ONE (and its leverage 10x-25x in lev_N): NONE = no trade; P1..P'+Math.max(1,mn.length)+' = follow that menu employee on this coin for the next '+planSec+' s (the executor enters within milliseconds when its trigger fires, with its own stop / target / hold); '+
       'LONG_NOW_60S / LONG_NOW_300S / SHORT_NOW_60S / SHORT_NOW_300S = enter NOW with a market order (stop = 2x the last 60 s range, target = 1x stop, exit at the hold time). '+
       // R2544.206 (kullanıcı 01.12: "kafana göre JEV'in performansını düşüren işler yapıyorsun"): Claude'un "çoğu coinde NONE doğru" yönlendirmesi kaldırıldı;
       // JEV'e ölçülmüş veri gider, yorum ve kota gitmez. Karar JEV'in.
       'Fees: taker 0.05% each way, about 0.40 USD per 400 USD trade; every record you see is already after fees. The office-wide average was negative on 30.11-01.12, while some employees in record.menu stayed profitable after they were selected - judge each on its own record and the live facts. '+
       'NONE, FOLLOW and NOW are equally valid answers; there is no quota in either direction - decide each coin yourself. '+
       'record.karne.yourPlans = the after-fee results of YOUR plans so far (forward, never backfilled) - learn from them. ask_committee: name ONE coin if you want the committee\'s view in your next round (it never trades).',
-      record:{contract:'R2544.207_ANLIK_DUAYEN',planSec,fees:{takerPct:0.05,roundTripUsdPer400:0.4},menu:mn,karne:karne&&typeof karne==='object'?karne:null,coins:list}};
+      record:{contract:'R2544.208_ANLIK_DUAYEN',planSec,fees:{takerPct:0.05,roundTripUsdPer400:0.4},menu:mn,karne:karne&&typeof karne==='object'?karne:null,coins:list}};
     const questions={};
     list.forEach((c,i)=>{const crit={NONE:'No trade on this coin now.'};
       for(const m of mn)crit[m.key]='Follow '+m.key+': '+m.side+' '+m.method+(m.mirror?' (mirror)':'')+', hold '+m.holdSec+' s'+((m.firingNow||[]).includes(String(c.s).replace(/USDT$/,''))?' - FIRING NOW here':'');
       crit.LONG_NOW_60S='Buy now, exit within 60 s.';crit.LONG_NOW_300S='Buy now, exit within 5 min.';crit.SHORT_NOW_60S='Sell now, exit within 60 s.';crit.SHORT_NOW_300S='Sell now, exit within 5 min.';
       questions['coin_'+(i+1)]={type:'choice',instructions:c.s+': your plan for the next '+planSec+' s?',criteria:crit};});
+    // R2544.208 (kullanıcı 01.12: "min 10x max 25x; kaldıraca JEV karar verecek")
+    list.forEach((c,i)=>{questions['lev_'+(i+1)]={type:'choice',instructions:c.s+': if your plan trades (follow or now), at which leverage? Margin per trade is fixed, so higher leverage = bigger position and bigger loss at the stop; the executor lowers it if the stop would sit too close to liquidation. Ignored for NONE.',
+      criteria:{LEV_10:'10x',LEV_12:'12x',LEV_15:'15x',LEV_20:'20x',LEV_25:'25x'}};});
     const ask={NONE:'No question to the committee.'};list.forEach((c,i)=>{ask['C'+(i+1)]='Ask about '+c.s;});
     questions.ask_committee={type:'choice',instructions:'Which ONE coin should the free-model committee assess for your next round?',criteria:ask};
     const out=await decisions({model:cfg.model,state,questions},{reserve:true});
@@ -2148,6 +2151,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       else if(m){plans[c.s]={choice:v,kind:'IZLE',side:m.side,id:m.id};perms[c.s]={long:m.side==='LONG',short:m.side==='SHORT',choice:m.side+'_OK'};}
       else if(DUAYEN_NOW.includes(v)){const side=v.startsWith('LONG')?'LONG':'SHORT';plans[c.s]={choice:v,kind:'SIMDI',side,id:'JEV_SIMDI_'+side[0]+'|'+(v.endsWith('300S')?'300s':'60s')};perms[c.s]={long:side==='LONG',short:side==='SHORT',choice:side+'_OK'};}});
     if(!Object.keys(plans).length)return {ok:false,called:true,reason:'JEV_DUAYEN_SCHEMA_MISMATCH',budget:out.budget};
+    list.forEach((c,i)=>{const p=plans[c.s],lv=/^LEV_(10|12|15|20|25)$/.exec(String(choiceValue(a['lev_'+(i+1)])||''));if(p&&p.choice!=='NONE')p.leverage=lv?Number(lv[1]):null;});
     const av=choiceValue(a.ask_committee),ai=/^C(\d{1,2})$/.exec(String(av||''));
     return {ok:true,called:true,plans,perms,ask:ai&&list[Number(ai[1])-1]?list[Number(ai[1])-1].s:null,model:cfg.model,durationMs:out.durationMs,costUsd:out.costUsd,budget:out.budget};
   }

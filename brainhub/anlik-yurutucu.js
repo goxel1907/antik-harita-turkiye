@@ -9,9 +9,13 @@
 // Marj = kullanıcının rakamı (varsayılan 15 $), kaldıraç 10x..20x (kullanıcı seçer), en çok 5 açık lot, coin başına 1 lot.
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 
-const EXEC_VERSION = 'R2544.203-ANLIK-YURUTUCU';
+const EXEC_VERSION = 'R2544.208-ANLIK-YURUTUCU';
 const finite = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 const r4 = v => Number.isFinite(v) ? Number(v.toFixed(4)) : null;
+// R2544.208 (kullanıcı 01.12: "min 10x max 25x; kaldıraca JEV karar verecek"): JEV'in seçtiği kaldıraç; tasfiye her zaman stoptan sonra (sabit kural 2):
+// izole tasfiye mesafesi ~ 1/kaldıraç - bakım marjı (temkinli %1); stop + %0,5 pay sığmıyorsa kaldıraç düşürülür, 10x'te de sığmıyorsa işlem yok.
+const LEV_FLOOR = 10, MMR = 0.01, LIQ_ROOM = 0.005;
+function safeLeverage(want, slPct, maxLev) { const cap = Math.floor(1 / (slPct + MMR + LIQ_ROOM)), lev = Math.min(Math.max(LEV_FLOOR, Math.round(want)), maxLev, cap); return lev >= LEV_FLOOR ? lev : null; }
 const floorStep = (v, s) => (v > 0 && s > 0 ? Number((Math.floor(v / s + 1e-10) * s).toPrecision(15)) : null);
 const tickPx = (v, t, mode) => { if (!(v > 0 && t > 0)) return null; const q = mode === 'down' ? Math.floor(v / t + 1e-10) : Math.ceil(v / t - 1e-10); return Number((q * t).toPrecision(15)); };
 function filtersOf(si) {
@@ -32,7 +36,7 @@ function createAnlikExecutor({ transport, credentials = () => null, credentialsR
   const skip = r => { skips[r] = (skips[r] || 0) + 1; return { ok: false, reason: r }; };
   const modeNow = () => (testMode() ? 'TEST' : 'LIVE');
   const cfgNow = () => { const c = readExec() || {}; return { test: c.test === true, live: c.live === true, gate: c.gate || 'JEV_KARNE', marginQuote: finite(c.marginQuote) ?? 15,
-    maxPositions: finite(c.maxPositions) ?? 5, leverage: Math.max(10, Math.min(20, finite(c.leverage) ?? 10)), autoLive: c.autoLive === true, liveBy: c.liveBy || null }; };
+    maxPositions: finite(c.maxPositions) ?? 5, maxLeverage: Math.max(10, Math.min(25, finite(c.maxLeverage) ?? 25)), leverage: Math.max(10, Math.min(25, finite(c.leverage) ?? 10)), autoLive: c.autoLive === true, liveBy: c.liveBy || null }; };
   const enabledNow = c => (modeNow() === 'TEST' ? c.test : c.live);
   const call = (m, ep, params, signed = true) => transport._fetchJson(m, ep, { params, credentials: credentials(), signed });
 
@@ -44,19 +48,20 @@ function createAnlikExecutor({ transport, credentials = () => null, credentialsR
   }
   async function hedgeMode() { const now = clock(), mode = modeNow(); if (hedge.mode !== mode || now - hedge.at > 600e3) { const r = await call('GET', '/fapi/v1/positionSide/dual', {}); hedge = { at: now, mode, v: r?.dualSidePosition === true }; } return hedge.v; }
   // Kaldıraç önceden ayarlanır (coin listeye girince). Başka hattın açık lotu olan coinde kaldıraca dokunulmaz.
-  async function prepare(sym, c) {
+  async function prepare(sym, c, levWant = c.leverage) {
     const mode = modeNow(), k = mode + '|' + sym, p = prep.get(k), now = clock();
-    if (p && p.want === c.leverage && now - p.at < 1800e3) return p;
+    if (p && p.want === levWant && now - p.at < 1800e3) return p;
     if (symbolBusy(sym)) return { ok: false, reason: 'ANLIK_SYMBOL_BUSY' };
-    const f = await symInfo(sym); if (!f || !(f.lotStep > 0 && f.tickSize > 0)) { const x = { ok: false, reason: 'ANLIK_SYMBOL_INFO_MISSING', at: now, want: c.leverage }; prep.set(k, x); return x; }
+    const f = await symInfo(sym); if (!f || !(f.lotStep > 0 && f.tickSize > 0)) { const x = { ok: false, reason: 'ANLIK_SYMBOL_INFO_MISSING', at: now, want: levWant }; prep.set(k, x); return x; }
     let lev = null;
-    for (const want of [...new Set([c.leverage, 10])]) { try { const a = await call('POST', '/fapi/v1/leverage', { symbol: sym, leverage: String(want) }); if (finite(a?.leverage) === want) { lev = want; break; } } catch {} }
-    const x = lev ? { ok: true, f, leverage: lev, at: now, want: c.leverage } : { ok: false, reason: 'ANLIK_LEVERAGE_UNDER_10X', at: now, want: c.leverage }; prep.set(k, x); return x;
+    // coinin Binance tavanı düşükse sırayla daha düşük kaldıraç (10x'in altına inilmez)
+    for (const want of [...new Set([levWant, ...[20, 15, 12, 10].filter(x => x < levWant)])]) { try { const a = await call('POST', '/fapi/v1/leverage', { symbol: sym, leverage: String(want) }); if (finite(a?.leverage) === want) { lev = want; break; } } catch {} }
+    const x = lev ? { ok: true, f, leverage: lev, at: now, want: levWant } : { ok: false, reason: 'ANLIK_LEVERAGE_UNDER_10X', at: now, want: levWant }; prep.set(k, x); return x;
   }
   async function warm(symbols) { const c = cfgNow(); if (!enabledNow(c) || !credentialsReady(credentials())) return; try { await hedgeMode(); } catch {}
     for (const s of (symbols || []).slice(0, 20)) { try { await prepare(s, c); } catch (e) { lastError = String(e?.message || e).slice(0, 120); } } }
 
-  async function open({ key = null, sym, side, variant, gate, tpPct, slPct, maxMs, px, facts = null } = {}) {
+  async function open({ key = null, sym, side, variant, gate, tpPct, slPct, maxMs, px, facts = null, leverage = null } = {}) {
     const c = cfgNow(), mode = modeNow();
     if (!enabledNow(c)) return skip(mode === 'TEST' ? 'ANLIK_EXEC_TEST_OFF' : 'ANLIK_EXEC_LIVE_OFF');
     if (gate !== c.gate) return skip('ANLIK_GATE_NOT_SELECTED');
@@ -67,7 +72,8 @@ function createAnlikExecutor({ transport, credentials = () => null, credentialsR
     if (inflight.has(sym) || [...lots.values()].some(l => l.sym === sym) || symbolBusy(sym)) return skip('ANLIK_SYMBOL_BUSY');
     inflight.add(sym); const t0 = clock();
     try {
-      const p = await prepare(sym, c); if (!p.ok) return skip(p.reason);
+      const levBy = finite(leverage) ? 'JEV' : 'AYAR', levWant = safeLeverage(finite(leverage) ?? c.leverage, slPct, c.maxLeverage); if (!levWant) return skip('ANLIK_STOP_TASFIYEYE_YAKIN');
+      const p = await prepare(sym, c, levWant); if (!p.ok) return skip(p.reason);
       const f = p.f, notional = c.marginQuote * p.leverage, qty = floorStep(notional / px, f.lotStep);
       if (!(qty > 0) || qty < f.minQty || (f.maxQty && qty > f.maxQty) || qty * px < f.minNotional) return skip('ANLIK_QUANTITY_INVALID');
       if (mode === 'TEST') { try { await topUp(c.marginQuote); } catch {} } // TEST'te marj yüzünden fren yok (sabit kural A)
@@ -82,13 +88,13 @@ function createAnlikExecutor({ transport, credentials = () => null, credentialsR
         transport.placeRunnerStop({ symbol: sym, side, hedgeMode: hm, quantity: executed, triggerPrice: stopPx, clientAlgoId: 'ANS' + id, credentials: creds }),
         transport.placeTakeProfit({ symbol: sym, side, hedgeMode: hm, quantity: executed, triggerPrice: tpPx, clientAlgoId: 'ANT' + id, credentials: creds })]);
       const lot = { id, key, sym, side, variant, gate, mode, qty: executed, entryPrice: ep, signalPx: px, stopPx, tpPx, stopAlgoId: stop.ok ? stop.algoId : null, tpAlgoId: tp.ok ? tp.algoId : null,
-        hedge: hm, leverage: p.leverage, marginQuote: c.marginQuote, openedAt: clock(), signalAt: t0, maxMs, facts, status: 'OPEN' };
+        hedge: hm, leverage: p.leverage, leverageWant: finite(leverage), leverageBy: levBy, marginQuote: c.marginQuote, openedAt: clock(), signalAt: t0, maxMs, facts, status: 'OPEN' };
       if (!stop.ok) { // stopsuz lot yaşamaz
         lots.set(id, lot); const r = await closeLot(lot, 'STOP_KONAMADI'); journal('ANLIK_GERCEK_IPTAL', sym, { id, mode, side, variant, stop: stop.reason || null, close: r });
         return { ok: false, reason: 'ANLIK_STOP_PROTECTION_FAILED', orderPlaced: true };
       }
       lots.set(id, lot); save();
-      journal('ANLIK_GERCEK_ACILDI', sym, { id, mode, side, variant, gate, qty: executed, entry: ep, stop: stopPx, target: tpPx, leverage: p.leverage, marginQuote: c.marginQuote, latencyMs: clock() - t0, tp: tp.ok ? 'BORSADA' : (tp.reason || 'YOK') });
+      journal('ANLIK_GERCEK_ACILDI', sym, { id, mode, side, variant, gate, qty: executed, entry: ep, stop: stopPx, target: tpPx, leverage: p.leverage, leverageBy: levBy, leverageWant: finite(leverage), marginQuote: c.marginQuote, latencyMs: clock() - t0, tp: tp.ok ? 'BORSADA' : (tp.reason || 'YOK') });
       return { ok: true, id, entryPrice: ep, latencyMs: clock() - t0 };
     } catch (e) { lastError = String(e?.message || e).slice(0, 120); return skip('ANLIK_OPEN_ERROR'); }
     finally { inflight.delete(sym); }
@@ -148,4 +154,4 @@ function createAnlikExecutor({ transport, credentials = () => null, credentialsR
   return { open, manage, warm, hasOpen, status, start, stop, _test: { lots, prep, closeLot, finalize, cfgNow } };
 }
 
-module.exports = { createAnlikExecutor, EXEC_VERSION, filtersOf };
+module.exports = { createAnlikExecutor, EXEC_VERSION, filtersOf, safeLeverage };

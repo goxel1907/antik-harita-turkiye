@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.183-R2544.207-JEV-Brain';
+const OFFICE_VERSION = '2.5.184-R2544.208-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -121,7 +121,7 @@ const CONTROL_ROUTES = { '/api/control/close': '/live/position/close', '/api/con
 const CONTROL_BODY = {
   // R2544.200 ANLIK HAT (gölge): aç / kapa; R2544.202 yürütücü: yalnız bu alanlar (TEST/CANLI anahtarı, kapı, marj, en çok lot, kaldıraç)
   '/api/control/anlik': b => { const e = b.exec && typeof b.exec === 'object' ? b.exec : null, ex = e ? Object.fromEntries(Object.entries(e).filter(([k, v]) => (['test', 'live', 'autoLive'].includes(k) && typeof v === 'boolean') ||
-    (k === 'gate' && typeof v === 'string' && /^[A-Z_]{3,12}$/.test(v)) || (['marginQuote', 'maxPositions', 'leverage'].includes(k) && Number.isFinite(Number(v))))) : null;
+    (k === 'gate' && typeof v === 'string' && /^[A-Z_]{3,12}$/.test(v)) || (['marginQuote', 'maxPositions', 'leverage', 'maxLeverage'].includes(k) && Number.isFinite(Number(v))))) : null;
     return { ...(typeof b.enabled === 'boolean' ? { enabled: b.enabled } : {}), ...(ex && Object.keys(ex).length ? { exec: ex } : {}) }; },
   // R2544.148 KEŞİF (gölge): only the on / off switch, the cadence and the provider set
   '/api/control/kesif': b => ({ ...(typeof b.enabled === 'boolean' ? { enabled: b.enabled } : {}), ...(Number.isFinite(Number(b.cadenceMin)) && b.cadenceMin != null ? { cadenceMin: Number(b.cadenceMin) } : {}), ...(b.providers === 'ALL' || b.providers === 'WIDE' ? { providers: b.providers } : {}), ...(b.soz && typeof b.soz === 'object' ? { soz: { ...(typeof b.soz.enabled === 'boolean' ? { enabled: b.soz.enabled } : {}), ...(typeof b.soz.goxelExit === 'boolean' ? { goxelExit: b.soz.goxelExit } : {}) } } : {}), source: 'OFFICE' }),
