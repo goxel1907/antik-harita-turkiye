@@ -1858,9 +1858,9 @@ const spartacus=createSpartacus({
   root:ROOT,dataDir:require('path').join(ROOT,'data'),...live.spartacusDeps(),
   fetchUniverse:spartacusFetchUniverse,
   fetchFrames:spartacusFetchFrames,
-  fetchBook:async sym=>{const r=await (await fetch('https://fapi.binance.com/fapi/v1/ticker/bookTicker?symbol='+encodeURIComponent(sym))).json();return r&&Number(r.bidPrice)>0?{bid:Number(r.bidPrice),ask:Number(r.askPrice),bq:Number(r.bidQty)||null,aq:Number(r.askQty)||null}:null;},
-  microstructureOf:(sym,side)=>{try{const st=market.marketStream?.snapshotForSymbol?.(sym);return st?.preEntryAdverseSelection?.[side==='LONG'?'long':'short']||null;}catch{return null;}},
-  liquidationsOf:(sym,px)=>{try{return market.liquidationHistory?.zonesForSymbol?.(sym,px)||null;}catch{return null;}},
+  fetchBook:async sym=>{const r=await (await fetch('https://fapi.binance.com/fapi/v1/ticker/bookTicker?symbol='+encodeURIComponent(sym),{signal:AbortSignal.timeout(6000)})).json();return r&&Number(r.bidPrice)>0?{bid:Number(r.bidPrice),ask:Number(r.askPrice),bq:Number(r.bidQty)||null,aq:Number(r.askQty)||null}:null;},
+  microstructureOf:(sym,side)=>{try{market.marketStream?.ensure?.(sym);const snap=market.marketStream?.snapshot?.(sym);if(!snap||!snap.available)return {available:false,note:'STREAM_WARMING'};return {available:true,spreadBps:snap.spreadBps??null,cvdQuote:snap.orderFlow?.cvdQuote??null,buyShare:snap.orderFlow?.buyShare??null,state:snap.preEntryAdverseSelection?.[side==='LONG'?'long':'short']?.state||'NEUTRAL'};}catch{return null;}},
+  liquidationsOf:(sym,px)=>{try{const cl=market.liquidationHistory?.clusters?.(sym,px);return cl&&cl.totalEvents>0?{events:cl.totalEvents,above:cl.above?.slice(0,2)||[],below:cl.below?.slice(0,2)||[]}:{events:0,note:'NO_RECENT_LIQ_CLUSTERS'};}catch{return null;}},
   committeeVote:spartacusCommitteeVote,committeeStatus:spartacusCommitteeStatus,jevEntry:jev.sovereignSpartacusEntry,jevManage:jev.sovereignSpartacusManage,jevStatus:spartacusJevStatus,log
 });
 live.registerSpartacus(spartacus);

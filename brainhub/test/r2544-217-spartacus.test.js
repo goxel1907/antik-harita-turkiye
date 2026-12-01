@@ -73,9 +73,13 @@ test('R2544.217 SPARTACUS: liquidityCheck rejects wide spread, low volume, and t
   assert.equal(lowVol.ok, false);
   assert.equal(lowVol.reason, 'SPARTACUS_LOW_VOLUME');
 
-  const thin = spLib.liquidityCheck({ bid: 100, ask: 100.03, bq: 0.5, aq: 0.5, quoteVolume: 50e6, notional: 300, cfg });
+  const thin = spLib.liquidityCheck({ bid: 100, ask: 100.03, bq: 0.02, aq: 0.02, quoteVolume: 50e6, notional: 300, cfg });
   assert.equal(thin.ok, false);
   assert.equal(thin.reason, 'SPARTACUS_THIN_BOOK');
+
+  // R2544.219 live fix: tight 1.5 bps altcoin with $40 single-tick BBO MUST pass (not falsely rejected as THIN_BOOK!)
+  const tightAlt = spLib.liquidityCheck({ bid: 100, ask: 100.015, bq: 0.4, aq: 0.4, quoteVolume: 35e6, notional: 250, cfg });
+  assert.equal(tightAlt.ok, true, 'tight 1.5 bps liquid altcoin passes book check');
 
   const ok = spLib.liquidityCheck({ bid: 100, ask: 100.03, bq: 50, aq: 50, quoteVolume: 50e6, notional: 300, cfg });
   assert.equal(ok.ok, true);

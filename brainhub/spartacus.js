@@ -100,13 +100,16 @@ function loadCleanKnowledge(dataDir) {
 }
 
 // ÇARK 1 — Likidite & Spread Kalkanı: ince coinleri ve yüksek spread'i girişten önce reddeder
+// R2544.219 FIX: bookTicker yalnız 1. kademe (tek tik) miktarını verir; 0.5-2 bps sıkı spreadli likit altcoinlerde
+// 1. tikte 15-140 $ olması normaldir (ilk 5 tikte 10k+ $ vardır). Yalnız gerçekten ölü tahtayı (<5 $ veya geniş spreadde <25 $) engelle.
 function liquidityCheck({ bid, ask, bq = null, aq = null, quoteVolume = null, notional = 150, cfg = DEFAULT_CFG } = {}) {
   if (!(bid > 0 && ask > 0 && ask >= bid)) return { ok: false, reason: 'SPARTACUS_BOOK_MISSING', spreadBps: null };
   const spreadBps = r4(((ask - bid) / ((bid + ask) / 2)) * 1e4);
   if (spreadBps > cfg.maxSpreadBps) return { ok: false, reason: 'SPARTACUS_SPREAD_TOO_WIDE', spreadBps };
   if (quoteVolume !== null && quoteVolume < cfg.minQuoteVolume) return { ok: false, reason: 'SPARTACUS_LOW_VOLUME', spreadBps, quoteVolume };
   const topUsd = (bq > 0 && aq > 0) ? Math.min(bq * bid, aq * ask) : null;
-  if (topUsd !== null && topUsd < Math.max(notional * 1.5, 300)) return { ok: false, reason: 'SPARTACUS_THIN_BOOK', spreadBps, topUsd: r2(topUsd) };
+  const minTopUsd = spreadBps <= 4 ? 5 : 25;
+  if (topUsd !== null && topUsd < minTopUsd) return { ok: false, reason: 'SPARTACUS_THIN_BOOK', spreadBps, topUsd: r2(topUsd) };
   return { ok: true, spreadBps, topUsd: topUsd !== null ? r2(topUsd) : null };
 }
 
@@ -495,7 +498,8 @@ function createSpartacus({
       let entry = null, fillType = 'MARKET';
 
       if (useLimit) {
-        const limitPx = tickPx(L ? book.bid : book.ask, f.tickSize, L ? 'down' : 'up');
+        // R2544.219 FIX: IOC limit at bid/ask never fills; cap slippage at +8 bps across the spread so it fills immediately WITHOUT runaway market slippage!
+        const limitPx = tickPx(L ? book.ask * 1.0008 : book.bid * 0.9992, f.tickSize, L ? 'up' : 'down');
         try {
           entry = await call('POST', '/fapi/v1/order', {
             symbol: cand.sym, side: L ? 'BUY' : 'SELL', positionSide: hm ? cand.side : 'BOTH',

@@ -2164,29 +2164,32 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     const av=choiceValue(a.ask_committee),ai=/^C(\d{1,2})$/.exec(String(av||''));
     return {ok:true,called:true,plans,perms,posActions,ask:ai&&list[Number(ai[1])-1]?list[Number(ai[1])-1].s:null,model:cfg.model,durationMs:out.durationMs,costUsd:out.costUsd,budget:out.budget};
   }
-  // R2544.217 SPARTACUS STRATEJİSİ — Tek Ana Beyin giriş ve aktif pozisyon yönetimi (LONG + SHORT, < 44 kB)
+  // R2544.219 SPARTACUS STRATEJİSİ — Tek Ana Beyin giriş ve aktif pozisyon yönetimi (LONG + SHORT, < 44 kB)
   async function sovereignSpartacusEntry({sym,candidate,book=null,goxel=null,microstructure=null,liquidations=null,committee=null,brain=null,knowledge=[],userSettings=null}={}){
     if(!configured)return {ok:false,configured:false,called:false,reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
     if(!sym||!candidate||!['LONG','SHORT'].includes(candidate.side))return {ok:false,called:false,reason:'SPARTACUS_INPUT_INVALID'};
-    const state={description:'JEV SPARTACUS MASTER BRAIN (FINAL AUTHORITY). One unified strategy combining 9TF SMC/Fibo/Chart Readout, microstructure, 24h observed liquidations, Goxel 9-screen, free committee, cleaned GitHub knowledge, and persistent autopsy brain. '+
-      'Evaluate this '+candidate.side+' '+candidate.setup+' setup on '+sym+'. Fees and slippage destroyed short-horizon market noise; only approve when structural R:R (>=2R), liquidity, flow, and higher-TF context align. '+
-      'Prefer SMART_LIMIT (maker 0.02%, zero slippage) unless momentum clearly demands MARKET_NOW. Never widen stop.',
-      record:{contract:'R2544.217_SPARTACUS_ENTRY',sym,candidate,book,goxel,microstructure,liquidations,committee,brain,knowledge:(Array.isArray(knowledge)?knowledge:[]).slice(0,6),userSettings}};
+    const state={description:'JEV SPARTACUS COMMANDER (FINAL AUTHORITY). This is NOT 10-second scalping noise: this '+candidate.side+' '+candidate.setup+' candidate on '+sym+' ALREADY passed 5m/15m/1h/4h structural analysis (formations, Order Blocks, FVG CE50, Fibo OTE, trendlines), tight spread & >=15M volume liquidity filter, anti-chase RSI/stretch guard, structural stop (>0.55%, >=2.0R), and Goxel 9-screen shield. '+
+      'Make a balanced, decisive professional trader judgment: APPROVE when the structural setup, humanChart levels, and R:R (>=2R) offer a clean asymmetric trade; REJECT ONLY when there is a concrete structural flaw, strong higher-TF contradiction, trap risk, or poor location. '+
+      'CRITICAL: Missing/warming optional telemetry (microstructure unavailable, 0 recent liquidation prints, empty brain history n=0, or null committee) is NEUTRAL — NEVER reject solely because optional fields are warming or brain history is still 0. '+
+      'Respect userSettings.entryMode and userSettings.leverage unless structure clearly favors the other option. Never widen stop.',
+      record:{contract:'R2544.219_SPARTACUS_ENTRY',sym,candidate,book,goxel,microstructure,liquidations,committee,brain,knowledge:(Array.isArray(knowledge)?knowledge:[]).slice(0,6),userSettings}};
     const questions={
-      decision:{type:'choice',instructions:sym+' '+candidate.side+' ('+candidate.setup+', stop '+((candidate.stopPct||0)*100).toFixed(2)+'%, target '+candidate.rr+'R): approve or reject entry?',
-        criteria:{APPROVE:'Approve entry with the structural stop and profit-tracking management.',REJECT:'Reject entry: risk/context/flow/liquidity is not favorable.'}},
+      decision:{type:'choice',instructions:sym+' '+candidate.side+' ('+candidate.setup+', stop '+((candidate.stopPct||0)*100).toFixed(2)+'%, target '+candidate.rr+'R, bias 15m='+candidate.bias?.m15+' 1h='+candidate.bias?.h1+'): APPROVE or REJECT?',
+        criteria:{APPROVE:'Approve entry: clean structural setup with >=2R asymmetry and no concrete disqualifier.',REJECT:'Reject entry: concrete structural contradiction, severe HTF opposition, or bad risk location.'}},
       entry_style:{type:'choice',instructions:'If approved, entry execution style?',
-        criteria:{SMART_LIMIT:'Limit order at top of book (maker 0.02%, avoids market slippage).',MARKET_NOW:'Immediate market order (0.05% taker; use only if fast move justifies slippage).'}},
-      leverage:{type:'choice',instructions:'If approved, leverage (bounded by user setting and liquidation safety)?',
-        criteria:{LEV_10:'10x',LEV_12:'12x',LEV_15:'15x',LEV_20:'20x',LEV_25:'25x'}}
+        criteria:{SMART_LIMIT:'Limit order at top of book (maker 0.02%, zero slippage).',MARKET_NOW:'Immediate market order (0.05% taker; use when user configured MARKET or fast breakout momentum).'}},
+      leverage:{type:'choice',instructions:'If approved, leverage (bounded by userSettings.leverage and liquidation safety)?',
+        criteria:{LEV_USER:'Use user configured leverage (bounded by liquidation safety).',LEV_10:'10x',LEV_15:'15x',LEV_20:'20x',LEV_25:'25x'}}
     };
     const out=await decisions({model:cfg.model,state,questions},{reserve:true});
     if(!out.ok)return {ok:false,called:out.called!==false,reason:out.reason||'JEV_FAILED',budget:out.budget};
     const a=out.data?.answers||{},dec=String(choiceValue(a.decision)||'').toUpperCase();
     if(!['APPROVE','REJECT'].includes(dec))return {ok:false,called:true,reason:'SPARTACUS_JEV_SCHEMA_MISMATCH',budget:out.budget};
     const stChoice=String(choiceValue(a.entry_style)||'').toUpperCase();
-    const lv=/^LEV_(10|12|15|20|25)$/.exec(String(choiceValue(a.leverage)||''));
-    return {ok:true,called:true,decision:dec,entryStyle:['SMART_LIMIT','MARKET_NOW'].includes(stChoice)?stChoice:'SMART_LIMIT',leverage:lv?Number(lv[1]):null,costUsd:out.costUsd,durationMs:out.durationMs,budget:out.budget};
+    const lvRaw=String(choiceValue(a.leverage)||'');
+    const lv=/^LEV_(10|15|20|25)$/.exec(lvRaw);
+    const defaultStyle=userSettings?.entryMode==='MARKET'?'MARKET_NOW':'SMART_LIMIT';
+    return {ok:true,called:true,decision:dec,entryStyle:['SMART_LIMIT','MARKET_NOW'].includes(stChoice)?stChoice:defaultStyle,leverage:lv?Number(lv[1]):null,costUsd:out.costUsd,durationMs:out.durationMs,budget:out.budget};
   }
   async function sovereignSpartacusManage({openPositions=[],brain=null}={}){
     if(!configured)return {ok:false,configured:false,called:false,reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
