@@ -2127,8 +2127,10 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       'firingNow = coins where its trigger fired in the last 60 s). coins[].goxel = Goxel PRO 9-screen read per side (ok=false: he would not enter); coins[].committee = the free-model committee view you asked for. '+
       'For EACH coin choose ONE: NONE = no trade; P1..P'+Math.max(1,mn.length)+' = follow that menu employee on this coin for the next '+planSec+' s (the executor enters within milliseconds when its trigger fires, with its own stop / target / hold); '+
       'LONG_NOW_60S / LONG_NOW_300S / SHORT_NOW_60S / SHORT_NOW_300S = enter NOW with a market order (stop = 2x the last 60 s range, target = 1x stop, exit at the hold time). '+
-      'Fees: taker 0.05% each way, about 0.40 USD per 400 USD trade. Measured 30.11 on 392k shadow trades: every method lost after fees (-0.75 USD per trade: half fees, half entry), mirrors lost more, '+
-      'and employees promoted for early luck lost afterwards. So NONE is correct for most coins most of the time; act only where live facts (flow, book, forced flow, Goxel, a menu employee firing NOW on that coin) clearly line up. '+
+      // R2544.206 (kullanıcı 01.12: "kafana göre JEV'in performansını düşüren işler yapıyorsun"): Claude'un "çoğu coinde NONE doğru" yönlendirmesi kaldırıldı;
+      // JEV'e ölçülmüş veri gider, yorum ve kota gitmez. Karar JEV'in.
+      'Fees: taker 0.05% each way, about 0.40 USD per 400 USD trade; every record you see is already after fees. The office-wide average was negative on 30.11-01.12, while some employees in record.menu stayed profitable after they were selected - judge each on its own record and the live facts. '+
+      'NONE, FOLLOW and NOW are equally valid answers; there is no quota in either direction - decide each coin yourself. '+
       'record.karne.yourPlans = the after-fee results of YOUR plans so far (forward, never backfilled) - learn from them. ask_committee: name ONE coin if you want the committee\'s view in your next round (it never trades).',
       record:{contract:'R2544.206_ANLIK_DUAYEN',planSec,fees:{takerPct:0.05,roundTripUsdPer400:0.4},menu:mn,karne:karne&&typeof karne==='object'?karne:null,coins:list}};
     const questions={};

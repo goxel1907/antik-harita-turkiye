@@ -103,3 +103,9 @@ test('R2544.204 bağlantı ve Office: sunucu JEV duayeni hatta verir; kapı list
   for (const x of ['👑 JEV DUAYEN — son karar JEV', 'günlük ≈', 'menü (JEV\'e sunulan en iyi 8; seçen JEV)', 'JEV kurula sordu', 'JEV kendisi (şimdi gir)', '<b>JEV karar verir</b>']) assert.ok(html.includes(x), x);
   assert.match(html, /ANLIK_DUAYEN_PLAN:\['s','JEV duayen planı'\]/); assert.match(osrv, /case 'ANLIK_DUAYEN_PLAN':/);
 });
+
+test('R2544.206 JEV talimatında Claude\'un yönlendirmesi yok: "çoğu coinde NONE doğru" kalktı; üç cevap eşit, kota yok', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'jev-decision.js'), 'utf8'), i = src.indexOf('async function sovereignAnlikDuayen'), fn = src.slice(i, src.indexOf('async function sovereignZirve5Gate', i));
+  assert.doesNotMatch(fn, /NONE is correct for most coins/); assert.doesNotMatch(fn, /Be SELECTIVE/);
+  assert.match(fn, /NONE, FOLLOW and NOW are equally valid answers; there is no quota in either direction/);
+});
