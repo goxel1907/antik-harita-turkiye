@@ -8,7 +8,7 @@
 // Ücret: maker %0,02 (bekleyen emir, yalnız fiyat emrin İÇİNDEN geçerse dolar), taker %0,05 (stop / süre). İşlem tutarı 400 $.
 const fs = require('fs'), path = require('path'), { createOrdu } = require('./anlik-ordu'), { safeLeverage } = require('./anlik-yurutucu');
 
-const ANLIK_VERSION = 'R2544.210-ANLIK';
+const ANLIK_VERSION = 'R2544.211-ANLIK';
 const MAKER = 0.0002, TAKER = 0.0005, NOTIONAL = 400;
 const VARIANTS = [
   { k: 'DONUS_MAKER_60S', sig: 'DONUS', entry: 'MAKER', side: 'LONG', tp: 0.004, sl: 0.004, max: 60e3, exp: 5e3 },
@@ -144,7 +144,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     return null; }
   // R2544.202 ORDU: 1782 kurgu aynı veride; SÖZ sahibi kurgu (HEMEN/TEYİT girişli) açtığı AN yürütücüye gider (LIDER / JEV_LIDER kapısı)
   const permFresh = (sym, side, now) => { const p = perm.get(sym); return !!(p && now - p.at <= cfg.permitSec * 1000 && (side === 'LONG' ? p.long : p.short) === true); };
-  const ordu = createOrdu({ market: { get: s => S.get(s), signal: (sig, side, x, now) => signal({ sig, side }, x, now) }, clock, dataDir, journal,
+  const ordu = createOrdu({ market: { get: s => S.get(s), signal: (sig, side, x, now) => signal({ sig, side }, x, now) }, clock, dataDir, journal, protectedIds: [SANAL.bulguId],
     onClose: (lot, net, now) => { for (const g of lot.policy || []) polPush(g, net, now); if (lot.wallets && lot.wallets.length) walClose(lot.wallets, 'ORDU|' + lot.k.id + '|' + lot.sym, net, now);
       if (lot.duayen) { const r = duayenRec[lot.duayen] || (duayenRec[lot.duayen] = { n: 0, win: 0, net: 0 }); r.n++; r.net += net; if (net > 0) r.win++;
         const q = ((duayenSym[lot.sym] || (duayenSym[lot.sym] = {}))[lot.k.side] || (duayenSym[lot.sym][lot.k.side] = { n: 0, net: 0 })); q.n++; q.net += net; } },

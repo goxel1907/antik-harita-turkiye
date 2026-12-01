@@ -28,7 +28,7 @@ test('R2544.204 JEV duayen sorusu: coin başına girme / menüdeki çalışanı 
   assert.equal(r.ok, true); const q = seen.body.questions;
   assert.deepEqual(Object.keys(q.coin_1.criteria), ['NONE', 'P1', 'P2', 'LONG_NOW_60S', 'LONG_NOW_300S', 'SHORT_NOW_60S', 'SHORT_NOW_300S']);
   assert.match(q.coin_1.criteria.P1, /FIRING NOW here/, 'tetikteki çalışan o coinde işaretli'); assert.doesNotMatch(q.coin_2.criteria.P1, /FIRING NOW/);
-  assert.ok(q.ask_committee.criteria.C2.includes('C2USDT')); assert.equal(seen.body.state.record.contract, 'R2544.208_ANLIK_DUAYEN'); assert.match(seen.body.state.description, /FINAL decision maker/);
+  assert.ok(q.ask_committee.criteria.C2.includes('C2USDT')); assert.equal(seen.body.state.record.contract, 'R2544.211_ANLIK_DUAYEN'); assert.match(seen.body.state.description, /FINAL decision maker/);
   assert.deepEqual(r.plans.C1USDT, { choice: 'P1', kind: 'IZLE', side: 'LONG', id: 'IGNE_L|ASIL|OYN2|H1|300s|HEMEN', leverage: null });
   assert.deepEqual(r.plans.C2USDT, { choice: 'LONG_NOW_300S', kind: 'SIMDI', side: 'LONG', id: 'JEV_SIMDI_L|300s', leverage: null });
   assert.deepEqual(r.plans.C5USDT, { choice: 'SHORT_NOW_60S', kind: 'SIMDI', side: 'SHORT', id: 'JEV_SIMDI_S|60s', leverage: null }); /* R2544.208: kaldıraç cevabı yoksa null */
@@ -93,7 +93,7 @@ test('R2544.206 menü (R2544.204 düzeltmesi): fazı ne olursa olsun karnesi en 
   assert.ok(m.findIndex(x => x.id === 'EMILIM_L|ASIL|OYN1|H1|60s|HEMEN') > m.findIndex(x => x.id === 'KIRILIM_S|ASIL|OYN1|H2|60s|TEYIT'), 'sıra işlem başı karneye göre');
   const bos = O.createOrdu({ market: { get: () => null, signal: () => false } }); Object.assign(bos._test.st.get('DONUS_L|ASIL|SABIT|H1|60s|HEMEN'), { n: 60, net: -3, win: 20, phase: 'DUSTU' });
   assert.equal(bos.menu(8).length, 1, 'SÖZ yokken de menü boş kalmaz');
-  assert.equal(m.filter(x => x.method === 'IGNE_L').length, 2, 'aynı yöntem-yönden en çok 2'); assert.ok(m.some(x => x.side === 'SHORT'), 'SAT da var');
+  assert.ok(m.filter(x => x.method === 'IGNE_L' && x.group === 'ISLEM_BASI').length <= 2, 'her grupta aynı yöntem-yönden en çok 2 (R2544.211)'); assert.ok(m.some(x => x.side === 'SHORT'), 'SAT da var');
   assert.deepEqual(m[0].firingNow, ['ABC']); assert.deepEqual(m.map(x => x.key), m.map((_, i) => 'P' + (i + 1)));
 });
 

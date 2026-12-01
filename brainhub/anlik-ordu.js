@@ -13,7 +13,7 @@
 //   SÖZ/TERFİ -> DÜŞTÜ: terfi sonrası son 30 işlemin toplamı < 0 (en az 20 işlemde). Düşen yeniden terfi etmez (bu çalışma boyunca).
 // Ücret: giriş HEMEN/TEYİT taker %0,05, BEKLE maker %0,02; çıkış her zaman taker %0,05 (gerçek yürütücü gibi). İşlem 400 $.
 const fs = require('fs'), path = require('path');
-const ORDU_VERSION = 'R2544.207-ORDU';
+const ORDU_VERSION = 'R2544.211-ORDU';
 const MAKER = 0.0002, TAKER = 0.0005, NOTIONAL = 400;
 const RULES = { promoteN: 30, sozN: 20, dropN: 30, cooldownMs: 60e3, teyitMs: 2000, teyitAgainst: 0.5, bekleMs: 5000, minStop: 0.0015, maxStop: 0.02 };
 const SIGNALS = [
@@ -42,7 +42,8 @@ const kidOf = k => `${k.sig}_${k.sigSide[0]}|${k.yon}|${k.stop}|H${k.hedef}|${k.
 const r4 = v => Number.isFinite(v) ? Number(v.toFixed(4)) : null;
 const blank = () => ({ n: 0, win: 0, gross: 0, fee: 0, net: 0, best: -Infinity, phase: 'ADAY', promotedAt: null, p1n: 0, p1net: 0, oos: { n: 0, net: 0, best: -Infinity, last: [] }, iptal: 0, sozAt: null, droppedAt: null });
 
-function createOrdu({ market, clock = () => Date.now(), dataDir = null, journal = () => {}, onOpen = null, onClose = null } = {}) {
+function createOrdu({ market, clock = () => Date.now(), dataDir = null, journal = () => {}, onOpen = null, onClose = null, protectedIds = [] } = {}) {
+  const korunan = new Set(protectedIds); // R2544.211: sağdaki sanal cüzdanın çalışanı (Bulgu) emekli edilmez
   const dir = dataDir ? path.join(dataDir, 'anlik') : null, file = dir ? path.join(dir, 'ordu-karne.json') : null;
   const st = new Map([...KURGU, ...JEV_KURGU].map(k => [k.id, blank()])), bySig = new Map(), fired = new Map(); // fired: yöntem|yön|coin -> son tetik
   for (const k of KURGU) { const key = k.sig + '|' + k.sigSide; if (!bySig.has(key)) bySig.set(key, []); bySig.get(key).push(k); }
@@ -97,7 +98,7 @@ function createOrdu({ market, clock = () => Date.now(), dataDir = null, journal 
   function hrCycle(now = clock()) {
     const active = id => KB[id] && !retired.has(id) && !KB[id].jev, per = ([, s]) => s.net / s.n, menuIds = new Set(menu(8, now).map(m => m.id));
     const parents = [...st.entries()].filter(([id, s]) => active(id) && KB[id].giris !== 'BEKLE' && s.n >= HR.parentMinN && s.net > 0).sort((a, b) => per(b) - per(a)).slice(0, HR.parentTop);
-    const bad = [...st.entries()].filter(([id, s]) => active(id) && s.n >= HR.fireMinN && s.net < 0 && s.phase !== 'SOZ' && !menuIds.has(id)).sort((a, b) => per(a) - per(b));
+    const bad = [...st.entries()].filter(([id, s]) => active(id) && !korunan.has(id) && s.n >= HR.fireMinN && s.net < 0 && s.phase !== 'SOZ' && !menuIds.has(id)).sort((a, b) => per(a) - per(b));
     const want = Math.min(HR.fireMax, bad.length), out = [];
     for (let round = 0; out.length < want && round < 40; round++) for (const [pid, ps] of parents) { if (out.length >= want) break; const p = KB[pid];
       const dims = [HR.sure.filter(v => v !== p.sure).map(v => ({ sure: v })), HR.stop.filter(v => v !== p.stop).map(v => ({ stop: v })), HR.hedef.filter(v => v !== p.hedef).map(v => ({ hedef: v })), [p.giris === 'HEMEN' ? { giris: 'TEYIT' } : { giris: 'HEMEN' }]];
@@ -119,14 +120,16 @@ function createOrdu({ market, clock = () => Date.now(), dataDir = null, journal 
   // R2544.206 (kullanıcı 01.12: "binlerce ofis çalışanı için bu saçma"): menü BOŞ KALMAZ ve süzgeç JEV'in yerine karar vermez. Ücret sonrası işlem başı
   // karnesi en iyi çalışanlar (en az 50 işlem, piyasa emirli), fazı ne olursa olsun (SÖZ / terfi / aday / düştü) karneleriyle JEV'e gider; seçen JEV'dir.
   // (Hata: R2544.204 menüsü yalnız SÖZ/artıyı alıyor, düşeni kalıcı dışlıyordu -> 01.12 sabahı menü boş, JEV her coinde 'girme'.)
+  // R2544.211 (kullanıcı 01.12: "önerini yap, sağ taraftaki performans bozulmadan"): 4 işlem başına en iyi + 4 TOPLAMDA en çok kazandıran
+  // (sık ve istikrarlı çalışanlar, ör. sağdaki Bulgu) + en çok 4 yeni. Her grupta aynı yöntem-yönden en çok 2. Önceki tek ölçü (işlem başı) sık çalışanı dışlıyordu.
   function menu(limit = 8, now = clock()) { const rows = [...st.entries()].filter(([id, s]) => KB[id] && !retired.has(id) && KB[id].giris !== 'BEKLE' && s.n >= 50);
-    const score = ([, s]) => s.net / s.n; rows.sort((a, b) => score(b) - score(a)); const out = [], fam = {};
-    const take = r => { const k = KB[r[0]], f = k.sig + '_' + k.side; if ((fam[f] || 0) >= 2 || out.length >= limit) return; fam[f] = (fam[f] || 0) + 1; out.push(r); };
-    for (const r of rows) take(r); for (const side of ['LONG', 'SHORT']) if (!out.some(([id]) => KB[id].side === side)) { const r = rows.find(([id]) => KB[id].side === side); if (r) { if (out.length >= limit) out.pop(); out.push(r); } }
+    const score = ([, s]) => s.net / s.n, out = [], half = Math.max(1, Math.floor(limit / 2));
+    const pick = (sorted, n, grup) => { const fam = {}; let c = 0; for (const r of sorted) { if (c >= n) break; if (out.some(o => o[0] === r[0])) continue; const k = KB[r[0]], f = k.sig + '_' + k.side; if ((fam[f] || 0) >= 2) continue; fam[f] = (fam[f] || 0) + 1; r.grup = grup; out.push(r); c++; } };
+    pick([...rows].sort((a, b) => score(b) - score(a)), half, 'ISLEM_BASI'); pick([...rows].sort((a, b) => b[1].net - a[1].net), limit - half, 'TOPLAM'); for (const side of ['LONG', 'SHORT']) if (!out.some(([id]) => KB[id].side === side)) { const r = rows.find(([id]) => KB[id].side === side); if (r) { if (out.length >= limit) out.pop(); out.push(r); } }
     // R2544.207 yeni işe alınanlar: en az 30 işlem, ayrı en çok 4 yer (özgeçmişiyle)
     const yeni = [...st.entries()].filter(([id, s]) => KB[id] && KB[id].cv && !retired.has(id) && s.n >= HR.newMinN && s.n < 50 && KB[id].giris !== 'BEKLE').sort((a, b) => score(b) - score(a)).slice(0, HR.newSlots);
     for (const r of yeni) out.push(r);
-    return out.map(([id, s], i) => { const k = KB[id]; return { key: 'P' + (i + 1), id, side: k.side, newHire: !!k.cv && s.n < 50, cv: k.cv || null, method: k.sig + '_' + k.sigSide[0], mirror: k.yon === 'TERS', stop: k.stop, targetX: k.hedef, holdSec: k.sure / 1000, entry: k.giris,
+    return out.map((r, i) => { const [id, s] = r, k = KB[id]; return { key: 'P' + (i + 1), id, group: r.grup || (k.cv && s.n < 50 ? 'YENI' : null), side: k.side, newHire: !!k.cv && s.n < 50, cv: k.cv || null, method: k.sig + '_' + k.sigSide[0], mirror: k.yon === 'TERS', stop: k.stop, targetX: k.hedef, holdSec: k.sure / 1000, entry: k.giris,
       phase: s.phase, n: s.n, netUsd: r4(s.net), perTradeUsd: r4(s.net / s.n), winPct: Math.round(100 * s.win / s.n), afterSelection: s.promotedAt ? { n: s.oos.n, netUsd: r4(s.oos.net), last30Usd: r4((s.oos.last || []).reduce((a, b) => a + b, 0)) } : null,
       firingNow: [...fired.entries()].filter(([key, t]) => key.startsWith(k.sig + '|' + k.sigSide + '|') && now - t <= 60e3).map(([key]) => key.split('|')[2].replace(/USDT$/, '')) }; }); }
   // JEV'in kendi doğrudan girişi ("şimdi gir"): piyasa emri, stop 2×oynaklık, hedef 1× stop, 60 sn ya da 5 dk

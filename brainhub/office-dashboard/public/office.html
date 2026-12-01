@@ -604,6 +604,10 @@ body.cc-compact .cc-extra{display:none !important}
 .an-ex label{font-size:12px;color:var(--text-secondary)} .an-ex input,.an-ex select{font:inherit;font-size:12px;width:64px;padding:3px 5px;border-radius:6px;border:1px solid var(--line);background:var(--surface-2);color:var(--text-primary)}
 .an-ex select{width:auto} .an-ex button{font:inherit;font-size:12px;font-weight:600;padding:5px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2);color:var(--text-primary);cursor:pointer}
 .an-ex button.on{border-color:var(--good);color:var(--good)} .an-ex button.live.on{border-color:#e5484d;color:#e5484d}
+.an-guide{display:flex;gap:10px;align-items:flex-start;margin:0 0 8px;padding:8px 10px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2)}
+.an-guide .an-owl{flex:0 0 auto} .an-guide .an-bubble{flex:1 1 auto;min-width:0} .an-guide .an-say{font-size:13px;margin-bottom:4px}
+.an-guide summary{cursor:pointer;font-size:12px;margin:4px 0} .an-guide button{font:inherit;font-size:11px;padding:2px 8px;border-radius:6px;border:1px solid var(--line);background:var(--surface-1,transparent);color:inherit;cursor:pointer}
+@keyframes anPulse{0%,100%{box-shadow:0 0 0 0 rgba(255,184,0,.0)}50%{box-shadow:0 0 0 6px rgba(255,184,0,.75)}} .an-pulse{animation:anPulse .7s ease-in-out 5;outline:2px solid #ffb800;outline-offset:2px}
 .an-hz{list-style:none;margin:0;padding:0;font-size:12px} .an-hz li{padding:3px 0;border-bottom:1px solid var(--line)} .an-hz b.ok{color:var(--good)} .an-hz b.no{color:#e5484d}
 .an-kpi{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px} .an-kpi span{font-size:12px;padding:3px 8px;border-radius:999px;background:var(--surface-1,rgba(127,127,127,.12))}
 @media (max-width:1100px){.an-grid{grid-template-columns:minmax(0,1fr)}}
@@ -1922,7 +1926,8 @@ function renderAnlik(s){
   // çiziliyordu; yazılan rakam sunucudakiyle eziliyordu. Kullanıcı bir kutuya yazıyorsa (odakta ya da kaydedilmemiş değişiklik) yürütücü satırı
   // Kaydet'e kadar yeniden çizilmez; kartın geri kalanı akmaya devam eder (diğer kartlardaki 'dataset.dirty' kuralıyla aynı).
   const oldBar=document.getElementById('anExBar'),keepBar=!!(ex&&oldBar&&(oldBar.dataset.dirty==='1'||oldBar.contains(document.activeElement)));
-  el.innerHTML=top+(keepBar?'<div id="anExBarSlot"></div>':exBar)+`<div class="an-grid">`+svBox+duBox+hzBox+ofBox+exBox+
+  const gOpen=[...document.querySelectorAll('#anGuide details')].map(d=>d.open); // rehberin açık/kapalı bölümleri yenilemede korunur
+  el.innerHTML=top+anGuide(a,s)+(keepBar?'<div id="anExBarSlot"></div>':exBar)+`<div class="an-grid">`+svBox+duBox+hzBox+ofBox+exBox+
     `<div class="an-box"><h4>Birikimli net, ücret sonrası (kapı başına)</h4>${anChart(a.series)}</div>`+
     `<div class="an-box"><h4>Kapılar — aynı sinyaller, aynı anda</h4><table><tr><th>kapı</th><th>işlem</th><th>kazanan</th><th>ücret</th><th>net</th><th>işlem başı</th></tr>${gRows}</table>`+
       `<div class="an-mut" style="margin-top:6px">Ölçüm, kanıt değil: en az birkaç gün ve en iyi işlem hariç de artı kalmadan CANLI açılmaz.</div></div>`+
@@ -1942,19 +1947,53 @@ function renderAnlik(s){
   const bl=document.getElementById('anExLive');if(bl)bl.onclick=()=>anExec({live:!(a.executor?.enabled?.live)},true);
   const ba=document.getElementById('anExAuto');if(ba)ba.onclick=()=>anExec({autoLive:!(a.executor?.autoLive)},false,true);
   if(keepBar){const sl=document.getElementById('anExBarSlot');if(sl)sl.replaceWith(oldBar);}
+  el.querySelectorAll('[data-an-goto]').forEach(b=>{b.onclick=()=>anGoto(b.dataset.anGoto);});
+  if(gOpen.length)el.querySelectorAll('#anGuide details').forEach((d,i)=>{if(i<gOpen.length)d.open=gOpen[i];});
   const nb=document.getElementById('anExBar');if(nb)nb.oninput=()=>{nb.dataset.dirty='1';const sv=document.getElementById('anExSave');if(sv){sv.classList.add('on');sv.textContent='Kaydet • kaydedilmedi';}};
   const bs=document.getElementById('anExSave');if(bs)bs.onclick=()=>anExec({gate:document.getElementById('anExGate').value,marginQuote:Number(document.getElementById('anExMargin').value),maxPositions:Number(document.getElementById('anExMax').value),leverage:Number(document.getElementById('anExLev').value),maxLeverage:Number(document.getElementById('anExMaxLev').value)});
 }
 function anLaneBtn(s){const a=s?.anlik;if(!a)return '';const on=a.enabled===true&&a.running===true;
   return `<button type="button" class="wc-ln${on?' on':''}" id="wcLn_anlik" data-anlik="1" aria-pressed="${on?'true':'false'}" title="ANLIK hat (ilk 10, 5-60 sn): ${on?'AÇIK — basınca kapanır':'KAPALI — basınca açılır'}. Şu an gölge: gerçek emir göndermez.">ANLIK (gölge) ${on?'✓ AÇIK':'KAPALI'}</button>`;}
 // R2544.202 yürütücü ayarı. CANLI'yı açmadan önce dürüstlük kapısı (kenar kanıtlı mı, 1R kaç $): karar kullanıcının.
+
+// R2544.211 REHBER BAYKUŞ (kullanıcı 01.12: "rehber maskot koy, CANLI'ya nasıl geçeceğimizi tarif etsin; CANLI ve TEST geçişlerinde kullanıcıya hata yaptırmasın").
+// Durumu okur, sıradaki adımı söyler; "Göster" ilgili düğmeyi bulup parlatır. Karar ve basış kullanıcınındır; rehber hiçbir şeyi kendisi açıp kapatmaz.
+const AN_WALLET={JEV_DUAYEN:'soldaki sanal cüzdanın (JEV duayen) aynısını yapar',BULGU:'sağdaki sanal cüzdanın (Bulgu: emilim tersi • 60 sn) aynısını yapar'};
+const anGateWallet=g=>AN_WALLET[g]||'gölge kapı: sanal cüzdanı yok, sonucu yalnız “Kapılar” tablosunda';
+function anGoto(id){const e=document.getElementById(id);if(!e||e.offsetParent===null){modeMsg('Bu düğme şu an görünmüyor: önce önceki adımı tamamlayın (ör. TEST’e dönüş bitince “TEST’i başlat” çıkar).',true);return;}e.scrollIntoView({block:'center',behavior:'smooth'});e.classList.add('an-pulse');setTimeout(()=>e.classList.remove('an-pulse'),3500);}
+function anGuide(a,s){
+  const ex=a.executor;if(!ex)return '';
+  const hs=ex.hesap||{},dh=ex.digerHatlar||{},m=Number(ex.marginQuote)||15,live=ex.mode==='LIVE';
+  const others=[['normal','Normal sistem (JEV)','btnLaneNormal'],['ilk3','İlk 3 Avcısı','btnLaneTop3'],['zirve5','ZİRVE-5','btnLaneZirve5'],['kesifSoz','KEŞİF-SÖZ','btnLaneKesif']].filter(([k])=>dh[k]);
+  const bal=hs.ok&&hs.kip==='LIVE'?Number(hs.available):null;
+  const L=[
+    {ok:bal!==null&&bal>=m,t:`Binance Futures bakiyesi: ${bal===null?(live?'okunamadı':'sistem TEST kipinde (CANLI’ya geçişte okunur)'):bal.toFixed(2)+' $'} • gereken en az ${m} $ (1 lot), ${m*(Number(ex.maxPositions)||5)} $ (${ex.maxPositions} lot)`,how:'Binance’te USDT’yi USDⓈ-M Futures cüzdanına aktar (Spot/Funding’de duran para görünmez).',go:null},
+    {ok:['JEV_DUAYEN','BULGU'].includes(ex.gate),t:`Kapı: <b>${esc(ex.gate)}</b> — ${anGateWallet(ex.gate)}`,how:'Kapıyı seç ve “Kaydet”: sağ cüzdan için “Bulgu”, sol cüzdan için “JEV duayen”.',go:'anExGate'},
+    {ok:!others.length,t:others.length?`Başka seçili hat var: <b>${others.map(o=>o[1]).join(', ')}</b> — “CANLI’ya geç” bunları da GERÇEK PARA ile başlatır`:'Başka seçili hat yok: CANLI’ya yalnız ANLIK geçer',how:'Yalnız ANLIK istiyorsan bu hatların düğmesine basıp seçimden çıkar.',go:others[0]?.[2]||null},
+    {ok:ex.enabled?.live===true||ex.autoLive===true,t:`ANLIK CANLI anahtarı: <b>${ex.enabled?.live?'AÇIK':'KAPALI'}</b>${ex.autoLive?' • OTO CANLI ön onayı VAR (kanıt geçince kendisi açar)':''}`,how:'“CANLI (Binance)” düğmesine bas, onay penceresini oku.',go:'anExLive'},
+    {ok:ex.armed===true&&live,t:`Çalışma izni: <b>${ex.armed&&live?'VAR (CANLI çalışıyor)':'YOK'}</b>`,how:'En üstteki “CANLI’ya geç (seçili hatlar)” düğmesine bas; ikinci basışta onaylanır.',go:'btnGoLive'}];
+  const next=L.find(x=>!x.ok),done=!next;
+  const T=[
+    {ok:!live,t:`Sistem kipi: <b>${esc(ex.mode)}</b>`,how:'“CANLI’yı kapat — TEST’e dön” (açık gerçek pozisyon varsa kapanınca TEST’e geçer).',go:'btnGoTest'},
+    {ok:ex.enabled?.test===true,t:`ANLIK TEST (kâğıt) anahtarı: <b>${ex.enabled?.test?'AÇIK':'KAPALI'}</b>`,how:'“TEST (kâğıt)” düğmesine bas: kâğıt borsada aynı işlemler.',go:'anExTest'},
+    {ok:ex.armed===true&&!live,t:`TEST çalışması: <b>${ex.armed&&!live?'çalışıyor':'durdu'}</b>`,how:'“TEST’i başlat” düğmesine bas.',go:'btnStartTest'}];
+  const row=x=>`<li><b class="${x.ok?'ok':'no'}">${x.ok?'✓':'✗'}</b> ${x.t}${x.ok?'':` <span class="an-mut">— ${x.how}</span>${x.go?` <button type="button" data-an-goto="${x.go}">Göster</button>`:''}`}</li>`;
+  const say=done?(live?'CANLI çalışıyor: emirler GERÇEK. Durdurmak için “Durdur” ya da “CANLI’yı kapat — TEST’e dön”.':'Hazır.'):`Sıradaki adım: ${next.how}`;
+  const owl=`<svg viewBox="0 0 64 64" width="58" height="58" role="img" aria-label="Rehber baykuş"><ellipse cx="32" cy="38" rx="20" ry="22" fill="#8a6440"/><ellipse cx="32" cy="43" rx="13" ry="14" fill="#ecd9b8"/><path d="M13 17 L21 25 L11 25 Z M51 17 L43 25 L53 25 Z" fill="#8a6440"/><circle cx="24" cy="29" r="8.5" fill="#fff"/><circle cx="40" cy="29" r="8.5" fill="#fff"/><circle cx="25" cy="29" r="3.6" fill="#1f1f1f"/><circle cx="41" cy="29" r="3.6" fill="#1f1f1f"/><path d="M28.5 35 L35.5 35 L32 40.5 Z" fill="#e3a21a"/><path d="M22 56 L26 51 M42 56 L38 51" stroke="#e3a21a" stroke-width="2.5" stroke-linecap="round"/></svg>`;
+  return `<div class="an-guide" id="anGuide"><div class="an-owl">${owl}</div><div class="an-bubble"><div class="an-say"><b>Rehber:</b> ${esc(say)}</div>`+
+    `<details${done?'':' open'}><summary><b>CANLI’ya geçiş</b> — ${L.filter(x=>x.ok).length}/${L.length} hazır</summary><ul class="an-hz">${L.map(row).join('')}</ul></details>`+
+    `<details><summary><b>TEST’e geçiş</b> — ${T.filter(x=>x.ok).length}/${T.length} hazır</summary><ul class="an-hz">${T.map(row).join('')}</ul></details>`+
+    `<div class="an-mut">Rehber hiçbir şeyi kendisi açıp kapatmaz; yalnız gösterir. CANLI’da emirler gerçek paradır.</div></div></div>`;
+}
 async function anExec(patch,liveSwitch,autoSwitch){
   const ex=last?.anlik?.executor,o=last?.anlik?.ordu,kn=last?.anlik?.oto?.kanit||{};
   // R2544.203 OTO CANLI ön onayı: kullanıcının tek tıklık son basışı, önceden. Kurallar ve dürüstlük tablosu onay penceresinde.
   if(autoSwitch&&patch.autoLive===true){const m=ex?.marginQuote??15,lev=ex?.leverage??10;
     if(!confirm(`OTO CANLI ÖN ONAYI vermek üzeresin (gerçek para, Binance).\n\nKural (baştan sabit): seçili kapının politika gölgesi en az 60 işlemde ücret sonrası artı, en iyi işlem hariç de artı, ilk yarı ve ikinci yarı ayrı ayrı artı olursa ANLIK CANLI anahtarı KENDİLİĞİNDEN açılır. Son 60 gölge işlem ya da son 20 gerçek CANLI işlem ekside kalırsa kendiliğinden kapanır.\n\nŞu an: ${kn.n??0}/60 işlem, toplam ${kn.netUsd??0} $, ${kn.gecti?'GEÇTİ':'BEKLİYOR'}. Kenar kanıtlı DEĞİL; bu bir ölçüm kuralıdır, söz değildir.\n\nBir işlem: ${m} $ × ${lev}x = ${m*lev} $; %0,3 stop ≈ ${(m*lev*0.003).toFixed(2)} $ + ücret ≈ ${(m*lev*0.001).toFixed(2)} $; en çok ${ex?.maxPositions??5} lot.\nÇalışma izni (arm) ve diğer hatlar yine sende: OTO arm etmez.\n\nOnaylıyor musun?`))return;}
   if(liveSwitch&&patch.live===true){const sel=o?.secilenlerSonra||{},m=ex?.marginQuote??15,lev=ex?.leverage??10;
-    if(!confirm(`CANLI yürütücüyü AÇMAK üzeresin (gerçek para, Binance).\n\nKenar kanıtlı mı? Ofiste SÖZ sahibi çalışan: ${o?.soz??0}. Seçilenlerin seçimden SONRAKİ toplamı: ${sel.n??0} işlem, ${sel.netUsd??0} $ (400 $ işlemde). Bu kanıt değil, ölçümdür.\n\nBir işlem: ${m} $ marj × ${lev}x = ${m*lev} $ (JEV en çok ${ex?.maxLeverage??25}x seçebilir: ${m} $ × ${ex?.maxLeverage??25}x = ${m*(ex?.maxLeverage??25)} $; %2 stop marjın yarısı). %0,3 stop ≈ ${(m*lev*0.003).toFixed(2)} $ + ücret ≈ ${(m*lev*0.001).toFixed(2)} $. En çok ${ex?.maxPositions??5} lot aynı anda.\n\nKarar senin. Açayım mı?`))return;}
+    const dh=ex?.digerHatlar||{},oth=[['normal','Normal sistem (JEV)'],['ilk3','İlk 3'],['zirve5','ZİRVE-5'],['kesifSoz','KEŞİF-SÖZ']].filter(([k])=>dh[k]).map(x=>x[1]),hs=ex?.hesap||{};
+    const pre=`Kapı: ${ex?.gate} — ${anGateWallet(ex?.gate)}.\n`+(oth.length?`DİKKAT: başka seçili hat var (${oth.join(', ')}): “CANLI’ya geç” bunları da gerçek parayla başlatır.\n`:'')+(hs.ok&&hs.kip==='LIVE'&&!(Number(hs.available)>=m)?`DİKKAT: Binance Futures bakiyesi ${Number(hs.available||0).toFixed(2)} $ — ${m} $ marjla emir gitmez.\n`:'');
+    if(!confirm(`CANLI yürütücüyü AÇMAK üzeresin (gerçek para, Binance).\n${pre}\nKenar kanıtlı mı? Ofiste SÖZ sahibi çalışan: ${o?.soz??0}. Seçilenlerin seçimden SONRAKİ toplamı: ${sel.n??0} işlem, ${sel.netUsd??0} $ (400 $ işlemde). Bu kanıt değil, ölçümdür.\n\nBir işlem: ${m} $ marj × ${lev}x = ${m*lev} $ (JEV en çok ${ex?.maxLeverage??25}x seçebilir: ${m} $ × ${ex?.maxLeverage??25}x = ${m*(ex?.maxLeverage??25)} $; %2 stop marjın yarısı). %0,3 stop ≈ ${(m*lev*0.003).toFixed(2)} $ + ücret ≈ ${(m*lev*0.001).toFixed(2)} $. En çok ${ex?.maxPositions??5} lot aynı anda.\n\nKarar senin. Açayım mı?`))return;}
   try{const x=await wcPost('/api/control/anlik',{exec:patch});if(!x.ok)alert('ANLIK yürütücü: yapılmadı — '+wcWhy(x));else{const b=document.getElementById('anExBar');if(b){delete b.dataset.dirty;if(b.contains(document.activeElement))document.activeElement.blur();}if(last&&x.d&&x.d.version)last.anlik=x.d;renderAnlik(last);}}
   catch(e){alert('ANLIK yürütücü: yapılmadı — '+String(e?.message||e));}
 }
@@ -3397,14 +3436,18 @@ function secondPress(id,what){
 onClick('#btnGoLive',()=>{
   const ln=last?.status?.data?.tradingMode?.run?.lanes;
   // R2544.67.2 (self-audit): ZİRVE-5 is a lane of its own; İlk 3 names its sub-strategies
-  if(ln&&!ln.normal?.selected&&!ln.top3?.selected&&!ln.zirve5?.selected&&!ln.kesif?.selected){ modeMsg('Önce en az bir hat seçin: Normal sistem (JEV), İlk 3 Avcısı, ZİRVE-5 veya KEŞİF-SÖZ.',true); return; }
+  // R2544.211: ANLIK'ın CANLI anahtarı açıksa ANLIK de bir hattır (yalnız ANLIK ile CANLI'ya geçilebilir); bakiye 0 ise baştan uyar
+  const anx=last?.anlik?.executor,anOn=anx?.enabled?.live===true,anHs=anx?.hesap||{};
+  if(ln&&!ln.normal?.selected&&!ln.top3?.selected&&!ln.zirve5?.selected&&!ln.kesif?.selected&&!anOn){ modeMsg('Önce en az bir hat seçin: Normal sistem (JEV), İlk 3 Avcısı, ZİRVE-5, KEŞİF-SÖZ — ya da ANLIK kartında “CANLI (Binance)” anahtarını açın.',true); return; }
+  if(anHs.ok&&anHs.kip==='LIVE'&&!(Number(anHs.available)>0)){ modeMsg('Binance Futures bakiyesi 0 $: CANLI’da hiçbir hat işlem açamaz. Önce USDT’yi USDⓈ-M Futures cüzdanına aktarın (rehber: ANLIK kartı).',true); return; }
   const t3s=ln?.top3?.sub?[ln.top3.sub.early?.selected?'ERKEN LONG':null,ln.top3.sub.top?.selected?'TEPE SHORT':null].filter(Boolean).join('+')||'alt strateji yok':'';
   const which=ln?`Normal sistem (JEV) ${ln.normal?.selected?'AÇIK':'KAPALI'} • İlk 3 Avcısı ${ln.top3?.selected?'AÇIK'+(t3s?' ('+t3s+')':''):'KAPALI'} • ZİRVE-5 ${ln.zirve5?.selected?'AÇIK ('+([last?.zirve5?.switches?.longEnabled?'LONG':null,last?.zirve5?.switches?.shortEnabled?'SHORT':null].filter(Boolean).join(' + ')||'yön kapalı')+')':'KAPALI'}`:'seçili hatlar';
-  if(!secondPress('btnGoLive',`CANLI’YA GEÇ (${which}): sanal pozisyonlar kapatılır, Binance bakiyenizle GERÇEK PARA işlem açılır`)) return;
+  const anTxt=anx?` • ANLIK ${anOn?'AÇIK (kapı '+anx.gate+': '+anGateWallet(anx.gate)+')':'KAPALI'}`:'';
+  if(!secondPress('btnGoLive',`CANLI’YA GEÇ (${which}${anTxt}): sanal pozisyonlar kapatılır, Binance bakiyenizle GERÇEK PARA işlem açılır`)) return;
   control({action:'GO_LIVE',confirm:'LIVE'},'Canlıya geçiş başladı: Binance bakiyesi doğrulandı; sanal pozisyonlar kapanınca canlı açılır (durum çubukta).');
 });
 onClick('#btnGoTest',()=>{
-  if(!secondPress('btnGoTest','OTO KAPAT: yeni canlı işlem açılmaz; açık gerçek pozisyon JEV yönetiminde kapanınca TEST’e dönülür')) return;
+  if(!secondPress('btnGoTest','OTO KAPAT: yeni canlı işlem açılmaz; açık gerçek pozisyon JEV yönetiminde kapanınca TEST’e dönülür'+(last?.anlik?.executor?.enabled?.live?' • ANLIK: TEST’te kâğıt işlem için ANLIK kartında “TEST (kâğıt)” anahtarını açın':''))) return;
   control({action:'GO_TEST'},'Canlı kapatılıyor: yeni gerçek işlem yok; açık pozisyon kapanınca TEST kendiliğinden başlar.');
 });
 onClick('#btnStartTest',()=>{ control({action:'START_TEST'},'TEST başlatıldı (OTO + başlatma). İlk tarama 1–2 dk içinde görünür.'); });

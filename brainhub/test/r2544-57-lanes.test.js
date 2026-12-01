@@ -158,7 +158,7 @@ test('R57 Office: lane switches in the mode bar, LIVE start names the lanes, İl
   assert.deepEqual(office.CONTROL_BODY['/api/control/top3']({marginQuote:'50',leverage:7.5}),{},'non-numeric margin / non-integer leverage dropped');
   const html=fs.readFileSync(path.join(__dirname,'..','office-dashboard','public','office.html'),'utf8');
   for(const id of ['btnLaneNormal','btnLaneTop3','btnTop3Save','t3Margin','t3Lev'])assert.ok(html.includes(`id="${id}"`),id);
-  assert.ok(html.includes("CANLI’YA GEÇ (${which})"));assert.ok(html.includes("Önce en az bir hat seçin"));
+  assert.ok(html.includes("CANLI’YA GEÇ (${which}${anTxt})")); /* R2544.211: ANLIK durumu da yazılır */assert.ok(html.includes("Önce en az bir hat seçin"));
   assert.ok(html.includes("laneAction({[key]:true,...(live?{confirm:'LIVE'}:{})}"));
   assert.ok(!html.includes('id="btnTop3Live"'),'no separate İlk 3 live switch: LIVE is chosen with the lanes');
 });

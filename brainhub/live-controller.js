@@ -3495,8 +3495,10 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     // R2544.67.2 (self-audit): İlk 3 counts only with a sub-strategy on; ZİRVE-5 is a lane of its own (alone it may go LIVE)
     const t3Live=t3.enabled===true&&(t3.rulesVersion!==2||t3.early?.enabled===true||t3.top?.enabled===true),z5=z5Lib.readConfig(root),z5Live=z5.enabled===true&&(z5.longEnabled===true||z5.shortEnabled===true);
     const sozC=readSozConfig(),sozLive=sozC.enabled===true&&sozWired(); // R2544.158 KEŞİF-SÖZ is a lane of its own (both CANLI buttons carry it)
-    if(!normalLive&&!t3Live&&!z5Live&&!sozLive)return {ok:false,reasons:['LANES_NONE_SELECTED']};
-    const sizes=userSizingStatus(),selected=[...(normalLive?[sizes.normal]:[]),...(normalLive&&lanes.burst?[sizes.burst]:[]),...(t3Live?[sizes.top3]:[]),...(z5Live?[sizes.zirve5]:[]),...(sozLive?[sizes.kesif]:[])];
+    // R2544.211 (kullanıcı 01.12: sağ tarafı yalnız başına CANLI'ya alabilmek): ANLIK'ın CANLI anahtarı açıksa ANLIK de bir hattır; gereken bakiye ANLIK marjından
+    let anlikLive=false,anlikMargin=null;try{const ac=anlikLib.readConfig(root);anlikLive=ac.enabled===true&&ac.exec?.live===true;anlikMargin=finite(ac.exec?.marginQuote);}catch{}
+    if(!normalLive&&!t3Live&&!z5Live&&!sozLive&&!anlikLive)return {ok:false,reasons:['LANES_NONE_SELECTED']};
+    const sizes=userSizingStatus(),selected=[...(normalLive?[sizes.normal]:[]),...(normalLive&&lanes.burst?[sizes.burst]:[]),...(t3Live?[sizes.top3]:[]),...(z5Live?[sizes.zirve5]:[]),...(sozLive?[sizes.kesif]:[]),...(anlikLive&&anlikMargin>0?[{marginQuote:anlikMargin}]:[])];
     // Automatic lanes have no fixed margin; the entry still computes their actual size.
     const need=Math.max(0,...selected.filter(x=>finite(x.marginQuote)>0).map(x=>userSizing.balanceRequirement(x.marginQuote,0).requiredAvailable));
     let acc,rows;
@@ -3507,7 +3509,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     const available=finite(acc?.availableBalance),wallet=finite(acc?.totalWalletBalance);
     if(available===null||available<=0||available<need)return {ok:false,reasons:['BINANCE_BALANCE_TOO_LOW'],detail:{available,wallet,required:need}};
     if(Array.isArray(rows)&&rows.some(x=>Math.abs(finite(x?.positionAmt)||0)>0))return {ok:false,reasons:['REAL_POSITION_OPEN'],detail:{symbols:rows.filter(x=>Math.abs(finite(x?.positionAmt)||0)>0).map(x=>x.symbol)}};
-    return {ok:true,available,wallet,required:need,lanes:{normal:lanes.normal===true,top3:t3Live,zirve5:z5Live}};
+    return {ok:true,available,wallet,required:need,lanes:{normal:lanes.normal===true,top3:t3Live,zirve5:z5Live,anlik:anlikLive}};
   }
   // R2544.57: what a LIVE start switches on: OTO = normal lane selection; İlk 3 live = its own selection (the user confirmed LIVE).
   function applyLiveLanes(){

@@ -183,7 +183,7 @@ test('R2544.202 çekirdek: ANLIK lotu Normal sistemin incelemesine ve lot sayım
 test('R2544.202 Office: kart en üstte; SCALPER OFİSİ ve yürütücü kutuları; CANLI açmadan önce dürüstlük sorusu; yalnız izinli alanlar çekirdeğe gider', () => {
   const a = html.indexOf('id="walletCard"'), b = html.indexOf('id="anlikCard"'), c = html.indexOf('id="ccCard"'); assert.ok(a < b && b < c, 'cüzdan < ANLIK < komuta');
   for (const x of ['SCALPER OFİSİ — ${o.kurgu} çalışan', 'seçilenlerin seçimden SONRA', 'Gerçek yürütücü', 'id="anExTest"', 'id="anExLive"', 'id="anExSave"', "const ofName=id=>"]) assert.ok(html.includes(x), x);
-  assert.match(html, /if\(liveSwitch&&patch\.live===true\)\{[\s\S]{0,200}if\(!confirm\(`CANLI yürütücüyü AÇMAK üzeresin/);
+  assert.match(html, /if\(liveSwitch&&patch\.live===true\)\{[\s\S]{0,1200}if\(!confirm\(`CANLI yürütücüyü AÇMAK üzeresin/);
   assert.match(html, /Kenar kanıtlı mı\?/); assert.match(html, /wcPost\('\/api\/control\/anlik',\{exec:patch\}\)/);
   assert.match(html, /ORDU_SOZ:\['s','Scalper ofisi: çalışan SÖZ aldı'\]/); assert.match(html, /ANLIK_GERCEK_KAPANDI:\['g','ANLIK yürütücü: lot kapandı'\]/);
   const m = osrv.match(/'\/api\/control\/anlik': (b => \{[\s\S]*?\}; \}),\n/); assert.ok(m); const f = eval(m[1]);

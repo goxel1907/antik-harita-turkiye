@@ -7,7 +7,7 @@ const { createAnlikExecutor } = require('../anlik-yurutucu');
 test('R2544.209 yazarken yürütücü satırı yeniden çizilmez: odakta ya da kaydedilmemiş değişiklik varsa eski satır korunur; Kaydet sonrası temizlenir', () => {
   assert.match(html, /<div class="an-ex" id="anExBar" role="group"/);
   assert.match(html, /keepBar=!!\(ex&&oldBar&&\(oldBar\.dataset\.dirty==='1'\|\|oldBar\.contains\(document\.activeElement\)\)\);/);
-  assert.match(html, /el\.innerHTML=top\+\(keepBar\?'<div id="anExBarSlot"><\/div>':exBar\)\+/);
+  assert.match(html, /el\.innerHTML=top\+anGuide\(a,s\)\+\(keepBar\?'<div id="anExBarSlot"><\/div>':exBar\)\+/);
   assert.match(html, /if\(keepBar\)\{const sl=document\.getElementById\('anExBarSlot'\);if\(sl\)sl\.replaceWith\(oldBar\);\}/);
   assert.match(html, /nb\.oninput=\(\)=>\{nb\.dataset\.dirty='1';[^}]*sv\.textContent='Kaydet • kaydedilmedi';\}\};/);
   assert.match(html, /const b=document\.getElementById\('anExBar'\);if\(b\)\{delete b\.dataset\.dirty;/, 'başarılı kayıttan sonra satır sunucu değerleriyle yenilenir');
