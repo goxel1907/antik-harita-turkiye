@@ -55,6 +55,13 @@ test('R2544.217 SPARTACUS: defaults fail-closed and config clamps margin/leverag
   assert.equal(d.shortEnabled, true);
   assert.equal(d.entryMode, 'SMART_LIMIT');
 
+  const legacy = { jevConfMin: 0.38, evMinR: 0.08, marginQuote: 35, leverage: 10 };
+  assert.equal(spLib.normalizeConfig(legacy).jevConfMin, 0.04, 'migrate saved R2544.223 default');
+  assert.equal(spLib.normalizeConfig({ ...legacy, jevConfMin: 0.50 }).jevConfMin, 0.50, 'keep custom confidence');
+  const v2 = spLib.writeConfig(root, legacy);
+  assert.equal(spLib.readConfig(root).jevConfMin, 0.38, 'an explicit write in the new schema is preserved');
+  assert.equal(v2.evMinR, 0.08);
+
   const saved = spLib.writeConfig(root, { marginQuote: 25, leverage: 80, maxPositions: 25, maxSpreadBps: 99, entryMode: 'MARKET', test: true });
   assert.equal(saved.marginQuote, 25);
   assert.equal(saved.leverage, 50, 'leverage clamped to 50');
@@ -265,10 +272,15 @@ test('R2544.217 SPARTACUS: JEV REJECT blocks entry and sovereignSpartacusEntry /
       };
     }
   });
-  const eRes = await jev.sovereignSpartacusEntry({ sym: 'SOLUSDT', candidate: { side: 'LONG', setup: 'SWEEP_RECLAIM', px: 100, stopPx: 99, targetPx: 102.5, stopPct: 0.01, rr: 2.5 } });
+  const eRes = await jev.sovereignSpartacusEntry({
+    sym: 'SOLUSDT', candidate: { side: 'LONG', setup: 'SWEEP_RECLAIM', px: 100, stopPx: 99, targetPx: 102.5, stopPct: 0.01, rr: 2.5 },
+    evCalibration: { winR: 1.25, minEvR: 0.05, minConfidence: 0.04 }
+  });
   assert.equal(eRes.ok, true, 'eRes ok: ' + JSON.stringify(eRes));
   assert.equal(eRes.decision, 'APPROVE');
   assert.equal(eRes.entryStyle, 'SMART_LIMIT');
+  assert.match(capturedBody, /p_1r \* 1\.25/);
+  assert.match(capturedBody, /Minimum decision confidence: 0\.04/);
   assert.ok(Buffer.byteLength(capturedBody, 'utf8') < 48000, 'JEV entry packet under 48 kB');
 
   const mRes = await jev.sovereignSpartacusManage({ openPositions: [{ id: 'sp1', sym: 'SOLUSDT', side: 'LONG', pnlR: 1.4 }] });
@@ -348,7 +360,7 @@ test('R2544.218 SPARTACUS fail-closed: JEV unavailable blocks unless Committee a
 
   // mobileStatus projects compact spartacus for Android APK
   const m = mobileStatus({ spartacus: st2 });
-  assert.equal(m.mobileFeatures, 'R2544.223');
+  assert.equal(m.mobileFeatures, 'R2544.224');
   assert.ok(m.spartacus && m.spartacus.cfg && m.spartacus.gears.length === 8);
   assert.ok(Array.isArray(m.spartacus.agents) && m.spartacus.agents.length >= 8, 'agents projected to APK');
   assert.ok(Array.isArray(m.spartacus.universe) && m.spartacus.universe.length === 1, 'universe projected to APK');
@@ -520,30 +532,97 @@ test('R2544.221 SPARTACUS V2: BREAK_RETEST_15M, Committee unanimous shield, JEV 
   });
   await spEv.scanTick();
   assert.equal(spEv.status().telemetry.blocked.SPARTACUS_NEGATIVE_EV, 1, 'p1R=0.45 MUST fail EV gate');
+  assert.equal(spEv.status().telemetry.evGate.evOnly, 1);
 
-  // A weak approval can pass a hypothetical model without reaching the order path.
-  const root223 = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v223-observe-'));
-  spLib.writeConfig(root223, { live: true, committeeEnabled: false });
-  let orderCalls = 0;
-  const sp223 = spLib.createSpartacus({
-    root: root223, testMode: () => false, armed: () => true, autoTimers: false,
+  // Reproduce the low-confidence approval using the exact legacy settings read path.
+  const root224 = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v224-entry-'));
+  fs.mkdirSync(path.join(root224, 'config'));
+  fs.writeFileSync(path.join(root224, 'config', 'spartacus.json'), JSON.stringify({
+    live: true, committeeEnabled: false, jevConfMin: 0.38, marginQuote: 35, leverage: 10
+  }));
+  const entryOrders = [], protectiveStops = [];
+  let edgeOnWire;
+  const sp224 = spLib.createSpartacus({
+    root: root224, testMode: () => false, armed: () => true, autoTimers: false,
     credentials: () => ({ apiKey: 'TESTKEY', apiSecret: 'TESTSECRET' }), credentialsReady: () => true,
     fetchUniverse: async () => ['SOLUSDT', 'ATUSDT'].map(symbol => ({ symbol, quoteVolume: 19e6 })),
-    fetchBook: async sym => ({ bid: k15.at(-1).close, ask: k15.at(-1).close * (sym === 'SOLUSDT' ? 1.0005 : 1.002), bq: 0.05, aq: 0.05 }),
+    fetchBook: async sym => ({ bid: evBr.best.px, ask: evBr.best.px * (sym === 'SOLUSDT' ? 1.0005 : 1.002), bq: 2, aq: 2 }),
     fetchFrames: async () => ({ '5m': k5, '15m': k15 }),
-    jevEntry: async () => ({ ok: true, decision: 'APPROVE', p1R: 0.52, confidence: 0.06, entryStyle: 'SMART_LIMIT' }),
-    transport: { _fetchJson: async () => { orderCalls++; return {}; } }
+    jevEntry: async ({ evCalibration }) => {
+      edgeOnWire = evCalibration;
+      return { ok: true, decision: 'APPROVE', p1R: 0.52, confidence: 0.06, entryStyle: 'SMART_LIMIT' };
+    },
+    transport: {
+      async _fetchJson(method, endpoint, { params = {} } = {}) {
+        if (endpoint === '/fapi/v1/exchangeInfo') return { symbols: [{
+          symbol: 'SOLUSDT', filters: [{ filterType: 'LOT_SIZE', stepSize: '0.1', minQty: '0.1' },
+            { filterType: 'PRICE_FILTER', tickSize: '0.01' }, { filterType: 'MIN_NOTIONAL', notional: '5' }]
+        }] };
+        if (endpoint === '/fapi/v1/leverage') return { leverage: Number(params.leverage) };
+        if (endpoint === '/fapi/v1/order') {
+          entryOrders.push({ method, ...params });
+          return { executedQty: params.quantity, avgPrice: String(evBr.best.px) };
+        }
+        return {};
+      },
+      async placeRunnerStop(stop) { protectiveStops.push(stop); return { ok: true, algoId: 23 }; }
+    }
   });
-  for (let i = 0; i < 16; i++) await sp223.scanTick();
-  const st223 = sp223.status();
-  const [decision223] = st223.recentDecisions;
-  assert.equal(orderCalls, 0);
-  assert.equal(st223.telemetry.blocked.SPARTACUS_SPREAD_TOO_WIDE, 16);
-  assert.equal(st223.universe[1].skipReason, 'SPARTACUS_SPREAD_TOO_WIDE');
-  assert.equal(decision223.sym, 'SOLUSDT');
-  assert.equal(decision223.reason, 'SPARTACUS_NEGATIVE_EV');
-  assert.equal(decision223.detail.confFail, true);
-  assert.equal(decision223.detail.trial.wouldPass, true);
+  for (let i = 0; i < 16; i++) await sp224.scanTick();
+  const st224 = sp224.status();
+  assert.equal(entryOrders.length, 1, 'the saved legacy default must not choke the qualified approval');
+  assert.equal(entryOrders[0].side, 'BUY');
+  assert.equal(protectiveStops.length, 1);
+  assert.ok(protectiveStops[0].triggerPrice < evBr.best.px);
+  assert.equal(st224.telemetry.evGate.passed, 1);
+  assert.equal(st224.telemetry.entriesOpened, 1);
+  assert.equal(st224.telemetry.blocked.SPARTACUS_SPREAD_TOO_WIDE, 16);
+  assert.equal(st224.universe[1].skipReason, 'SPARTACUS_SPREAD_TOO_WIDE');
+  assert.equal(st224.recentDecisions[0].action, 'OPEN');
+  assert.deepEqual(edgeOnWire, { winR: 1.25, minEvR: 0.05, minConfidence: 0.04 });
+  assert.equal(st224.open[0].marginQuote, 35);
+  assert.equal(st224.open[0].leverage, 10);
+
+  const mirror = bars => bars.map(c => ({ ...c, open: 200 - c.open, high: 200 - c.low, low: 200 - c.high, close: 200 - c.close }));
+  const shortFrames = { '5m': mirror(k5), '15m': mirror(k15) };
+  const shortCandidate = spLib.evaluateCandidate({ sym: 'ETHUSDT', frames: shortFrames }).best;
+  assert.equal(shortCandidate?.side, 'SHORT');
+  const shortRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v224-short-'));
+  spLib.writeConfig(shortRoot, { live: true, committeeEnabled: false, entryMode: 'MARKET' });
+  const shortOrders = [], shortStops = [];
+  let shortConfidence = 0.03;
+  const shortLane = spLib.createSpartacus({
+    root: shortRoot, testMode: () => false, armed: () => true, autoTimers: false,
+    credentials: () => ({ apiKey: 'TESTKEY', apiSecret: 'TESTSECRET' }), credentialsReady: () => true,
+    fetchUniverse: async () => [{ symbol: 'ETHUSDT', rank: 18, quoteVolume: 19e6 }],
+    fetchFrames: async () => shortFrames,
+    fetchBook: async () => ({ bid: shortCandidate.px * 0.9998, ask: shortCandidate.px * 1.0002, bq: 5, aq: 5 }),
+    jevEntry: async () => ({ ok: true, decision: 'APPROVE', p1R: 0.56, confidence: shortConfidence, entryStyle: 'MARKET_NOW' }),
+    transport: {
+      async _fetchJson(method, endpoint, { params = {} } = {}) {
+        if (endpoint === '/fapi/v1/exchangeInfo') return { symbols: [{
+          symbol: 'ETHUSDT', filters: [{ filterType: 'LOT_SIZE', stepSize: '0.1', minQty: '0.1' },
+            { filterType: 'PRICE_FILTER', tickSize: '0.01' }, { filterType: 'MIN_NOTIONAL', notional: '5' }]
+        }] };
+        if (endpoint === '/fapi/v1/leverage') return { leverage: Number(params.leverage) };
+        if (endpoint === '/fapi/v1/order') {
+          shortOrders.push({ method, ...params });
+          return { executedQty: params.quantity, avgPrice: String(shortCandidate.px) };
+        }
+        return {};
+      },
+      async placeRunnerStop(stop) { shortStops.push(stop); return { ok: true, algoId: 24 }; }
+    }
+  });
+  await shortLane.scanTick();
+  assert.equal(shortLane.status().telemetry.evGate.confidenceOnly, 1);
+  assert.equal(shortOrders.length, 0);
+  shortConfidence = 0.04;
+  await shortLane.scanTick();
+  assert.equal(shortOrders.length, 1);
+  assert.equal(shortOrders[0].side, 'SELL');
+  assert.equal(shortOrders[0].type, 'MARKET');
+  assert.ok(shortStops[0].triggerPrice > shortCandidate.px);
 
   // 4) Pre-order 30s price drift guard aborts chased entry (>25 bps jump after JEV approval)
   const root3 = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v2-drift-'));

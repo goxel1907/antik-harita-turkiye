@@ -11,8 +11,9 @@ const engine = require('./engine'), chartReadoutLib = require('./chart-readout')
 const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 
-const SPARTACUS_VERSION = 'R2544.223-SPARTACUS';
-const EV_TRIAL = Object.freeze({ winR: 1.25, minConfidence: 0.04 });
+const SPARTACUS_VERSION = 'R2544.224-SPARTACUS';
+const EV_WIN_R = 1.25;
+const JEV_EDGE_VERSION = 2;
 const DEFAULT_CFG = {
   enabled: true,
   test: false,
@@ -32,7 +33,8 @@ const DEFAULT_CFG = {
   minRR: 2.0,
   minLiqRoomR: 1.5,
   evMinR: 0.05,
-  jevConfMin: 0.38,
+  jevConfMin: 0.04,
+  jevEdgeVersion: JEV_EDGE_VERSION,
   maxDriftBps: 25,
   scanEverySec: 30,
   manageEverySec: 15,
@@ -54,6 +56,9 @@ const median = arr => { if (!arr.length) return null; const s = [...arr].sort((a
 function cfgFile(root) { return path.join(root, 'config', 'spartacus.json'); }
 function normalizeConfig(raw = {}) {
   const c = raw && typeof raw === 'object' ? raw : {};
+  const savedConfMin = c.jevConfMin == null ? null : finite(c.jevConfMin);
+  // R2544.223 persisted its old default even when the user only saved panel sizing.
+  const confMin = c.jevEdgeVersion !== JEV_EDGE_VERSION && savedConfMin === 0.38 ? null : savedConfMin;
   return {
     enabled: c.enabled !== false,
     test: c.test === true,
@@ -73,7 +78,8 @@ function normalizeConfig(raw = {}) {
     minRR: clamp(finite(c.minRR) ?? DEFAULT_CFG.minRR, 1.5, 5),
     minLiqRoomR: clamp(finite(c.minLiqRoomR) ?? DEFAULT_CFG.minLiqRoomR, 1.0, 4.0),
     evMinR: clamp(finite(c.evMinR) ?? DEFAULT_CFG.evMinR, 0, 0.4),
-    jevConfMin: clamp(finite(c.jevConfMin) ?? DEFAULT_CFG.jevConfMin, 0.2, 0.8),
+    jevConfMin: clamp(confMin ?? DEFAULT_CFG.jevConfMin, DEFAULT_CFG.jevConfMin, 0.8),
+    jevEdgeVersion: JEV_EDGE_VERSION,
     maxDriftBps: clamp(finite(c.maxDriftBps) ?? DEFAULT_CFG.maxDriftBps, 8, 80),
     scanEverySec: Math.round(clamp(finite(c.scanEverySec) ?? DEFAULT_CFG.scanEverySec, 15, 300)),
     manageEverySec: Math.round(clamp(finite(c.manageEverySec) ?? DEFAULT_CFG.manageEverySec, 5, 60)),
@@ -676,7 +682,7 @@ function createSpartacus({
     startedAt: clock(), scans: 0, lastScanAt: null, lastUniverseCount: 0, setupsFound: 0,
     blocked: {}, jevCalls: 0, jevOk: 0, jevRejects: 0, committeeCalls: 0, goxelChecks: 0,
     stopMoves: 0, partialTps: 0, entriesOpened: 0, makerFills: 0, marketFills: 0,
-    evGate: { evOnly: 0, confidenceOnly: 0, both: 0, trialWouldPass: 0 }
+    evGate: { evOnly: 0, confidenceOnly: 0, both: 0, passed: 0 }
   };
   if (openFile) try { const a = JSON.parse(fs.readFileSync(openFile, 'utf8')); if (Array.isArray(a)) for (const l of a) if (l && l.id && l.sym) lots.set(l.id, { ...l, status: 'OPEN' }); } catch {}
   const saveOpen = () => { if (openFile) try { fs.writeFileSync(openFile + '.tmp', JSON.stringify([...lots.values()])); fs.renameSync(openFile + '.tmp', openFile); } catch {} };
@@ -1185,7 +1191,12 @@ function createSpartacus({
           const brainCtx = brain.jevContext(sym, cand.side, cand.setup);
           const kbSlice = knowledge.entries.slice(0, 6);
           try {
-            jev = await jevEntry({ sym, candidate: cand, book, goxel: gx, microstructure: micro, liquidations: liq, derivatives: deriv, committee: comm, brain: brainCtx, knowledge: kbSlice, userSettings: { marginQuote: cfg.marginQuote, leverage: cfg.leverage, entryMode: cfg.entryMode } });
+            jev = await jevEntry({
+              sym, candidate: cand, book, goxel: gx, microstructure: micro, liquidations: liq, derivatives: deriv,
+              committee: comm, brain: brainCtx, knowledge: kbSlice,
+              userSettings: { marginQuote: cfg.marginQuote, leverage: cfg.leverage, entryMode: cfg.entryMode },
+              evCalibration: { winR: EV_WIN_R, minEvR: cfg.evMinR, minConfidence: cfg.jevConfMin }
+            });
           } catch (e) { jev = { ok: false, reason: String(e?.message || e).slice(0, 100) }; }
           if (jev && jev.ok) {
             telemetry.jevOk++;
@@ -1194,7 +1205,7 @@ function createSpartacus({
             if (finite(jev.leverage) >= 1 && finite(jev.leverage) <= cfg.leverage) levWant = finite(jev.leverage);
             const feeRt = entryStyle === 'SMART_LIMIT' ? 0.0006 : 0.0012;
             const feeR = cand.stopPct > 0 ? feeRt / cand.stopPct : 0.1;
-            const evR = p1R !== null ? r4(p1R - (1 - p1R) - feeR) : null;
+            const evR = p1R !== null ? r4(p1R * EV_WIN_R - (1 - p1R) - feeR) : null;
             evInfo = { p1R: p1R !== null ? r4(p1R) : null, confidence: jevConf !== null ? r4(jevConf) : null, feeR: r4(feeR), evR };
             lastJevVerdict = { at: clock(), sym, side: cand.side, setup: cand.setup, decision: jev.decision, entryStyle: jev.entryStyle, p1R: evInfo.p1R, evR: evInfo.evR, confidence: evInfo.confidence, reason: jev.reason || null };
             if (jev.decision === 'REJECT') {
@@ -1206,20 +1217,15 @@ function createSpartacus({
             const confFail = jevConf !== null && jevConf < cfg.jevConfMin;
             if (evFail || confFail) {
               uRow.skipReason = 'NEGATIF_EV';
-              // 1,25R ve 0,04 yalnız veto edilen onaylara ilişkin karşılaştırma verisidir.
-              const trialEv = Number.isFinite(jev.p1R) && p1R >= 0 && p1R <= 1 ? r4(p1R * EV_TRIAL.winR - (1 - p1R) - feeR) : null;
-              const trial = trialEv !== null && Number.isFinite(jev.confidence) && jevConf >= 0 && jevConf <= 1
-                ? { ...EV_TRIAL, evR: trialEv, wouldPass: trialEv >= cfg.evMinR && jevConf >= EV_TRIAL.minConfidence }
-                : null;
               telemetry.evGate[evFail && confFail ? 'both' : evFail ? 'evOnly' : 'confidenceOnly']++;
-              if (trial?.wouldPass) telemetry.evGate.trialWouldPass++;
-              Object.assign(lastJevVerdict, { evFail, confFail, trial });
+              Object.assign(lastJevVerdict, { evFail, confFail });
               block('SPARTACUS_NEGATIVE_EV', sym, {
                 side: cand.side, setup: cand.setup, ...evInfo, evFail, confFail,
-                minEv: cfg.evMinR, minConfidence: cfg.jevConfMin, trial
+                minEv: cfg.evMinR, minConfidence: cfg.jevConfMin
               });
               continue;
             }
+            telemetry.evGate.passed++;
           } else {
             // R2544.218 Fail-Closed: JEV cevap veremezse (kredi/ağ) kör açılmaz; yalnız Kurul APPROVE çoğunluğu (en az 2 oy) varsa geçer.
             lastJevVerdict = { at: clock(), sym, side: cand.side, setup: cand.setup, decision: 'UNAVAILABLE', reason: jev?.reason || 'NO_RESPONSE' };
@@ -1300,7 +1306,8 @@ function createSpartacus({
     ];
     const jevQuote = !cfg.jevEnabled ? 'JEV komuta yetkisi kapalı — yalnız deterministik kurallar devrede.'
       : lots.size > 0 ? `Savaş alanında ${lots.size} açık pozisyon var — her 60 sn izliyorum, kârı koruyorum, bozulanı keserim.`
-      : lastJevVerdict?.decision === 'APPROVE' ? `Son hüküm: ${lastJevVerdict.sym} ${lastJevVerdict.side} ONAYLANDI (${lastJevVerdict.entryStyle}).`
+      : lastJevVerdict?.evFail || lastJevVerdict?.confFail ? `Son hüküm: ${lastJevVerdict.sym} ${lastJevVerdict.side} JEV onayından sonra giriş kapısında elendi.`
+      : lastJevVerdict?.decision === 'APPROVE' ? `Son hüküm: ${lastJevVerdict.sym} ${lastJevVerdict.side} JEV onayı giriş kapısını geçti (${lastJevVerdict.entryStyle}).`
       : lastJevVerdict?.decision === 'REJECT' ? `Son hüküm: ${lastJevVerdict.sym} ${lastJevVerdict.side} REDDEDİLDİ — sermayeyi korudum.`
       : lastJevVerdict?.decision === 'UNAVAILABLE' ? `JEV bağlantısı kesintide (${lastJevVerdict.reason}) — Kurul çoğunluğu olmadan emir yasak.`
       : (enabledNow(cfg) && armed()) ? `Top 6 + Top 1-2-3 adayları taranıyor — OB, FVG, Fibo ve formasyon teyidi olmadan tek kuruş riske atmam.`
@@ -1319,6 +1326,7 @@ function createSpartacus({
     return {
       ok: true, version: SPARTACUS_VERSION, mode, armed: armed() === true,
       activeNow: enabledNow(cfg) && armed() === true, config: cfg, hesap,
+      evCalibration: { winR: EV_WIN_R, minEvR: cfg.evMinR, minConfidence: cfg.jevConfMin },
       gears, agents,
       universe: lastUniverse,
       lastChart,

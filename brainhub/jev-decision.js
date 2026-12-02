@@ -2165,7 +2165,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     return {ok:true,called:true,plans,perms,posActions,ask:ai&&list[Number(ai[1])-1]?list[Number(ai[1])-1].s:null,model:cfg.model,durationMs:out.durationMs,costUsd:out.costUsd,budget:out.budget};
   }
   // R2544.221 SPARTACUS V2 — Tek Ana Beyin giriş + TypeSafe p(+1R) olasılık/EV kapısı + canlı grafikli aktif pozisyon yönetimi (< 44 kB)
-  async function sovereignSpartacusEntry({sym,candidate,book=null,goxel=null,microstructure=null,liquidations=null,derivatives=null,committee=null,brain=null,knowledge=[],userSettings=null}={}){
+  async function sovereignSpartacusEntry({sym,candidate,book=null,goxel=null,microstructure=null,liquidations=null,derivatives=null,committee=null,brain=null,knowledge=[],userSettings=null,evCalibration=null}={}){
     if(!configured)return {ok:false,configured:false,called:false,reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
     if(!sym||!candidate||!['LONG','SHORT'].includes(candidate.side))return {ok:false,called:false,reason:'SPARTACUS_INPUT_INVALID'};
     const L=candidate.side==='LONG';
@@ -2173,7 +2173,8 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     const edgeGuide={
       winners:'Confirmed 15m/5m S/R break+retest or true fractal SFP sweep + >=1.5R clean room to next liquidity wall + non-extended location + supporting orderflow/L2 + aligned derivatives.',
       losers:'Buying under overhead liquidity wall (<1.5R room), chasing extended candles (|emaAtr|>1.35), fake non-fractal sweeps, absorbed L2 flow (TRAP_RISK), or crowded extreme funding/OI against the side.',
-      calibration:'Give an honest calibrated probability p_1r for touching +1R before the structural stop within 4 hours. Code enforces Expected Value after fees: EV = p_1r - (1 - p_1r) - feeR >= 0.05R.'
+      calibration:'Estimate p_1r honestly for touching +1R before the structural stop within 4 hours. The engine enforces its own fee-adjusted EV and confidence floors.'+
+        (evCalibration?' EV = p_1r * '+evCalibration.winR+' - (1 - p_1r) - feeR. Minimum EV: '+evCalibration.minEvR+'R. Minimum decision confidence: '+evCalibration.minConfidence+'.':'')
     };
     const state={description:'JEV SPARTACUS V2 COMMANDER (FINAL AUTHORITY). This '+candidate.side+' '+candidate.setup+' candidate on '+sym+' ALREADY passed 5m/15m/1h/4h structural filters (confirmed break-retest / true pa-core fractal SFP / confluence + >=1.5R room to next liquidity wall + anti-chase guard), tight spread & >=15M volume liquidity filter, structural stop (<=2.6%), and Goxel 9-screen shield. '+
       'Weigh ALL provided evidence as an elite discretionary futures commander: humanChart (paCore SFP/nextLiqR, OB, FVG, Fibo OTE, trendlines, moneyZones, wicksAndTraps), candidate.relativeVolume (closed 5m and 15m candle versus their recent averages), Binance derivatives (OI 5m contract delta, funding rate, basis, taker buy/sell, top-trader L/S, OI-modeled liquidation density), preEntryAdverseSelection L2 microstructure footprints (OFI, depth imbalance, walls, absorption, possible liquidity pulls, replenishment), observed forceOrder liquidations, free-model committee votes, and SPARTACUS autopsy brain. Rank is discovery metadata. '+
