@@ -1788,7 +1788,7 @@ async function spartacusCommitteeVote({sym,cand,gx,micro,liq,derivatives=null}={
   const st=deskCommittee.status?.()||{};
   const healthyCnt=(Array.isArray(st.members)?st.members:[]).filter(m=>m&&m.healthy).length;
   const tableSize=Math.max(3,Math.min(7,healthyCnt||5));
-  const r=await deskCommittee.poll({system,prompt,validate:t=>parse(t).ok,parse,size:tableSize,callTimeoutMs:25000});
+  const r=await deskCommittee.poll({system,prompt,validate:t=>parse(t).ok,parse,size:tableSize,callTimeoutMs:15000});
   const vs=(r&&r.votes||[]).filter(v=>v.ok&&v.vote);if(!vs.length)return null;
   const app=vs.filter(v=>v.vote.vote==='APPROVE').length,rej=vs.filter(v=>v.vote.vote==='REJECT').length;
   const votes=vs.map(v=>({m:String(v.member||v.id||'?').replace(/^ROUTER:|^FREE:|^OR:/,'').replace(/:free$/,'').split('/').pop().slice(0,28),vote:v.vote.vote,why:v.vote.why||''}));
@@ -1851,15 +1851,39 @@ async function spartacusFetchUniverse(c){
   }
   return out;
 }
-const spFrameCache=new Map();
+const spFrameCache=new Map(),spHtfCache=new Map();
+let spBulkBook={at:0,map:new Map()};
+async function spartacusFetchBook(sym,{fresh=false}={}){
+  const s=String(sym||'').toUpperCase(),now=Date.now();
+  if(!fresh){
+    if(now-spBulkBook.at>4000||!spBulkBook.map.size){
+      try{
+        const arr=await (await fetch('https://fapi.binance.com/fapi/v1/ticker/bookTicker',{signal:AbortSignal.timeout(6000)})).json();
+        if(Array.isArray(arr)&&arr.length){
+          const m=new Map();
+          for(const r of arr){if(r&&r.symbol&&Number(r.bidPrice)>0)m.set(r.symbol,{bid:Number(r.bidPrice),ask:Number(r.askPrice),bq:Number(r.bidQty)||null,aq:Number(r.askQty)||null});}
+          spBulkBook={at:now,map:m};
+        }
+      }catch{}
+    }
+    const hit=spBulkBook.map.get(s);
+    if(hit)return hit;
+  }
+  const r=await (await fetch('https://fapi.binance.com/fapi/v1/ticker/bookTicker?symbol='+encodeURIComponent(s),{signal:AbortSignal.timeout(6000)})).json();
+  return r&&Number(r.bidPrice)>0?{bid:Number(r.bidPrice),ask:Number(r.askPrice),bq:Number(r.bidQty)||null,aq:Number(r.askQty)||null}:null;
+}
 async function spartacusFetchFrames(sym){
   const now=Date.now(),c=spFrameCache.get(sym);
   if(c&&now-c.at<25000)return c.frames;
   const eng=require('./engine'),out={};
-  await Promise.all(['5m','15m','1h','4h'].map(async tf=>{
+  const htf=spHtfCache.get(sym),htfFresh=htf&&now-htf.at<180000;
+  const wantTfs=htfFresh?['5m','15m']:['5m','15m','1h','4h'];
+  if(htfFresh){out['1h']=htf.h1;out['4h']=htf.h4;}
+  await Promise.all(wantTfs.map(async tf=>{
     try{const r=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=${tf}&limit=80`,{signal:AbortSignal.timeout(8000)});
       if(r.ok){const raw=await r.json();out[tf]=eng.parseKlines(raw,Date.now());}}catch{}
   }));
+  if(!htfFresh&&(out['1h']||out['4h'])){spHtfCache.set(sym,{at:now,h1:out['1h'],h4:out['4h']});if(spHtfCache.size>60){spHtfCache.delete(spHtfCache.keys().next().value);}}
   if(out['5m']&&out['15m']){spFrameCache.set(sym,{at:now,frames:out});if(spFrameCache.size>60){const k=spFrameCache.keys().next().value;spFrameCache.delete(k);}}
   return out;
 }
@@ -1887,8 +1911,11 @@ function spartacusMicrostructure(sym,side,deriv=null){
     if(state==='TRAP_RISK_HIGH')trapReason=(sideEv?.components||[]).filter(c=>c.value<0).slice(0,2).map(c=>c.id).join('+')||'PRE_ENTRY_ADVERSE_HIGH';
     else if(oppAbs&&Number(abs.confidence)>=0.78){state='TRAP_RISK_HIGH';trapReason=abs.type;}
     else if(state==='TRAP_RISK_ELEVATED'||oppAbs||supPull){state='TRAP_RISK_ELEVATED';trapReason=oppAbs?abs.type:(supPull?'SUPPORT_WALL_PULLED':'PRE_ENTRY_ADVERSE_ELEVATED');}
+    const bidNotional=Number(snap.depth20BidNotional??soft.bidTotalUsd??mm?.localL2?.bidNotional);
+    const askNotional=Number(snap.depth20AskNotional??soft.askTotalUsd??mm?.localL2?.askNotional);
+    const l2DepthUsd=Number.isFinite(bidNotional)&&Number.isFinite(askNotional)&&bidNotional>0&&askNotional>0?Number(Math.min(bidNotional,askNotional).toFixed(2)):null;
     return {
-      available:true,state,trapReason,
+      available:true,state,trapReason,l2DepthUsd,
       preEntry:sideEv?{state:sideEv.state,supportIndex:sideEv.supportIndex,trapRiskIndex:sideEv.trapRiskIndex,netEvidence:sideEv.netEvidence,reliability:pre.reliability?.quality||null,top:(sideEv.components||[]).slice(0,3).map(c=>`${c.id}:${c.value}`)}:null,
       spreadBps:snap.spreadBps??null,depth20Imbalance:snap.depth20Imbalance??null,
       localL2:mm?.localL2?.available?{ofi:mm.localL2.multiLevelOfi,depth:mm.localL2.depthImbalance,conf:mm.localL2.confidence}:null,
@@ -1938,7 +1965,7 @@ const spartacus=createSpartacus({
   root:ROOT,dataDir:require('path').join(ROOT,'data'),...live.spartacusDeps(),
   fetchUniverse:spartacusFetchUniverse,
   fetchFrames:spartacusFetchFrames,
-  fetchBook:async sym=>{const r=await (await fetch('https://fapi.binance.com/fapi/v1/ticker/bookTicker?symbol='+encodeURIComponent(sym),{signal:AbortSignal.timeout(6000)})).json();return r&&Number(r.bidPrice)>0?{bid:Number(r.bidPrice),ask:Number(r.askPrice),bq:Number(r.bidQty)||null,aq:Number(r.askQty)||null}:null;},
+  fetchBook:spartacusFetchBook,
   warmSymbol:sym=>{try{market.marketStream?.ensureSymbol?.(sym);market.marketStream?.ensureLocalL2?.(sym);}catch{}},
   microstructureOf:spartacusMicrostructure,
   liquidationsOf:spartacusLiquidations,
@@ -2745,14 +2772,23 @@ const server=http.createServer(async(req,res)=>{
           rememberMirrorSnapshot(resolvedSnapshotId,{symbol,tf,chart,observedLiquidations,htfLevels});
         }
         // CLAUDE_R2544_9_POSITION_OVERLAY: açık pozisyon grafikte (yalnız görsel). htf=0 / pos=0 ile kapatılabilir.
+        const isSpartacusChart=String(u.searchParams.get('source')||'').toLowerCase()==='spartacus';
         let position=null,sade=null;
-        if((mode==='annotated'||mode==='sade')&&u.searchParams.get('pos')!=='0'){try{position=(live.positionsStatus({closedLimit:0})?.open||[]).find(p=>String(p?.symbol||'').toUpperCase()===symbol)||null;}catch{position=null;}}
-        // R2544.58 sade: previous day/week/month highs/lows + the İlk 3 view; an İlk 3 lot draws its own entry/stop/target box
-        if(mode==='sade'){
-          try{sade=await live.top3ChartView(symbol);}catch{sade=null;}
-          if(sade?.lot)position={side:sade.lot.side,entryPrice:sade.lot.entryPrice,stopPrice:sade.lot.stopPrice,takeProfit1:sade.lot.tpPrice,markPrice:sade.lot.markPrice,openedAt:new Date(sade.lot.openedAt).toISOString()};
+        if((mode==='annotated'||mode==='sade')&&u.searchParams.get('pos')!=='0'){
+          try{
+            const spOpen=isSpartacusChart?(spartacus.status()?.open||[]).find(p=>String(p?.sym||'').toUpperCase()===symbol):null;
+            if(spOpen){position={side:spOpen.side,entryPrice:spOpen.entry,stopPrice:spOpen.stop,takeProfit1:spOpen.target,markPrice:spOpen.curPx,openedAt:new Date(spOpen.openedAt).toISOString()};}
+            else{position=(live.positionsStatus({closedLimit:0})?.open||[]).find(p=>String(p?.symbol||'').toUpperCase()===symbol)||null;}
+          }catch{position=null;}
         }
-        const png=market.renderChartPng(chart,mode,{observedLiquidations:mode==='sade'?[]:observedLiquidations,htfLevels:mode==='sade'||u.searchParams.get('htf')==='0'?[]:htfLevels,position,sade});
+        // R2544.58 sade: previous day/week/month highs/lows + the İlk 3 view; R2544.222: SPARTACUS grafikte eski İlk 3 / ZİRVE-5 etiketi çizilmez
+        if(mode==='sade'){
+          if(!isSpartacusChart){
+            try{sade=await live.top3ChartView(symbol);}catch{sade=null;}
+            if(sade?.lot)position={side:sade.lot.side,entryPrice:sade.lot.entryPrice,stopPrice:sade.lot.stopPrice,takeProfit1:sade.lot.tpPrice,markPrice:sade.lot.markPrice,openedAt:new Date(sade.lot.openedAt).toISOString()};
+          }
+        }
+        const png=market.renderChartPng(chart,mode,{observedLiquidations:mode==='sade'?[]:observedLiquidations,htfLevels:mode==='sade'||u.searchParams.get('htf')==='0'?[]:htfLevels,position,sade,spartacus:isSpartacusChart});
         return sendBuffer(res,200,png,'image/png',{
           'x-brainhub-symbol':symbol,
           'x-brainhub-timeframe':tf,
@@ -2889,7 +2925,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.221';
+const RUNTIME_RELEASE='R2544.222';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

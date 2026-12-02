@@ -348,7 +348,7 @@ test('R2544.218 SPARTACUS fail-closed: JEV unavailable blocks unless Committee a
 
   // mobileStatus projects compact spartacus for Android APK
   const m = mobileStatus({ spartacus: st2 });
-  assert.equal(m.mobileFeatures, 'R2544.221');
+  assert.equal(m.mobileFeatures, 'R2544.222');
   assert.ok(m.spartacus && m.spartacus.cfg && m.spartacus.gears.length === 8);
   assert.ok(Array.isArray(m.spartacus.agents) && m.spartacus.agents.length >= 8, 'agents projected to APK');
   assert.ok(Array.isArray(m.spartacus.universe) && m.spartacus.universe.length === 1, 'universe projected to APK');
@@ -553,4 +553,55 @@ test('R2544.221 SPARTACUS V2: BREAK_RETEST_15M, Committee unanimous shield, JEV 
   assert.match(jevSrc, /chartPulse/, 'JEV manage receives live chartPulse');
   assert.match(html, /id="spTradesBox"/, 'Office renders detailed SPARTACUS entry/exit ledger');
   assert.match(html, /Ayrıntılı SPARTACUS Giriş &amp; Çıkış Defteri/);
+});
+
+test('R2544.222 SPARTACUS: high-vol L1 THIN_BOOK fix, live chartsBySym + derivatives/L2/Liq, 2-bar BREAK_RETEST, clean SPARTACUS chart & Office coin-matched chips', async () => {
+  // 1) High-volume coin ($85M, spread 6.2 bps, momentary $5.66 L1 tick) MUST pass liquidityCheck (no false THIN_BOOK!)
+  const lcHighVol = spLib.liquidityCheck({ bid: 1.0, ask: 1.00062, bq: 5.66, aq: 5.66, quoteVolume: 86e6 });
+  assert.equal(lcHighVol.ok, true, 'high-vol $86M coin with momentary $5.66 L1 tick must NOT be false-rejected as THIN_BOOK');
+  // Truly dead book with L2 depth < $1500 is still rejected
+  const lcDeadL2 = spLib.liquidityCheck({ bid: 1.0, ask: 1.0002, bq: 50, aq: 50, quoteVolume: 86e6, l2DepthUsd: 400 });
+  assert.equal(lcDeadL2.ok, false);
+  assert.equal(lcDeadL2.reason, 'SPARTACUS_THIN_BOOK');
+
+  // 2) scanTick ALWAYS populates chartsBySym with live derivatives, micro, liq & skipReason (never wipes lastChart!)
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v222-'));
+  spLib.writeConfig(root, { enabled: true, test: false, live: false });
+  const k5Flat = mkCandles(36, 100, 0.01);
+  const k15Flat = mkCandles(36, 100, 0.02);
+  const sp = spLib.createSpartacus({
+    root, dataDir: path.join(root, 'data'), testMode: () => true, armed: () => false, autoTimers: false,
+    fetchUniverse: async () => [
+      { symbol: 'FIGHTUSDT', tier: 'TOP6', rank: 1, quoteVolume: 650e6, priceChangePercent: 83, lastPrice: k5Flat.at(-1).close },
+      { symbol: 'GTLBUSDT', tier: 'TOP6', rank: 3, quoteVolume: 31e6, priceChangePercent: 33, lastPrice: k5Flat.at(-1).close }
+    ],
+    fetchBook: async () => ({ bid: k5Flat.at(-1).close, ask: k5Flat.at(-1).close * 1.0002, bq: 20, aq: 20 }),
+    fetchFrames: async () => ({ '5m': k5Flat, '15m': k15Flat }),
+    derivativesOf: async sym => ({ available: true, oi: { delta5mPct: sym === 'FIGHTUSDT' ? 2.4 : -1.1 }, funding: { ratePct: 0.01 }, takerBuySellRatio: 1.15, topTraderPosLS: 1.3 }),
+    microstructureOf: sym => ({ available: true, state: 'NEUTRAL', depth20Imbalance: sym === 'FIGHTUSDT' ? 0.18 : -0.09, l2DepthUsd: 25000 }),
+    liquidationsOf: sym => ({ events24h: sym === 'FIGHTUSDT' ? 42 : 17, above24h: [], below24h: [] })
+  });
+  await sp.scanTick();
+  const st = sp.status();
+  assert.ok(st.chartsBySym && st.chartsBySym.FIGHTUSDT && st.chartsBySym.GTLBUSDT, 'chartsBySym populated for every scanned coin');
+  assert.equal(st.chartsBySym.FIGHTUSDT.derivatives?.available, true, 'FIGHTUSDT derivatives populated even without setup');
+  assert.equal(st.chartsBySym.GTLBUSDT.derivatives?.oi?.delta5mPct, -1.1, 'GTLBUSDT has its own derivatives');
+  assert.equal(st.chartsBySym.FIGHTUSDT.liq?.events24h, 42, '24h liquidations populated on every scan');
+  assert.equal(st.lastChart?.derivatives?.available, true, 'lastChart retains live derivatives');
+  assert.ok(st.universe[0].skipReason, 'universe row exposes skipReason for full radar transparency');
+
+  // 3) Contract checks: market.js SPARTACUS chart banner, server.js bulk book + HTF cache + source=spartacus, office.html coin-matched chips & spFmtPx
+  const bh = path.join(__dirname, '..');
+  const mkt = fs.readFileSync(path.join(bh, 'market.js'), 'utf8');
+  const srv = fs.readFileSync(path.join(bh, 'server.js'), 'utf8');
+  const osrv = fs.readFileSync(path.join(bh, 'office-dashboard', 'office-server.js'), 'utf8');
+  const html = fs.readFileSync(path.join(bh, 'office-dashboard', 'public', 'office.html'), 'utf8');
+  assert.match(mkt, /SPARTACUS FIBO OTE/, 'market.js renders clean SPARTACUS FIBO banner without ZIRVE-5');
+  assert.match(srv, /async function spartacusFetchBook/, 'server.js uses bulk bookTicker cache for fast scans');
+  assert.match(srv, /spHtfCache/, 'server.js caches 1h/4h klines for 3 minutes');
+  assert.match(srv, /isSpartacusChart/, 'server.js supports source=spartacus on /chart/png');
+  assert.match(osrv, /source==='spartacus'/, 'office-server forwards source=spartacus to /chart/png');
+  assert.match(html, /function spBuildChartMeta/, 'Office chart chips dynamically match selected coin via chartsBySym');
+  assert.match(html, /function spFmtPx/, 'Office formats entry/exit/stop prices cleanly');
+  assert.match(html, /\.sp-wrap \.an-neg\{color:#ff7582/, 'Office SPARTACUS negative PnL uses high-contrast coral red');
 });

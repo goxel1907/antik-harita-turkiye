@@ -1564,14 +1564,14 @@ function renderChartPng(chart, mode = 'clean', options = {}) {
             for(let x=x0;x<x1;x+=9)line(x,yPrice(z.equilibrium),Math.min(x1,x+5),yPrice(z.equilibrium),gold);
             if(!active)continue;
             addLevel(z.top,'FIBO UST',edge,1);addLevel(z.bottom,'FIBO ALT',edge,1);addLevel(z.equilibrium,'FIBO DENGE',gold,0);
-            if(m15){if(vs==='CONFIRMED'){addLevel(z.video.stopPrice,'Z5 STOP',[239,83,80,255],0);addLevel(z.video.liquidity,'Z5 HEDEF (LIKIDITE)',[38,166,154,255],0);}}
+            if(m15){if(vs==='CONFIRMED'){addLevel(z.video.stopPrice,options?.spartacus?'FIBO STOP':'Z5 STOP',[239,83,80,255],0);addLevel(z.video.liquidity,options?.spartacus?'FIBO HEDEF (LIKIDITE)':'Z5 HEDEF (LIKIDITE)',[38,166,154,255],0);}}
             else if(z.state==='OPEN'){addLevel(z.stop,'FIBO STOP',[239,83,80,255],0);addLevel(z.target,`FIBO HEDEF ${Number(z.rr).toFixed(1)}R`,[38,166,154,255],0);}
           }
           const last=fz.zones.at(-1);
           // the header names the timeframe and whether a lane trades it: ZİRVE-5 trades 15m LONG and SHORT zones of the top-5 coins
-          // (R2544.68, entry on a volume-confirmed candle inside the zone); a 5m zone is a drawing only
+          // (R2544.68, entry on a volume-confirmed candle inside the zone); a 5m zone is a drawing only; R2544.222: SPARTACUS temiz etiket
           const ST15={WAITING:'HACIMLI MUM BEKLENIYOR',CONFIRMED:'ONAY MUMU GELDI',BROKEN:'ALAN KAYBEDILDI',EXPIRED:'SURE DOLDU',INVALID:'GECERSIZ'};
-          const tfu=String(chart?.frame||'').toUpperCase(),note=last?(m15?'ZIRVE-5 KURALI (ILK 5 ISE)':'YALNIZ CIZIM - ISLEM YOK'):'';
+          const tfu=String(chart?.frame||'').toUpperCase(),note=last?(options?.spartacus?'SPARTACUS FIBO OTE':(m15?'ZIRVE-5 KURALI (ILK 5 ISE)':'YALNIZ CIZIM - ISLEM YOK')):'';
           if(last){const ht=`FIBO ${tfu} ${last.side}: ${m15?(ST15[last.video?.state]||last.video?.state):(ST[last.state]||last.state)} - ${note}`;fillRect(left+86,top+22,left+94+asciiLabel(ht).length*12,top+43,[13,17,23,255]);
             text57(left+90,top+26,ht,last.side==='LONG'?[105,240,174,255]:[255,138,128,255],2);}
         }
