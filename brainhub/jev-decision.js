@@ -2210,7 +2210,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     if(!list.length)return {ok:true,called:false,posActions:[]};
     const state={description:'JEV SPARTACUS V2 ACTIVE POSITION MANAGER. No fixed 60 s timer; profitable trades stay open with auto +1.2R partial TP, breakeven, and trailing stop. '+
       'Each open position includes live chartPulse (m5Trend, m15Trend, m5Bos, m15Bos, last 5m candle body/wicks, rsi15, L2 microState, cvd120s). '+
-      'Weigh BOTH pnlR/mfeR/ageSec AND chartPulse: HOLD normal pullbacks when 5m/15m structure and flow remain intact; EXIT_NOW when live structure/BOS breaks decisively against the trade or flow reverses hard; TIGHTEN when momentum fades near resistance/support; PARTIAL_TP if in clear profit (>+0.8R) near opposing level.',
+      'Weigh BOTH pnlR/mfeR/ageSec AND chartPulse: HOLD normal pullbacks when 5m/15m structure and flow remain intact; EXIT_NOW when live structure/BOS breaks decisively against the trade or flow reverses hard; TIGHTEN ONLY when trade is clearly in profit (>=+0.55R) and momentum fades near opposing level (NEVER tighten early on <+0.55R noise or commissions will eat the trade); PARTIAL_TP if in clear profit (>+0.8R) near opposing level.',
       record:{contract:'R2544.221_SPARTACUS_MANAGE',openPositions:list,brain}};
     const questions={};
     list.forEach((p,i)=>{questions['pos_'+(i+1)]={type:'choice',

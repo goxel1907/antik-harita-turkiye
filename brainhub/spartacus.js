@@ -11,7 +11,7 @@ const engine = require('./engine'), chartReadoutLib = require('./chart-readout')
 const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 
-const SPARTACUS_VERSION = 'R2544.224-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.225-SPARTACUS';
 const EV_WIN_R = 1.25;
 const JEV_EDGE_VERSION = 2;
 const DEFAULT_CFG = {
@@ -40,8 +40,8 @@ const DEFAULT_CFG = {
   manageEverySec: 15,
   cooldownMin: 15
 };
-const TRAIL = { beAtR: 0.90, beFeeBuf: 0.0022, beSlFrac: 0.12, autoPartialAtR: 1.20, trailStartR: 1.50, trailGapR: 0.50, tightAtR: 2.20, tightGapR: 0.35, jevTightGapR: 0.30, minStepR: 0.15, curRoomPct: 0.0006, moveCoolMs: 3000, partialFrac: 0.40 };
-const SETUP_TYPES = ['BREAK_RETEST_15M', 'BREAK_RETEST_5M', 'SWEEP_RECLAIM', 'FIBO_OB_SFP_CONFLUENCE'];
+const TRAIL = { beAtR: 0.90, beFeeBuf: 0.0022, beSlFrac: 0.12, autoPartialAtR: 1.20, trailStartR: 1.50, trailGapR: 0.50, tightAtR: 2.20, tightGapR: 0.35, jevTightGapR: 0.50, jevTightMinR: 0.55, jevTightMinPct: 0.0035, minStepR: 0.15, curRoomPct: 0.0006, moveCoolMs: 3000, partialFrac: 0.40 };
+const SETUP_TYPES = ['BREAK_RETEST_15M', 'SWEEP_RECLAIM', 'FIBO_OB_SFP_CONFLUENCE'];
 const STUB_RE = /no information|do not contain information|does not contain|cannot be verified from|no closed-candle formation data|no verifiable/i;
 
 const finite = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };
@@ -460,15 +460,15 @@ function evaluateCandidate({ sym, frames, ticker = null, cfg = DEFAULT_CFG } = {
     const swingLo = Math.min(...win12.map(c => c.low)), swingHi = Math.max(...win12.map(c => c.high));
 
     // KURULUM 1 (5.2 gün 20-coin kanıtı: +1.38R, %57 win, SHORT +14.3R): BREAK_RETEST_15M
-    // 1-2 mum önce 15m Prior20 kırıldı → son 15m mum kırılan seviyeye geri test edip yakın mesafeden (<=%1.2) hacimle tuttu!
-    const br15Hit = (tr15Ok && !hardAgainst && confirm15 && body15 >= 0.30 && volRel15 >= 1.00)
+    // 1-2 mum önce 15m Prior20 kırıldı → son 15m mum kırılan seviyeye geri test edip yakın mesafeden (<=%1.2) hacimle tuttu; 15m zirve/dip aşımı (dr15 > %88 / < %12) yasak!
+    const br15LocOk = L ? (dr15.pos <= 0.88) : (dr15.pos >= 0.12);
+    const br15Hit = (tr15Ok && !hardAgainst && br15LocOk && confirm15 && body15 >= 0.30 && volRel15 >= 1.00)
       ? findBreakRetest(k15, L, 2, 0.004, 0.012) : null;
     const breakRetest15 = !!br15Hit;
 
-    // KURULUM 2: BREAK_RETEST_5M (15m trend hizalı 1-2 mum 5m kırılım + geri test, seviyeye <=%0.9 yakın)
-    const br5Hit = (tr15Ok && !hardAgainst && confirm5 && body5 >= 0.32 && volRel5 >= 1.05)
-      ? findBreakRetest(k5, L, 2, 0.003, 0.009) : null;
-    const breakRetest5 = !!br5Hit;
+    // R2544.225: BREAK_RETEST_5M (5.2g backtest -1.05R PF 0.87 + canlı PNUT -1.42R/-7.14$ dr5:%103) devre dışı bırakıldı.
+    const br5Hit = null;
+    const breakRetest5 = false;
 
     // KURULUM 3 (20-coin kanıtı: 5m SFP+Trend %71.9 win +7.41R PF 1.71; 15m SFP+Trend +2.82R PF 1.32): SWEEP_RECLAIM — GERÇEK FRAKTAL SFP + 15M TREND!
     // R2544.222 FIX: Ters trend SFP (-9.12R, PF 0.25) kapatıldı; 15m SFP hem 15m hem 5m onay mumunu kabul eder!
@@ -483,14 +483,15 @@ function evaluateCandidate({ sym, frames, ticker = null, cfg = DEFAULT_CFG } = {
     const sfpConfirm = (sfpHits5.length > 0 && strongRej5) || (sfpHits15.length > 0 && (strongRej15 || strongRej5));
     const sfpHit = !pullbackChasing && tr15Ok && !hardAgainst && hasTrueSfp && sfpConfirm && sfpLocOk;
 
-    // KURULUM 4: FIBO_OB_SFP_CONFLUENCE — OB / FVG CE50 / Fibo OTE / Trend Çizgisi YALNIZ 15m trend hizalı + güçlü red fitili/SFP ile
+    // KURULUM 4 (R2544.225 FIX): FIBO_OB_SFP_CONFLUENCE — 15m bölge disiplini (L<=%62, S>=%38) + gerçek red fitili (>=%22; USAR fitil %0 / 15m:%80 girişini engeller!)
     const obNear = humanChart.orderBlocks.some(o => o.near && !o.broken && (L ? o.side === 'BULL' : o.side === 'BEAR'));
     const fvgNear = humanChart.fvg.some(g => g.near && (L ? g.side === 'BULL' : g.side === 'BEAR'));
     const tlNear = humanChart.trendLines.some(t => t.active && Math.abs(t.distancePct ?? 99) <= 0.7 && (L ? /SUPPORT|BULL/i.test(t.kind) : /RESIST|BEAR/i.test(t.kind)));
     const inOte = L ? (humanChart.fiboOte.inLongOte === true) : (humanChart.fiboOte.inShortOte === true);
     const zoneConfluence = obNear || fvgNear || inOte || tlNear;
-    const zoneLocOk = L ? (dr5.pos <= 0.56) : (dr5.pos >= 0.44);
-    const zoneTrigger = hasTrueSfp || (rejWick5 >= 0.35 && body5 >= 0.25 && volRel5 >= 1.15);
+    const zoneLocOk = L ? (dr5.pos <= 0.56 && dr15.pos <= 0.62) : (dr5.pos >= 0.44 && dr15.pos >= 0.38);
+    const hasRealWick = rejWick5 >= 0.22 || rejWick15 >= 0.22;
+    const zoneTrigger = hasRealWick && (hasTrueSfp || (rejWick5 >= 0.35 && body5 >= 0.25 && volRel5 >= 1.15));
     const confluenceHit = !pullbackChasing && zoneConfluence && zoneLocOk && zoneTrigger && confirm5 && tr15Ok && htfAlign && !hardAgainst;
 
     const setup = breakRetest15 ? 'BREAK_RETEST_15M' : (sfpHit ? 'SWEEP_RECLAIM' : (breakRetest5 ? 'BREAK_RETEST_5M' : (confluenceHit ? 'FIBO_OB_SFP_CONFLUENCE' : null)));
@@ -672,7 +673,7 @@ function createSpartacus({
   const openFile = dir ? path.join(dir, 'spartacus-open.json') : null;
   let cfg = readConfig(root);
   const brain = createSpartacusBrain({ dataDir, clock });
-  const lots = new Map(), inflight = new Set(), cooldown = new Map(), recentDecisions = [];
+  const lots = new Map(), inflight = new Set(), cooldown = new Map(), rejectCooldown = new Map(), recentDecisions = [];
   let filters = { at: 0, map: null }, hedge = { at: 0, mode: null, v: false };
   let timers = [], scanning = false, managing = false, lastPosCheck = 0, lastError = null;
   let lastUniverse = [], lastChart = null, lastCommittee = null, lastJevVerdict = null;
@@ -982,8 +983,15 @@ function createSpartacus({
     if (act === 'EXIT_NOW') return closeLot(l, 'JEV_CIK');
     if (act === 'PARTIAL_TP') return partialTakeProfit(l, 'JEV_PARTIAL');
     if (act === 'TIGHTEN') {
-      const L = l.side === 'LONG', curPct = l.curPct || 0, gap = TRAIL.jevTightGapR * l.slPct;
-      const beBuf = Math.max(TRAIL.beFeeBuf, l.slPct * TRAIL.beSlFrac);
+      // R2544.225 FIX: Erken TIGHTEN (+0.25R/+0.32R'de PIEVERSE & USAR boğulması) engeli:
+      // Pozisyon henüz +0.55R kârı (veya +0.65R MFE) görmeden stopu giriş dibine çekip komisyona yem etme!
+      const L = l.side === 'LONG', curPct = l.curPct || 0, slPct = l.slPct || 0.01;
+      const curR = curPct / slPct, bestR = (l.bestPct || 0) / slPct;
+      if (curR < TRAIL.jevTightMinR && bestR < 0.65) {
+        return { ok: false, reason: 'TIGHTEN_TOO_EARLY' };
+      }
+      const gap = Math.max(TRAIL.jevTightMinPct, TRAIL.jevTightGapR * slPct);
+      const beBuf = Math.max(TRAIL.beFeeBuf, slPct * TRAIL.beSlFrac);
       const lvlPct = curPct > beBuf ? Math.max(beBuf, curPct - gap) : (curPct - gap);
       return moveStop(l, L ? l.entryPrice * (1 + lvlPct) : l.entryPrice * (1 - lvlPct), lvlPct >= beBuf ? 'IZ_SUREN' : 'JEV_SIKI', 'JEV_TIGHTEN');
     }
@@ -1119,8 +1127,9 @@ function createSpartacus({
           uRow.spreadBps = lc.spreadBps;
           if (!lc.ok) {
             uRow.skipReason = lc.reason;
-            // Ön tarama spread engeli radarda ve sayaçta görünür, karar geçmişini doldurmaz.
-            block(lc.reason, lc.reason === 'SPARTACUS_SPREAD_TOO_WIDE' ? null : sym, lc);
+            // Ön tarama spread/ince-defter engeli radarda ve sayaçta görünür, JEV karar geçmişini doldurmaz.
+            const quietPre = lc.reason === 'SPARTACUS_SPREAD_TOO_WIDE' || lc.reason === 'SPARTACUS_THIN_BOOK';
+            block(lc.reason, quietPre ? null : sym, lc);
             continue;
           }
         }
@@ -1146,6 +1155,13 @@ function createSpartacus({
         if (!ev.ok) { uRow.skipReason = ev?.skipReason || ev?.reason || 'KURULUM_BEKLENIYOR'; continue; }
         telemetry.setupsFound++;
         const cand = ev.best;
+        const rejKey = sym + ':' + cand.side;
+        // R2544.225 FIX: JEV/Kurul reddi sonrası 15 dk aynı coin+yöne tekrar sorma (PNUT 4 kez üst üste sorulup -7.14$ zarar yazmıştı!)
+        if (clock() - (rejectCooldown.get(rejKey) || 0) < cfg.cooldownMin * 60e3) {
+          uRow.skipReason = 'RET_SOGUMA';
+          block('SPARTACUS_REJECT_COOLDOWN', null, { sym, side: cand.side, setup: cand.setup });
+          continue;
+        }
         uRow.setup = cand.setup; uRow.side = cand.side; uRow.skipReason = null;
 
         // Çark 3: Goxel 9-ekran + Mikroyapı + Likidasyon kalkanı
@@ -1180,6 +1196,7 @@ function createSpartacus({
         // R2544.221 Kurul Oybirliği Kalkanı: en az 3 sağlıklı model oy verip 0 ONAY / hepsi RED derse JEV çağrılmadan elenir!
         if (cfg.committeeEnabled && comm && (comm.voters || 0) >= 3 && (comm.approve || 0) === 0 && (comm.reject || 0) >= 3) {
           uRow.skipReason = 'KURUL_RET';
+          rejectCooldown.set(rejKey, clock());
           block('SPARTACUS_COMMITTEE_UNANIMOUS_REJECT', sym, { side: cand.side, setup: cand.setup, voters: comm.voters, reject: comm.reject });
           continue;
         }
@@ -1210,6 +1227,7 @@ function createSpartacus({
             lastJevVerdict = { at: clock(), sym, side: cand.side, setup: cand.setup, decision: jev.decision, entryStyle: jev.entryStyle, p1R: evInfo.p1R, evR: evInfo.evR, confidence: evInfo.confidence, reason: jev.reason || null };
             if (jev.decision === 'REJECT') {
               telemetry.jevRejects++; uRow.skipReason = 'JEV_RET';
+              rejectCooldown.set(rejKey, clock());
               block('SPARTACUS_JEV_REJECTED', sym, { side: cand.side, setup: cand.setup, p1R: evInfo.p1R, evR: evInfo.evR, why: jev.reason || null });
               continue;
             }

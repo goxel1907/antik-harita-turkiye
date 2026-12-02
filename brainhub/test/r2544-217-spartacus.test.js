@@ -360,7 +360,7 @@ test('R2544.218 SPARTACUS fail-closed: JEV unavailable blocks unless Committee a
 
   // mobileStatus projects compact spartacus for Android APK
   const m = mobileStatus({ spartacus: st2 });
-  assert.equal(m.mobileFeatures, 'R2544.224');
+  assert.equal(m.mobileFeatures, 'R2544.225');
   assert.ok(m.spartacus && m.spartacus.cfg && m.spartacus.gears.length === 8);
   assert.ok(Array.isArray(m.spartacus.agents) && m.spartacus.agents.length >= 8, 'agents projected to APK');
   assert.ok(Array.isArray(m.spartacus.universe) && m.spartacus.universe.length === 1, 'universe projected to APK');
@@ -712,4 +712,55 @@ test('R2544.222 SPARTACUS: high-vol L1 THIN_BOOK fix, live chartsBySym + derivat
   assert.match(html, /function spBuildChartMeta/, 'Office chart chips dynamically match selected coin via chartsBySym');
   assert.match(html, /function spFmtPx/, 'Office formats entry/exit/stop prices cleanly');
   assert.match(html, /\.sp-wrap \.an-neg\{color:#ff7582/, 'Office SPARTACUS negative PnL uses high-contrast coral red');
+});
+
+test('R2544.225 SPARTACUS leak fixes: JEV reject cooldown prevents nagging, early TIGHTEN blocked (<+0.55R), BR5M disabled, >=40M L1 THIN_BOOK fixed', async () => {
+  // 1) Losing BREAK_RETEST_5M removed from active SETUP_TYPES
+  assert.equal(spLib.SETUP_TYPES.includes('BREAK_RETEST_5M'), false);
+
+  // 2) L2 depth bypasses momentary L1 dip on liquid coins; dead L2 still rejected
+  const lcL2 = spLib.liquidityCheck({ bid: 1.0, ask: 1.0002, bq: 0.95, aq: 0.95, quoteVolume: 55e6, l2DepthUsd: 12000 });
+  assert.equal(lcL2.ok, true, 'healthy L2 depth must bypass momentary $0.95 L1 tick');
+  const lcDead = spLib.liquidityCheck({ bid: 1.0, ask: 1.0002, bq: 0.2, aq: 0.2, quoteVolume: 55e6 });
+  assert.equal(lcDead.ok, false);
+  assert.equal(lcDead.reason, 'SPARTACUS_THIN_BOOK');
+
+  // 3) JEV REJECT triggers 15-min per-(sym+side) rejectCooldown so 2nd scan does NOT nag JEV again
+  const k15 = [];
+  for (let i = 0; i < 36; i++) {
+    const o = 100 + (i % 4) * 0.2;
+    k15.push({ openTime: i * 900000, closeTime: (i + 1) * 900000 - 1, open: o, high: o + 0.5, low: o - 0.4, close: o + 0.1, volume: 1000 });
+  }
+  const p20Hi = Math.max(...k15.slice(-22, -2).map(x => x.high));
+  k15[k15.length - 2] = { openTime: 34 * 900000, closeTime: 35 * 900000 - 1, open: p20Hi - 0.2, high: p20Hi + 0.9, low: p20Hi - 0.3, close: p20Hi + 0.7, volume: 1800 };
+  k15[k15.length - 1] = { openTime: 35 * 900000, closeTime: 36 * 900000 - 1, open: p20Hi + 0.2, high: p20Hi + 1.1, low: p20Hi - 0.05, close: p20Hi + 0.95, volume: 1600 };
+  const k5 = mkCandles(36, p20Hi, 0.05);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v225-'));
+  spLib.writeConfig(root, { enabled: true, test: true, live: false, jevEnabled: true, committeeEnabled: false, cooldownMin: 15 });
+  let jevCalls = 0, nowMs = 1_700_000_000_000;
+  const sp = spLib.createSpartacus({
+    root, dataDir: path.join(root, 'data'), testMode: () => true, armed: () => true, autoTimers: false, clock: () => nowMs,
+    fetchUniverse: async () => [{ symbol: 'SOLUSDT', quoteVolume: 80e6, priceChangePercent: 5 }],
+    fetchBook: async () => ({ bid: k15.at(-1).close, ask: k15.at(-1).close * 1.0002, bq: 50, aq: 50 }),
+    fetchFrames: async () => ({ '5m': k5, '15m': k15 }),
+    jevEntry: async () => { jevCalls++; return { ok: true, decision: 'REJECT', p1R: 0.45, confidence: 0.20 }; }
+  });
+  await sp.scanTick();
+  assert.equal(jevCalls, 1);
+  nowMs += 45_000; // 45s later: MUST NOT re-call JEV on same rejected setup!
+  await sp.scanTick();
+  assert.equal(jevCalls, 1, 'JEV reject cooldown must prevent nagging within 15 min');
+  assert.equal(sp.status().telemetry.blocked.SPARTACUS_REJECT_COOLDOWN, 1);
+
+  // 4) Early TIGHTEN at +0.25R is blocked with TIGHTEN_TOO_EARLY (stops choking trades into commissions!)
+  const lot = {
+    id: 't225', sym: 'USARUSDT', side: 'LONG', setup: 'FIBO_OB_SFP_CONFLUENCE', mode: 'TEST', status: 'OPEN',
+    entryPrice: 100, curPx: 100.25, curPct: 0.0025, bestPct: 0.0025, worstPct: 0, slPct: 0.01,
+    stopPx: 99.0, initialStopPx: 99.0, targetPx: 102.0, qty: 1, origQty: 1, tickSize: 0.01, lotStep: 0.01, minQty: 0.01,
+    leverage: 10, marginQuote: 30, stopAlgoId: 'a1', stopPhase: 'KORUMA', stopMoves: 0, openedAt: nowMs
+  };
+  sp._test.lots.set(lot.id, lot);
+  const earlyRes = await sp.applyJevManage(lot.id, 'TIGHTEN', { now: nowMs + 60000 });
+  assert.equal(earlyRes.ok, false);
+  assert.equal(earlyRes.reason, 'TIGHTEN_TOO_EARLY');
 });
