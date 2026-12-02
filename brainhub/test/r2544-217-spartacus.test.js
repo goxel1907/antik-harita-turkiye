@@ -18,18 +18,25 @@ function mkCandles(n, base, step, { sweep = null, volSpike = false, chase = fals
     let h = Math.max(o, c) * 1.003;
     let l = Math.min(o, c) * 0.997;
     let v = 1000;
+    // Plant a genuine confirmed fractal swing pivot (n=2 on both sides) at i = n - 7 for realistic SFP testing
+    if (sweep === 'LOW' && i === n - 7) {
+      l = Math.min(o, c) * 0.986;
+    }
+    if (sweep === 'HIGH' && i === n - 7) {
+      h = Math.max(o, c) * 1.014;
+    }
     if (i === n - 1 && sweep === 'LOW') {
-      const priorMin = Math.min(...out.slice(-13, -1).map(x => x.low));
-      l = priorMin * 0.992;
-      const bodyC = priorMin * 1.004;
-      out.push({ openTime: i * 300000, closeTime: (i + 1) * 300000 - 1, open: priorMin * 0.998, high: bodyC * 1.002, low: l, close: bodyC, volume: volSpike ? 2600 : 1100 });
+      const pivLow = out[n - 7].low;
+      l = pivLow * 0.992;
+      const bodyC = pivLow * 1.006;
+      out.push({ openTime: i * 300000, closeTime: (i + 1) * 300000 - 1, open: pivLow * 1.001, high: bodyC * 1.002, low: l, close: bodyC, volume: volSpike ? 2600 : 1400 });
       px = bodyC; continue;
     }
     if (i === n - 1 && sweep === 'HIGH') {
-      const priorMax = Math.max(...out.slice(-13, -1).map(x => x.high));
-      h = priorMax * 1.008;
-      const bodyC = priorMax * 0.996;
-      out.push({ openTime: i * 300000, closeTime: (i + 1) * 300000 - 1, open: priorMax * 1.002, high: h, low: bodyC * 0.998, close: bodyC, volume: volSpike ? 2600 : 1100 });
+      const pivHigh = out[n - 7].high;
+      h = pivHigh * 1.008;
+      const bodyC = pivHigh * 0.994;
+      out.push({ openTime: i * 300000, closeTime: (i + 1) * 300000 - 1, open: pivHigh * 0.999, high: h, low: bodyC * 0.998, close: bodyC, volume: volSpike ? 2600 : 1400 });
       px = bodyC; continue;
     }
     if (i === n - 1 && volSpike) v = 2600;
@@ -248,9 +255,9 @@ test('R2544.217 SPARTACUS: JEV REJECT blocks entry and sovereignSpartacusEntry /
     apiKey: 'sk-or-v1-' + 'x'.repeat(40),
     fetchImpl: async (_u, init) => {
       capturedBody = String(init.body || '');
-      const payload = capturedBody.includes('R2544.217_SPARTACUS_MANAGE')
+      const payload = capturedBody.includes('SPARTACUS_MANAGE')
         ? { answers: { pos_1: { choice: 'TIGHTEN' } }, usage: { cost: 0.001 } }
-        : { answers: { decision: { choice: 'APPROVE' }, entry_style: { choice: 'SMART_LIMIT' }, leverage: { choice: 'LEV_15' } }, usage: { cost: 0.001 } };
+        : { answers: { decision: { choice: 'APPROVE', confidence: 0.72 }, p_1r: { probability: 0.68 }, entry_style: { choice: 'SMART_LIMIT' }, leverage: { choice: 'LEV_15' } }, usage: { cost: 0.001 } };
       return {
         ok: true, status: 200,
         json: async () => payload,
@@ -341,7 +348,7 @@ test('R2544.218 SPARTACUS fail-closed: JEV unavailable blocks unless Committee a
 
   // mobileStatus projects compact spartacus for Android APK
   const m = mobileStatus({ spartacus: st2 });
-  assert.equal(m.mobileFeatures, 'R2544.220');
+  assert.equal(m.mobileFeatures, 'R2544.221');
   assert.ok(m.spartacus && m.spartacus.cfg && m.spartacus.gears.length === 8);
   assert.ok(Array.isArray(m.spartacus.agents) && m.spartacus.agents.length >= 8, 'agents projected to APK');
   assert.ok(Array.isArray(m.spartacus.universe) && m.spartacus.universe.length === 1, 'universe projected to APK');
@@ -465,4 +472,85 @@ test('R2544.220 SPARTACUS: real engine/fibo field names (OB object, fibo top/bot
   assert.match(html, /const oldTv=document\.getElementById\('spTvBox'\),keepTv=!!oldTv;/, 'live chart box MUST never be destroyed on 5s refresh');
   assert.match(html, /const pre=new Image\(\);/, 'live chart MUST preload PNG offscreen');
   assert.match(osrv, /chartPngCache/, 'office-server caches /api/chart PNG for 15s');
+});
+
+test('R2544.221 SPARTACUS V2: BREAK_RETEST_15M, Committee unanimous shield, JEV p1R EV gate, 30s drift abort, auto +1.2R partial & Office detailed entry/exit ledger', async () => {
+  // 1) BREAK_RETEST_15M clean detection (prev15 breaks prior20 high, last15 retests & holds with volume)
+  const k15 = [];
+  for (let i = 0; i < 36; i++) {
+    const o = 100 + (i % 4) * 0.2;
+    k15.push({ openTime: i * 900000, closeTime: (i + 1) * 900000 - 1, open: o, high: o + 0.5, low: o - 0.4, close: o + 0.1, volume: 1000 });
+  }
+  const p20Hi = Math.max(...k15.slice(-22, -2).map(x => x.high));
+  // prev15 breaks p20Hi, last15 retests p20Hi and closes strong above with 1.5x vol
+  k15[k15.length - 2] = { openTime: 34 * 900000, closeTime: 35 * 900000 - 1, open: p20Hi - 0.2, high: p20Hi + 0.9, low: p20Hi - 0.3, close: p20Hi + 0.7, volume: 1800 };
+  k15[k15.length - 1] = { openTime: 35 * 900000, closeTime: 36 * 900000 - 1, open: p20Hi + 0.2, high: p20Hi + 1.1, low: p20Hi - 0.05, close: p20Hi + 0.95, volume: 1600 };
+  const k5 = mkCandles(36, p20Hi, 0.05);
+  const evBr = spLib.evaluateCandidate({ sym: 'SOLUSDT', frames: { '5m': k5, '15m': k15 }, cfg: spLib.normalizeConfig({ longEnabled: true, shortEnabled: false }) });
+  assert.equal(evBr.ok, true, 'BREAK_RETEST_15M detected: ' + JSON.stringify(evBr));
+  assert.equal(evBr.best.setup, 'BREAK_RETEST_15M');
+  assert.equal(evBr.best.side, 'LONG');
+  assert.ok(evBr.best.entryReasonTr && evBr.best.entryReasonTr.includes('15m S/R'));
+
+  // 2) Committee unanimous reject (0 APPROVE / 3 REJECT) skips JEV entirely
+  const root1 = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v2-comm-'));
+  spLib.writeConfig(root1, { enabled: true, test: true, live: false, jevEnabled: true, committeeEnabled: true });
+  let jevCalled = 0;
+  const spComm = spLib.createSpartacus({
+    root: root1, dataDir: path.join(root1, 'data'), testMode: () => true, armed: () => true, autoTimers: false,
+    fetchUniverse: async () => [{ symbol: 'SOLUSDT', quoteVolume: 80e6, priceChangePercent: 5 }],
+    fetchBook: async () => ({ bid: k15.at(-1).close, ask: k15.at(-1).close * 1.0002, bq: 50, aq: 50 }),
+    fetchFrames: async () => ({ '5m': k5, '15m': k15 }),
+    committeeVote: async () => ({ voters: 3, approve: 0, reject: 3, majority: 'REJECT', votes: [] }),
+    jevEntry: async () => { jevCalled++; return { ok: true, decision: 'APPROVE', p1R: 0.70, confidence: 0.80 }; }
+  });
+  await spComm.scanTick();
+  assert.equal(jevCalled, 0, 'unanimous 0/3 committee reject MUST skip JEV');
+  assert.equal(spComm.status().telemetry.blocked.SPARTACUS_COMMITTEE_UNANIMOUS_REJECT, 1);
+
+  // 3) JEV Negative Expected Value (p1R = 0.45) blocks entry even when decision=APPROVE
+  const root2 = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v2-ev-'));
+  spLib.writeConfig(root2, { enabled: true, test: true, live: false, jevEnabled: true, committeeEnabled: false, evMinR: 0.05 });
+  const spEv = spLib.createSpartacus({
+    root: root2, dataDir: path.join(root2, 'data'), testMode: () => true, armed: () => true, autoTimers: false,
+    fetchUniverse: async () => [{ symbol: 'SOLUSDT', quoteVolume: 80e6, priceChangePercent: 5 }],
+    fetchBook: async () => ({ bid: k15.at(-1).close, ask: k15.at(-1).close * 1.0002, bq: 50, aq: 50 }),
+    fetchFrames: async () => ({ '5m': k5, '15m': k15 }),
+    jevEntry: async () => ({ ok: true, decision: 'APPROVE', p1R: 0.45, confidence: 0.70 })
+  });
+  await spEv.scanTick();
+  assert.equal(spEv.status().telemetry.blocked.SPARTACUS_NEGATIVE_EV, 1, 'p1R=0.45 MUST fail EV gate');
+
+  // 4) Pre-order 30s price drift guard aborts chased entry (>25 bps jump after JEV approval)
+  const root3 = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v2-drift-'));
+  spLib.writeConfig(root3, { enabled: true, test: true, live: false, jevEnabled: true, committeeEnabled: false, maxDriftBps: 25 });
+  let bookCalls = 0, ordersPlaced = 0;
+  const basePx = k15.at(-1).close;
+  const spDrift = spLib.createSpartacus({
+    root: root3, dataDir: path.join(root3, 'data'), testMode: () => true, armed: () => true, autoTimers: false,
+    fetchUniverse: async () => [{ symbol: 'SOLUSDT', quoteVolume: 80e6, priceChangePercent: 5 }],
+    fetchBook: async () => {
+      bookCalls++;
+      const px = bookCalls === 1 ? basePx : basePx * 1.0045; // +45 bps chase!
+      return { bid: px, ask: px * 1.0002, bq: 50, aq: 50 };
+    },
+    fetchFrames: async () => ({ '5m': k5, '15m': k15 }),
+    jevEntry: async () => ({ ok: true, decision: 'APPROVE', p1R: 0.68, confidence: 0.75 }),
+    transport: { _fetchJson: async () => { ordersPlaced++; return {}; } }
+  });
+  await spDrift.scanTick();
+  assert.equal(ordersPlaced, 0, '45 bps chased price MUST abort before order');
+  assert.equal(spDrift.status().telemetry.blocked.SPARTACUS_PRICE_DRIFT_STALE, 1);
+
+  // 5) Contract checks: server.js buildMarketMakerEvidence + 16-coin VOLATIL universe, jev-decision p_1r, office.html detailed entry/exit ledger #spTradesBox
+  const bh = path.join(__dirname, '..');
+  const srv = fs.readFileSync(path.join(bh, 'server.js'), 'utf8');
+  const jevSrc = fs.readFileSync(path.join(bh, 'jev-decision.js'), 'utf8');
+  const html = fs.readFileSync(path.join(bh, 'office-dashboard', 'public', 'office.html'), 'utf8');
+  assert.match(srv, /buildMarketMakerEvidence/, 'server wires market-maker-evidence into SPARTACUS');
+  assert.match(srv, /tier:'VOLATIL'/, 'server expands universe with top volatile opportunities');
+  assert.match(jevSrc, /p_1r:\{type:'noul'/, 'JEV entry asks calibrated p_1r probability');
+  assert.match(jevSrc, /chartPulse/, 'JEV manage receives live chartPulse');
+  assert.match(html, /id="spTradesBox"/, 'Office renders detailed SPARTACUS entry/exit ledger');
+  assert.match(html, /Ayrıntılı SPARTACUS Giriş &amp; Çıkış Defteri/);
 });

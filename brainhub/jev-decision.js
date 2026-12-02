@@ -2164,21 +2164,30 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     const av=choiceValue(a.ask_committee),ai=/^C(\d{1,2})$/.exec(String(av||''));
     return {ok:true,called:true,plans,perms,posActions,ask:ai&&list[Number(ai[1])-1]?list[Number(ai[1])-1].s:null,model:cfg.model,durationMs:out.durationMs,costUsd:out.costUsd,budget:out.budget};
   }
-  // R2544.220 SPARTACUS STRATEJİSİ — Tek Ana Beyin giriş ve aktif pozisyon yönetimi (LONG + SHORT, tam insan-gözü + Binance türev + L2 tuzak + likidasyon paketi, < 44 kB)
+  // R2544.221 SPARTACUS V2 — Tek Ana Beyin giriş + TypeSafe p(+1R) olasılık/EV kapısı + canlı grafikli aktif pozisyon yönetimi (< 44 kB)
   async function sovereignSpartacusEntry({sym,candidate,book=null,goxel=null,microstructure=null,liquidations=null,derivatives=null,committee=null,brain=null,knowledge=[],userSettings=null}={}){
     if(!configured)return {ok:false,configured:false,called:false,reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
     if(!sym||!candidate||!['LONG','SHORT'].includes(candidate.side))return {ok:false,called:false,reason:'SPARTACUS_INPUT_INVALID'};
-    const state={description:'JEV SPARTACUS COMMANDER (FINAL AUTHORITY). This is NOT 10-second scalping noise: this '+candidate.side+' '+candidate.setup+' candidate on '+sym+' ALREADY passed 5m/15m/1h/4h structural analysis (formations, Order Blocks, FVG CE50, Fibo OTE, confirmed trendlines, dealing range/AVWAP money zones, candle wicks & fake-breakout trap check), tight spread & >=15M volume liquidity filter, anti-chase RSI/stretch guard, structural stop (>0.55%, >=2.0R), and Goxel 9-screen shield. '+
-      'Weigh ALL provided evidence as an elite discretionary futures commander: humanChart (OB, FVG, Fibo OTE, trendlines, moneyZones, wicksAndTraps), Binance derivatives (OI 5m contract delta, funding rate, basis, taker buy/sell, top-trader L/S, OI-modeled liquidation density), public L2 microstructure footprints (depth imbalance, walls, absorption, possible liquidity pulls, replenishment), observed forceOrder liquidations, free-model committee votes, and SPARTACUS autopsy brain. '+
-      'Make a balanced, decisive professional trader judgment: APPROVE when the structural setup, levels, and R:R (>=2R) offer a clean asymmetric trade without clear trap/exhaustion contradiction; REJECT when there is a concrete structural flaw, severe HTF opposition, adverse wick/absorption/liquidity-pull trap, crowded funding/OI squeeze against the side, or poor location. '+
-      'CRITICAL: Missing/warming optional telemetry (microstructure warming, 0 recent observed liquidation prints, empty brain history n=0, or null committee) is NEUTRAL — NEVER reject solely because optional fields are warming or brain history is still 0. Public L2 heuristics do not prove market-maker identity; treat them as probabilistic order-flow footprints. '+
+    const L=candidate.side==='LONG';
+    const tp1R=candidate.px>0&&candidate.stopPct>0?Number((L?candidate.px*(1+candidate.stopPct):candidate.px*(1-candidate.stopPct)).toPrecision(6)):null;
+    const edgeGuide={
+      winners:'Confirmed 15m/5m S/R break+retest or true fractal SFP sweep + >=1.5R clean room to next liquidity wall + non-extended location + supporting orderflow/L2 + aligned derivatives.',
+      losers:'Buying under overhead liquidity wall (<1.5R room), chasing extended candles (|emaAtr|>1.35), fake non-fractal sweeps, absorbed L2 flow (TRAP_RISK), or crowded extreme funding/OI against the side.',
+      calibration:'Give an honest calibrated probability p_1r for touching +1R before the structural stop within 4 hours. Code enforces Expected Value after fees: EV = p_1r - (1 - p_1r) - feeR >= 0.05R.'
+    };
+    const state={description:'JEV SPARTACUS V2 COMMANDER (FINAL AUTHORITY). This '+candidate.side+' '+candidate.setup+' candidate on '+sym+' ALREADY passed 5m/15m/1h/4h structural filters (confirmed break-retest / true pa-core fractal SFP / confluence + >=1.5R room to next liquidity wall + anti-chase guard), tight spread & >=15M volume liquidity filter, structural stop (<=2.6%), and Goxel 9-screen shield. '+
+      'Weigh ALL provided evidence as an elite discretionary futures commander: humanChart (paCore SFP/nextLiqR, OB, FVG, Fibo OTE, trendlines, moneyZones, wicksAndTraps), Binance derivatives (OI 5m contract delta, funding rate, basis, taker buy/sell, top-trader L/S, OI-modeled liquidation density), preEntryAdverseSelection L2 microstructure footprints (OFI, depth imbalance, walls, absorption, possible liquidity pulls, replenishment), observed forceOrder liquidations, free-model committee votes, and SPARTACUS autopsy brain. '+
+      'APPROVE when the setup, liquidity room, and calibrated p_1r offer clean positive expected value; REJECT when there is a concrete structural flaw, severe HTF opposition, adverse wick/absorption/liquidity-pull trap, crowded funding/OI squeeze against the side, or poor risk location. '+
+      'CRITICAL: Missing/warming optional telemetry (microstructure warming, 0 recent observed liquidation prints, empty brain history n=0, or null committee) is NEUTRAL — NEVER reject solely because optional fields are warming. Public L2 heuristics do not prove market-maker identity. '+
       'Respect userSettings.entryMode and userSettings.leverage unless structure clearly favors the other option. Never widen stop.',
-      record:{contract:'R2544.220_SPARTACUS_ENTRY',sym,candidate,book,derivatives,goxel,microstructure,liquidations,committee,brain,knowledge:(Array.isArray(knowledge)?knowledge:[]).slice(0,6),userSettings}};
+      record:{contract:'R2544.221_SPARTACUS_ENTRY',sym,candidate,tp1R,edgeGuide,book,derivatives,goxel,microstructure,liquidations,committee,brain,knowledge:(Array.isArray(knowledge)?knowledge:[]).slice(0,6),userSettings}};
     const questions={
-      decision:{type:'choice',instructions:sym+' '+candidate.side+' ('+candidate.setup+', stop '+((candidate.stopPct||0)*100).toFixed(2)+'%, target '+candidate.rr+'R, bias 15m='+candidate.bias?.m15+' 1h='+candidate.bias?.h1+'): APPROVE or REJECT?',
-        criteria:{APPROVE:'Approve entry: clean structural setup with >=2R asymmetry and no concrete disqualifier.',REJECT:'Reject entry: concrete structural contradiction, severe HTF opposition, or bad risk location.'}},
+      decision:{type:'choice',instructions:sym+' '+candidate.side+' ('+candidate.setup+', stop '+((candidate.stopPct||0)*100).toFixed(2)+'%, nextLiq '+(candidate.nextLiqR!=null?candidate.nextLiqR+'R':'open')+', bias 15m='+candidate.bias?.m15+' 1h='+candidate.bias?.h1+'): APPROVE or REJECT?',
+        criteria:{APPROVE:'Approve entry: clean structural setup with positive EV after fees and no concrete disqualifier.',REJECT:'Reject entry: concrete structural contradiction, trap risk, severe HTF opposition, or negative EV.'}},
+      p_1r:{type:'noul',instructions:sym+' '+candidate.side+': from entry '+candidate.px+', will price touch +1R ('+(tp1R??candidate.targetPx)+') BEFORE hitting stop ('+candidate.stopPx+') within 4 hours? Stop first = false.',
+        criteria:{true:'Price reaches +1R before the structural stop within 4 hours.',false:'Price hits the structural stop first or fails to reach +1R within 4 hours.'}},
       entry_style:{type:'choice',instructions:'If approved, entry execution style?',
-        criteria:{SMART_LIMIT:'Limit order at top of book (maker 0.02%, zero slippage).',MARKET_NOW:'Immediate market order (0.05% taker; use when user configured MARKET or fast breakout momentum).'}},
+        criteria:{SMART_LIMIT:'Limit order with 8bps slippage cap (protects against chasing).',MARKET_NOW:'Immediate market order (0.05% taker; use when user configured MARKET or fast retest momentum).'}},
       leverage:{type:'choice',instructions:'If approved, leverage (bounded by userSettings.leverage and liquidation safety)?',
         criteria:{LEV_USER:'Use user configured leverage (bounded by liquidation safety).',LEV_10:'10x',LEV_15:'15x',LEV_20:'20x',LEV_25:'25x'}}
     };
@@ -2186,23 +2195,26 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     if(!out.ok)return {ok:false,called:out.called!==false,reason:out.reason||'JEV_FAILED',budget:out.budget};
     const a=out.data?.answers||{},dec=String(choiceValue(a.decision)||'').toUpperCase();
     if(!['APPROVE','REJECT'].includes(dec))return {ok:false,called:true,reason:'SPARTACUS_JEV_SCHEMA_MISMATCH',budget:out.budget};
+    const p1R=noulProbability(a.p_1r);
+    const confidence=finiteNumber(a.decision?.confidence);
     const stChoice=String(choiceValue(a.entry_style)||'').toUpperCase();
     const lvRaw=String(choiceValue(a.leverage)||'');
     const lv=/^LEV_(10|15|20|25)$/.exec(lvRaw);
     const defaultStyle=userSettings?.entryMode==='MARKET'?'MARKET_NOW':'SMART_LIMIT';
-    return {ok:true,called:true,decision:dec,entryStyle:['SMART_LIMIT','MARKET_NOW'].includes(stChoice)?stChoice:defaultStyle,leverage:lv?Number(lv[1]):null,costUsd:out.costUsd,durationMs:out.durationMs,budget:out.budget};
+    return {ok:true,called:true,decision:dec,p1R,confidence,entryStyle:['SMART_LIMIT','MARKET_NOW'].includes(stChoice)?stChoice:defaultStyle,leverage:lv?Number(lv[1]):null,costUsd:out.costUsd,durationMs:out.durationMs,budget:out.budget};
   }
   async function sovereignSpartacusManage({openPositions=[],brain=null}={}){
     if(!configured)return {ok:false,configured:false,called:false,reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
     const list=(Array.isArray(openPositions)?openPositions:[]).filter(p=>p&&p.id&&['LONG','SHORT'].includes(p.side)).slice(0,5);
     if(!list.length)return {ok:true,called:false,posActions:[]};
-    const state={description:'JEV SPARTACUS ACTIVE POSITION MANAGER. No fixed 60 s timer; profitable trades stay open with breakeven/trailing stop until stopped or you choose EXIT_NOW. '+
-      'For each open position choose HOLD, TIGHTEN (immediately tighten stop), PARTIAL_TP (take 40% profit and move stop to breakeven), or EXIT_NOW (close immediately at market).',
-      record:{contract:'R2544.217_SPARTACUS_MANAGE',openPositions:list,brain}};
+    const state={description:'JEV SPARTACUS V2 ACTIVE POSITION MANAGER. No fixed 60 s timer; profitable trades stay open with auto +1.2R partial TP, breakeven, and trailing stop. '+
+      'Each open position includes live chartPulse (m5Trend, m15Trend, m5Bos, m15Bos, last 5m candle body/wicks, rsi15, L2 microState, cvd120s). '+
+      'Weigh BOTH pnlR/mfeR/ageSec AND chartPulse: HOLD normal pullbacks when 5m/15m structure and flow remain intact; EXIT_NOW when live structure/BOS breaks decisively against the trade or flow reverses hard; TIGHTEN when momentum fades near resistance/support; PARTIAL_TP if in clear profit (>+0.8R) near opposing level.',
+      record:{contract:'R2544.221_SPARTACUS_MANAGE',openPositions:list,brain}};
     const questions={};
     list.forEach((p,i)=>{questions['pos_'+(i+1)]={type:'choice',
-      instructions:p.sym+' '+p.side+' ('+p.setup+', age '+p.ageSec+'s, pnl '+p.pnlR+'R / '+p.pnlPct+'%, mfe '+p.mfeR+'R, stop '+p.stopPhase+'): action?',
-      criteria:{HOLD:'Keep holding with active profit-tracking stop.',TIGHTEN:'Immediately tighten stop closer to lock profit.',PARTIAL_TP:'Close 40% now and lock breakeven stop on remainder.',EXIT_NOW:'Close entire position immediately at market.'}};});
+      instructions:p.sym+' '+p.side+' ('+p.setup+', age '+p.ageSec+'s, pnl '+p.pnlR+'R / '+p.pnlPct+'%, mfe '+p.mfeR+'R, stop '+p.stopPhase+', pulse 5m='+p.chartPulse?.m5Trend+' 15m='+p.chartPulse?.m15Trend+' micro='+p.chartPulse?.microState+'): action?',
+      criteria:{HOLD:'Keep holding: structure and flow still support the trade.',TIGHTEN:'Immediately tighten stop closer to lock profit or reduce exposure.',PARTIAL_TP:'Close 40% now and lock breakeven stop on remainder.',EXIT_NOW:'Close entire position immediately at market: structure/flow broke against the position.'}};});
     const out=await decisions({model:cfg.model,state,questions},{reserve:true});
     if(!out.ok)return {ok:false,called:out.called!==false,reason:out.reason||'JEV_FAILED',budget:out.budget};
     const a=out.data?.answers||{},posActions=[];

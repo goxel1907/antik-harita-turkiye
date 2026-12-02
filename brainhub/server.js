@@ -1780,10 +1780,10 @@ async function anlikCommitteePreauth({coins=[],permitSec=150,karne=null}={}){
   return {ok:true,perms,voters:votes.length};
 }
 const anlik=createAnlikLane({root:ROOT,jevPreauth:jev.sovereignAnlikPreauth,goxelCheck:s=>live.anlikGoxel(s),committeePreauth:anlikCommitteePreauth,executor:live.anlikExec,jevDuayen:jev.sovereignAnlikDuayen,journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data')});
-// R2544.220 SPARTACUS STRATEJİSİ — Top 6 + Top 1-2-3 Aday Avı + İnsan Gözü Grafik (OB/FVG/Fibo/Trend/Formasyon/MoneyZone/Fitil-Tuzak) + Binance Türev (OI/Funding/Taker/TopTrader) + Goxel + L2 Mikroyapı & Likidasyon + Tüm Sağlıklı Ücretsiz Modeller + Temiz GitHub + Kalıcı Otopsi Beyni + JEV Komutanı
+// R2544.221 SPARTACUS V2 — Top 6 + Aday + Volatil (16 coin) + Kanıtlı Kırılım-GeriTest & Gerçek Fraktal SFP + pa-core Likidite Duvarı (>=1.5R) + buildMarketMakerEvidence L2 Tuzak + Binance OI/Funding + JEV TypeSafe p(+1R) EV Kapısı + Taze Fiyat Kayma Kalkanı
 async function spartacusCommitteeVote({sym,cand,gx,micro,liq,derivatives=null}={}){
-  const system='You are a consistent free-model member on the SPARTACUS trading table. Evaluate this '+cand.side+' '+cand.setup+' setup on '+sym+' using its full human-eye chart (formations, Order Blocks, FVG CE50, Fibo OTE, trendlines, range/moneyZones, wicks/breakout traps), Binance derivatives (OI delta, funding, taker ratio, top-trader L/S, OI-modeled liquidation density), Goxel, public L2 microstructure (depth imbalance, walls, absorption, liquidity pulls) and observed liquidations. Reply ONLY JSON: {"vote":"APPROVE|REJECT","why":"short"}';
-  const prompt=JSON.stringify({sym,tier:cand.tier||null,rank:cand.rank??null,cand:{side:cand.side,setup:cand.setup,px:cand.px,stopPx:cand.stopPx,targetPx:cand.targetPx,rr:cand.rr,bias:cand.bias,rsi15:cand.rsi15},humanChart:cand.humanChart||null,derivatives,gx,micro,liq});
+  const system='You are a consistent free-model member on the SPARTACUS V2 trading table. Evaluate this '+cand.side+' '+cand.setup+' setup on '+sym+' using its full human-eye chart (paCore fractal SFP & nextLiqR liquidity room, formations, Order Blocks, FVG CE50, Fibo OTE, trendlines, range/moneyZones, wicks/breakout traps), Binance derivatives (OI delta, funding, taker ratio, top-trader L/S, OI-modeled liquidation density), Goxel, preEntryAdverseSelection L2 microstructure (depth imbalance, OFI, walls, absorption, liquidity pulls) and observed liquidations. Reply ONLY JSON: {"vote":"APPROVE|REJECT","why":"short"}';
+  const prompt=JSON.stringify({sym,tier:cand.tier||null,rank:cand.rank??null,cand:{side:cand.side,setup:cand.setup,px:cand.px,stopPx:cand.stopPx,targetPx:cand.targetPx,rr:cand.rr,nextLiqR:cand.nextLiqR??null,entryReasonTr:cand.entryReasonTr||null,bias:cand.bias,rsi15:cand.rsi15},humanChart:cand.humanChart||null,derivatives,gx,micro,liq});
   const parse=t=>{try{const m=String(t||'').match(/\{[\s\S]*\}/);const j=JSON.parse(m?m[0]:'');const v=String(j?.vote||'').toUpperCase();return ['APPROVE','REJECT'].includes(v)?{ok:true,vote:v,why:String(j?.why||'').slice(0,80)}:{ok:false};}catch{return {ok:false};}};
   const st=deskCommittee.status?.()||{};
   const healthyCnt=(Array.isArray(st.members)?st.members:[]).filter(m=>m&&m.healthy).length;
@@ -1840,6 +1840,15 @@ async function spartacusFetchUniverse(c){
   for(let i=6;i<Math.min(24,sorted.length)&&out.length<12;i++){
     const x=sorted[i]; if(Number(x.priceChangePercent)>0)addAday(x.symbol,{rank:i+1,velocity:null,approach:'TOP6_ADAY'});
   }
+  // 3) TOP 4 YÜKSEK HACİMLİ VOLATİL DÖNÜŞ & KIRILIM ADAYI (>= 25M $ hacim, yüksek gün içi aralık % — hem LONG hem SHORT fırsatlarını kaçırmaz)
+  const volCand=[...ok].filter(x=>!seen.has(x.symbol)&&Number(x.quoteVolume)>=25e6&&Number(x.lowPrice)>0)
+    .map(x=>({...x,rngPct:((Number(x.highPrice)-Number(x.lowPrice))/Number(x.lowPrice))*100}))
+    .sort((a,b)=>b.rngPct-a.rngPct);
+  for(const x of volCand){
+    if(out.length>=16)break;
+    seen.add(x.symbol);
+    out.push({...x,tier:'VOLATIL',rank:out.length+1,velocity:null,approach:'VOLATIL_FIRSAT'});
+  }
   return out;
 }
 const spFrameCache=new Map();
@@ -1854,12 +1863,18 @@ async function spartacusFetchFrames(sym){
   if(out['5m']&&out['15m']){spFrameCache.set(sym,{at:now,frames:out});if(spFrameCache.size>60){const k=spFrameCache.keys().next().value;spFrameCache.delete(k);}}
   return out;
 }
-function spartacusMicrostructure(sym,side){
+const {buildMarketMakerEvidence}=require('./market-maker-evidence');
+function spartacusMicrostructure(sym,side,deriv=null){
   try{
     market.marketStream?.ensureSymbol?.(sym);
     market.marketStream?.ensureLocalL2?.(sym);
     const snap=market.marketStream?.snapshot?.(sym);
     if(!snap||!snap.available)return {available:false,note:'STREAM_WARMING'};
+    const derivForMm=deriv?.available?{available:true,openInterest:{delta5mPct:deriv.oi?.delta5mPct??null},taker:{buySellRatio:deriv.takerBuySellRatio??null}}:undefined;
+    const mm=buildMarketMakerEvidence({streaming:snap,derivatives:derivForMm,microstructure:snap});
+    const pre=mm?.preEntryAdverseSelection||{};
+    const sideKey=side==='LONG'?'long':'short';
+    const sideEv=pre[sideKey]||null;
     const dyn=snap.depthDynamics||{},soft=snap.depthSoftContext||{},f30=snap.orderFlow?.windows?.['30s']||null;
     const abs=dyn.absorption?.available?dyn.absorption:null;
     const pulls=Array.isArray(dyn.possibleLiquidityPulls)?dyn.possibleLiquidityPulls.slice(0,3):[];
@@ -1867,12 +1882,16 @@ function spartacusMicrostructure(sym,side){
     const L=side==='LONG';
     const oppAbs=abs&&((L&&abs.type==='BUY_AGGRESSION_ABSORBED_AT_ASK')||(!L&&abs.type==='SELL_AGGRESSION_ABSORBED_AT_BID'));
     const supPull=pulls.some(p=>L?p.side==='BID':p.side==='ASK');
-    let state='NEUTRAL',trapReason=null;
-    if(oppAbs&&Number(abs.confidence)>=0.78){state='TRAP_RISK_HIGH';trapReason=abs.type;}
-    else if(oppAbs||supPull){state='TRAP_WARN';trapReason=oppAbs?abs.type:'SUPPORT_WALL_PULLED';}
+    const preUsable=pre.reliability?.usable===true;
+    let state=preUsable&&sideEv?.state?sideEv.state:'NEUTRAL',trapReason=null;
+    if(state==='TRAP_RISK_HIGH')trapReason=(sideEv?.components||[]).filter(c=>c.value<0).slice(0,2).map(c=>c.id).join('+')||'PRE_ENTRY_ADVERSE_HIGH';
+    else if(oppAbs&&Number(abs.confidence)>=0.78){state='TRAP_RISK_HIGH';trapReason=abs.type;}
+    else if(state==='TRAP_RISK_ELEVATED'||oppAbs||supPull){state='TRAP_RISK_ELEVATED';trapReason=oppAbs?abs.type:(supPull?'SUPPORT_WALL_PULLED':'PRE_ENTRY_ADVERSE_ELEVATED');}
     return {
       available:true,state,trapReason,
+      preEntry:sideEv?{state:sideEv.state,supportIndex:sideEv.supportIndex,trapRiskIndex:sideEv.trapRiskIndex,netEvidence:sideEv.netEvidence,reliability:pre.reliability?.quality||null,top:(sideEv.components||[]).slice(0,3).map(c=>`${c.id}:${c.value}`)}:null,
       spreadBps:snap.spreadBps??null,depth20Imbalance:snap.depth20Imbalance??null,
+      localL2:mm?.localL2?.available?{ofi:mm.localL2.multiLevelOfi,depth:mm.localL2.depthImbalance,conf:mm.localL2.confidence}:null,
       cvdQuote120s:snap.cvdQuote120s??null,cvdTrades120s:snap.cvdTrades120s??null,
       flow30s:f30?{buyRatio:f30.buyRatio??null,sellRatio:f30.sellRatio??null,priceMoveBps:f30.priceMoveBps??null,trades:f30.trades??0}:null,
       wallPressure:soft.wallPressure??null,bidWallShare:soft.bidWallShare??null,askWallShare:soft.askWallShare??null,micropriceBps:soft.micropriceBps??null,
@@ -2870,7 +2889,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.220';
+const RUNTIME_RELEASE='R2544.221';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);
