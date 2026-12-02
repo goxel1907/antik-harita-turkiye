@@ -341,7 +341,7 @@ test('R2544.218 SPARTACUS fail-closed: JEV unavailable blocks unless Committee a
 
   // mobileStatus projects compact spartacus for Android APK
   const m = mobileStatus({ spartacus: st2 });
-  assert.equal(m.mobileFeatures, 'R2544.219');
+  assert.equal(m.mobileFeatures, 'R2544.220');
   assert.ok(m.spartacus && m.spartacus.cfg && m.spartacus.gears.length === 8);
   assert.ok(Array.isArray(m.spartacus.agents) && m.spartacus.agents.length >= 8, 'agents projected to APK');
   assert.ok(Array.isArray(m.spartacus.universe) && m.spartacus.universe.length === 1, 'universe projected to APK');
@@ -368,4 +368,101 @@ test('R2544.219 SPARTACUS Studio: humanChart extracts OB/FVG/Fibo/trendlines/for
   const c15 = mkCandles(36, 95, 0.25);
   const ev = spLib.evaluateCandidate({ sym: 'SOLUSDT', frames: { '5m': c5, '15m': c15 }, ticker: { tier: 'ADAY', rank: 8 } });
   assert.ok(ev.humanChart && Array.isArray(ev.humanChart.formations) && Array.isArray(ev.humanChart.orderBlocks) && Array.isArray(ev.humanChart.fvg) && Array.isArray(ev.humanChart.trendLines));
+});
+
+test('R2544.220 SPARTACUS: real engine/fibo field names (OB object, fibo top/bottom/ote, upSupport/downResistance), MoneyZone/Wicks, Binance derivatives/WS warm & zero-freeze live chart', async () => {
+  // 1) Real engine.js + fibo-zones.js shapes MUST extract non-null OB, Fibo OTE, Trendlines, MoneyZones & Wicks/Traps
+  const analyzed = {
+    '15m': {
+      orderBlocks: {
+        bullish: [{ side: 'BULL', low: 98.5, high: 99.8, state: 'FRESH', broken: false, breaker: false }],
+        bearish: [{ side: 'BEAR', low: 104.0, high: 105.2, state: 'MITIGATED', broken: false, breaker: false }]
+      },
+      recentFairValueGaps: [],
+      smcContext: {
+        dealingRange: { low: 95, high: 105, equilibrium: 100, positionPct: 32, zone: 'DISCOUNT', bandZone: 'DISCOUNT' },
+        oteReference: { longDiscountZone: { low: 97.1, high: 98.8 }, shortPremiumZone: { low: 101.2, high: 102.9 } },
+        fibLevels: { retracement: { '0.618': 98.82, '0.705': 97.95, '0.786': 97.14 } }
+      },
+      swingStructure: {
+        state: 'BULLISH', event: 'BOS_UP',
+        trendLines: {
+          upSupport: { kind: 'UP_SUPPORT', active: true, projected: { index: 79, price: 99.1, at: 1700000000000 } },
+          downResistance: { kind: 'DOWN_RESISTANCE', active: false, projected: { index: 79, price: 103.5, at: 1700000000000 } }
+        }
+      },
+      prior20High: 105, prior20Low: 95,
+      buySideLiquidity: 105, sellSideLiquidity: 95,
+      candle: { direction: 'BULL', bodyPct: 55, upperWickPct: 10, lowerWickPct: 35, rangeAtr: 1.2 },
+      breakoutEvidence: { events: [{ side: 'DOWN', level: 95, source: 'PRIOR20_LOW', outcome: 'WICK_REJECTION' }] },
+      readout: {
+        stretch: { state: 'NORMAL', zone: 'DISCOUNT', rangePosPct: 32, avwapLow: { price: 99.0 }, avwapHigh: { price: 102.4 }, ema20Atr: -0.4 },
+        effort: { state: 'DOWN_EXHAUSTION', divergence: 'BULLISH_RSI' },
+        pools: { buySide: [{ price: 105, touches: 3, status: 'UNSWEPT', distAtr: 2.1 }], sellSide: [{ price: 98.2, touches: 2, status: 'SWEPT_RECLAIMED', distAtr: -0.3 }] }
+      }
+    },
+    '5m': {
+      orderBlocks: { bullish: [], bearish: [] },
+      recentFairValueGaps: [{ side: 'BULL', low: 99.0, high: 99.6, ce50: 99.3 }],
+      candle: { direction: 'BULL', bodyPct: 62, upperWickPct: 8, lowerWickPct: 30, rangeAtr: 1.1 }
+    },
+    '1h': { breakOfStructure: 'UP', swingStructure: { state: 'BULLISH', event: 'BOS_UP' } }
+  };
+  const fibo = {
+    zones: [{ side: 'LONG', top: 100.2, bottom: 98.0, equilibrium: 99.1, ote: { from: 98.5, to: 99.4 }, state: 'WAITING' }]
+  };
+  const hc = spLib.extractHumanChart(analyzed, fibo, 99.2);
+  assert.equal(hc.orderBlocks.length, 2, 'must flatten engine.js {bullish,bearish} orderBlocks');
+  assert.equal(hc.orderBlocks[0].near, true, 'price 99.2 must be near BULL OB 98.5-99.8');
+  assert.equal(hc.fvg.length, 1, 'must fall through to 5m FVG when 15m FVG array is empty');
+  assert.equal(hc.fiboOte.zones.length, 1);
+  assert.equal(hc.fiboOte.zones[0].low, 98);
+  assert.equal(hc.fiboOte.zones[0].high, 100.2);
+  assert.equal(hc.fiboOte.inOte, true, 'price 99.2 inside active LONG Fibo OTE 98.5-99.4');
+  assert.equal(hc.fiboOte.zone, 'DISCOUNT');
+  assert.equal(hc.fiboOte.fib618, 98.82);
+  assert.equal(hc.trendLines.length, 2, 'must extract engine.js upSupport & downResistance');
+  assert.equal(hc.trendLines[0].kind, 'UP_SUPPORT');
+  assert.equal(hc.trendLines[0].price, 99.1);
+  assert.equal(hc.trendLines[0].active, true);
+  assert.equal(hc.moneyZones.avwapLow, 99);
+  assert.equal(hc.moneyZones.effort, 'DOWN_EXHAUSTION');
+  assert.equal(hc.wicksAndTraps.m5Candle.lowerWickPct, 30);
+  assert.equal(hc.wicksAndTraps.breakoutTraps.length, 1);
+
+  // 2) scanTick warms universe symbols and forwards Binance derivatives to Committee & JEV
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r220-'));
+  spLib.writeConfig(root, { enabled: true, test: false, live: false, jevEnabled: true, committeeEnabled: true });
+  const warmed = [];
+  let commDeriv = null, jevDeriv = null;
+  const c5 = mkCandles(36, 100, 0.15, { sweep: 'LOW', volSpike: true });
+  const c15 = mkCandles(36, 95, 0.25);
+  const sp = spLib.createSpartacus({
+    root, dataDir: path.join(root, 'data'),
+    testMode: () => true, armed: () => false, autoTimers: false,
+    fetchUniverse: async () => [{ symbol: 'SOLUSDT', quoteVolume: 80e6, priceChangePercent: 6 }],
+    fetchBook: async () => ({ bid: 100, ask: 100.02, bq: 50, aq: 50 }),
+    fetchFrames: async () => ({ '5m': c5, '15m': c15 }),
+    warmSymbol: sym => warmed.push(sym),
+    derivativesOf: async () => ({ available: true, oi: { delta5mPct: 1.45 }, funding: { ratePct: 0.01 } }),
+    committeeVote: async p => { commDeriv = p.derivatives; return { voters: 4, approve: 3, reject: 1, majority: 'APPROVE', votes: [] }; },
+    jevEntry: async p => { jevDeriv = p.derivatives; return { ok: true, decision: 'APPROVE', entryStyle: 'SMART_LIMIT' }; }
+  });
+  await sp.scanTick();
+  assert.deepEqual(warmed, ['SOLUSDT']);
+  assert.equal(commDeriv?.oi?.delta5mPct, 1.45, 'committee receives Binance OI/Funding derivatives');
+  assert.equal(jevDeriv?.funding?.ratePct, 0.01, 'JEV receives Binance OI/Funding derivatives');
+  assert.equal(sp.status().lastChart?.derivatives?.oi?.delta5mPct, 1.45);
+
+  // 3) Static contract checks: server.js ensureSymbol (not broken .ensure), office.html zero-freeze keepTv & offscreen preloader, office-server PNG cache
+  const bh = path.join(__dirname, '..');
+  const srv = fs.readFileSync(path.join(bh, 'server.js'), 'utf8');
+  const html = fs.readFileSync(path.join(bh, 'office-dashboard', 'public', 'office.html'), 'utf8');
+  const osrv = fs.readFileSync(path.join(bh, 'office-dashboard', 'office-server.js'), 'utf8');
+  assert.match(srv, /market\.marketStream\?\.ensureSymbol\?\./, 'must call ensureSymbol on marketStream');
+  assert.match(srv, /async function spartacusDerivatives/);
+  assert.match(srv, /function spartacusMicrostructure/);
+  assert.match(html, /const oldTv=document\.getElementById\('spTvBox'\),keepTv=!!oldTv;/, 'live chart box MUST never be destroyed on 5s refresh');
+  assert.match(html, /const pre=new Image\(\);/, 'live chart MUST preload PNG offscreen');
+  assert.match(osrv, /chartPngCache/, 'office-server caches /api/chart PNG for 15s');
 });

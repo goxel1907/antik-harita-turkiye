@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.195-R2544.219-JEV-Brain';
+const OFFICE_VERSION = '2.5.196-R2544.220-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -233,13 +233,16 @@ async function brainBinary(p, query = '') {
   const headers = TOKEN ? { authorization: 'Bearer ' + TOKEN } : {};
   const started = Date.now();
   try {
-    const r = await fetch(BRAIN_URL + p + (query ? '?' + query : ''), { method:'GET', headers, signal:AbortSignal.timeout(12000) });
+    const r = await fetch(BRAIN_URL + p + (query ? '?' + query : ''), { method:'GET', headers, signal:AbortSignal.timeout(20000) });
     const buf = Buffer.from(await r.arrayBuffer());
     return { ok:r.ok, status:r.status, data:buf, type:String(r.headers.get('content-type')||'application/octet-stream'), ms:Date.now()-started };
   } catch (e) {
     return { ok:false, status:0, data:Buffer.alloc(0), type:'application/octet-stream', error:clip(e?.cause?.code || e?.message || e,160), ms:Date.now()-started };
   }
 }
+// R2544.220: kısa süreli (15 sn) grafik PNG önbelleği + aynı istek tekilleştirme (coin/TF değişiminde takılma ve çakışmayı önler)
+const chartPngCache = new Map();
+const chartPngInFlight = new Map();
 
 async function cached(key, ttlMs, fn) {
   const hit = cache.get(key);
@@ -841,11 +844,25 @@ const server = http.createServer(async (req, res) => {
       const mode=String(u.searchParams.get('mode')||'clean').trim().toLowerCase();
       const bars=Math.max(64,Math.min(256,Number(u.searchParams.get('bars'))||128));
       const snapshotId=String(u.searchParams.get('snapshotId')||'').trim();
+      const fresh=u.searchParams.get('fresh')==='1';
       if(!/^[A-Z0-9]{1,28}USDT$/.test(symbol)) return send(res,400,{ok:false,error:'invalid symbol'});
       if(!['5m','15m'].includes(tf)) return send(res,400,{ok:false,error:'invalid tf'});
       if(!['clean','annotated','sade'].includes(mode)) return send(res,400,{ok:false,error:'invalid mode'});
-      const upstream=await brainBinary('/chart/png',new URLSearchParams({symbol,tf,mode,bars:String(bars),...(snapshotId?{snapshotId}:{}),...(u.searchParams.get('htf')==='0'?{htf:'0'}:{}),...(u.searchParams.get('pos')==='0'?{pos:'0'}:{})}).toString());
+      const qs=new URLSearchParams({symbol,tf,mode,bars:String(bars),...(snapshotId?{snapshotId}:{}),...(u.searchParams.get('htf')==='0'?{htf:'0'}:{}),...(u.searchParams.get('pos')==='0'?{pos:'0'}:{})}).toString();
+      const nowMs=Date.now();
+      const hit=!fresh&&!snapshotId?chartPngCache.get(qs):null;
+      if(hit&&nowMs-hit.at<15000)return send(res,200,hit.data,'image/png');
+      let task=chartPngInFlight.get(qs);
+      if(!task){
+        task=brainBinary('/chart/png',qs).finally(()=>{if(chartPngInFlight.get(qs)===task)chartPngInFlight.delete(qs);});
+        chartPngInFlight.set(qs,task);
+      }
+      const upstream=await task;
       if(!upstream.ok)return send(res,upstream.status||503,{ok:false,error:upstream.error||'chart unavailable'});
+      if(!snapshotId&&upstream.data?.length){
+        chartPngCache.set(qs,{at:Date.now(),data:upstream.data});
+        if(chartPngCache.size>24){const oldest=chartPngCache.keys().next().value;chartPngCache.delete(oldest);}
+      }
       return send(res,200,upstream.data,'image/png');
     }
     if (u.pathname === '/api/ping') return send(res, 200, { ok: true, officeVersion: OFFICE_VERSION, demo: DEMO, time: nowIso() });

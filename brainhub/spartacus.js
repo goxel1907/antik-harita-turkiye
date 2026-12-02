@@ -11,7 +11,7 @@ const engine = require('./engine'), chartReadoutLib = require('./chart-readout')
 const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 
-const SPARTACUS_VERSION = 'R2544.219-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.220-SPARTACUS';
 const DEFAULT_CFG = {
   enabled: true,
   test: false,
@@ -40,6 +40,7 @@ const STUB_RE = /no information|do not contain information|does not contain|cann
 const finite = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 const r4 = v => Number.isFinite(Number(v)) ? Number(Number(v).toFixed(4)) : null;
 const r2 = v => Number.isFinite(Number(v)) ? Number(Number(v).toFixed(2)) : null;
+const rPx = v => { const n = finite(v); if (n === null) return null; const a = Math.abs(n); return Number(n.toFixed(a > 0 && a < 0.1 ? 6 : a < 10 ? 4 : 2)); };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const floorStep = (v, s) => (v > 0 && s > 0 ? Number((Math.floor(v / s + 1e-10) * s).toPrecision(15)) : null);
 const tickPx = (v, t, mode) => { if (!(v > 0 && t > 0)) return null; const q = mode === 'down' ? Math.floor(v / t + 1e-10) : Math.ceil(v / t - 1e-10); return Number((q * t).toPrecision(15)); };
@@ -124,56 +125,188 @@ function normCandles(v) {
   if (Array.isArray(v.candles)) return v.candles;
   return null;
 }
-// R2544.219 İNSAN GÖZÜ GRAFİK OKUMA ÖZETİ: tüm formasyonlar, Order Bloklar, FVG CE50, Fibo OTE, onaylı trend çizgileri ve likidite havuzları
+// R2544.220 İNSAN GÖZÜ GRAFİK OKUMA ÖZETİ: tüm formasyonlar, Order Bloklar ({bullish,bearish} + dizi), FVG CE50 (15m+5m),
+// Fibo OTE (fibo-zones top/bottom/ote + smcContext dealingRange/oteReference/fibLevels), onaylı trend çizgileri (upSupport/downResistance) ve likidite havuzları
 function extractHumanChart(analyzed, fibo, px) {
   const a15 = analyzed?.['15m'] || {}, a5 = analyzed?.['5m'] || {}, a1h = analyzed?.['1h'] || {};
-  const patList = arr => (Array.isArray(arr) ? arr : []).filter(p => p && (p.name || p.type || p.pattern)).slice(0, 4).map(p => ({
+  const patList = (arr, tf) => (Array.isArray(arr) ? arr : []).filter(p => p && (p.name || p.type || p.pattern)).slice(0, 4).map(p => ({
+    tf,
     name: String(p.name || p.type || p.pattern),
     side: p.side || p.direction || null,
     status: p.status || p.state || null
   }));
-  const formations = [...patList(a15.patterns), ...patList(a5.patterns)].slice(0, 6);
-  const obsRaw = Array.isArray(a15.orderBlocks) ? a15.orderBlocks : (Array.isArray(a5.orderBlocks) ? a5.orderBlocks : []);
-  const orderBlocks = obsRaw.filter(o => o && finite(o.low) > 0 && finite(o.high) > 0).slice(-4).map(o => ({
-    side: String(o.side || o.type || '').toUpperCase().includes('BEAR') ? 'BEAR' : 'BULL',
-    low: r4(o.low), high: r4(o.high), near: px >= o.low * 0.996 && px <= o.high * 1.004
-  }));
-  const fvgsRaw = Array.isArray(a15.recentFairValueGaps) ? a15.recentFairValueGaps : (Array.isArray(a5.recentFairValueGaps) ? a5.recentFairValueGaps : []);
-  const fvg = fvgsRaw.filter(g => g && finite(g.low) > 0 && finite(g.high) > 0).slice(-3).map(g => ({
-    side: String(g.side || g.direction || '').toUpperCase().includes('BEAR') ? 'BEAR' : 'BULL',
-    low: r4(g.low), high: r4(g.high), ce50: r4(g.ce50 ?? ((g.low + g.high) / 2)),
-    near: px >= g.low * 0.996 && px <= g.high * 1.004
-  }));
+  const formations = [...patList(a15.patterns, '15m'), ...patList(a5.patterns, '5m'), ...patList(a1h.patterns, '1h')].slice(0, 6);
+
+  // engine.js orderBlocks = { bullish:[...], bearish:[...] } (dizi gelirse onu da destekle)
+  const flattenObs = (raw, tf) => {
+    const arr = Array.isArray(raw) ? raw : (raw && typeof raw === 'object' ? [...(Array.isArray(raw.bullish) ? raw.bullish : []), ...(Array.isArray(raw.bearish) ? raw.bearish : [])] : []);
+    return arr.map(o => {
+      if (!o || typeof o !== 'object') return null;
+      const lo = finite(o.low ?? o.bottom), hi = finite(o.high ?? o.top);
+      if (!(lo > 0 && hi > 0)) return null;
+      const low = Math.min(lo, hi), high = Math.max(lo, hi);
+      const broken = o.broken === true;
+      const mid = (low + high) / 2;
+      return {
+        tf,
+        side: String(o.side || o.type || '').toUpperCase().includes('BEAR') ? 'BEAR' : 'BULL',
+        low: rPx(low), high: rPx(high),
+        state: String(o.state || (broken ? (o.breaker ? 'BROKEN' : 'RECLAIMED') : (o.mitigated ? 'MITIGATED' : 'FRESH'))),
+        broken,
+        breaker: o.breaker === true,
+        near: !broken && px > 0 && px >= low * 0.994 && px <= high * 1.006,
+        distancePct: px > 0 ? r2(((px - mid) / px) * 100) : null
+      };
+    }).filter(Boolean);
+  };
+  const obSeen = new Set();
+  const orderBlocks = [...flattenObs(a15.orderBlocks, '15m'), ...flattenObs(a5.orderBlocks, '5m')]
+    .filter(o => { const k = `${o.tf}:${o.side}:${o.low}:${o.high}`; if (obSeen.has(k)) return false; obSeen.add(k); return true; })
+    .sort((a, b) => Number(a.broken) - Number(b.broken) || Math.abs(a.distancePct ?? 999) - Math.abs(b.distancePct ?? 999))
+    .slice(0, 6);
+
+  // 15m + 5m açık FVG'leri birlikte oku (15m boş olsa bile 5m FVG kaybolmaz)
+  const mapFvg = (arr, tf) => (Array.isArray(arr) ? arr : []).map(g => {
+    if (!g || typeof g !== 'object') return null;
+    const lo = finite(g.low ?? g.bottom), hi = finite(g.high ?? g.top);
+    if (!(lo > 0 && hi > 0)) return null;
+    const low = Math.min(lo, hi), high = Math.max(lo, hi);
+    return {
+      tf,
+      side: String(g.side || g.direction || '').toUpperCase().includes('BEAR') ? 'BEAR' : 'BULL',
+      low: rPx(low), high: rPx(high), ce50: rPx(g.ce50 ?? ((low + high) / 2)),
+      near: px > 0 && px >= low * 0.994 && px <= high * 1.006
+    };
+  }).filter(Boolean);
+  const fvg = [...mapFvg(a15.recentFairValueGaps, '15m'), ...mapFvg(a5.recentFairValueGaps, '5m')].slice(0, 4);
+
+  // fibo-zones.js: { side, top, bottom, equilibrium, ote:{from,to}, state } + engine.js smcContext.dealingRange & oteReference
   const smc15 = a15.smcContext || {};
-  const fibZones = (Array.isArray(fibo?.zones) ? fibo.zones : []).slice(-3).map(z => ({
-    side: z.side || z.kind || null, low: r4(Math.min(z.low, z.high)), high: r4(Math.max(z.low, z.high)),
-    inZone: px >= Math.min(z.low, z.high) * 0.998 && px <= Math.max(z.low, z.high) * 1.002
-  }));
-  const tlRaw = a15.swingStructure?.trendLines || a5.swingStructure?.trendLines || null;
+  const dr15 = smc15.dealingRange || {};
+  const oteRef = smc15.oteReference || {};
+  const fibZones = (Array.isArray(fibo?.zones) ? fibo.zones : []).slice(-4).map(z => {
+    if (!z || typeof z !== 'object') return null;
+    const zLo = finite(z.bottom ?? z.low), zHi = finite(z.top ?? z.high);
+    if (!(zLo > 0 && zHi > 0)) return null;
+    const low = Math.min(zLo, zHi), high = Math.max(zLo, zHi);
+    const o1 = finite(z.ote?.from), o2 = finite(z.ote?.to);
+    const oteLow = (o1 > 0 && o2 > 0) ? Math.min(o1, o2) : null;
+    const oteHigh = (o1 > 0 && o2 > 0) ? Math.max(o1, o2) : null;
+    const state = z.state ? String(z.state).toUpperCase() : null;
+    const active = !state || state === 'WAITING' || state === 'OPEN';
+    const inZone = active && px > 0 && px >= low * 0.998 && px <= high * 1.002;
+    const inOteBand = active && oteLow !== null && oteHigh !== null && px > 0 && px >= oteLow * 0.998 && px <= oteHigh * 1.002;
+    return {
+      side: z.side || z.kind || null,
+      low: rPx(low), high: rPx(high), eq: rPx(z.equilibrium),
+      oteLow: rPx(oteLow), oteHigh: rPx(oteHigh),
+      state, inZone, inOte: inOteBand
+    };
+  }).filter(Boolean);
+  const lOteLo = finite(oteRef.longDiscountZone?.low), lOteHi = finite(oteRef.longDiscountZone?.high);
+  const sOteLo = finite(oteRef.shortPremiumZone?.low), sOteHi = finite(oteRef.shortPremiumZone?.high);
+  const inLongOte = (lOteLo > 0 && lOteHi > 0 && px >= lOteLo * 0.998 && px <= lOteHi * 1.002) || fibZones.some(z => z.side === 'LONG' && (z.inOte || z.inZone));
+  const inShortOte = (sOteLo > 0 && sOteHi > 0 && px >= sOteLo * 0.998 && px <= sOteHi * 1.002) || fibZones.some(z => z.side === 'SHORT' && (z.inOte || z.inZone));
+  const fibRet = smc15.fibLevels?.retracement || {};
+
+  // engine.js swingStructure.trendLines = { upSupport, downResistance } (projected: { index, price, at }, active: boolean)
   const trendLines = [];
-  if (tlRaw && typeof tlRaw === 'object') {
-    for (const k of ['support', 'resistance', 'bull', 'bear']) {
-      const t = tlRaw[k];
-      if (t && (finite(t.currentPrice ?? t.price ?? t.projected) > 0)) {
-        trendLines.push({ kind: k, price: r4(t.currentPrice ?? t.price ?? t.projected), broken: t.broken === true });
-      }
+  const addTl = (tf, tlObj) => {
+    if (!tlObj || typeof tlObj !== 'object') return;
+    for (const k of ['upSupport', 'downResistance', 'support', 'resistance', 'bull', 'bear']) {
+      const t = tlObj[k];
+      if (!t || typeof t !== 'object') continue;
+      const price = finite(t.projected?.price ?? t.currentPrice ?? t.price ?? t.projected);
+      if (!(price > 0)) continue;
+      const active = t.active !== undefined ? t.active === true : t.broken !== true;
+      trendLines.push({
+        tf,
+        kind: String(t.kind || k),
+        price: rPx(price),
+        active,
+        broken: !active,
+        distancePct: px > 0 ? r2(((px - price) / px) * 100) : null
+      });
     }
-  }
+  };
+  addTl('15m', a15.swingStructure?.trendLines);
+  addTl('5m', a5.swingStructure?.trendLines);
+  addTl('1h', a1h.swingStructure?.trendLines);
+  trendLines.sort((a, b) => Number(b.active) - Number(a.active) || Math.abs(a.distancePct ?? 999) - Math.abs(b.distancePct ?? 999));
+
   const liq15 = a15.liquidity || {};
+  const ro15 = a15.readout || {}, ro5 = a5.readout || {};
+  const st15 = ro15.stretch || {}, st5 = ro5.stretch || {};
+  const poolsOf = ro => {
+    const p = ro?.pools || {};
+    const fmt = arr => (Array.isArray(arr) ? arr : []).slice(0, 2).map(x => ({
+      price: rPx(x.price), touches: x.touches ?? null, status: x.status || 'UNSWEPT', distAtr: r2(x.distAtr)
+    }));
+    return { buySide: fmt(p.buySide), sellSide: fmt(p.sellSide) };
+  };
+  const pools15 = poolsOf(ro15), pools5 = poolsOf(ro5);
+  const candleDig = c => c && typeof c === 'object' ? {
+    dir: c.direction || null, bodyPct: r2(c.bodyPct), upperWickPct: r2(c.upperWickPct), lowerWickPct: r2(c.lowerWickPct), rangeAtr: r2(c.rangeAtr)
+  } : null;
+  const boEvs = [
+    ...(Array.isArray(a5.breakoutEvidence?.events) ? a5.breakoutEvidence.events.slice(-2).map(e => ({ tf: '5m', type: e.type || e.outcome || null, direction: e.direction || e.side || null, level: rPx(e.level), source: e.source || null, barsAgo: e.barsAgo ?? null, stillInside: e.stillInside === true })) : []),
+    ...(Array.isArray(a15.breakoutEvidence?.events) ? a15.breakoutEvidence.events.slice(-2).map(e => ({ tf: '15m', type: e.type || e.outcome || null, direction: e.direction || e.side || null, level: rPx(e.level), source: e.source || null, barsAgo: e.barsAgo ?? null, stillInside: e.stillInside === true })) : [])
+  ].slice(-3);
+
   return {
     formations,
     orderBlocks,
     fvg,
-    fiboOte: { zone: smc15.zone || null, inOte: smc15.inOte === true || fibZones.some(z => z.inZone), zones: fibZones, dealingHigh: r4(smc15.dealingRange?.high), dealingLow: r4(smc15.dealingRange?.low) },
-    trendLines,
+    fiboOte: {
+      zone: dr15.zone || smc15.zone || st15.zone || null,
+      bandZone: dr15.bandZone || null,
+      positionPct: r2(dr15.positionPct ?? st15.rangePosPct),
+      inOte: smc15.inOte === true || inLongOte || inShortOte || fibZones.some(z => z.inZone || z.inOte),
+      inLongOte,
+      inShortOte,
+      zones: fibZones,
+      dealingHigh: rPx(dr15.high),
+      dealingLow: rPx(dr15.low),
+      equilibrium: rPx(dr15.equilibrium),
+      fib618: rPx(fibRet['0.618']),
+      fib705: rPx(fibRet['0.705']),
+      fib786: rPx(fibRet['0.786'])
+    },
+    trendLines: trendLines.slice(0, 4),
+    moneyZones: {
+      rangeZone: dr15.zone || st15.zone || null,
+      rangePosPct: r2(dr15.positionPct ?? st15.rangePosPct),
+      prior20High: rPx(a15.prior20High),
+      prior20Low: rPx(a15.prior20Low),
+      avwapLow: rPx(st15.avwapLow?.price ?? st5.avwapLow?.price),
+      avwapHigh: rPx(st15.avwapHigh?.price ?? st5.avwapHigh?.price),
+      ema20Atr: r2(st15.ema20Atr ?? st5.ema20Atr),
+      effort: ro15.effort?.state || ro5.effort?.state || 'NONE',
+      rsiDiv: ro15.effort?.divergence || ro5.effort?.divergence || null,
+      pools: pools15.buySide.length || pools15.sellSide.length ? pools15 : pools5
+    },
+    wicksAndTraps: {
+      m5Candle: candleDig(a5.candle),
+      m15Candle: candleDig(a15.candle),
+      breakoutTraps: boEvs
+    },
     liquidity: {
-      equalHigh: r4(liq15.equalHigh?.price), equalLow: r4(liq15.equalLow?.price),
-      buySide: r4(a15.buySideLiquidity), sellSide: r4(a15.sellSideLiquidity),
+      equalHigh: rPx(liq15.equalHigh?.price), equalLow: rPx(liq15.equalLow?.price),
+      buySide: rPx(a15.buySideLiquidity), sellSide: rPx(a15.sellSideLiquidity),
       lastSweep: liq15.lastSweep || a5.liquidity?.lastSweep || null
     },
-    bos: { m5: a5.breakOfStructure || null, m15: a15.breakOfStructure || null, h1: a1h.breakOfStructure || null },
-    squeeze: String(a5.readout?.squeeze?.state || a15.readout?.squeeze?.state || 'OFF').toUpperCase(),
-    stretch: String(a5.readout?.stretch?.state || a15.readout?.stretch?.state || 'NORMAL').toUpperCase()
+    bos: {
+      m5: a5.breakOfStructure || a5.swingStructure?.event || null,
+      m15: a15.breakOfStructure || a15.swingStructure?.event || null,
+      h1: a1h.breakOfStructure || a1h.swingStructure?.event || null
+    },
+    swingState: {
+      m5: a5.swingStructure?.state || null,
+      m15: a15.swingStructure?.state || null,
+      h1: a1h.swingStructure?.state || null
+    },
+    squeeze: String(ro5.squeeze?.state || ro15.squeeze?.state || 'OFF').toUpperCase(),
+    stretch: String(st5.state || st15.state || 'NORMAL').toUpperCase()
   };
 }
 
@@ -217,7 +350,7 @@ function evaluateCandidate({ sym, frames, ticker = null, cfg = DEFAULT_CFG } = {
     const L = side === 'LONG';
     const ro = ro5;
     const cg = (() => { try { return chartReadoutLib.locationChaseGate({ side, frames: analyzed, price: px }); } catch { return null; } })();
-    const chase = cg?.block === true ? 'HIGH' : String(ro?.chaseRisk || '').toUpperCase();
+    const chase = cg?.ok === false ? 'HIGH' : String(ro?.stretch?.chaseRisk?.[side] || '').toUpperCase();
     const stretchState = String(ro?.stretch?.state || '').toUpperCase();
     // Kovalama kalkanı: aşırı uzamış harekette kovalama yapılmaz
     if (chase === 'HIGH' || stretchState === 'EXTREME') continue;
@@ -231,30 +364,35 @@ function evaluateCandidate({ sym, frames, ticker = null, cfg = DEFAULT_CFG } = {
     const swingLo = Math.min(...win12.map(c => c.low)), swingHi = Math.max(...win12.map(c => c.high));
     const prevLo = Math.min(...k5.slice(-14, -2).map(c => c.low)), prevHi = Math.max(...k5.slice(-14, -2).map(c => c.high));
 
-    // Kurulum 1: SWEEP_RECLAIM — likidite süpürüldü ve geri alındı
-    const liqState = String(ro?.liquidity?.state || '').toUpperCase();
+    // Kurulum 1: SWEEP_RECLAIM — likidite süpürüldü ve geri alındı (fitil + likidite havuzu teyidi)
+    const poolSide = L ? (ro?.pools?.sellSide || []) : (ro?.pools?.buySide || []);
+    const poolSwept = poolSide.some(p => p && p.status === 'SWEPT_RECLAIMED' && (p.barsAgo ?? 99) <= 4);
+    const liqState = poolSwept ? 'SWEPT_RECLAIMED' : (humanChart.liquidity?.lastSweep || 'NONE');
     const wickSweep = L
       ? ((prev5.low < prevLo || last5.low < prevLo) && last5.close > prevLo && last5.close > last5.open)
       : ((prev5.high > prevHi || last5.high > prevHi) && last5.close < prevHi && last5.close < last5.open);
-    const sweepHit = wickSweep || (liqState === 'SWEPT_RECLAIMED' && (L ? last5.close > last5.open : last5.close < last5.open));
+    const sweepHit = wickSweep || (poolSwept && (L ? last5.close > last5.open : last5.close < last5.open));
 
     // Kurulum 2: FIBO_OTE_PULLBACK — 15m/1h yönünde Fibo/FVG/OB geri çekilme + 5m teyit
     const htfAlign = L ? (bias.m15 === 'BULLISH' || bias.h1 === 'BULLISH') : (bias.m15 === 'BEARISH' || bias.h1 === 'BEARISH');
-    const inOte = !!(fibo && Array.isArray(fibo.zones) && fibo.zones.some(z => z && px >= Math.min(z.low, z.high) * 0.998 && px <= Math.max(z.low, z.high) * 1.002));
-    const smc15 = analyzed?.['15m']?.smcContext || analyzed?.['15m']?.smc || {};
-    const inZone = inOte || (L ? (smc15.zone === 'DISCOUNT' || smc15.inOte === true) : (smc15.zone === 'PREMIUM' || smc15.inOte === true));
+    const drZone = humanChart.fiboOte.zone;
+    const inOte = L ? (humanChart.fiboOte.inLongOte === true) : (humanChart.fiboOte.inShortOte === true);
+    const inZone = inOte || (L ? (drZone === 'DISCOUNT' || drZone === 'BELOW_RANGE_EXTENSION') : (drZone === 'PREMIUM' || drZone === 'ABOVE_RANGE_EXTENSION'));
     const confirm5 = L ? (last5.close > last5.open && last5.close > prev5.close) : (last5.close < last5.open && last5.close < prev5.close);
     const fiboHit = htfAlign && !hardAgainst && inZone && confirm5;
 
     // Kurulum 3: OB_FVG_FORMATION — Order Block veya FVG CE50 bölgesinde formasyon / BOS teyitli tepki
-    const obNear = humanChart.orderBlocks.some(o => o.near && (L ? o.side === 'BULL' : o.side === 'BEAR'));
+    const obNear = humanChart.orderBlocks.some(o => o.near && !o.broken && (L ? o.side === 'BULL' : o.side === 'BEAR'));
     const fvgNear = humanChart.fvg.some(g => g.near && (L ? g.side === 'BULL' : g.side === 'BEAR'));
+    const tlNear = humanChart.trendLines.some(t => t.active && Math.abs(t.distancePct ?? 99) <= 0.8 && (L ? /SUPPORT|BULL/i.test(t.kind) : /RESIST|BEAR/i.test(t.kind)));
     const formAlign = humanChart.formations.some(f => {
       const sd = String(f.side || '').toUpperCase();
       return L ? (sd.includes('BULL') || sd.includes('LONG') || sd.includes('UP')) : (sd.includes('BEAR') || sd.includes('SHORT') || sd.includes('DOWN'));
     });
-    const bosAlign = L ? (humanChart.bos.m5 === 'UP' || humanChart.bos.m15 === 'UP') : (humanChart.bos.m5 === 'DOWN' || humanChart.bos.m15 === 'DOWN');
-    const obFvgHit = !hardAgainst && (obNear || fvgNear) && (confirm5 || formAlign || bosAlign);
+    const bosUp = v => v === 'UP' || v === 'BOS_UP' || v === 'CHOCH_UP';
+    const bosDn = v => v === 'DOWN' || v === 'BOS_DOWN' || v === 'CHOCH_DOWN';
+    const bosAlign = L ? (bosUp(humanChart.bos.m5) || bosUp(humanChart.bos.m15)) : (bosDn(humanChart.bos.m5) || bosDn(humanChart.bos.m15));
+    const obFvgHit = !hardAgainst && (obNear || fvgNear || tlNear) && (confirm5 || formAlign || bosAlign);
 
     // Kurulum 4: SQUEEZE_EXPANSION — sıkışma kırılımı + hacim + yön hizası
     const sqState = String(ro?.squeeze?.state || '').toUpperCase();
@@ -288,6 +426,7 @@ function evaluateCandidate({ sym, frames, ticker = null, cfg = DEFAULT_CFG } = {
     if (!hardAgainst) score += 8;
     if (inZone) score += 8;
     if (obNear || fvgNear) score += 7;
+    if (tlNear) score += 5;
     if (formAlign) score += 6;
     if (volBurst) score += 6;
     if (ro?.displacement?.ok) score += 6;
@@ -395,7 +534,7 @@ function createSpartacus({
   root, dataDir = null, transport = null, credentials = () => null, credentialsReady = c => !!c,
   armed = () => false, testMode = () => true, topUp = async () => {}, symbolBusy = () => false,
   fetchFrames = null, fetchBook = null, fetchUniverse = null, goxelCheck = null,
-  microstructureOf = null, liquidationsOf = null, committeeVote = null, committeeStatus = null,
+  microstructureOf = null, liquidationsOf = null, derivativesOf = null, warmSymbol = null, committeeVote = null, committeeStatus = null,
   jevEntry = null, jevManage = null, jevStatus = null, balance = () => null,
   journal = () => {}, recordLearning = () => {}, log = () => {}, clock = () => Date.now(), autoTimers = true
 } = {}) {
@@ -761,6 +900,10 @@ function createSpartacus({
         spreadBps: null, setup: null, side: null, formations: 0
       }));
       lastUniverse = uniRows;
+      // R2544.220: tüm aday evreni WebSocket emir defteri / aggTrade / forceOrder akışına önceden abone et
+      if (typeof warmSymbol === 'function') {
+        for (const u of uniRows) if (/^[A-Z0-9]{1,28}USDT$/.test(u.sym)) { try { warmSymbol(u.sym); } catch {} }
+      }
 
       for (let idx = 0; idx < list.length; idx++) {
         const item = list[idx], uRow = uniRows[idx];
@@ -797,16 +940,18 @@ function createSpartacus({
         }
         const micro = typeof microstructureOf === 'function' ? await Promise.resolve(microstructureOf(sym, cand.side)).catch(() => null) : null;
         if (String(micro?.state || '').toUpperCase() === 'TRAP_RISK_HIGH') {
-          block('SPARTACUS_MICRO_TRAP', sym, { side: cand.side, state: micro.state }); continue;
+          block('SPARTACUS_MICRO_TRAP', sym, { side: cand.side, state: micro.state, why: micro.trapReason || null }); continue;
         }
         const liq = typeof liquidationsOf === 'function' ? await Promise.resolve(liquidationsOf(sym, cand.px)).catch(() => null) : null;
+        const deriv = typeof derivativesOf === 'function' ? await Promise.resolve(derivativesOf(sym)).catch(() => null) : null;
+        lastChart = { sym, at: clock(), tier: uRow.tier, rank: uRow.rank, side: cand.side, setup: cand.setup, humanChart: cand.humanChart, derivatives: deriv, micro, liq };
 
         // Çark 5: Ücretsiz kurul oyu — tüm sağlıklı & tutarlı modeller masada!
         let comm = null;
         if (cfg.committeeEnabled && typeof committeeVote === 'function') {
           try {
             telemetry.committeeCalls++;
-            comm = await committeeVote({ sym, cand, gx, micro, liq });
+            comm = await committeeVote({ sym, cand, gx, micro, liq, derivatives: deriv });
             if (comm) lastCommittee = { at: clock(), sym, side: cand.side, setup: cand.setup, ...comm };
           } catch {}
         }
@@ -818,7 +963,7 @@ function createSpartacus({
           const brainCtx = brain.jevContext(sym, cand.side, cand.setup);
           const kbSlice = knowledge.entries.slice(0, 6);
           try {
-            jev = await jevEntry({ sym, candidate: cand, book, goxel: gx, microstructure: micro, liquidations: liq, committee: comm, brain: brainCtx, knowledge: kbSlice, userSettings: { marginQuote: cfg.marginQuote, leverage: cfg.leverage, entryMode: cfg.entryMode } });
+            jev = await jevEntry({ sym, candidate: cand, book, goxel: gx, microstructure: micro, liquidations: liq, derivatives: deriv, committee: comm, brain: brainCtx, knowledge: kbSlice, userSettings: { marginQuote: cfg.marginQuote, leverage: cfg.leverage, entryMode: cfg.entryMode } });
           } catch (e) { jev = { ok: false, reason: String(e?.message || e).slice(0, 100) }; }
           if (jev && jev.ok) {
             telemetry.jevOk++;

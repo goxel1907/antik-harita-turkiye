@@ -2117,7 +2117,7 @@ async function anToggle(a){
 // R2544.219 SPARTACUS STUDIO — en üst tek ana komuta merkezi (JEV Komutanı + Ajanlar + Model Masası + Top 6/Aday + TradingView Grafik + Beyin)
 const SP_SETUP_TR={SWEEP_RECLAIM:'Likidite Süpürme + Geri Alım',FIBO_OTE_PULLBACK:'Fibo OTE Geri Çekilme',OB_FVG_FORMATION:'Order Block / FVG + Formasyon',SQUEEZE_EXPANSION:'Sıkışma Kırılımı'};
 const SP_WHY_TR={STOP:'stop',KAR_STOPU:'kâr stopu',BORSA:'borsa kapanışı',JEV_CIK:'JEV çıkışı',NO_STOP_CLOSE:'stop kurulamadı',BASABAS:'başabaş',IZ_SUREN:'iz süren'};
-const SP_TV={sym:'',tf:'15m',mode:'annotated',z:1,x:0,y:0,lastUrl:'',lastAt:0};
+const SP_TV={sym:'',tf:'15m',mode:'annotated',z:1,x:0,y:0,lastUrl:'',loadedUrl:'',lastAt:0,loading:false,seq:0,userPicked:false};
 function spFmtUsd(v){const n=Number(v);if(!Number.isFinite(n))return '—';const c=n>0?'an-pos':n<0?'an-neg':'';return `<span class="${c}">${n>0?'+':''}${n.toFixed(2)} $</span>`;}
 function spFmtR(v){const n=Number(v);if(!Number.isFinite(n))return '—';const c=n>0?'an-pos':n<0?'an-neg':'';return `<span class="${c}">${n>0?'+':''}${n.toFixed(2)}R</span>`;}
 function spCommanderSvg(){
@@ -2147,13 +2147,41 @@ function spApplyTvZoom(){
   img.style.transform=`translate(${SP_TV.x}px,${SP_TV.y}px) scale(${SP_TV.z})`;
   const zl=document.getElementById('spTvZoomLbl');if(zl)zl.textContent=SP_TV.z.toFixed(1)+'x';
 }
-function spRefreshChart(force){
+function spSyncTvButtons(){
+  const setOn=(id,on)=>{const b=document.getElementById(id);if(b)b.classList.toggle('on',!!on);};
+  setOn('spTv5m',SP_TV.tf==='5m');setOn('spTv15m',SP_TV.tf==='15m');
+  setOn('spTvAnn',SP_TV.mode==='annotated');setOn('spTvSade',SP_TV.mode==='sade');
+}
+function spRefreshChart(force,freshBypass){
   const img=document.getElementById('spTvImg');if(!img||!SP_TV.sym)return;
   const now=Date.now();
   const base=`/api/chart?symbol=${encodeURIComponent(SP_TV.sym)}&tf=${encodeURIComponent(SP_TV.tf)}&mode=${encodeURIComponent(SP_TV.mode)}&htf=1&pos=1&bars=128`;
-  if(!force&&SP_TV.lastUrl===base&&now-SP_TV.lastAt<12000)return;
-  SP_TV.lastUrl=base;SP_TV.lastAt=now;
-  img.src=base+'&_t='+now;
+  if(!force){
+    if(SP_TV.loading)return;
+    if(SP_TV.loadedUrl===base&&now-SP_TV.lastAt<25000)return;
+  }
+  const seq=++SP_TV.seq;
+  SP_TV.loading=true;SP_TV.lastUrl=base;SP_TV.lastAt=now;
+  const st=document.getElementById('spTvStatus');
+  if(st)st.textContent=SP_TV.loadedUrl?'⏳ Güncelleniyor…':'⏳ Grafik çiziliyor…';
+  const url=base+(freshBypass?'&fresh=1':'')+'&_t='+now;
+  const pre=new Image();
+  pre.onload=()=>{
+    if(seq!==SP_TV.seq)return;
+    SP_TV.loading=false;SP_TV.loadedUrl=base;SP_TV.lastAt=Date.now();
+    const cur=document.getElementById('spTvImg');
+    if(cur){cur.src=pre.src;cur.style.opacity='1';}
+    const sEl=document.getElementById('spTvStatus');
+    if(sEl)sEl.textContent='● Canlı '+new Date().toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+    spApplyTvZoom();
+  };
+  pre.onerror=()=>{
+    if(seq!==SP_TV.seq)return;
+    SP_TV.loading=false;
+    const sEl=document.getElementById('spTvStatus');
+    if(sEl)sEl.textContent='⚠ Grafik gecikti — 25 sn sonra tekrar denenecek';
+  };
+  pre.src=url;
 }
 function renderSpartacus(s){
   const el=document.getElementById('spartacusHost'),badge=document.getElementById('spBadge');if(!el)return;
@@ -2234,38 +2262,47 @@ function renderSpartacus(s){
     `<table><tr><th>coin</th><th>yön</th><th>kip</th><th>kurulum</th><th>dolum</th><th>giriş</th><th>anlık</th><th>stop</th><th>anlık kâr</th><th>tepe MFE</th><th>kayma</th><th>stop fazı</th><th>JEV</th></tr>`+
     (openRows||'<tr><td colspan="13" class="an-mut">Şu an açık SPARTACUS pozisyonu yok — Top 6 + Top 1-2-3 adayları taranıyor.</td></tr>')+`</table></div>`;
 
-  // 5) CANLI TRADINGVIEW TARZI İNSAN GÖZÜ GRAFİK OKUMA
+  // 5) CANLI TRADINGVIEW TARZI İNSAN GÖZÜ GRAFİK OKUMA (R2544.220: #spTvBox asla silinmez, arka planda ön yükleme ile sıfır takılma!)
   const chartChoices=[];
   const addC=sym=>{const z=String(sym||'').toUpperCase();if(/^[A-Z0-9]{1,28}USDT$/.test(z)&&!chartChoices.includes(z))chartChoices.push(z);};
   for(const l of open)addC(l.sym);
   if(sp.lastChart?.sym)addC(sp.lastChart.sym);
   for(const u of uni)addC(u.sym);
+  if(SP_TV.sym)addC(SP_TV.sym);
   if(!chartChoices.length)addC('BTCUSDT');
-  if(!SP_TV.sym||!chartChoices.includes(SP_TV.sym))SP_TV.sym=chartChoices[0];
-  const hc=sp.lastChart?.humanChart||null;
+  if(!SP_TV.sym||(!SP_TV.userPicked&&!chartChoices.includes(SP_TV.sym)))SP_TV.sym=chartChoices[0];
+  const hc=sp.lastChart?.humanChart||null,lcD=sp.lastChart?.derivatives||null,lcM=sp.lastChart?.micro||null,lcL=sp.lastChart?.liq||null;
+  const tlTr=k=>/UP_SUPPORT|SUPPORT|BULL/i.test(k)?'Yükselen Destek':/DOWN_RESIST|RESIST|BEAR/i.test(k)?'Düşen Direnç':k;
   const hcPills=hc?[
-    `Formasyon: ${(hc.formations||[]).map(f=>f.name).join(', ')||'taranıyor'}`,
-    `Order Blok: ${(hc.orderBlocks||[]).length} (${(hc.orderBlocks||[]).filter(o=>o.near).length} temas)`,
+    `Formasyon: ${(hc.formations||[]).map(f=>(f.tf?f.tf+' ':'')+f.name).join(', ')||'taranıyor'}`,
+    `Order Blok: ${(hc.orderBlocks||[]).filter(o=>!o.broken).length} aktif / ${(hc.orderBlocks||[]).length} (${(hc.orderBlocks||[]).filter(o=>o.near).length} temas)`,
     `FVG CE50: ${(hc.fvg||[]).length} (${(hc.fvg||[]).filter(g=>g.near).length} temas)`,
-    `Fibo OTE: ${hc.fiboOte?.inOte?'BÖLGEDE ✓':(hc.fiboOte?.zone||'—')}`,
-    `Trend Çizgisi: ${(hc.trendLines||[]).map(t=>t.kind+':'+t.price).join(' • ')||'—'}`,
-    `BOS: 5m ${hc.bos?.m5||'—'} / 15m ${hc.bos?.m15||'—'}`,
-    `Likidite: ${hc.liquidity?.lastSweep||'temiz'} (EqH ${hc.liquidity?.equalHigh??'—'} / EqL ${hc.liquidity?.equalLow??'—'})`,
-    `Sıkışma: ${hc.squeeze||'OFF'} • Uzama: ${hc.stretch||'NORMAL'}`
-  ].map((t,i)=>`<span class="${i<4?'hi':''}">${esc(t)}</span>`).join(''):'<span class="an-mut">İlk 5m/15m mum okuması tamamlanınca formasyon, OB, FVG, Fibo ve trend çizgileri burada görünür.</span>';
-  const tvBox=`<div class="an-box sp-full" id="spTvBox"><h4>📈 Canlı İnsan Gözü Grafik Okuma (TradingView Tarzı • OB • FVG • Fibo OTE • Trend Çizgileri • Formasyonlar)</h4>`+
+    `Fibo OTE: ${hc.fiboOte?.inOte?'BÖLGEDE ✓':(hc.fiboOte?.zone||'—')}${hc.fiboOte?.positionPct!=null?' (%'+hc.fiboOte.positionPct+')':''}${hc.fiboOte?.fib618?' • 0.618:'+hc.fiboOte.fib618:''}`,
+    `Trend Çizgisi: ${(hc.trendLines||[]).filter(t=>t.active!==false).map(t=>`${t.tf||''} ${tlTr(t.kind)}:${t.price}`).join(' • ')||'henüz kırılmamış çizgi yok'}`,
+    `BOS/Yapı: 5m ${hc.bos?.m5||'—'} / 15m ${hc.bos?.m15||'—'} (${hc.swingState?.m15||'—'})`,
+    `Money Zone: ${hc.moneyZones?.rangeZone||'—'}${hc.moneyZones?.avwapLow?' • AVWAP↑:'+hc.moneyZones.avwapLow:''}${hc.moneyZones?.avwapHigh?' • AVWAP↓:'+hc.moneyZones.avwapHigh:''}${hc.moneyZones?.effort&&hc.moneyZones.effort!=='NONE'?' • '+hc.moneyZones.effort:''}`,
+    `Fitil & Tuzak: 5m üst%${hc.wicksAndTraps?.m5Candle?.upperWickPct??'—'}/alt%${hc.wicksAndTraps?.m5Candle?.lowerWickPct??'—'}${hc.wicksAndTraps?.breakoutTraps?.length?' • '+hc.wicksAndTraps.breakoutTraps.length+' kırılım olayı':''}`,
+    lcD?.available?`Binance Türev: OI 5dk ${lcD.oi?.delta5mPct!=null?(lcD.oi.delta5mPct>0?'+':'')+lcD.oi.delta5mPct+'%':'—'} • Funding ${lcD.funding?.ratePct!=null?lcD.funding.ratePct+'%':'—'} • Taker ${lcD.takerBuySellRatio??'—'} • TopL/S ${lcD.topTraderPosLS??'—'}`:`Binance Türev: tarama bekleniyor`,
+    `L2 & Likidasyon: ${lcM?.available?(lcM.trapReason||lcM.state)+(lcM.depth20Imbalance!=null?' • D20:'+lcM.depth20Imbalance:''):'akış ısınıyor'} • 24s Liq:${lcL?.events24h??0}${hc.liquidity?.lastSweep?' • '+hc.liquidity.lastSweep:''}`
+  ].map((t,i)=>`<span class="${i<5?'hi':''}">${esc(t)}</span>`).join(''):'<span class="an-mut">İlk 5m/15m mum okuması tamamlanınca formasyon, OB, FVG, Fibo OTE, trend çizgileri, Money Zone, Binance OI/Funding ve fitil tuzakları burada görünür.</span>';
+  const lastLblHtml=`Okunan son analiz: <b>${esc(sp.lastChart?.sym?sp.lastChart.sym.replace(/USDT$/,''):'—')}</b>${sp.lastChart?.setup?' • '+esc(SP_SETUP_TR[sp.lastChart.setup]||sp.lastChart.setup):''}`;
+  const symOptsHtml=chartChoices.map(c=>`<option value="${esc(c)}"${c===SP_TV.sym?' selected':''}>${esc(c.replace(/USDT$/,''))}/USDT</option>`).join('');
+  const symSig=chartChoices.join(',');
+  const tvBox=`<div class="an-box sp-full" id="spTvBox"><h4>📈 Canlı İnsan Gözü Grafik Okuma (TradingView Tarzı • OB • FVG • Fibo OTE • Trend • Money Zone • OI/Funding • Tuzaklar)</h4>`+
     `<div class="sp-tv-bar">`+
-      `<select id="spTvSym">${chartChoices.map(c=>`<option value="${esc(c)}"${c===SP_TV.sym?' selected':''}>${esc(c.replace(/USDT$/,''))}/USDT</option>`).join('')}</select>`+
+      `<select id="spTvSym" data-sig="${esc(symSig)}">${symOptsHtml}</select>`+
       `<button type="button" id="spTv5m" class="${SP_TV.tf==='5m'?'on':''}">5 dk</button>`+
       `<button type="button" id="spTv15m" class="${SP_TV.tf==='15m'?'on':''}">15 dk</button>`+
       `<button type="button" id="spTvAnn" class="${SP_TV.mode==='annotated'?'on':''}">Tam Açıklamalı (OB/FVG/Fibo/Trend)</button>`+
       `<button type="button" id="spTvSade" class="${SP_TV.mode==='sade'?'on':''}">Sade</button>`+
       `<button type="button" id="spTvZin">＋</button><button type="button" id="spTvZout">－</button><button type="button" id="spTvZrst">1x</button>`+
+      `<button type="button" id="spTvReload" title="Grafiği şimdi yenile">↻ Yenile</button>`+
       `<span class="an-mut" id="spTvZoomLbl">${SP_TV.z.toFixed(1)}x</span>`+
-      `<span class="an-mut">Okunan son analiz: <b>${esc(sp.lastChart?.sym?sp.lastChart.sym.replace(/USDT$/,''):'—')}</b>${sp.lastChart?.setup?' • '+esc(SP_SETUP_TR[sp.lastChart.setup]||sp.lastChart.setup):''}</span>`+
+      `<span class="an-mut" id="spTvStatus">⏳ Hazırlanıyor…</span>`+
+      `<span class="an-mut" id="spTvLastLbl">${lastLblHtml}</span>`+
     `</div>`+
-    `<div class="sp-tv-vp" id="spTvVp"><img id="spTvImg" alt="SPARTACUS canlı grafik"></div>`+
-    `<div class="sp-hc-pills">${hcPills}</div></div>`;
+    `<div class="sp-tv-vp" id="spTvVp"><img id="spTvImg" alt="SPARTACUS canlı grafik" style="opacity:.85;transition:opacity .2s"></div>`+
+    `<div class="sp-hc-pills" id="spHcPills">${hcPills}</div></div>`;
 
   // 6) AJANLAR, OFİS ÇALIŞANLARI VE ÜCRETSİZ MODEL MASASI
   const agHtml=agents.map(a=>{
@@ -2310,10 +2347,17 @@ function renderSpartacus(s){
   const autoBox=`<div class="an-box sp-full"><h4>🔬 Birleşik Beyin Otopsileri — Her Kapanan İşlemden Çıkan Ders</h4><table><tr><th>saat</th><th>coin</th><th>yön</th><th>kip</th><th>çıkış</th><th>sonuç</th><th style="text-align:left">otopsi dersi</th></tr>${autos||'<tr><td colspan="7" class="an-mut">Henüz kapanan SPARTACUS işlemi yok — ilk kapanışta otopsi burada oluşur.</td></tr>'}</table></div>`;
 
   const oldBar=document.getElementById('spBar'),keepBar=!!(oldBar&&(oldBar.dataset.dirty==='1'||oldBar.contains(document.activeElement)));
-  const oldTv=document.getElementById('spTvBox'),keepTv=!!(oldTv&&SP_TV.z>1);
+  const oldTv=document.getElementById('spTvBox'),keepTv=!!oldTv;
   el.innerHTML=heroHtml+walletStrip+(keepBar?'<div id="spBarSlot"></div>':barHtml)+gearHtml+`<div class="sp-grid">`+openBox+(keepTv?'<div id="spTvSlot" class="sp-full"></div>':tvBox)+agentsBox+radarBox+cardStat('TEST Karnesi (kâğıt)',ts,'gerçek fiyat • %0,02/%0,05 ücret')+cardStat('CANLI Karnesi (Binance)',ls,'gerçek para • gerçek dolum & kayma')+matrixBox+decBox+autoBox+`</div>`;
   if(keepBar){const sl=document.getElementById('spBarSlot');if(sl)sl.replaceWith(oldBar);}
-  if(keepTv){const sl=document.getElementById('spTvSlot');if(sl)sl.replaceWith(oldTv);}
+  if(keepTv){
+    const sl=document.getElementById('spTvSlot');if(sl)sl.replaceWith(oldTv);
+    const sEl=document.getElementById('spTvSym');
+    if(sEl&&sEl.dataset.sig!==symSig&&document.activeElement!==sEl){sEl.innerHTML=symOptsHtml;sEl.value=SP_TV.sym;sEl.dataset.sig=symSig;}
+    const ll=document.getElementById('spTvLastLbl');if(ll)ll.innerHTML=lastLblHtml;
+    const hp=document.getElementById('spHcPills');if(hp)hp.innerHTML=hcPills;
+    spSyncTvButtons();
+  }
   const wire=(id,fn)=>{const b=document.getElementById(id);if(b)b.onclick=fn;};
   wire('spBtnGoLive',()=>spDirectStart('LIVE'));
   wire('spBtnGoTest',()=>spDirectStart('TEST'));
@@ -2331,13 +2375,14 @@ function renderSpartacus(s){
     maxSpreadBps:Number(document.getElementById('spSpread').value),
     entryMode:document.getElementById('spEntry').value
   }));
-  // TradingView-style interactive chart controls
+  // TradingView-style interactive chart controls (sıfır DOM yıkımı, anlık ön yükleme)
   const symSel=document.getElementById('spTvSym');
-  if(symSel)symSel.onchange=()=>{SP_TV.sym=symSel.value;SP_TV.z=1;SP_TV.x=0;SP_TV.y=0;spRefreshChart(true);spApplyTvZoom();};
-  wire('spTv5m',()=>{SP_TV.tf='5m';spRefreshChart(true);renderSpartacus(last);});
-  wire('spTv15m',()=>{SP_TV.tf='15m';spRefreshChart(true);renderSpartacus(last);});
-  wire('spTvAnn',()=>{SP_TV.mode='annotated';spRefreshChart(true);renderSpartacus(last);});
-  wire('spTvSade',()=>{SP_TV.mode='sade';spRefreshChart(true);renderSpartacus(last);});
+  if(symSel)symSel.onchange=()=>{SP_TV.sym=symSel.value;SP_TV.userPicked=true;SP_TV.z=1;SP_TV.x=0;SP_TV.y=0;spRefreshChart(true,false);spApplyTvZoom();};
+  wire('spTv5m',()=>{SP_TV.tf='5m';spSyncTvButtons();spRefreshChart(true,false);});
+  wire('spTv15m',()=>{SP_TV.tf='15m';spSyncTvButtons();spRefreshChart(true,false);});
+  wire('spTvAnn',()=>{SP_TV.mode='annotated';spSyncTvButtons();spRefreshChart(true,false);});
+  wire('spTvSade',()=>{SP_TV.mode='sade';spSyncTvButtons();spRefreshChart(true,false);});
+  wire('spTvReload',()=>{spRefreshChart(true,true);});
   wire('spTvZin',()=>{SP_TV.z=Math.min(6,SP_TV.z*1.3);spApplyTvZoom();});
   wire('spTvZout',()=>{SP_TV.z=Math.max(1,SP_TV.z/1.3);spApplyTvZoom();});
   wire('spTvZrst',()=>{SP_TV.z=1;SP_TV.x=0;SP_TV.y=0;spApplyTvZoom();});

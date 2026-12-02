@@ -1780,10 +1780,10 @@ async function anlikCommitteePreauth({coins=[],permitSec=150,karne=null}={}){
   return {ok:true,perms,voters:votes.length};
 }
 const anlik=createAnlikLane({root:ROOT,jevPreauth:jev.sovereignAnlikPreauth,goxelCheck:s=>live.anlikGoxel(s),committeePreauth:anlikCommitteePreauth,executor:live.anlikExec,jevDuayen:jev.sovereignAnlikDuayen,journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data')});
-// R2544.219 SPARTACUS STRATEJİSİ — Top 6 + Top 1-2-3 Aday Avı + İnsan Gözü Grafik (OB/FVG/Fibo/Trend/Formasyon) + Goxel + Mikroyapı + Tüm Sağlıklı Ücretsiz Modeller + Temiz GitHub + Kalıcı Otopsi Beyni + JEV Komutanı
-async function spartacusCommitteeVote({sym,cand,gx,micro,liq}={}){
-  const system='You are a consistent free-model member on the SPARTACUS trading table. Evaluate this '+cand.side+' '+cand.setup+' setup on '+sym+' using its human-eye chart reading (formations, Order Blocks, FVG, Fibo OTE, trendlines, liquidity), Goxel, microstructure and liquidations. Reply ONLY JSON: {"vote":"APPROVE|REJECT","why":"short"}';
-  const prompt=JSON.stringify({sym,tier:cand.tier||null,rank:cand.rank??null,cand:{side:cand.side,setup:cand.setup,px:cand.px,stopPx:cand.stopPx,targetPx:cand.targetPx,rr:cand.rr,bias:cand.bias,rsi15:cand.rsi15},humanChart:cand.humanChart||null,gx,micro,liq});
+// R2544.220 SPARTACUS STRATEJİSİ — Top 6 + Top 1-2-3 Aday Avı + İnsan Gözü Grafik (OB/FVG/Fibo/Trend/Formasyon/MoneyZone/Fitil-Tuzak) + Binance Türev (OI/Funding/Taker/TopTrader) + Goxel + L2 Mikroyapı & Likidasyon + Tüm Sağlıklı Ücretsiz Modeller + Temiz GitHub + Kalıcı Otopsi Beyni + JEV Komutanı
+async function spartacusCommitteeVote({sym,cand,gx,micro,liq,derivatives=null}={}){
+  const system='You are a consistent free-model member on the SPARTACUS trading table. Evaluate this '+cand.side+' '+cand.setup+' setup on '+sym+' using its full human-eye chart (formations, Order Blocks, FVG CE50, Fibo OTE, trendlines, range/moneyZones, wicks/breakout traps), Binance derivatives (OI delta, funding, taker ratio, top-trader L/S, OI-modeled liquidation density), Goxel, public L2 microstructure (depth imbalance, walls, absorption, liquidity pulls) and observed liquidations. Reply ONLY JSON: {"vote":"APPROVE|REJECT","why":"short"}';
+  const prompt=JSON.stringify({sym,tier:cand.tier||null,rank:cand.rank??null,cand:{side:cand.side,setup:cand.setup,px:cand.px,stopPx:cand.stopPx,targetPx:cand.targetPx,rr:cand.rr,bias:cand.bias,rsi15:cand.rsi15},humanChart:cand.humanChart||null,derivatives,gx,micro,liq});
   const parse=t=>{try{const m=String(t||'').match(/\{[\s\S]*\}/);const j=JSON.parse(m?m[0]:'');const v=String(j?.vote||'').toUpperCase();return ['APPROVE','REJECT'].includes(v)?{ok:true,vote:v,why:String(j?.why||'').slice(0,80)}:{ok:false};}catch{return {ok:false};}};
   const st=deskCommittee.status?.()||{};
   const healthyCnt=(Array.isArray(st.members)?st.members:[]).filter(m=>m&&m.healthy).length;
@@ -1854,13 +1854,76 @@ async function spartacusFetchFrames(sym){
   if(out['5m']&&out['15m']){spFrameCache.set(sym,{at:now,frames:out});if(spFrameCache.size>60){const k=spFrameCache.keys().next().value;spFrameCache.delete(k);}}
   return out;
 }
+function spartacusMicrostructure(sym,side){
+  try{
+    market.marketStream?.ensureSymbol?.(sym);
+    market.marketStream?.ensureLocalL2?.(sym);
+    const snap=market.marketStream?.snapshot?.(sym);
+    if(!snap||!snap.available)return {available:false,note:'STREAM_WARMING'};
+    const dyn=snap.depthDynamics||{},soft=snap.depthSoftContext||{},f30=snap.orderFlow?.windows?.['30s']||null;
+    const abs=dyn.absorption?.available?dyn.absorption:null;
+    const pulls=Array.isArray(dyn.possibleLiquidityPulls)?dyn.possibleLiquidityPulls.slice(0,3):[];
+    const repl=Array.isArray(dyn.replenishment)?dyn.replenishment.slice(0,2):[];
+    const L=side==='LONG';
+    const oppAbs=abs&&((L&&abs.type==='BUY_AGGRESSION_ABSORBED_AT_ASK')||(!L&&abs.type==='SELL_AGGRESSION_ABSORBED_AT_BID'));
+    const supPull=pulls.some(p=>L?p.side==='BID':p.side==='ASK');
+    let state='NEUTRAL',trapReason=null;
+    if(oppAbs&&Number(abs.confidence)>=0.78){state='TRAP_RISK_HIGH';trapReason=abs.type;}
+    else if(oppAbs||supPull){state='TRAP_WARN';trapReason=oppAbs?abs.type:'SUPPORT_WALL_PULLED';}
+    return {
+      available:true,state,trapReason,
+      spreadBps:snap.spreadBps??null,depth20Imbalance:snap.depth20Imbalance??null,
+      cvdQuote120s:snap.cvdQuote120s??null,cvdTrades120s:snap.cvdTrades120s??null,
+      flow30s:f30?{buyRatio:f30.buyRatio??null,sellRatio:f30.sellRatio??null,priceMoveBps:f30.priceMoveBps??null,trades:f30.trades??0}:null,
+      wallPressure:soft.wallPressure??null,bidWallShare:soft.bidWallShare??null,askWallShare:soft.askWallShare??null,micropriceBps:soft.micropriceBps??null,
+      absorption:abs,possibleLiquidityPulls:pulls,replenishment:repl,
+      bidWalls:Array.isArray(dyn.bidWalls)?dyn.bidWalls.slice(0,2):[],
+      askWalls:Array.isArray(dyn.askWalls)?dyn.askWalls.slice(0,2):[],
+      liqCascade:snap.observedLiquidations?.cascade?.available?snap.observedLiquidations.cascade:null,
+      semantics:'HEURISTIC_PUBLIC_L2_AGGTRADE_FOOTPRINT_NOT_MM_IDENTITY'
+    };
+  }catch{return null;}
+}
+function spartacusLiquidations(sym,px){
+  try{
+    const cl=market.liquidationHistory?.clusters?.(sym,px)||null;
+    const wsObs=market.marketStream?.snapshot?.(sym)?.observedLiquidations||null;
+    return {
+      events24h:cl?.totalEvents??0,
+      above24h:cl?.above?.slice(0,3)||[],
+      below24h:cl?.below?.slice(0,3)||[],
+      ws15m:wsObs&&wsObs.count>0?{count:wsObs.count,longQuote:wsObs.longLiquidatedQuote,shortQuote:wsObs.shortLiquidatedQuote,cascade:wsObs.cascade?.available?wsObs.cascade:null,zones:(wsObs.zones||[]).slice(0,3)}:null,
+      semantics:'OBSERVED_BINANCE_FORCE_ORDER_ONLY'
+    };
+  }catch{return null;}
+}
+async function spartacusDerivatives(sym){
+  try{
+    const d=await market.derivativesContext(sym);
+    if(!d||!d.available)return {available:false};
+    const mk=Number(d.funding?.markPrice),ix=Number(d.funding?.indexPrice);
+    const basisBps=Number.isFinite(mk)&&Number.isFinite(ix)&&ix>0?Number((((mk-ix)/ix)*1e4).toFixed(2)):null;
+    return {
+      available:true,
+      oi:{current:d.openInterest?.current??null,delta5mPct:d.openInterest?.delta5mPct??null,valueUsd:d.openInterest?.valueLast??null},
+      funding:{ratePct:d.funding?.lastFundingRate!=null?Number((d.funding.lastFundingRate*100).toFixed(4)):null,basisBps,markPrice:d.funding?.markPrice??null},
+      takerBuySellRatio:d.taker?.buySellRatio??null,
+      topTraderPosLS:d.topTraderPosition?.longShortRatio??null,
+      topTraderAccLS:d.topTraderAccount?.longShortRatio??null,
+      globalAccLS:d.globalAccount?.longShortRatio??null,
+      modeledLiqDensity:d.modeledLiquidation?.available?{estimated:true,events:d.modeledLiquidation.events,density:d.modeledLiquidation.density}:null
+    };
+  }catch{return null;}
+}
 const spartacus=createSpartacus({
   root:ROOT,dataDir:require('path').join(ROOT,'data'),...live.spartacusDeps(),
   fetchUniverse:spartacusFetchUniverse,
   fetchFrames:spartacusFetchFrames,
   fetchBook:async sym=>{const r=await (await fetch('https://fapi.binance.com/fapi/v1/ticker/bookTicker?symbol='+encodeURIComponent(sym),{signal:AbortSignal.timeout(6000)})).json();return r&&Number(r.bidPrice)>0?{bid:Number(r.bidPrice),ask:Number(r.askPrice),bq:Number(r.bidQty)||null,aq:Number(r.askQty)||null}:null;},
-  microstructureOf:(sym,side)=>{try{market.marketStream?.ensure?.(sym);const snap=market.marketStream?.snapshot?.(sym);if(!snap||!snap.available)return {available:false,note:'STREAM_WARMING'};return {available:true,spreadBps:snap.spreadBps??null,cvdQuote:snap.orderFlow?.cvdQuote??null,buyShare:snap.orderFlow?.buyShare??null,state:snap.preEntryAdverseSelection?.[side==='LONG'?'long':'short']?.state||'NEUTRAL'};}catch{return null;}},
-  liquidationsOf:(sym,px)=>{try{const cl=market.liquidationHistory?.clusters?.(sym,px);return cl&&cl.totalEvents>0?{events:cl.totalEvents,above:cl.above?.slice(0,2)||[],below:cl.below?.slice(0,2)||[]}:{events:0,note:'NO_RECENT_LIQ_CLUSTERS'};}catch{return null;}},
+  warmSymbol:sym=>{try{market.marketStream?.ensureSymbol?.(sym);market.marketStream?.ensureLocalL2?.(sym);}catch{}},
+  microstructureOf:spartacusMicrostructure,
+  liquidationsOf:spartacusLiquidations,
+  derivativesOf:spartacusDerivatives,
   committeeVote:spartacusCommitteeVote,committeeStatus:spartacusCommitteeStatus,jevEntry:jev.sovereignSpartacusEntry,jevManage:jev.sovereignSpartacusManage,jevStatus:spartacusJevStatus,log
 });
 live.registerSpartacus(spartacus);
@@ -2807,7 +2870,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.219';
+const RUNTIME_RELEASE='R2544.220';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);
