@@ -1782,9 +1782,9 @@ async function anlikCommitteePreauth({coins=[],permitSec=150,karne=null}={}){
 const anlik=createAnlikLane({root:ROOT,jevPreauth:jev.sovereignAnlikPreauth,goxelCheck:s=>live.anlikGoxel(s),committeePreauth:anlikCommitteePreauth,executor:live.anlikExec,jevDuayen:jev.sovereignAnlikDuayen,journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data')});
 // R2544.221 SPARTACUS V2 — Top 6 + Aday + Volatil (16 coin) + Kanıtlı Kırılım-GeriTest & Gerçek Fraktal SFP + pa-core Likidite Duvarı (>=1.5R) + buildMarketMakerEvidence L2 Tuzak + Binance OI/Funding + JEV TypeSafe p(+1R) EV Kapısı + Taze Fiyat Kayma Kalkanı
 async function spartacusCommitteeVote({sym,cand,gx,micro,liq,derivatives=null}={}){
-  const system='You are a consistent free-model member on the SPARTACUS V2 trading table. Evaluate this '+cand.side+' '+cand.setup+' setup on '+sym+' using its full human-eye chart (paCore fractal SFP & nextLiqR liquidity room, formations, Order Blocks, FVG CE50, Fibo OTE, trendlines, range/moneyZones, wicks/breakout traps), Binance derivatives (OI delta, funding, taker ratio, top-trader L/S, OI-modeled liquidation density), Goxel, preEntryAdverseSelection L2 microstructure (depth imbalance, OFI, walls, absorption, liquidity pulls) and observed liquidations. Reply ONLY JSON: {"vote":"APPROVE|REJECT","why":"short"}';
-  const prompt=JSON.stringify({sym,tier:cand.tier||null,rank:cand.rank??null,cand:{side:cand.side,setup:cand.setup,px:cand.px,stopPx:cand.stopPx,targetPx:cand.targetPx,rr:cand.rr,nextLiqR:cand.nextLiqR??null,entryReasonTr:cand.entryReasonTr||null,bias:cand.bias,rsi15:cand.rsi15},humanChart:cand.humanChart||null,derivatives,gx,micro,liq});
-  const parse=t=>{try{const m=String(t||'').match(/\{[\s\S]*\}/);const j=JSON.parse(m?m[0]:'');const v=String(j?.vote||'').toUpperCase();return ['APPROVE','REJECT'].includes(v)?{ok:true,vote:v,why:String(j?.why||'').slice(0,80)}:{ok:false};}catch{return {ok:false};}};
+  const system='You are a consistent free-model member on the SPARTACUS V2 trading table. Evaluate this '+cand.side+' '+cand.setup+' setup on '+sym+' using its full chart (fractal SFP, liquidity room, formations, OB/FVG, Fibo, trendlines, range, wicks), derivatives, Goxel, L2 microstructure and observed liquidations. Treat rank as discovery metadata. Assess directional support from market structure, recent relative volume and order flow. Reply with a single JSON object. The vote field must be APPROVE or REJECT. The why field must be one short Turkish sentence citing the decisive observed evidence.';
+  const prompt=JSON.stringify({sym,tier:cand.tier||null,rank:cand.rank??null,cand:{side:cand.side,setup:cand.setup,px:cand.px,stopPx:cand.stopPx,targetPx:cand.targetPx,rr:cand.rr,nextLiqR:cand.nextLiqR??null,entryReasonTr:cand.entryReasonTr||null,bias:cand.bias,rsi15:cand.rsi15,relativeVolume:cand.relativeVolume},humanChart:cand.humanChart||null,derivatives,gx,micro,liq});
+  const parse=t=>{try{const m=String(t||'').match(/\{[\s\S]*\}/);const j=JSON.parse(m?m[0]:'');const v=String(j?.vote||'').toUpperCase();const why=typeof j?.why==='string'?j.why.trim():'';return ['APPROVE','REJECT'].includes(v)?{ok:true,vote:v,why:/^short[.!]?$/i.test(why)?'':why.slice(0,120)}:{ok:false};}catch{return {ok:false};}};
   const st=deskCommittee.status?.()||{};
   const healthyCnt=(Array.isArray(st.members)?st.members:[]).filter(m=>m&&m.healthy).length;
   const tableSize=Math.max(3,Math.min(7,healthyCnt||5));
@@ -1840,8 +1840,8 @@ async function spartacusFetchUniverse(c){
   for(let i=6;i<Math.min(24,sorted.length)&&out.length<12;i++){
     const x=sorted[i]; if(Number(x.priceChangePercent)>0)addAday(x.symbol,{rank:i+1,velocity:null,approach:'TOP6_ADAY'});
   }
-  // 3) TOP 4 YÜKSEK HACİMLİ VOLATİL DÖNÜŞ & KIRILIM ADAYI (>= 25M $ hacim, yüksek gün içi aralık % — hem LONG hem SHORT fırsatlarını kaçırmaz)
-  const volCand=[...ok].filter(x=>!seen.has(x.symbol)&&Number(x.quoteVolume)>=25e6&&Number(x.lowPrice)>0)
+  // 3) Gün içi fiyat aralığı geniş dönüş/kırılım adayları, ortak hacim tabanıyla.
+  const volCand=ok.filter(x=>!seen.has(x.symbol)&&Number(x.lowPrice)>0)
     .map(x=>({...x,rngPct:((Number(x.highPrice)-Number(x.lowPrice))/Number(x.lowPrice))*100}))
     .sort((a,b)=>b.rngPct-a.rngPct);
   for(const x of volCand){
@@ -2925,7 +2925,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.222';
+const RUNTIME_RELEASE='R2544.223';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

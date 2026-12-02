@@ -11,7 +11,8 @@ const engine = require('./engine'), chartReadoutLib = require('./chart-readout')
 const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 
-const SPARTACUS_VERSION = 'R2544.222-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.223-SPARTACUS';
+const EV_TRIAL = Object.freeze({ winR: 1.25, minConfidence: 0.04 });
 const DEFAULT_CFG = {
   enabled: true,
   test: false,
@@ -109,9 +110,8 @@ function loadCleanKnowledge(dataDir) {
 }
 
 // ÇARK 1 — Likidite & Spread Kalkanı: ince coinleri ve yüksek spread'i girişten önce reddeder
-// R2544.222 FIX: bookTicker yalnız 1. kademe (tek tik) miktarını verir; $40M-$85M hacimli vadeli coinlerde
-// 1. tik anlık boşalıp 5-15 $ görünebilirken ilk 20 kademede on binlerce $ vardır. L2 derinliği varsa onu,
-// yoksa yüksek hacimli coinlerde (>=25M$) yalnız tamamen ölü tahtayı (<1$) engelle.
+// Önce iki taraflı L2 derinliğine bak. L2 yoksa 15M USD ve üzerindeki
+// adaylara tek kademede en az 2,50 USD şartını uygula.
 function liquidityCheck({ bid, ask, bq = null, aq = null, quoteVolume = null, l2DepthUsd = null, notional = 150, cfg = DEFAULT_CFG } = {}) {
   if (!(bid > 0 && ask > 0 && ask >= bid)) return { ok: false, reason: 'SPARTACUS_BOOK_MISSING', spreadBps: null };
   const spreadBps = r4(((ask - bid) / ((bid + ask) / 2)) * 1e4);
@@ -122,7 +122,7 @@ function liquidityCheck({ bid, ask, bq = null, aq = null, quoteVolume = null, l2
     return { ok: true, spreadBps, l2DepthUsd: r2(l2DepthUsd) };
   }
   const topUsd = (bq > 0 && aq > 0) ? Math.min(bq * bid, aq * ask) : null;
-  const highVol = quoteVolume !== null && quoteVolume >= 25e6;
+  const highVol = quoteVolume !== null && quoteVolume >= DEFAULT_CFG.minQuoteVolume;
   const minTopUsd = highVol ? 2.5 : (spreadBps <= 4 ? 5 : 12);
   if (topUsd !== null && topUsd < minTopUsd) return { ok: false, reason: 'SPARTACUS_THIN_BOOK', spreadBps, topUsd: r2(topUsd) };
   return { ok: true, spreadBps, topUsd: topUsd !== null ? r2(topUsd) : null };
@@ -555,6 +555,7 @@ function evaluateCandidate({ sym, frames, ticker = null, cfg = DEFAULT_CFG } = {
       nextLiqPx, nextLiqR, entryReasonTr,
       safeLev: levSafe, bias, rsi15: r2(rsi15), atrPct: r4(atrPct),
       tier: ticker?.tier || null, rank: ticker?.rank ?? null,
+      relativeVolume: { m5: r2(volRel5), m15: r2(volRel15) },
       humanChart,
       readout: { chase: chase || 'LOW', stretch: stretchState || 'NORMAL', squeeze: String(ro?.squeeze?.state || 'OFF').toUpperCase(), liquidity: hasTrueSfp ? 'TRUE_SFP_RECLAIMED' : (humanChart.liquidity?.lastSweep || 'NONE') }
     });
@@ -674,7 +675,8 @@ function createSpartacus({
   const telemetry = {
     startedAt: clock(), scans: 0, lastScanAt: null, lastUniverseCount: 0, setupsFound: 0,
     blocked: {}, jevCalls: 0, jevOk: 0, jevRejects: 0, committeeCalls: 0, goxelChecks: 0,
-    stopMoves: 0, partialTps: 0, entriesOpened: 0, makerFills: 0, marketFills: 0
+    stopMoves: 0, partialTps: 0, entriesOpened: 0, makerFills: 0, marketFills: 0,
+    evGate: { evOnly: 0, confidenceOnly: 0, both: 0, trialWouldPass: 0 }
   };
   if (openFile) try { const a = JSON.parse(fs.readFileSync(openFile, 'utf8')); if (Array.isArray(a)) for (const l of a) if (l && l.id && l.sym) lots.set(l.id, { ...l, status: 'OPEN' }); } catch {}
   const saveOpen = () => { if (openFile) try { fs.writeFileSync(openFile + '.tmp', JSON.stringify([...lots.values()])); fs.renameSync(openFile + '.tmp', openFile); } catch {} };
@@ -728,7 +730,7 @@ function createSpartacus({
   }
 
   // Giriş yürütmesi: SMART_LIMIT (8bps kayma korumalı limit) veya MARKET (gerçek dolum doğrulamalı + ayrıntılı giriş/çıkış kaydı)
-  async function openLot({ cand, book, goxel = null, micro = null, liq = null, derivatives = null, committee = null, jev = null, evInfo = null, driftBps = null, entryStyle = null, leverageWant = null } = {}) {
+  async function openLot({ cand, book, l2DepthUsd = null, goxel = null, micro = null, liq = null, derivatives = null, committee = null, jev = null, evInfo = null, driftBps = null, entryStyle = null, leverageWant = null } = {}) {
     cfg = readConfig(root);
     const mode = modeNow();
     if (!enabledNow(cfg)) return block(mode === 'TEST' ? 'SPARTACUS_TEST_OFF' : 'SPARTACUS_LIVE_OFF', cand?.sym);
@@ -747,7 +749,7 @@ function createSpartacus({
       const f = await symInfo(cand.sym); if (!f || !(f.lotStep > 0 && f.tickSize > 0)) return block('SPARTACUS_SYMBOL_INFO_MISSING', cand.sym);
       const lev = await setLeverageSafe(cand.sym, wantLev); if (!lev) return block('SPARTACUS_LEVERAGE_REJECTED', cand.sym);
       const notional = cfg.marginQuote * lev;
-      const liqOk = liquidityCheck({ bid: book?.bid, ask: book?.ask, bq: book?.bq, aq: book?.aq, notional, cfg });
+      const liqOk = liquidityCheck({ bid: book?.bid, ask: book?.ask, bq: book?.bq, aq: book?.aq, l2DepthUsd, notional, cfg });
       if (!liqOk.ok) return block(liqOk.reason, cand.sym, liqOk);
 
       const L = cand.side === 'LONG', refPx = L ? book.ask : book.bid;
@@ -1109,7 +1111,12 @@ function createSpartacus({
         if (book) {
           const lc = liquidityCheck({ bid: book.bid, ask: book.ask, bq: book.bq, aq: book.aq, quoteVolume: finite(item?.quoteVolume), l2DepthUsd, notional: cfg.marginQuote * cfg.leverage, cfg });
           uRow.spreadBps = lc.spreadBps;
-          if (!lc.ok) { uRow.skipReason = lc.reason; block(lc.reason, sym, lc); continue; }
+          if (!lc.ok) {
+            uRow.skipReason = lc.reason;
+            // Ön tarama spread engeli radarda ve sayaçta görünür, karar geçmişini doldurmaz.
+            block(lc.reason, lc.reason === 'SPARTACUS_SPREAD_TOO_WIDE' ? null : sym, lc);
+            continue;
+          }
         }
         const frames = await fetchFrames(sym).catch(() => null);
         const ev = evaluateCandidate({ sym, frames, ticker: item, cfg });
@@ -1195,12 +1202,22 @@ function createSpartacus({
               block('SPARTACUS_JEV_REJECTED', sym, { side: cand.side, setup: cand.setup, p1R: evInfo.p1R, evR: evInfo.evR, why: jev.reason || null });
               continue;
             }
-            // R2544.221 Beklenen Değer Kapısı (jev-edge.js): p1R veya güven varsa ücret sonrası EV >= evMinR ve conf >= jevConfMin şart! (Eksik cevapta fail-open)
-            const evFail = evR !== null && evR < (cfg.evMinR ?? DEFAULT_CFG.evMinR);
-            const confFail = jevConf !== null && jevConf < (cfg.jevConfMin ?? DEFAULT_CFG.jevConfMin);
+            const evFail = evR !== null && evR < cfg.evMinR;
+            const confFail = jevConf !== null && jevConf < cfg.jevConfMin;
             if (evFail || confFail) {
               uRow.skipReason = 'NEGATIF_EV';
-              block('SPARTACUS_NEGATIVE_EV', sym, { side: cand.side, setup: cand.setup, p1R: evInfo.p1R, evR: evInfo.evR, confidence: evInfo.confidence, minEv: cfg.evMinR });
+              // 1,25R ve 0,04 yalnız veto edilen onaylara ilişkin karşılaştırma verisidir.
+              const trialEv = Number.isFinite(jev.p1R) && p1R >= 0 && p1R <= 1 ? r4(p1R * EV_TRIAL.winR - (1 - p1R) - feeR) : null;
+              const trial = trialEv !== null && Number.isFinite(jev.confidence) && jevConf >= 0 && jevConf <= 1
+                ? { ...EV_TRIAL, evR: trialEv, wouldPass: trialEv >= cfg.evMinR && jevConf >= EV_TRIAL.minConfidence }
+                : null;
+              telemetry.evGate[evFail && confFail ? 'both' : evFail ? 'evOnly' : 'confidenceOnly']++;
+              if (trial?.wouldPass) telemetry.evGate.trialWouldPass++;
+              Object.assign(lastJevVerdict, { evFail, confFail, trial });
+              block('SPARTACUS_NEGATIVE_EV', sym, {
+                side: cand.side, setup: cand.setup, ...evInfo, evFail, confFail,
+                minEv: cfg.evMinR, minConfidence: cfg.jevConfMin, trial
+              });
               continue;
             }
           } else {
@@ -1222,9 +1239,10 @@ function createSpartacus({
         }
         // R2544.221 EMİR ÖNCESİ TAZE FİYAT & 30 SN KAYMA KALKANI: Kurul+JEV beklerken fiyat kaçtıysa veya yapı bozulduysa İPTAL!
         const freshBook = typeof fetchBook === 'function' ? await fetchBook(sym, { fresh: true }).catch(() => null) : null;
-        const bNow = (freshBook && freshBook.bid > 0 && freshBook.ask > 0) ? freshBook : (book || { bid: cand.px, ask: cand.px });
+        const bookFresh = freshBook && freshBook.bid > 0 && freshBook.ask > 0;
+        const bNow = bookFresh ? freshBook : (book || { bid: cand.px, ask: cand.px });
         let driftBps = null;
-        if (freshBook && freshBook.bid > 0 && freshBook.ask > 0 && cand.px > 0) {
+        if (bookFresh && cand.px > 0) {
           const L = cand.side === 'LONG';
           const freshPx = L ? freshBook.ask : freshBook.bid;
           driftBps = r2((L ? (freshPx - cand.px) / cand.px : (cand.px - freshPx) / cand.px) * 1e4);
@@ -1236,7 +1254,10 @@ function createSpartacus({
             continue;
           }
         }
-        await openLot({ cand, book: bNow, goxel: gx, micro, liq, derivatives: deriv, committee: comm, jev, evInfo, driftBps, entryStyle, leverageWant: levWant });
+        const orderMicro = bookFresh && typeof microstructureOf === 'function'
+          ? await Promise.resolve(microstructureOf(sym, cand.side, deriv)).catch(() => null)
+          : null;
+        await openLot({ cand, book: bNow, l2DepthUsd: orderMicro?.l2DepthUsd, goxel: gx, micro, liq, derivatives: deriv, committee: comm, jev, evInfo, driftBps, entryStyle, leverageWant: levWant });
       }
       return { ok: true, scanned: list.length };
     } catch (e) { lastError = String(e?.message || e).slice(0, 120); return { ok: false, error: lastError }; }

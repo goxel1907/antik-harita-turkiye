@@ -348,7 +348,7 @@ test('R2544.218 SPARTACUS fail-closed: JEV unavailable blocks unless Committee a
 
   // mobileStatus projects compact spartacus for Android APK
   const m = mobileStatus({ spartacus: st2 });
-  assert.equal(m.mobileFeatures, 'R2544.222');
+  assert.equal(m.mobileFeatures, 'R2544.223');
   assert.ok(m.spartacus && m.spartacus.cfg && m.spartacus.gears.length === 8);
   assert.ok(Array.isArray(m.spartacus.agents) && m.spartacus.agents.length >= 8, 'agents projected to APK');
   assert.ok(Array.isArray(m.spartacus.universe) && m.spartacus.universe.length === 1, 'universe projected to APK');
@@ -521,6 +521,30 @@ test('R2544.221 SPARTACUS V2: BREAK_RETEST_15M, Committee unanimous shield, JEV 
   await spEv.scanTick();
   assert.equal(spEv.status().telemetry.blocked.SPARTACUS_NEGATIVE_EV, 1, 'p1R=0.45 MUST fail EV gate');
 
+  // A weak approval can pass a hypothetical model without reaching the order path.
+  const root223 = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v223-observe-'));
+  spLib.writeConfig(root223, { live: true, committeeEnabled: false });
+  let orderCalls = 0;
+  const sp223 = spLib.createSpartacus({
+    root: root223, testMode: () => false, armed: () => true, autoTimers: false,
+    credentials: () => ({ apiKey: 'TESTKEY', apiSecret: 'TESTSECRET' }), credentialsReady: () => true,
+    fetchUniverse: async () => ['SOLUSDT', 'ATUSDT'].map(symbol => ({ symbol, quoteVolume: 19e6 })),
+    fetchBook: async sym => ({ bid: k15.at(-1).close, ask: k15.at(-1).close * (sym === 'SOLUSDT' ? 1.0005 : 1.002), bq: 0.05, aq: 0.05 }),
+    fetchFrames: async () => ({ '5m': k5, '15m': k15 }),
+    jevEntry: async () => ({ ok: true, decision: 'APPROVE', p1R: 0.52, confidence: 0.06, entryStyle: 'SMART_LIMIT' }),
+    transport: { _fetchJson: async () => { orderCalls++; return {}; } }
+  });
+  for (let i = 0; i < 16; i++) await sp223.scanTick();
+  const st223 = sp223.status();
+  const [decision223] = st223.recentDecisions;
+  assert.equal(orderCalls, 0);
+  assert.equal(st223.telemetry.blocked.SPARTACUS_SPREAD_TOO_WIDE, 16);
+  assert.equal(st223.universe[1].skipReason, 'SPARTACUS_SPREAD_TOO_WIDE');
+  assert.equal(decision223.sym, 'SOLUSDT');
+  assert.equal(decision223.reason, 'SPARTACUS_NEGATIVE_EV');
+  assert.equal(decision223.detail.confFail, true);
+  assert.equal(decision223.detail.trial.wouldPass, true);
+
   // 4) Pre-order 30s price drift guard aborts chased entry (>25 bps jump after JEV approval)
   const root3 = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v2-drift-'));
   spLib.writeConfig(root3, { enabled: true, test: true, live: false, jevEnabled: true, committeeEnabled: false, maxDriftBps: 25 });
@@ -563,6 +587,11 @@ test('R2544.222 SPARTACUS: high-vol L1 THIN_BOOK fix, live chartsBySym + derivat
   const lcDeadL2 = spLib.liquidityCheck({ bid: 1.0, ask: 1.0002, bq: 50, aq: 50, quoteVolume: 86e6, l2DepthUsd: 400 });
   assert.equal(lcDeadL2.ok, false);
   assert.equal(lcDeadL2.reason, 'SPARTACUS_THIN_BOOK');
+  const midVolumeBook = { bid: 1, ask: 1.00062, bq: 5.66, aq: 5.66, quoteVolume: 19e6 };
+  assert.equal(spLib.liquidityCheck(midVolumeBook).ok, true);
+  assert.equal(spLib.liquidityCheck({ ...midVolumeBook, bq: 1 }).reason, 'SPARTACUS_THIN_BOOK');
+  assert.equal(spLib.liquidityCheck({ ...midVolumeBook, l2DepthUsd: 400 }).reason, 'SPARTACUS_THIN_BOOK');
+  assert.equal(spLib.liquidityCheck({ ...midVolumeBook, cfg: spLib.normalizeConfig({ minQuoteVolume: 20e6 }) }).reason, 'SPARTACUS_LOW_VOLUME');
 
   // 2) scanTick ALWAYS populates chartsBySym with live derivatives, micro, liq & skipReason (never wipes lastChart!)
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v222-'));
