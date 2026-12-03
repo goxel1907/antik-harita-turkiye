@@ -2401,8 +2401,11 @@ function renderSpartacus(s){
   const activeSetups=['BREAK_RETEST_15M','BREAK_RETEST_5M','SWEEP_RECLAIM','FIBO_OB_SFP_CONFLUENCE'];
   const extraSetups=Object.keys(sp.bySetup||{}).filter(k=>!activeSetups.includes(k)&&(sp.bySetup[k]?.n||0)>0);
   const setupRows=[...activeSetups,...extraSetups].map(k=>{const x=sp.bySetup?.[k]||{n:0};return `<tr><td>${esc(SP_SETUP_TR[k]||k)}</td><td>${x.n??0}</td><td>${x.winPct!=null?'%'+x.winPct:'—'}</td><td>${spFmtUsd(x.netUsd??0)}</td><td>${spFmtR(x.avgR)}</td><td>${x.avgSlipBps!=null?Number(x.avgSlipBps).toFixed(1)+' bps':'—'}</td></tr>`;}).join('');
+  const advList=Array.isArray(sp.brainAdvisories)?sp.brainAdvisories:[];
+  const advHtml=advList.length?`<div id="spBrainAdv" style="margin-top:8px;padding:7px 9px;border-radius:8px;background:rgba(245,185,66,.07);border:1px solid rgba(245,185,66,.32);font-size:11.5px"><div style="font-weight:800;color:#ffe299;margin-bottom:4px">💡 Beynin JEV'e İlettiği Canlı Öneriler (${(allSt.n??0)+legTotal} ders: ${allSt.n??0} SPARTACUS + ${legTotal} arşiv)</div>`+advList.map(t=>`<div style="margin:2px 0;color:#e2e8f0">• ${esc(t)}</div>`).join('')+`</div>`:'';
   const matrixBox=`<div class="an-box"><h4>🧠 Birleşik Beyin Öğrenimi — Yön &amp; Kurulum Matrisi (${allSt.n??0} ders, arşiv: ${legTotal})</h4>`+
     `<table><tr><th>grup</th><th>n</th><th>kazanan</th><th>net</th><th>ort. R</th><th>ort. kayma</th></tr>${sideRows}${setupRows}</table>`+
+    advHtml+
     `<div class="an-mut" style="margin-top:6px">Temiz GitHub bilgi: <b>${sp.knowledge?.usable??0}</b> aktif kural (${sp.knowledge?.filteredStubs??0} boş taslak elendi) • son tarama: ${tel.lastScanAt?esc(fmtTime(tel.lastScanAt)):'—'}</div></div>`;
   const evText=v=>Number.isFinite(v)?(v>0?'+':'')+v.toFixed(4)+'R':'—';
   const decs=(sp.recentDecisions||[]).slice(0,12).map(d=>{

@@ -360,7 +360,7 @@ test('R2544.218 SPARTACUS fail-closed: JEV unavailable blocks unless Committee a
 
   // mobileStatus projects compact spartacus for Android APK
   const m = mobileStatus({ spartacus: st2 });
-  assert.equal(m.mobileFeatures, 'R2544.225');
+  assert.equal(m.mobileFeatures, 'R2544.226');
   assert.ok(m.spartacus && m.spartacus.cfg && m.spartacus.gears.length === 8);
   assert.ok(Array.isArray(m.spartacus.agents) && m.spartacus.agents.length >= 8, 'agents projected to APK');
   assert.ok(Array.isArray(m.spartacus.universe) && m.spartacus.universe.length === 1, 'universe projected to APK');
@@ -763,4 +763,38 @@ test('R2544.225 SPARTACUS leak fixes: JEV reject cooldown prevents nagging, earl
   const earlyRes = await sp.applyJevManage(lot.id, 'TIGHTEN', { now: nowMs + 60000 });
   assert.equal(earlyRes.ok, false);
   assert.equal(earlyRes.reason, 'TIGHTEN_TOO_EARLY');
+});
+
+test('R2544.226 SPARTACUS Unified Brain Advisor: reads historical archive lessons (top3/z5/anlik), generates actionable advisories for JEV & Office', () => {
+  const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v226-brain-'));
+  fs.mkdirSync(path.join(tmpData, 'anlik'), { recursive: true });
+  fs.writeFileSync(path.join(tmpData, 'top3-hunter-state.json'), JSON.stringify({
+    lessons: [
+      { symbol: 'WEAKUSDT', side: 'LONG', mode: 'LIVE', rMultiple: -0.9, netPnl: -4.5, verdict: 'LOSS', lessonTr: 'WEAK tepe kovalamada stop oldu' },
+      { symbol: 'WEAKUSDT', side: 'LONG', mode: 'LIVE', rMultiple: -0.8, netPnl: -4.0, verdict: 'LOSS', lessonTr: 'WEAK destek tutmadı' },
+      { symbol: 'WEAKUSDT', side: 'LONG', mode: 'LIVE', rMultiple: -0.7, netPnl: -3.5, verdict: 'LOSS' },
+      { symbol: 'WEAKUSDT', side: 'LONG', mode: 'LIVE', rMultiple: -0.6, netPnl: -3.0, verdict: 'LOSS' },
+      { symbol: 'STARUSDT', side: 'SHORT', mode: 'LIVE', rMultiple: 1.2, netPnl: 6.0, verdict: 'WIN', lessonTr: 'STAR direnç dönüşü temiz çalıştı' },
+      { symbol: 'STARUSDT', side: 'SHORT', mode: 'LIVE', rMultiple: 0.9, netPnl: 4.5, verdict: 'WIN' },
+      { symbol: 'STARUSDT', side: 'SHORT', mode: 'LIVE', rMultiple: 0.8, netPnl: 4.0, verdict: 'WIN' }
+    ],
+    z5: { lessons: [{ symbol: 'STARUSDT', side: 'SHORT', mode: 'LIVE', rMultiple: 0.7, netPnl: 3.5, verdict: 'WIN' }] }
+  }));
+  fs.writeFileSync(path.join(tmpData, 'anlik', 'anlik-dersler.json'), JSON.stringify([
+    { symbol: 'WEAKUSDT', side: 'LONG', mode: 'TEST', rMultiple: -0.5, netPnl: -1.0, verdict: 'LOSS' }
+  ]));
+  const brain = spLib.createSpartacusBrain({ dataDir: tmpData });
+  const ctxWeak = brain.jevContext('WEAKUSDT', 'LONG', 'SWEEP_RECLAIM');
+  assert.equal(ctxWeak.archive.counts.total, 9);
+  assert.equal(ctxWeak.archive.thisCoin.n, 5);
+  assert.ok(ctxWeak.archive.coinLessons.length >= 1, 'archive coin lessons surfaced to JEV');
+  assert.ok(ctxWeak.advisories.some(a => a.includes('COİN UYARISI (WEAKUSDT)')), 'weak coin advisory generated');
+  assert.ok(ctxWeak.advisories.some(a => a.includes('RİSKLİ COİNLER') && a.includes('WEAK')), 'global risky coins advisory generated');
+  assert.ok(ctxWeak.advisories.some(a => a.includes('GÜÇLÜ COİNLER') && a.includes('STAR')), 'global strong coins advisory generated');
+
+  const bh = path.join(__dirname, '..');
+  const html = fs.readFileSync(path.join(bh, 'office-dashboard', 'public', 'office.html'), 'utf8');
+  const jevSrc = fs.readFileSync(path.join(bh, 'jev-decision.js'), 'utf8');
+  assert.match(html, /id="spBrainAdv"/, 'Office renders Unified Brain advisories card');
+  assert.match(jevSrc, /brain\.advisories/, 'JEV prompt explicitly references brain.advisories');
 });

@@ -11,7 +11,7 @@ const engine = require('./engine'), chartReadoutLib = require('./chart-readout')
 const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 
-const SPARTACUS_VERSION = 'R2544.225-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.226-SPARTACUS';
 const EV_WIN_R = 1.25;
 const JEV_EDGE_VERSION = 2;
 const DEFAULT_CFG = {
@@ -588,12 +588,127 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
     if (!lessonsFile) return;
     try { fs.mkdirSync(path.dirname(lessonsFile), { recursive: true }); fs.writeFileSync(lessonsFile + '.tmp', JSON.stringify(lessons)); fs.renameSync(lessonsFile + '.tmp', lessonsFile); } catch {}
   }
-  function legacyCounts() {
-    if (!dataDir) return { top3: 0, zirve5: 0, anlik: 0 };
+  let archiveCache = { at: 0, counts: { top3: 0, zirve5: 0, anlik: 0, total: 0, live: 0 }, rows: [] };
+  function loadArchive() {
+    const now = clock();
+    if (archiveCache.at && now - archiveCache.at < 300e3) return archiveCache;
+    if (!dataDir) return archiveCache;
+    const rows = [];
+    const pushRows = (arr, src) => {
+      for (const x of Array.isArray(arr) ? arr : []) {
+        if (!x || typeof x !== 'object') continue;
+        const sym = String(x.symbol || x.sym || '').toUpperCase();
+        const side = String(x.side || '').toUpperCase();
+        if (!sym || !['LONG', 'SHORT'].includes(side)) continue;
+        const r = finite(x.rMultiple ?? x.r ?? x.netR);
+        const net = finite(x.netPnl ?? x.netUsd ?? x.pnlUsd);
+        const win = x.verdict ? String(x.verdict).toUpperCase() === 'WIN' : (r !== null ? r > 0 : (net !== null ? net > 0 : null));
+        if (win === null && r === null && net === null) continue;
+        rows.push({
+          src, sym, side,
+          mode: String(x.mode || 'TEST').toUpperCase(),
+          r, net, win: win === true,
+          mfeR: finite(x.mfeR),
+          lessonTr: typeof x.lessonTr === 'string' && x.lessonTr.trim() ? x.lessonTr.trim() : null
+        });
+      }
+    };
     let top3 = 0, zirve5 = 0, anlik = 0;
-    try { const t = JSON.parse(fs.readFileSync(path.join(dataDir, 'top3-hunter-state.json'), 'utf8')); top3 = (t.lessons || []).length; zirve5 = (t.z5?.lessons || []).length; } catch {}
-    try { const a = JSON.parse(fs.readFileSync(path.join(dataDir, 'anlik', 'anlik-dersler.json'), 'utf8')); anlik = Array.isArray(a) ? a.length : 0; } catch {}
-    return { top3, zirve5, anlik };
+    try {
+      const t = JSON.parse(fs.readFileSync(path.join(dataDir, 'top3-hunter-state.json'), 'utf8'));
+      const lt = Array.isArray(t?.lessons) ? t.lessons : [];
+      const lz = Array.isArray(t?.z5?.lessons) ? t.z5.lessons : [];
+      top3 = lt.length; zirve5 = lz.length;
+      pushRows(lt, 'TOP3'); pushRows(lz, 'ZIRVE5');
+    } catch {}
+    try {
+      const a = JSON.parse(fs.readFileSync(path.join(dataDir, 'anlik', 'anlik-dersler.json'), 'utf8'));
+      if (Array.isArray(a)) { anlik = a.length; pushRows(a, 'ANLIK'); }
+    } catch {}
+    const live = rows.filter(x => x.mode === 'LIVE').length;
+    archiveCache = { at: now, counts: { top3, zirve5, anlik, total: top3 + zirve5 + anlik, live }, rows };
+    return archiveCache;
+  }
+  function legacyCounts() {
+    const c = loadArchive().counts;
+    return { top3: c.top3, zirve5: c.zirve5, anlik: c.anlik };
+  }
+  function archiveStats(arr) {
+    const n = arr.length;
+    if (!n) return { n: 0, liveN: 0, winPct: null, avgR: null, netUsd: 0 };
+    const wins = arr.filter(x => x.win).length;
+    const liveN = arr.filter(x => x.mode === 'LIVE').length;
+    const rs = arr.map(x => x.r).filter(v => v !== null);
+    const nets = arr.map(x => x.net).filter(v => v !== null);
+    return {
+      n, liveN,
+      winPct: Math.round(100 * wins / n),
+      avgR: rs.length ? r4(rs.reduce((a, b) => a + b, 0) / rs.length) : null,
+      netUsd: r2(nets.reduce((a, b) => a + b, 0))
+    };
+  }
+  function buildAdvisories({ sym = null, side = null, setup = null } = {}) {
+    const arch = loadArchive();
+    const liveArch = arch.rows.filter(x => x.mode === 'LIVE');
+    const combinedLive = [
+      ...lessons.map(x => ({ sym: x.sym, side: x.side, r: finite(x.rMultiple), net: finite(x.netUsd), win: (Number(x.netUsd) || 0) > 0, mode: x.mode })),
+      ...liveArch
+    ];
+    const adv = [];
+    // 1) Aday coin bazlı birleşik geçmiş (SPARTACUS + 794 Arşiv)
+    if (sym) {
+      const sRows = lessons.filter(x => x.sym === sym);
+      const aRows = arch.rows.filter(x => x.sym === sym);
+      const allSym = [...sRows.map(x => ({ r: finite(x.rMultiple), net: finite(x.netUsd), win: (Number(x.netUsd) || 0) > 0, mode: x.mode })), ...aRows];
+      const st = archiveStats(allSym);
+      if (st.n >= 3 && st.avgR !== null && st.avgR <= -0.25) {
+        adv.push(`COİN UYARISI (${sym}): Toplam ${st.n} geçmiş işlemde (canlı:${st.liveN}) %${st.winPct} başarı, ort ${st.avgR.toFixed(2)}R — yalnız çok net yapı + L2 teyidinde onayla.`);
+      } else if (st.n >= 3 && st.avgR !== null && st.avgR >= 0.15) {
+        adv.push(`COİN AVANTAJI (${sym}): Toplam ${st.n} geçmiş işlemde %${st.winPct} başarı, ort +${st.avgR.toFixed(2)}R — geçmiş tepkisi güçlü.`);
+      }
+    }
+    // 2) Kurulum + yön bazlı SPARTACUS geçmişi
+    if (setup && side) {
+      const ss = statsOf(lessons.filter(x => x.setup === setup && x.side === side));
+      if (ss.n >= 3 && ss.avgR !== null && ss.avgR <= -0.20) {
+        adv.push(`KURULUM DİKKAT (${setup} ${side}): ${ss.n} SPARTACUS işleminde %${ss.winPct} başarı, ort ${ss.avgR.toFixed(2)}R — ekstra teyit ara.`);
+      } else if (ss.n >= 3 && ss.avgR !== null && ss.avgR >= 0.15) {
+        adv.push(`KURULUM GÜÇLÜ (${setup} ${side}): ${ss.n} SPARTACUS işleminde %${ss.winPct} başarı, ort +${ss.avgR.toFixed(2)}R.`);
+      }
+    }
+    // 3) Birleşik canlı (SPARTACUS + Canlı Arşiv) yön dengesi
+    const lg = archiveStats(combinedLive.filter(x => x.side === 'LONG'));
+    const sh = archiveStats(combinedLive.filter(x => x.side === 'SHORT'));
+    if (lg.n + sh.n >= 6) {
+      adv.push(`CANLI YÖN KARNESİ (${lg.n + sh.n} işlem): LONG ${lg.n} işlem (%${lg.winPct ?? 0}, ort ${lg.avgR != null ? lg.avgR.toFixed(2) + 'R' : '—'}) • SHORT ${sh.n} işlem (%${sh.winPct ?? 0}, ort ${sh.avgR != null ? sh.avgR.toFixed(2) + 'R' : '—'}).`);
+    }
+    // 4) Sık kaybettiren / sık kazandıran coinler (birleşik canlı + arşiv)
+    const bySym = new Map();
+    for (const x of combinedLive) {
+      if (!x.sym) continue;
+      if (!bySym.has(x.sym)) bySym.set(x.sym, []);
+      bySym.get(x.sym).push(x);
+    }
+    const weakCoins = [], strongCoins = [];
+    for (const [k, arr] of bySym.entries()) {
+      const st = archiveStats(arr);
+      if (st.n >= 4 && st.avgR !== null && st.avgR <= -0.25) weakCoins.push({ sym: k, n: st.n, avgR: st.avgR });
+      if (st.n >= 3 && st.avgR !== null && st.avgR >= 0.15) strongCoins.push({ sym: k, n: st.n, avgR: st.avgR });
+    }
+    weakCoins.sort((a, b) => a.avgR - b.avgR);
+    strongCoins.sort((a, b) => b.avgR - a.avgR);
+    if (weakCoins.length) {
+      adv.push(`RİSKLİ COİNLER (sık zarar): ${weakCoins.slice(0, 4).map(c => `${c.sym.replace(/USDT$/, '')}(${c.n}işl ${c.avgR.toFixed(2)}R)`).join(', ')} — zayıf kurulumda RED ver.`);
+    }
+    if (strongCoins.length) {
+      adv.push(`GÜÇLÜ COİNLER (pozitif R): ${strongCoins.slice(0, 4).map(c => `${c.sym.replace(/USDT$/, '')}(${c.n}işl +${c.avgR.toFixed(2)}R)`).join(', ')}.`);
+    }
+    // 5) Kayma / kârdan dönme yürütme dersi
+    const hiSlip = lessons.filter(x => (Number(x.netUsd) || 0) < 0 && Math.abs(finite(x.slippageBps) || 0) >= 12).length;
+    const giveback = lessons.filter(x => (Number(x.netUsd) || 0) < 0 && (finite(x.mfeR) || 0) >= 0.8).length;
+    if (hiSlip >= 2) adv.push(`YÜRÜTME DERSİ: ${hiSlip} zararlı işlemde >=12 bps kayma oluştu — oynak mumda SMART_LIMIT tercih et.`);
+    if (giveback >= 1) adv.push(`KÂR KORUMA DERSİ: ${giveback} işlem +0.8R kârdan zarara döndü — direnç/destekte kâr kilidini koru.`);
+    return adv.slice(0, 6);
   }
   function buildAutopsy(rec) {
     const r = finite(rec.rMultiple) ?? 0, mfe = finite(rec.mfeR) ?? 0, slip = finite(rec.slippageBps) ?? 0;
@@ -649,14 +764,30 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
     const all = digest();
     const coinRows = lessons.filter(x => x.sym === sym).slice(-10);
     const setupRows = lessons.filter(x => x.setup === setup && x.side === side);
+    const arch = loadArchive();
+    const archCoin = sym ? arch.rows.filter(x => x.sym === sym) : [];
+    const archSide = side ? arch.rows.filter(x => x.side === side && x.mode === 'LIVE') : [];
+    const liveArch = arch.rows.filter(x => x.mode === 'LIVE');
     return {
       overall: all.total,
       thisSetupSide: statsOf(setupRows),
       thisCoin: statsOf(coinRows),
-      last5: lessons.slice(-5).map(x => ({ sym: x.sym, side: x.side, setup: x.setup, why: x.why, r: x.rMultiple, net: x.netUsd, slipBps: x.slippageBps, diag: x.diagnosis }))
+      last5: lessons.slice(-5).map(x => ({ sym: x.sym, side: x.side, setup: x.setup, why: x.why, r: x.rMultiple, net: x.netUsd, slipBps: x.slippageBps, diag: x.diagnosis })),
+      archive: {
+        counts: arch.counts,
+        liveOverall: archiveStats(liveArch),
+        thisCoin: archiveStats(archCoin),
+        thisSideLive: archiveStats(archSide),
+        coinLessons: archCoin.filter(x => x.lessonTr).slice(-2).map(x => x.lessonTr.slice(0, 120))
+      },
+      advisories: buildAdvisories({ sym, side, setup })
     };
   }
-  return { record, digest, jevContext, all: () => lessons, statsOf };
+  function archiveSummary() {
+    const arch = loadArchive();
+    return { counts: arch.counts, liveOverall: archiveStats(arch.rows.filter(x => x.mode === 'LIVE')) };
+  }
+  return { record, digest, jevContext, buildAdvisories, archiveSummary, all: () => lessons, statsOf };
 }
 
 // ANA MAKİNE — createSpartacus(): tüm çarkları (Evren + 9TF SMC/Fibo + Mikroyapı/Likidasyon + Goxel + Kurul + GitHub Bilgi + Beyin + JEV + Akıllı Yürütücü) birbirine bağlar.
@@ -1377,6 +1508,8 @@ function createSpartacus({
       legacy: allDig.legacy,
       bySide: allDig.bySide, bySetup: allDig.bySetup, byExit: allDig.byExit,
       recentAutopsies: allDig.recentAutopsies, recentDecisions: recentDecisions.slice(-15).reverse(),
+      brainAdvisories: brain.buildAdvisories(),
+      archiveSummary: brain.archiveSummary(),
       lastError
     };
   }
