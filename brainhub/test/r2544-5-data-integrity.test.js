@@ -29,6 +29,26 @@ function upTrend15(){
   return out;
 }
 
+test('a Binance request dispatched before rollover cannot confirm a candle after rollover',()=>{
+  const close=Math.ceil(1796319900000/2700000)*2700000;
+  const bars=(duration,n)=>Array.from({length:n},(_,i)=>k(close-(n-i)*duration,100,103,97,101,duration));
+  const raw={'5m':bars(300000,72),'15m':bars(900000,180)};
+  const now=close+350;
+  const partial=E.analyzeFrames(raw,now,{'5m':close+50,'15m':close-200});
+  assert.equal(partial['5m'].asOf,close-1);
+  assert.equal(partial['15m'].asOf,close-900001);
+  assert.equal(partial['15m'].forming,undefined);
+  assert.equal(partial['45m'].asOf,close-2700001);
+  const {paSetups}=require('../pa-setups');
+  const advisory=paSetups({rawFrames:raw,now,requestedAtByFrame:{'15m':close-200}});
+  assert.equal(advisory.zirve5.lastClosed,close-900001);
+  raw['15m'].at(-1)[4]='102';
+  const confirmed=E.analyzeFrames(raw,now,{'15m':close+5});
+  assert.equal(confirmed['15m'].asOf,close-1);
+  assert.equal(confirmed['15m'].close,102);
+  assert.equal(confirmed['45m'].asOf,close-1);
+});
+
 test('kapanmamış mum: yapı kapalı mumdan, açık mum ayrı ve etiketli; SOON senaryosu (kapalı 15m UP, açık mum -%2,7)',()=>{
   const raw=upTrend15();
   const now=1790636971561; // 29.09 02:09:31 İstanbul

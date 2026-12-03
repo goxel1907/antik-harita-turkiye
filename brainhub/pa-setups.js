@@ -36,14 +36,16 @@ function ilk3View(raw1d, now) {
   return { available:true, levels:{ prevDayHigh:sig(lv.pdh), prev7dHigh:sig(lv.pwh), prev30dHigh:sig(lv.pmh), prevDayLow:sig(lv.pdl), prev7dLow:sig(lv.pwl), prev30dLow:sig(lv.pml) },
     how:'İLK 3 ERKEN LONG: a 5m close breaks one of these highs with >= 3x volume, the first retest of the broken level is bought (no chasing); İLK 3 TEPE SHORT: a fresh 24h top that loses the last 6 candles\' low; these highs/lows are also short/long liquidation pools' };
 }
-function paSetups({ rawFrames = null, now = Date.now(), z5cfg = z5Lib.DEFAULT_CONFIG } = {}) {
+function paSetups({ rawFrames = null, now = Date.now(), z5cfg = z5Lib.DEFAULT_CONFIG, requestedAtByFrame = {} } = {}) {
   if (!rawFrames || typeof rawFrames !== 'object') return null;
+  const closeCutoff15m = Math.min(now, requestedAtByFrame['15m'] ?? now);
+  const closeCutoff1d = Math.min(now, requestedAtByFrame['1d'] ?? now);
   let zirve5 = null, ilk3 = null;
-  try { zirve5 = zirve5View(rawFrames['15m'], now, z5cfg); } catch (e) { zirve5 = { available:false, reason:String(e?.message || e).slice(0, 80) }; }
-  try { ilk3 = ilk3View(rawFrames['1d'], now); } catch (e) { ilk3 = { available:false, reason:String(e?.message || e).slice(0, 80) }; }
+  try { zirve5 = zirve5View(rawFrames['15m'], closeCutoff15m, z5cfg); } catch (e) { zirve5 = { available:false, reason:String(e?.message || e).slice(0, 80) }; }
+  try { ilk3 = ilk3View(rawFrames['1d'], closeCutoff1d); } catch (e) { ilk3 = { available:false, reason:String(e?.message || e).slice(0, 80) }; }
   // R2544.70: the price-action core (sweeps of highs/lows, nearest untaken liquidity, range position) on the same closed 15m candles
   let core15m = null;
-  try { const c = candlesFromKlines(rawFrames['15m'], now, z5Lib.M15); core15m = c.length >= 100 ? PA.context(c, c.length - 1, c.at(-1).close, { n:3, lookback:96, within:24 }) : { available:false, reason:'NEED_100_CLOSED_15M_CANDLES', have:c.length }; }
+  try { const c = candlesFromKlines(rawFrames['15m'], closeCutoff15m, z5Lib.M15); core15m = c.length >= 100 ? PA.context(c, c.length - 1, c.at(-1).close, { n:3, lookback:96, within:24 }) : { available:false, reason:'NEED_100_CLOSED_15M_CANDLES', have:c.length }; }
   catch (e) { core15m = { available:false, reason:String(e?.message || e).slice(0, 80) }; }
   return { version:VERSION, readOnly:true, zirve5, ilk3, core15m };
 }

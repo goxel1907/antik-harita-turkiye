@@ -699,16 +699,18 @@ function formingCandle(raw, now, closed) {
     semantics:'FORMING_CANDLE_NOT_CLOSED_CONTEXT_ONLY'
   };
 }
-function analyzeFrames(rawByFrame, now = Date.now()) {
+function analyzeFrames(rawByFrame, now = Date.now(), requestedAtByFrame = {}) {
   const out = {};
-  const parsed15 = parseKlines(rawByFrame['15m'] || [], now);
+  const cutoff = frame => Number.isFinite(requestedAtByFrame[frame]) ? Math.min(now, requestedAtByFrame[frame]) : now;
+  const parsed15 = parseKlines(rawByFrame['15m'] || [], cutoff('15m'));
   for (const frame of FRAMES) {
     try {
       if (frame === '45m') out[frame] = structure(aggregate45m(parsed15, now), frame);
       else {
-        out[frame] = structure(parseKlines(rawByFrame[frame], now), frame);
-        const forming = formingCandle(rawByFrame[frame], now, out[frame]);
-        if (forming && out[frame] && out[frame].available) out[frame].forming = forming;
+        const requestedAt = cutoff(frame);
+        out[frame] = structure(parseKlines(rawByFrame[frame], requestedAt), frame);
+        const forming = formingCandle(rawByFrame[frame], requestedAt, out[frame]);
+        if (forming && forming.closeTime >= now && out[frame].available) out[frame].forming = forming;
       }
     } catch (e) { out[frame] = { available:false, reason:String(e.message || e) }; }
   }

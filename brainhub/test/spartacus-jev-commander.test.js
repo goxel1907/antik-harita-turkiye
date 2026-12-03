@@ -12,17 +12,22 @@ const { marketPacket } = require('../jev-market-packet');
 
 test('Commander delivers production-sized BTC context with exact local plans and latest market measurements', () => {
   const frame = {available:true,fresh:true,asOf:1796306399999,close:100,trend:'UP',
-    closedCandle:{close:100},priceAction:{breakout:99.9},patterns:[{side:'LONG',geometry:{level:99.7}}]};
+    closedCandle:{close:100},priceAction:{breakout:99.9},patterns:[{side:'LONG',geometry:{level:99.7}}],
+    recentFairValueGaps:[{low:98,high:99,touched:false}],
+    smcContext:{fairValueGaps:[{low:98,high:99},{low:102,high:103}]}};
   const timeframes=['1m','3m','5m','15m','30m','45m','1h','4h','1d'];
   const rawHistory=Object.fromEntries(timeframes.map(tf=>[tf,Array.from({length:96},(_,i)=>({
     openTime:1796306399999-i*60000,open:100,high:101,low:99,close:100,volume:12345
   }))]));
-  const core={symbol:'SOLUSDT',coreFrames:{'5m':frame,'15m':frame},
+  const core={symbol:'SOLUSDT',coreFrames:{'5m':{...frame,asOf:frame.asOf-300000},'15m':frame},
     timingFrames:{'1m':frame},higherContext:{'4h':frame},microstructure:{bid:99.99,ask:100.01},
+    chartOverlayLevels:{'15m':{breakoutEvidence:{available:true,eventCount:3,events:[1,2,3].map(at=>({
+      type:'WICK_SWEEP_REJECTION',at,breakAt:at-1,source:'PRIOR20_HIGH',level:100+at
+    }))}}},
     global:{btc:{available:true,asOf:1796306399999,source:'BINANCE',frames:Object.fromEntries(timeframes.map(tf=>[tf,frame])),rawFrames:rawHistory}}};
   const record={contract:'SPARTACUS_COMMANDER_V1',symbol:'SOLUSDT',ownerTF:'15m',
     executablePlans:{LONG:{px:100,stopPx:99.7,tp1R:100.3}},
-    evidence:{chart:{formations:[{name:'WEDGE'}]},office:{marginQuote:30,leverage:10},
+    evidence:{chart:{formations:[{name:'WEDGE'}]},office:{marginQuote:30,leverage:10},timing:{packedAt:1796306401000},
       agents:{goxel:{LONG:{against:2}},committee:{majority:'WAIT'}},
       githubReferences:[{repo:'example/trade',url:'https://github.com/example/trade'}],
       binance:{book:{bid:99.99,ask:100.01}}}};
@@ -34,13 +39,59 @@ test('Commander delivers production-sized BTC context with exact local plans and
   assert.deepEqual(result.body.state.record,record);
   const sent=expandMarketPacket(result.body.state.coreMarketPacket);
   assert.equal(sent.coreFrames['15m'].closedCandle.close,100);
+  assert.equal(sent.coreFrames['15m'].fresh,true);
+  assert.equal(sent.coreFrames['5m'].fresh,false);
+  assert.deepEqual(sent.chartOverlayLevels['15m'].breakoutEvidence.events.map(e=>[e.at,e.breakAt,e.source,e.level]),
+    [[3,2,'PRIOR20_HIGH',103],[2,1,'PRIOR20_HIGH',102]]);
   assert.deepEqual(sent.coreFrames['15m'].patterns,frame.patterns);
+  assert.deepEqual(sent.coreFrames['15m'].recentFairValueGaps,frame.recentFairValueGaps);
+  assert.deepEqual(sent.coreFrames['15m'].smcContext.fairValueGaps,[{low:102,high:103}]);
   assert.deepEqual(sent.microstructure,core.microstructure);
   assert.deepEqual(Object.keys(sent.global.btc.frames),timeframes);
   assert.equal(sent.global.btc.frames['4h'].trend,'UP');
   assert.equal(Object.hasOwn(sent.global.btc,'rawFrames'),false);
   assert.deepEqual(protectedCoreTruth(JSON.parse(result.serialized)),protectedCoreTruth(result.body));
   assert.equal(core.global.btc.rawFrames['1m'].length,96);
+});
+
+test('Commander fits an oversized request by abbreviating sourced notes while keeping actionable facts',()=>{
+  const coreMarketPacket={symbol:'SOLUSDT',coreFrames:{'15m':{available:true,asOf:1796306399999}},
+    levelMap:{counterpart:'x'.repeat(39000),nearestSupport:99.7},
+    global:{btc:{available:true,frames:{'15m':{available:true,close:100.5,ema20:100,closedCandle:{close:100.5}},
+      '4h':{available:true,asOf:1796306399999,close:100.5,trend:'UP',ema20:99}}}},
+    higherContext:{'4h':{available:true,asOf:1796306399999,closedCandle:{open:98,high:102,low:97,close:100},
+      patterns:[{type:'DOUBLE_TOP',side:'SHORT',neckline:99.5,geometry:{debugShape:'x'.repeat(500)}}],
+      keyLevels:{fib618:99.2,nearestFvg:{side:'BULL',low:99,high:99.4}}}}};
+  const evidence={binance:{book:{bid:99.99,ask:100.01}},office:{leverage:10},agents:{committee:{majority:'WAIT'}},
+    verifiedResearch:Array.from({length:3},(_,i)=>({topic:'Trend '+i,verifiedAt:'2026-12-03',summary:'x'.repeat(2100),
+      keyPoints:['Measured observation'],sourceUrls:['https://example.com/'+i]})),
+    localResearch:Array.from({length:3},(_,i)=>({topic:'Depth '+i,source:'paper',rule:'x'.repeat(680)})),
+    githubReferences:Array.from({length:25},(_,i)=>({repo:'example/repo-'+i,url:'https://github.com/example/repo-'+i})),
+    sameModeCases:{LONG:{cases:[{netR:1},{netR:-1}],overall:{n:2}}}};
+  const plans={LONG:{px:100.01,stopPx:99.7,tp1R:100.32}};
+  const result=prepareDecisionRequest({state:{coreMarketPacket,record:{contract:'SPARTACUS_COMMANDER_V1',
+    symbol:'SOLUSDT',executablePlans:plans,evidence}},questions:{}});
+  assert.equal(result.ok,true,result.diagnostics.blockReason);
+  assert.equal(result.diagnostics.coreTruthProtected,true);
+  assert.ok(result.diagnostics.trimStepsApplied.includes('COMMANDER_OPTIONAL_CONTEXT_FIT'));
+  const entry=result.body.state.record;
+  const sent=expandMarketPacket(entry.evidence);
+  assert.deepEqual(entry.executablePlans,plans);
+  assert.deepEqual(sent.binance,evidence.binance);
+  assert.deepEqual(sent.office,evidence.office);
+  assert.deepEqual(sent.agents,evidence.agents);
+  assert.deepEqual(sent.sameModeCases.LONG.cases,evidence.sameModeCases.LONG.cases);
+  assert.equal(sent.verifiedResearch.length,3);
+  assert.deepEqual(sent.verifiedResearch[2].sourceUrls,evidence.verifiedResearch[2].sourceUrls);
+  assert.equal(sent.githubReferences.length,25);
+  const market=expandMarketPacket(result.body.state.coreMarketPacket);
+  assert.deepEqual(market.levelMap,coreMarketPacket.levelMap);
+  assert.deepEqual(market.higherContext['4h'].closedCandle,coreMarketPacket.higherContext['4h'].closedCandle);
+  assert.deepEqual(market.higherContext['4h'].keyLevels,coreMarketPacket.higherContext['4h'].keyLevels);
+  assert.equal(market.higherContext['4h'].patterns[0].neckline,99.5);
+  assert.equal(market.global.btc.frames['15m'].ema20,100);
+  assert.equal(market.global.btc.frames['4h'].trend,'UP');
+  assert.equal(market.global.btc.frames['4h'].asOf,1796306399999);
 });
 
 test('SPARTACUS Commander sends both directions, market evidence and advisory sources to the real JEV adapter', async () => {
@@ -102,7 +153,7 @@ test('SPARTACUS Commander reviews a chart without a legacy setup and only its se
   const quote={bid:99.99,ask:100.01,bq:500,aq:500};
 
   for(const action of ['LONG','SHORT','WAIT','POLICY_CHANGED','POLICY_AFTER_QUOTE','MODE_AT_LEVERAGE',
-    'MODE_AT_DISPATCH','LEVERAGE_REJECTED','UNSAFE_LEVERAGE','LIVE_MODE','LEGACY_MODE','PREFLIGHT_BLOCKED']){
+    'MODE_AT_DISPATCH','LEVERAGE_REJECTED','UNSAFE_LEVERAGE','LIVE_MODE','LEGACY_MODE','PREFLIGHT_BLOCKED','WRONG_MARKET_SYMBOL']){
     await t.test(action,async()=>{
       const root=fs.mkdtempSync(path.join(os.tmpdir(),'sp-commander-scan-'));
       writeConfig(root,{commanderScan:action!=='LEGACY_MODE',test:true,live:true,committeeEnabled:true,entryMode:'MARKET',
@@ -136,7 +187,8 @@ test('SPARTACUS Commander reviews a chart without a legacy setup and only its se
         microstructureOf:async (_sym,side)=>({available:true,l2DepthUsd:30000,side,cvdQuote120s:1200}),
         liquidationsOf:async()=>({ws15m:{count:3}}),
         goxelCheck:async()=>({L:{against:4},S:{against:5}}),
-        commanderMarket:async sym=>marketPacket({symbol:sym,frames:analyses,livePrice:100,microstructure:{available:true,...quote}}),
+        commanderMarket:async sym=>marketPacket({symbol:action==='WRONG_MARKET_SYMBOL'?'AVAXUSDT':sym,
+          frames:analyses,livePrice:100,microstructure:{available:true,...quote}}),
         commanderResearch:async()=>({references:[{topic:'FVG',sourceUrls:['https://github.com/example/demo']}],
           githubRepos:[{repo:'example/demo',url:'https://github.com/example/demo'}]}),
         committeeVote:async()=>({majority:'WAIT',votes:[{vote:'WAIT',why:'observed'}]}),
@@ -183,6 +235,12 @@ test('SPARTACUS Commander reviews a chart without a legacy setup and only its se
       });
       assert.equal((await scanner.scanTick()).ok,true);
       assert.equal(legacyCalls,0);
+      if(action==='WRONG_MARKET_SYMBOL'){
+        assert.equal(providerCalls,0);
+        assert.equal(buys+sells,0);
+        assert.equal(scanner.status().telemetry.blocked.SPARTACUS_COMMANDER_CORE_NOT_CURRENT,2);
+        return;
+      }
       if(action==='PREFLIGHT_BLOCKED'){
         const state=scanner.status();
         assert.equal(state.jevLive.calls,0);

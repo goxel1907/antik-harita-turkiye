@@ -733,13 +733,17 @@ const marketStream = new StreamingMarket();
 const { LiquidationHistory } = require('./liquidation-history');
 const liquidationHistory = new LiquidationHistory();
 
-async function getJson(base, endpoint, timeout = 10000) {
+async function getJson(base, endpoint, timeout = 10000, { withDispatchTime = false } = {}) {
   const isBinance=/\.binance\.com$/i.test(new URL(base).hostname);
   const key=isBinance?`${base}${endpoint}`:null;
-  if(key&&publicGetInFlight.has(key))return publicGetInFlight.get(key);
+  if(key&&publicGetInFlight.has(key)){
+    const result=await publicGetInFlight.get(key);
+    return withDispatchTime?result:result.data;
+  }
   const task=(async()=>{
     const permit=isBinance ? await binanceRate.acquire({path:endpoint,kind:'PUBLIC',maxWaitMs:Math.min(5000,Math.max(1000,timeout-250))}) : null;
     try {
+      const requestedAt = Date.now();
       const res = await fetch(base + endpoint, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(timeout) });
       if (!res.ok) {
         let body=null; try{body=await res.json();}catch{}
@@ -747,11 +751,12 @@ async function getJson(base, endpoint, timeout = 10000) {
         const e=new Error(`${new URL(base).hostname} HTTP ${res.status}`);e.status=res.status;e.body=body;throw e;
       }
       if(isBinance)binanceRate.observeResponse({status:res.status,headers:res.headers,path:endpoint,kind:'PUBLIC'});
-      return res.json();
+      return { data:await res.json(), requestedAt };
     } finally { permit?.release?.(); }
   })();
   if(key)publicGetInFlight.set(key,task);
-  try{return await task;}finally{if(key&&publicGetInFlight.get(key)===task)publicGetInFlight.delete(key);}
+  try{const result=await task;return withDispatchTime?result:result.data;}
+  finally{if(key&&publicGetInFlight.get(key)===task)publicGetInFlight.delete(key);}
 }
 
 async function restCvd120(symbol, now = Date.now()) {
@@ -859,18 +864,25 @@ async function frameSet(symbol, base = FUTURES, path = '/fapi/v1/klines') {
   const cacheKey = `${base}:${symbol}`;
   const cached = frameCache.get(cacheKey);
   if (cached && Date.now() - cached.at < 30000) return cached.result;
-  const result = {}, errors = {};
+  const result = {}, errors = {}, requestedAtByFrame = {};
   let next = 0;
   async function worker() {
     while (next < NATIVE_FRAMES.length) {
       const frame = NATIVE_FRAMES[next++];
-      try { result[frame] = await getJson(base, `${path}?symbol=${symbol}&interval=${frame}&limit=${frame === '15m' ? 180 : 72}`, 12000); }
+      try {
+        const {data,requestedAt}=await getJson(base,`${path}?symbol=${symbol}&interval=${frame}&limit=${frame==='15m'?180:72}`,12000,{withDispatchTime:true});
+        result[frame]=data;
+        requestedAtByFrame[frame]=requestedAt;
+      }
       catch (e) { errors[frame] = String(e.message || e); }
     }
   }
   await Promise.all(Array.from({ length: 4 }, worker));
   const snapshotNow=Date.now();
-  const out = { frames: analyzeFrames(result,snapshotNow), rawFrames:result, errors, asOf:snapshotNow };
+  // A request sampled before rollover may finish afterward while still carrying a partial last candle.
+  const frames=analyzeFrames(result,snapshotNow,requestedAtByFrame);
+  for(const frame of ['5m','15m'])if(frames[frame]?.available)frames[frame].source='BINANCE';
+  const out = { frames, rawFrames:result, requestedAtByFrame, errors, asOf:snapshotNow };
   frameCache.set(cacheKey, { at: snapshotNow, result: out });
   return out;
 }
@@ -999,7 +1011,8 @@ async function symbolContext(symbol, options = {}) {
     source: 'Binance USDT-M public REST + public WebSocket when fresh; closed candles only; 45m causally aggregated from three closed 15m candles',
     timeframes: frames.value.frames, timeframeErrors: frames.value.errors,
     // R2544.69: ZİRVE-5 / İlk 3 price-action state from the same raw candles, same functions the lanes trade with (read-only)
-    paSetups: (()=>{try{return require('./pa-setups').paSetups({rawFrames:frames.value.rawFrames||null,now});}catch{return null;}})(),
+    paSetups: (()=>{try{return require('./pa-setups').paSetups({rawFrames:frames.value.rawFrames||null,now,
+      requestedAtByFrame:frames.value.requestedAtByFrame});}catch{return null;}})(),
     microstructure: micro,
     derivatives,
     streamHealth: marketStream.health(),
@@ -1077,8 +1090,9 @@ function chartContextFromFrameSnapshot(symbol, frame, requestedBars, snapshot) {
   const sourceFrame = frame === '45m' ? '15m' : frame;
   const raw = snapshot.rawFrames[sourceFrame];
   if (!Array.isArray(raw)) throw new Error('frame snapshot raw candles unavailable');
-  let chartCandles = parseChartKlines(raw, now);
-  let closedCandles = parseKlines(raw, now);
+  const requestAt = Math.min(now, snapshot.requestedAtByFrame?.[sourceFrame] ?? now);
+  let chartCandles = parseChartKlines(raw, requestAt).filter(c => !c.forming || c.closeTime >= now);
+  let closedCandles = parseKlines(raw, requestAt);
   if (frame === '45m') {
     chartCandles = aggregate45mChart(chartCandles, now);
     closedCandles = aggregate45m(closedCandles, now);

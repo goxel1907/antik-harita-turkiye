@@ -53,7 +53,7 @@ test('R2544.69 normal system packet: priceActionSetups + level map labels; the s
   const truth=J.protectedCoreTruth({state:{coreMarketPacket:p}});assert.deepEqual(truth.priceActionSetups,pa,'kept through every trim step');
   // wiring: market symbol context -> pipeline unified context -> packet
   const src=f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8');
-  assert.match(src('market.js'),/paSetups: \(\(\)=>\{try\{return require\('\.\/pa-setups'\)\.paSetups\(\{rawFrames:frames\.value\.rawFrames\|\|null,now\}\);\}catch\{return null;\}\}\)\(\)/);
+  assert.match(src('market.js'),/paSetups\(\{rawFrames:frames\.value\.rawFrames\|\|null,now,\s*requestedAtByFrame:frames\.value\.requestedAtByFrame\}\)/);
   assert.match(src('pipeline.js'),/paSetups:symbol\?\.paSetups \|\| null/);
   assert.match(src('jev-market-packet.js'),/priceActionSetups:u\?\.paSetups\|\|null/);
 });

@@ -11,7 +11,7 @@ const engine = require('./engine'), chartReadoutLib = require('./chart-readout')
 const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 
-const SPARTACUS_VERSION = 'R2544.230-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.231-SPARTACUS';
 const EV_WIN_R = 1.25;
 const JEV_EDGE_VERSION = 2;
 const DEFAULT_CFG = {
@@ -1615,9 +1615,10 @@ function createSpartacus({
     const [gx, context, research] = await Promise.all([
       available(goxelCheck, sym), available(commanderMarket, sym), available(commanderResearch, sym)
     ]);
-    if (context?.coreFrames?.['15m']?.asOf !== closedAt) {
+    const core15 = context?.coreFrames?.['15m'];
+    if (context?.symbol !== sym || core15?.available !== true || core15.asOf !== closedAt || core15.closedCandle?.closeTime !== closedAt) {
       uRow.skipReason = 'SPARTACUS_COMMANDER_CORE_NOT_CURRENT';
-      block(uRow.skipReason, sym, { expected: closedAt, received: context?.coreFrames?.['15m']?.asOf ?? null });
+      block(uRow.skipReason, sym, { expected: closedAt, received: core15?.asOf ?? null, receivedSymbol: context?.symbol ?? null });
       return false;
     }
     let committee = null;
