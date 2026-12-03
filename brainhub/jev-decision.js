@@ -610,7 +610,9 @@ function frameTruth(f,{detail=false,timing=false}={}){
 }
 function protectedCoreTruth(body){
   const record=expandMarketPacket(body?.state?.record);
-  const entryGate=ENTRY_GATE_CONTRACTS.has(record?.contract)?record:null;
+  const entryGate=record?.contract===SPARTACUS_COMMANDER_CONTRACT
+    ? {...record,evidence:expandMarketPacket(record.evidence)}
+    : ENTRY_GATE_CONTRACTS.has(record?.contract)?record:null;
   const management=record?.contract==='R2.5.3.2_JEV_SOVEREIGN_POSITION_MANAGEMENT';
   const p=expandMarketPacket(body?.state?.coreMarketPacket)||(management?{...record,coreFrames:record.frames,microstructure:{orderFlow:record.orderFlow,depth:record.depth,preEntryAdverseSelection:record.currentAdverseSelection}}:null);
   if(!p||typeof p!=='object')return entryGate?{entryGate}:null;
@@ -629,6 +631,84 @@ function protectedCoreTruth(body){
     ...(management?{position:record.position,lifecycle:record.lifecycle,riskState:record.riskState,positionProgress:record.positionProgress,performanceState:record.performanceState,entryThesis:record.entryThesis,managementContract:record.managementContract}: {}),
     ...(entryGate?{entryGate}: {})
   };
+}
+
+function projectCommanderMarket(packet){
+  const market=expandMarketPacket(packet);
+  if(!market?.coreFrames)return packet;
+  const btc=market.global?.btc;
+  if(btc?.frames&&typeof btc.frames==='object'){
+    const fields=['available','fresh','asOf','source','reason','close','trend','breakOfStructure',
+      'returnPct','rsi14','ema20','ema50','prior20High','prior20Low','atrPct','closedCandle'];
+    const frames=Object.fromEntries(Object.entries(btc.frames).map(([tf,f])=>[tf,
+      Object.fromEntries(fields.filter(key=>f?.[key]!=null).map(key=>[key,f[key]]))]));
+    market.global={...market.global,btc:{available:btc.available===true,source:btc.source??null,asOf:btc.asOf??null,frames,
+      errors:btc.errors??null,representation:'Latest frame observations. Raw candle history stays local.'}};
+  }
+  const summarize=(group,timing)=>Object.fromEntries(Object.entries(group||{}).map(([tf,f])=>[tf,{
+    ...frameTruth(f,{timing}),...(f?.reason?{reason:f.reason}:{}),
+    ...(Array.isArray(f?.patterns)&&f.patterns.length?{patterns:rankPatterns(f.patterns,2)}:{})
+  }]));
+  market.timingFrames=summarize(market.timingFrames,true);
+  market.higherContext=summarize(market.higherContext,false);
+  for(const f of Object.values(market.coreFrames)){
+    if(!f?.smcContext)continue;
+    for(const key of ['fibLevels','oteReference']){
+      if(f[key]!=null&&JSON.stringify(f[key])===JSON.stringify(f.smcContext[key]))delete f.smcContext[key];
+    }
+  }
+  if(market.chartOverlayLevels){
+    market.chartOverlayLevels=Object.fromEntries(Object.entries(market.chartOverlayLevels).map(([tf,layer])=>{
+      const {breakoutEvidence,...geometry}=layer||{};
+      if(!['5m','15m'].includes(tf)){
+        const frame=market.timingFrames[tf]||market.higherContext[tf];
+        for(const key of ['nearestFvg','nearestOb']){
+          const overlay=geometry[key],summary=frame?.keyLevels?.[key];
+          if(overlay&&summary&&overlay.low===summary.low&&overlay.high===summary.high&&overlay.side===summary.side)delete geometry[key];
+        }
+        if(geometry.trendLines)geometry.trendLines=Object.fromEntries(Object.entries(geometry.trendLines).map(([k,line])=>[k,
+          line?{active:line.active,projected:line.projected,confirmedAt:line.confirmedAt,
+            invalidatedAt:line.invalidatedAt,invalidatedByClose:line.invalidatedByClose}:line
+        ]));
+      }
+      const {events,...status}=breakoutEvidence||{};
+      return [tf,{...geometry,...(breakoutEvidence?{breakoutEvidence:{
+        available:status.available,asOf:status.asOf,eventCount:status.eventCount,
+        events:(events||[]).slice(0,2).map(({type,direction,level,at,extreme,close,stillInside})=>({type,direction,level,at,extreme,close,stillInside}))
+      }}:{})}];
+    }));
+  }
+  return market;
+}
+
+function projectCommanderEvidence(evidence){
+  evidence=expandMarketPacket(evidence);
+  if(!evidence||byteSize(evidence)<=12000)return evidence;
+  const out={...evidence,projection:'Current plan, chart and execution evidence retained. Research and measured history are bounded.'};
+  if(Array.isArray(out.githubReferences)){
+    out.githubReferences=out.githubReferences.map(({repo,url,reviewedCommit,authority})=>
+      repo&&url==='https://github.com/'+repo?{repo,reviewedCommit,authority}:{repo,url,reviewedCommit,authority});
+  }
+  if(Array.isArray(out.verifiedResearch)){
+    out.verifiedResearch=out.verifiedResearch.map(({keyPoints,sourceUrls,...ref})=>({
+      ...ref,keyPoints:(keyPoints||[]).slice(0,1),sourceUrls:(sourceUrls||[]).slice(0,1)
+    }));
+  }
+  if(Array.isArray(out.localResearch))out.localResearch=out.localResearch.slice(0,3);
+  if(out.sameModeCases){
+    out.sameModeCases=Object.fromEntries(Object.entries(out.sameModeCases).map(([side,memory])=>{
+      const {cases,advisories,...stats}=memory||{};
+      const examples=Array.isArray(cases)?cases:[];
+      const win=examples.find(c=>c.netR>0),loss=examples.find(c=>c.netR<0);
+      const selected=[...new Set([win,loss,examples[0]].filter(Boolean))].slice(0,2);
+      return [side,{...stats,cases:selected.map(({entryReason,...outcome})=>outcome),advisories:(advisories||[]).slice(0,1)}];
+    }));
+  }
+  if(out.timing?.frames){
+    out.timing={...out.timing,frames:Object.fromEntries(Object.entries(out.timing.frames).map(([tf,{forming,...closed}])=>[tf,closed])),
+      formingRef:'coreMarketPacket frames show the forming candles.'};
+  }
+  return out;
 }
 function compactChartNarrative(n){
   if(!n||typeof n!=='object')return n;
@@ -1025,6 +1105,15 @@ function prepareDecisionRequest(input,opts={}){
   const body=JSON.parse(JSON.stringify(input));
   const beforeBytes=byteSize(body);const state=body.state||{};const trimStepsApplied=[];
   const marketSectionsBefore=Object.fromEntries(Object.entries(state.coreMarketPacket||{}).map(([k,v])=>[k,byteSize(v)]));
+  const commander=state.record?.contract===SPARTACUS_COMMANDER_CONTRACT;
+  if(commander&&state.coreMarketPacket){
+    state.coreMarketPacket=projectCommanderMarket(state.coreMarketPacket);
+    state.record.evidence=projectCommanderEvidence(state.record.evidence);
+    // Keep the baseline and wire representations JSON-identical even when a source omitted an optional key.
+    state.record=JSON.parse(JSON.stringify(state.record));
+    state.coreMarketPacket=JSON.parse(JSON.stringify(state.coreMarketPacket));
+    trimStepsApplied.push('COMMANDER_MARKET_CONTEXT_PROJECTION');
+  }
   let wireEncoding=null;
   const coreHashBefore=hashJson(protectedCoreTruth(body));
   if(state.dynamicKnowledge&&Array.isArray(state.dynamicKnowledge.entries)&&state.dynamicKnowledge.entries.length>1&&state.coreMarketPacket&&typeof state.coreMarketPacket==='object'){
@@ -1107,10 +1196,9 @@ function prepareDecisionRequest(input,opts={}){
     }
     serialized=refresh();
   }
-  if(recordObj||packetObj){
-    const commanderCore=recordObj?.contract===SPARTACUS_COMMANDER_CONTRACT ? new Set(Object.values(packetObj?.coreFrames||{})) : new Set();
-    const stripGeometry=node=>{if(Array.isArray(node)){for(const x of node)stripGeometry(x);return;}if(!node||typeof node!=='object'||commanderCore.has(node))return;if(Array.isArray(node.patterns))node.patterns=node.patterns.map(p=>{if(!p||typeof p!=='object')return p;const {geometry,...rest}=p;return geometry?{...rest,geometryTrimmed:true}:rest;});for(const v of Object.values(node))stripGeometry(v);};
-    const stripPivots=node=>{if(Array.isArray(node)){for(const x of node)stripPivots(x);return;}if(!node||typeof node!=='object'||commanderCore.has(node))return;const sw=node.swingStructure;if(sw&&typeof sw==='object'&&(sw.confirmedPivots||sw.trendLines)){const {confirmedPivots,trendLines,...rest}=sw;node.swingStructure={...rest,pivotsTrimmed:true};}for(const v of Object.values(node))stripPivots(v);};
+  if(!commander&&(recordObj||packetObj)){
+    const stripGeometry=node=>{if(Array.isArray(node)){for(const x of node)stripGeometry(x);return;}if(!node||typeof node!=='object')return;if(Array.isArray(node.patterns))node.patterns=node.patterns.map(p=>{if(!p||typeof p!=='object')return p;const {geometry,...rest}=p;return geometry?{...rest,geometryTrimmed:true}:rest;});for(const v of Object.values(node))stripGeometry(v);};
+    const stripPivots=node=>{if(Array.isArray(node)){for(const x of node)stripPivots(x);return;}if(!node||typeof node!=='object')return;const sw=node.swingStructure;if(sw&&typeof sw==='object'&&(sw.confirmedPivots||sw.trendLines)){const {confirmedPivots,trendLines,...rest}=sw;node.swingStructure={...rest,pivotsTrimmed:true};}for(const v of Object.values(node))stripPivots(v);};
     const stripDup=node=>{if(Array.isArray(node)){for(const x of node)stripDup(x);return;}if(!node||typeof node!=='object')return;if(Array.isArray(node.recentFairValueGaps)&&node.liquidity&&typeof node.liquidity==='object'&&Array.isArray(node.liquidity.fairValueGaps)){const {fairValueGaps,...rest}=node.liquidity;node.liquidity={...rest,fairValueGapsTrimmed:true};}const smc=node.smcContext;if(smc&&typeof smc==='object'){const {note,semantics,source,...rest}=smc;if(note||semantics||source)node.smcContext=rest;}for(const v of Object.values(node))stripDup(v);};
     const stripFib=node=>{if(Array.isArray(node)){for(const x of node)stripFib(x);return;}if(!node||typeof node!=='object')return;const smc=node.smcContext;if(smc&&typeof smc==='object'&&(smc.fibLevels||smc.oteReference)){const {fibLevels,oteReference,...rest}=smc;node.smcContext={...rest,fibAndOteInNarrative:true};}for(const v of Object.values(node))stripFib(v);};
     const summarizeGroup=(group,keep)=>{if(!group||typeof group!=='object')return;for(const [tf,f] of Object.entries(group)){if(!f||typeof f!=='object')continue;const o={};for(const k of keep)if(f[k]!==undefined)o[k]=f[k];const sw=f.swingStructure;if(sw&&typeof sw==='object')o.swingStructure={state:sw.state??sw.structure??null,event:sw.event??null,lastConfirmedSwingHigh:sw.lastConfirmedSwingHigh?.price==null?null:{price:sw.lastConfirmedSwingHigh.price},lastConfirmedSwingLow:sw.lastConfirmedSwingLow?.price==null?null:{price:sw.lastConfirmedSwingLow.price},compacted:true};o.compacted=true;group[tf]=o;}};
@@ -1119,7 +1207,7 @@ function prepareDecisionRequest(input,opts={}){
       ['SWING_PIVOTS_TRENDLINES',()=>{for(const t of targets)stripPivots(t);}],
       ['DUP_FVG_SMC_TEXT',()=>{for(const t of targets)stripDup(t);}],
       ['FIB_OTE_RAW',()=>{for(const t of targets)stripFib(t);}],
-      ['PATTERNS_TOP3_BOTH_SIDES_PER_TF',()=>{const frames=targets.flatMap(t=>[t.frames,t.timingFrames,t.higherContext,t.coreFrames]).filter(x=>x&&typeof x==='object');for(const g of frames)for(const f of Object.values(g))if(f&&typeof f==='object'&&!commanderCore.has(f)&&Array.isArray(f.patterns))f.patterns=rankPatterns(f.patterns,3);}],
+      ['PATTERNS_TOP3_BOTH_SIDES_PER_TF',()=>{const frames=targets.flatMap(t=>[t.frames,t.timingFrames,t.higherContext,t.coreFrames]).filter(x=>x&&typeof x==='object');for(const g of frames)for(const f of Object.values(g))if(f&&typeof f==='object'&&Array.isArray(f.patterns))f.patterns=rankPatterns(f.patterns,3);}],
       ['HIGHER_CONTEXT_SUMMARY',()=>{const keep=['available','fresh','asOf','source','synthetic','closedCandle','close','trend','breakOfStructure','rsi14','atrPct','prior20High','prior20Low','ema20','ema50','candle','forming','keyLevels','volatility','readout'];for(const t of targets)summarizeGroup(t.higherContext,keep);}],
       ['TIMING_FRAMES_SUMMARY',()=>{const keep=['available','fresh','asOf','source','synthetic','closedCandle','close','trend','breakOfStructure','rsi14','atrPct','prior20High','prior20Low','ema20','ema50','candle','forming','preMove','volatility','keyLevels','readout'];for(const t of targets)summarizeGroup(t.timingFrames,keep);}]
     ];
@@ -1170,6 +1258,13 @@ function prepareDecisionRequest(input,opts={}){
   if(byteSize(body)>targetCap&&state.coreMarketPacket){
     const packed=encodeMarketPacket(state.coreMarketPacket);
     if(packed.encoded){state.coreMarketPacket=packed.packet;wireEncoding={version:packed.packet.wire.version,beforeBytes:packed.beforeBytes,afterBytes:packed.afterBytes,schemaCount:packed.schemaCount,roundTripVerified:true};trimStepsApplied.push('LOSSLESS_MARKET_ROWS');}
+  }
+  if(commander&&byteSize(body)>targetCap&&state.record?.evidence){
+    const packed=encodeMarketPacket(state.record.evidence);
+    if(packed.encoded){
+      state.record.evidence=packed.packet;
+      trimStepsApplied.push('COMMANDER_LOSSLESS_EVIDENCE_ROWS');serialized=refresh();
+    }
   }
   if(management&&byteSize(body)>targetCap){
     const packed=encodeMarketPacket(state.record);
@@ -2202,7 +2297,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       'APPROVE only when current 15m structure, price, room and fee-adjusted probability justify entry. REJECT on concrete invalidation, execution risk, unresolved evidence or negative EV. '+
       'CRITICAL: Missing/warming optional telemetry (microstructure warming, 0 recent observed liquidation prints, empty brain history n=0, or null committee) is NEUTRAL — NEVER reject solely because optional fields are warming. Public L2 heuristics do not prove market-maker identity. '+
       'Respect userSettings.entryMode and userSettings.leverage unless structure clearly favors the other option. Never widen stop.',
-      record:{contract:'R2544.229_SPARTACUS_ENTRY',ownerTF:'15m',sym,candidate,tp1R,probabilityAnchor,edgeGuide,evidenceTiming,book,derivatives,goxel,microstructure,liquidations,committee,brain,knowledge:(Array.isArray(knowledge)?knowledge:[]).slice(0,6),userSettings}};
+      record:{contract:'R2544.230_SPARTACUS_ENTRY',ownerTF:'15m',sym,candidate,tp1R,probabilityAnchor,edgeGuide,evidenceTiming,book,derivatives,goxel,microstructure,liquidations,committee,brain,knowledge:(Array.isArray(knowledge)?knowledge:[]).slice(0,6),userSettings}};
     const questions={
       decision:{type:'choice',instructions:sym+' '+candidate.side+' ('+candidate.setup+', stop '+((candidate.stopPct||0)*100).toFixed(2)+'%, nextLiq '+(candidate.nextLiqR!=null?candidate.nextLiqR+'R':'open')+', bias 15m='+candidate.bias?.m15+' 1h='+candidate.bias?.h1+'): APPROVE or REJECT?',
         criteria:{APPROVE:'Approve entry: clean structural setup with positive EV after fees and no concrete disqualifier.',REJECT:'Reject entry: concrete structural contradiction, trap risk, severe HTF opposition, or negative EV.'}},
@@ -2282,7 +2377,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     if(!list.length)return {ok:true,called:false,posActions:[]};
     const state={description:'JEV SPARTACUS 15m position management. Use the closed 15m structure and actual entry, stop, target, PnL, MFE/MAE, and comparable wins and losses in each position’s lessons. The 5m chart and L2 show timing and liquidity. '+
       'Check chartPulse.frames for the latest closed candles and treat forming candles as timing and risk context only. HOLD normal pullbacks while the 15m setup is intact. EXIT_NOW for decisive structural invalidation or an immediate execution risk backed by evidence. TIGHTEN only with the existing profit and breathing-room guard. Consider PARTIAL_TP near actual opposing liquidity when the position already has a clear fee-adjusted gain. Use past giveback examples as hypotheses about exits. A reached price is not a proven fill.',
-      record:{contract:'R2544.229_SPARTACUS_MANAGE',ownerTF:'15m',openPositions:list,brain}};
+      record:{contract:'R2544.230_SPARTACUS_MANAGE',ownerTF:'15m',openPositions:list,brain}};
     const questions={};
     list.forEach((p,i)=>{questions['pos_'+(i+1)]={type:'choice',
       instructions:p.sym+' '+p.side+' ('+p.setup+', age '+p.ageSec+'s, pnl '+p.pnlR+'R / '+p.pnlPct+'%, mfe '+p.mfeR+'R, stop '+p.stopPhase+', pulse 5m='+p.chartPulse?.m5Trend+' 15m='+p.chartPulse?.m15Trend+' micro='+p.chartPulse?.microState+'): action?',

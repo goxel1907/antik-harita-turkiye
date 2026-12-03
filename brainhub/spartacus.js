@@ -11,7 +11,7 @@ const engine = require('./engine'), chartReadoutLib = require('./chart-readout')
 const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 
-const SPARTACUS_VERSION = 'R2544.229-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.230-SPARTACUS';
 const EV_WIN_R = 1.25;
 const JEV_EDGE_VERSION = 2;
 const DEFAULT_CFG = {
@@ -867,7 +867,7 @@ function createSpartacus({
     blocked: {}, jevCalls: 0, jevOk: 0, jevRejects: 0, committeeCalls: 0, goxelChecks: 0,
     stopMoves: 0, partialTps: 0, entriesOpened: 0, makerFills: 0, marketFills: 0,
     evGate: { evOnly: 0, confidenceOnly: 0, both: 0, passed: 0 },
-    jevEntryCalls: 0, jevManageCalls: 0, noSetup15m: 0
+    jevEntryCalls: 0, jevManageCalls: 0, commanderPreflightBlocks: 0, noSetup15m: 0
   };
   if (openFile) try { const a = JSON.parse(fs.readFileSync(openFile, 'utf8')); if (Array.isArray(a)) for (const l of a) if (l && l.id && l.sym) lots.set(l.id, { ...l, status: 'OPEN' }); } catch {}
   const saveOpen = () => !openFile || writeOrders(openFile, lots);
@@ -1685,13 +1685,14 @@ function createSpartacus({
     };
     const commanderPermit = { mode,policy };
     if (!hasCommanderPermission(commanderPermit) || !enabledNow(policy) || !armed()) return false;
-    telemetry.jevCalls++;
-    telemetry.jevEntryCalls++;
     const jev = await available(jevCommander, {sym,plans,evidence,coreMarketPacket});
+    const preflightBlocked = jev?.entryTrace?.status === 'PREFLIGHT_BLOCKED';
+    if (preflightBlocked) telemetry.commanderPreflightBlocks++;
+    if (jev?.called === true) { telemetry.jevCalls++; telemetry.jevEntryCalls++; }
     if (jev?.called !== false) reviewedCandles.set(sym, closedAt);
     lastJevVerdict = { at:clock(), sym, decision:jev?.ok?jev.decision:'UNAVAILABLE',
       side:jev?.side??null, reason:jev?.reason??null, requestBytes:jev?.requestBytes??null,
-      snapshotId:evidence.snapshotId, traceId:jev?.entryTrace?.requestId??null,
+      snapshotId:evidence.snapshotId, traceId:jev?.entryTrace?.requestId??null, preflightBlocked,
       offeredSides:plans.map(p=>p.side), unavailableSides,
       sources:{fullChart:!!coreMarketPacket,research:evidence.verifiedResearch.length,github:evidence.githubReferences.length,
         goxel:!!gx,committee:!!committee,derivatives:deriv?.available===true} };
@@ -2027,6 +2028,7 @@ function createSpartacus({
       : lastJevVerdict?.evFail || lastJevVerdict?.confFail ? `Son hüküm: ${lastJevVerdict.sym} ${lastJevVerdict.side} JEV onayından sonra giriş kapısında elendi.`
       : lastJevVerdict?.decision === 'APPROVE' ? `Son hüküm: ${lastJevVerdict.sym} ${lastJevVerdict.side} JEV onayı giriş kapısını geçti (${lastJevVerdict.entryStyle}).`
       : lastJevVerdict?.decision === 'REJECT' ? `Son hüküm: ${lastJevVerdict.sym} ${lastJevVerdict.side} REDDEDİLDİ — sermayeyi korudum.`
+      : lastJevVerdict?.preflightBlocked ? `Karar paketi gönderim öncesi engellendi (${lastJevVerdict.reason}, ${lastJevVerdict.requestBytes} bayt).`
       : lastJevVerdict?.decision === 'UNAVAILABLE' ? `JEV bağlantısı kesintide (${lastJevVerdict.reason}) • yeni işlem izni yok.`
       : (enabledNow(cfg) && armed()) ? `Top 6 + Top 1-2-3 adayları taranıyor — OB, FVG, Fibo ve formasyon teyidi olmadan tek kuruş riske atmam.`
       : `Komuta hazır bekliyor — yetki verildiğinde Top 6 + Aday avı başlar.`;

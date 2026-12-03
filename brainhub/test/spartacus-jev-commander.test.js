@@ -4,10 +4,44 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { createJevClient } = require('../jev-decision');
+const { createJevClient, prepareDecisionRequest, protectedCoreTruth } = require('../jev-decision');
+const { expandMarketPacket } = require('../jev-wire-market');
 const { createSpartacus, evaluateCandidate, readConfig, writeConfig } = require('../spartacus');
 const engine = require('../engine');
 const { marketPacket } = require('../jev-market-packet');
+
+test('Commander delivers production-sized BTC context with exact local plans and latest market measurements', () => {
+  const frame = {available:true,fresh:true,asOf:1796306399999,close:100,trend:'UP',
+    closedCandle:{close:100},priceAction:{breakout:99.9},patterns:[{side:'LONG',geometry:{level:99.7}}]};
+  const timeframes=['1m','3m','5m','15m','30m','45m','1h','4h','1d'];
+  const rawHistory=Object.fromEntries(timeframes.map(tf=>[tf,Array.from({length:96},(_,i)=>({
+    openTime:1796306399999-i*60000,open:100,high:101,low:99,close:100,volume:12345
+  }))]));
+  const core={symbol:'SOLUSDT',coreFrames:{'5m':frame,'15m':frame},
+    timingFrames:{'1m':frame},higherContext:{'4h':frame},microstructure:{bid:99.99,ask:100.01},
+    global:{btc:{available:true,asOf:1796306399999,source:'BINANCE',frames:Object.fromEntries(timeframes.map(tf=>[tf,frame])),rawFrames:rawHistory}}};
+  const record={contract:'SPARTACUS_COMMANDER_V1',symbol:'SOLUSDT',ownerTF:'15m',
+    executablePlans:{LONG:{px:100,stopPx:99.7,tp1R:100.3}},
+    evidence:{chart:{formations:[{name:'WEDGE'}]},office:{marginQuote:30,leverage:10},
+      agents:{goxel:{LONG:{against:2}},committee:{majority:'WAIT'}},
+      githubReferences:[{repo:'example/trade',url:'https://github.com/example/trade'}],
+      binance:{book:{bid:99.99,ask:100.01}}}};
+  const before={state:{coreMarketPacket:core,record},questions:{decision:{type:'choice',criteria:{WAIT:'Wait',LONG:'Buy'}}}};
+  const result=prepareDecisionRequest(before);
+  assert.equal(result.ok,true,result.diagnostics.blockReason);
+  assert.ok(result.diagnostics.bytes<=48000);
+  assert.equal(result.diagnostics.coreTruthProtected,true);
+  assert.deepEqual(result.body.state.record,record);
+  const sent=expandMarketPacket(result.body.state.coreMarketPacket);
+  assert.equal(sent.coreFrames['15m'].closedCandle.close,100);
+  assert.deepEqual(sent.coreFrames['15m'].patterns,frame.patterns);
+  assert.deepEqual(sent.microstructure,core.microstructure);
+  assert.deepEqual(Object.keys(sent.global.btc.frames),timeframes);
+  assert.equal(sent.global.btc.frames['4h'].trend,'UP');
+  assert.equal(Object.hasOwn(sent.global.btc,'rawFrames'),false);
+  assert.deepEqual(protectedCoreTruth(JSON.parse(result.serialized)),protectedCoreTruth(result.body));
+  assert.equal(core.global.btc.rawFrames['1m'].length,96);
+});
 
 test('SPARTACUS Commander sends both directions, market evidence and advisory sources to the real JEV adapter', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(),'sp-commander-wire-'));
@@ -68,7 +102,7 @@ test('SPARTACUS Commander reviews a chart without a legacy setup and only its se
   const quote={bid:99.99,ask:100.01,bq:500,aq:500};
 
   for(const action of ['LONG','SHORT','WAIT','POLICY_CHANGED','POLICY_AFTER_QUOTE','MODE_AT_LEVERAGE',
-    'MODE_AT_DISPATCH','LEVERAGE_REJECTED','UNSAFE_LEVERAGE','LIVE_MODE','LEGACY_MODE']){
+    'MODE_AT_DISPATCH','LEVERAGE_REJECTED','UNSAFE_LEVERAGE','LIVE_MODE','LEGACY_MODE','PREFLIGHT_BLOCKED']){
     await t.test(action,async()=>{
       const root=fs.mkdtempSync(path.join(os.tmpdir(),'sp-commander-scan-'));
       writeConfig(root,{commanderScan:action!=='LEGACY_MODE',test:true,live:true,committeeEnabled:true,entryMode:'MARKET',
@@ -106,7 +140,11 @@ test('SPARTACUS Commander reviews a chart without a legacy setup and only its se
         commanderResearch:async()=>({references:[{topic:'FVG',sourceUrls:['https://github.com/example/demo']}],
           githubRepos:[{repo:'example/demo',url:'https://github.com/example/demo'}]}),
         committeeVote:async()=>({majority:'WAIT',votes:[{vote:'WAIT',why:'observed'}]}),
-        jevEntry:async()=>{legacyCalls++;return {ok:false};},jevCommander:client.sovereignSpartacusCommander,
+        jevEntry:async()=>{legacyCalls++;return {ok:false};},
+        jevCommander:action==='PREFLIGHT_BLOCKED'?async()=>({
+          ok:false,called:false,reason:'JEV_CORE_CONTEXT_TOO_LARGE',requestBytes:50001,
+          entryTrace:{status:'PREFLIGHT_BLOCKED',requestId:'fixture'}
+        }):client.sovereignSpartacusCommander,
         transport:{
           async _fetchJson(_method,endpoint,{params={},validateSizing}={}){
             if(endpoint==='/fapi/v1/exchangeInfo')return {symbols:[{symbol:'SOLUSDT',filters:[
@@ -145,6 +183,14 @@ test('SPARTACUS Commander reviews a chart without a legacy setup and only its se
       });
       assert.equal((await scanner.scanTick()).ok,true);
       assert.equal(legacyCalls,0);
+      if(action==='PREFLIGHT_BLOCKED'){
+        const state=scanner.status();
+        assert.equal(state.jevLive.calls,0);
+        assert.ok(state.telemetry.commanderPreflightBlocks>0);
+        assert.match(state.jevLive.quote,/gönderim öncesi engellendi/);
+        assert.equal(buys+sells,0);
+        return;
+      }
       if(action==='LEGACY_MODE'){
         assert.equal(providerCalls,0);
         assert.equal(leverageRequests,0);

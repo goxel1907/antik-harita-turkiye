@@ -2250,11 +2250,11 @@ function renderSpartacus(s){
       `<div class="sp-hero-m">`+
         `<span>JEV model: <b>${esc(String(jl.model||'OpenRouter').split('/').pop())}</b></span>`+
         `<span>Kalan bütçe: <b>${jl.remainingUsd!=null?Number(jl.remainingUsd).toFixed(3)+' $':'—'}</b></span>`+
-        `<span>Karar: <b>${jl.okCalls??0}/${jl.calls??0}</b> • Ret: <b>${jl.rejects??0}</b></span>`+
+        `<span>Karar: <b>${jl.okCalls??0}/${jl.calls??0}</b> • Ret: <b>${jl.rejects??0}</b>${sp.telemetry?.commanderPreflightBlocks?' • Gönderilmedi: '+esc(sp.telemetry.commanderPreflightBlocks):''}</span>`+
         `<span>Kurul masası: <b>${ct.healthy??0}/${ct.total??0}</b> sağlıklı</span>`+
         `<span>Beyin dersi: <b>${allSt.n??0}</b> (+${legTotal} arşiv)</span>`+
         `<span>GitHub kural: <b>${sp.knowledge?.usable??0}</b> aktif</span>`+
-        (review?`<span>Son komutan kararı <b>${esc(review.sym)} ${esc(review.decision==='WAIT'?'BEKLE':review.side||'YANIT YOK')}</b>${review.traceId?' • istek kaydedildi':''}</span>`:'')+
+        (review?`<span>Son komutan isteği <b>${esc(review.sym)} ${esc(review.decision==='WAIT'?'BEKLE':review.side||(review.preflightBlocked?'GÖNDERİLMEDİ':'YANIT YOK'))}</b>${review.traceId?' • istek kaydedildi':''}</span>`:'')+
         (unavailable?`<span>Emir koşulları <b>${esc(unavailable)}</b></span>`:'')+
       `</div>`+
     `</div>`+
