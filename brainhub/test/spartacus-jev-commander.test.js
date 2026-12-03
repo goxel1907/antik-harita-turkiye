@@ -185,6 +185,9 @@ test('SPARTACUS Commander reviews a chart without a legacy setup and only its se
         },
         derivativesOf:async()=>({available:true,funding:{basisBps:7}}),
         microstructureOf:async (_sym,side)=>({available:true,l2DepthUsd:30000,side,cvdQuote120s:1200}),
+        commanderTradeFlow:async(_sym,asOf)=>({available:true,source:'BINANCE_REST_AGGTRADES',asOf,lastTradeAt:asOf-100,
+          windows:{'30s':{buyQuote:150,sellQuote:30,deltaQuote:120,trades:2},
+            '120s':{buyQuote:150,sellQuote:630,deltaQuote:-480,trades:3}}}),
         liquidationsOf:async()=>({ws15m:{count:3}}),
         goxelCheck:async()=>({L:{against:4},S:{against:5}}),
         commanderMarket:async sym=>marketPacket({symbol:action==='WRONG_MARKET_SYMBOL'?'AVAXUSDT':sym,
@@ -261,6 +264,9 @@ test('SPARTACUS Commander reviews a chart without a legacy setup and only its se
       assert.deepEqual(evidence.strategies,[]);
       assert.equal(evidence.binance.derivatives.funding.basisBps,7);
       assert.equal(evidence.binance.orderFlow.SHORT.side,'SHORT');
+      assert.equal(evidence.binance.takerFlow.windows['30s'].deltaQuote,120);
+      assert.equal(evidence.binance.takerFlow.windows['120s'].deltaQuote,-480);
+      assert.equal(evidence.chartNow.closed15m.close,100);
       assert.equal(evidence.binance.liquidations.ws15m.count,3);
       assert.equal(evidence.agents.committee.majority,'WAIT');
       assert.equal(evidence.agents.goxel.LONG.against,4);

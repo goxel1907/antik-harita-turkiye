@@ -496,6 +496,7 @@ class StreamingMarket {
     };
     on('open', () => {
       if (this.stopped || channel.ws !== ws) return;
+      channel.openedAt = this.now();
       channel.connecting = false;
       channel.retryMs = 1000;
       this.sendSubscriptions([...this.subscribed], 'SUBSCRIBE', channel);
@@ -666,6 +667,8 @@ class StreamingMarket {
       cvdSource:'BINANCE_WS_AGGTRADE',
       cvdAsOf:state.tradeAt || null,
       cvdAgeMs:state.tradeAt > 0 && now >= state.tradeAt ? now - state.tradeAt : null,
+      aggTradeStreamSince:this.channels.market?.ws?.readyState===1&&this.channels.market.openedAt>0
+        ? Math.max(state.createdAt,this.channels.market.openedAt):null,
       orderFlow:{windows:{'1s':flow1,'3s':flow3,'5s':flow5,'10s':flow10,'15s':flow15,'30s':flow30,'60s':flow60,'120s':flow120},tradeClock,semantics:'PUBLIC_AGGTRADE_EVIDENCE_ONLY'},
       level1Ofi:{windows:{'1s':l1Ofi1,'3s':l1Ofi3,'5s':l1Ofi5,'15s':l1Ofi15,'30s':l1Ofi30,'60s':l1Ofi60,'120s':l1Ofi120},eventClock:ofiClock,semantics:'SEQUENCED_PUBLIC_BOOKTICKER_LEVEL1_OFI_ONLY'},
       depthDynamics:dynamics,
@@ -778,6 +781,44 @@ async function restCvd120(symbol, now = Date.now()) {
   restCvdCache.set(symbol,{at:Date.now(),result});
   if(restCvdCache.size>200){for(const k of [...restCvdCache.keys()].slice(0,40))restCvdCache.delete(k);}
   return result;
+}
+
+async function commanderTradeFlow(symbol, now = Date.now(), stream = marketStream) {
+  if (!validSymbol(symbol)) return {available:false,reason:'INVALID_SYMBOL'};
+  const keys=['30s','120s'];
+  const snap=stream.snapshot(symbol,now);
+  const ws=snap?.orderFlow?.windows;
+  const streamCurrent=snap?.aggTradeStreamSince>0&&now-snap.aggTradeStreamSince>=120000&&snap.cvdCoverageMs>=120000&&
+    snap.cvdAsOf>0&&snap.cvdAsOf<=now&&now-snap.cvdAsOf<=5000&&keys.every(k=>ws?.[k]);
+  let source='BINANCE_WS_AGGTRADES',lastTradeAt=snap?.cvdAsOf,windows=ws;
+  let reason=null;
+  if(!streamCurrent){
+    source='BINANCE_REST_AGGTRADES';
+    const rest=ms=>getJson(FUTURES,`/fapi/v1/aggTrades?symbol=${symbol}&startTime=${now-ms}&endTime=${now}&limit=1000`,2500).catch(()=>null);
+    let windowMs=120000;
+    let rows=await rest(windowMs);
+    if(Array.isArray(rows)&&rows.length>=1000){
+      windowMs=30000;
+      rows=await rest(windowMs);
+      reason='REST_120S_TRUNCATED';
+    }
+    if(!Array.isArray(rows))return {available:false,source,asOf:now,reason:'REST_UNAVAILABLE'};
+    if(rows.length>=1000)return {available:false,source,asOf:now,reason:'REST_WINDOW_TRUNCATED'};
+    const trades=rows.map(t=>({at:Number(t?.T),price:Number(t?.p),quote:Number(t?.p)*Number(t?.q),
+      sign:t?.m===true?-1:t?.m===false?1:0})).sort((a,b)=>a.at-b.at);
+    if(trades.some(t=>!Number.isSafeInteger(t.at)||t.at<now-windowMs||t.at>now||
+      !Number.isFinite(t.quote)||t.quote<=0||t.price<=0||!t.sign)){
+      return {available:false,source,asOf:now,reason:'REST_INVALID_TRADES'};
+    }
+    lastTradeAt=trades.at(-1)?.at??null;
+    windows={'30s':flowWindowStats(trades,now,30000),'120s':windowMs===120000?flowWindowStats(trades,now,120000):null};
+  }
+  const conflictingWindows=windows['120s']?windows['30s'].deltaQuote*windows['120s'].deltaQuote<0:null;
+  return {available:true,source,asOf:now,lastTradeAt,conflictingWindows,...(reason?{reason}:{}),windows:Object.fromEntries(keys.map(k=>{
+    if(!windows[k])return [k,null];
+    const {buyQuote,sellQuote,deltaQuote,buyRatio,trades}=windows[k];
+    return [k,{buyQuote,sellQuote,deltaQuote,buyPct:buyRatio==null?null:round(100*buyRatio,2),trades}];
+  }))};
 }
 
 function modeledLiquidationDensityFromOi(rows, markPrice){
@@ -1723,4 +1764,4 @@ async function globalContext() {
   globalCache = { at: now, result };
   return result;
 }
-module.exports = { warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };
+module.exports = { warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, commanderTradeFlow, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };

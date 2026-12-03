@@ -11,7 +11,7 @@ const engine = require('./engine'), chartReadoutLib = require('./chart-readout')
 const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 
-const SPARTACUS_VERSION = 'R2544.231-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.232-SPARTACUS';
 const EV_WIN_R = 1.25;
 const JEV_EDGE_VERSION = 2;
 const DEFAULT_CFG = {
@@ -645,6 +645,26 @@ function commanderCaseDigest(memory) {
   };
 }
 
+function commanderChartNow(context, book, timing) {
+  const {coreFrames={},higherContext={},levelMap={}}=context;
+  const price=(book.bid+book.ask)/2;
+  const trends={'5m':coreFrames['5m']?.trend??null,'15m':coreFrames['15m']?.trend??null,
+    '1h':higherContext['1h']?.trend??null,'4h':higherContext['4h']?.trend??null};
+  const levels=[...(levelMap?.above??[]),...(levelMap?.below??[])].filter(l=>Number.isFinite(l?.p)&&l.p>0);
+  const nearest=(direction)=>levels.filter(l=>direction*(l.p-price)>=0).sort((a,b)=>direction*(a.p-b.p))[0];
+  const briefLevel=l=>l?{price:l.p,kind:l.k??null,bps:r2((l.p-price)/price*10000)}:null;
+  const core=coreFrames['15m'],scan15=timing.frames?.['15m'],forming=scan15?.forming;
+  const against=trend=>Object.keys(trends).filter(tf=>trends[tf]===trend);
+  const latestPatterns=(tf,side,at)=>coreFrames[tf]?.patterns?.filter(p=>p.side===side&&p.status==='CONFIRMED'&&p.at===at)
+    .slice(0,2).map(p=>p.type??p.name);
+  return {trends,closed15m:{at:core?.asOf??null,close:core?.closedCandle?.close??null,break:core?.breakOfStructure??null},
+    forming15m:forming?{observedAt:scan15.observedAt,direction:forming.direction,changePct:forming.changePct,last:forming.last}:null,
+    below:briefLevel(nearest(-1)),above:briefLevel(nearest(1)),
+    trendAgainst:{LONG:against('DOWN'),SHORT:against('UP')},
+    closed5mPatterns:{LONG:latestPatterns('5m','LONG',coreFrames['5m']?.asOf)??[],
+      SHORT:latestPatterns('5m','SHORT',coreFrames['5m']?.asOf)??[]}};
+}
+
 // ÇARK 4 — Birleşik Kalıcı Otopsi Beyni: tüm gerçek/TEST Spartacus derslerini diske yazar,
 // yeniden başlatmada asla silinmez; kurulum/yön/coin/kayma karnesi çıkarır ve her kapanışta otopsi yazar.
 function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {}) {
@@ -840,7 +860,7 @@ function createSpartacus({
   armed = () => false, testMode = () => true, topUp = async () => {}, symbolBusy = () => false,
   fetchFrames = null, fetchBook = null, fetchUniverse = null, goxelCheck = null,
   microstructureOf = null, liquidationsOf = null, derivativesOf = null, warmSymbol = null, committeeVote = null, committeeStatus = null,
-  jevEntry = null, jevCommander = null, commanderMarket = null, commanderResearch = null,
+  jevEntry = null, jevCommander = null, commanderMarket = null, commanderResearch = null, commanderTradeFlow = null,
   commanderEntryAllowed = () => true,
   jevManage = null, jevStatus = null, balance = () => null,
   journal = () => {}, recordLearning = () => {}, log = () => {}, clock = () => Date.now(), autoTimers = true
@@ -1630,11 +1650,12 @@ function createSpartacus({
       });
       if (committee) lastCommittee = { at:clock(), sym, side:'BOTH', setup:'JEV_COMMANDER_15M', ...committee };
     }
-    const [liveBook, longFlow, shortFlow, latestLiq] = await Promise.all([
+    const [liveBook, longFlow, shortFlow, latestLiq, tradeFlow] = await Promise.all([
       available(fetchBook, sym, { fresh:true }),
       available(microstructureOf, sym, 'LONG', deriv),
       available(microstructureOf, sym, 'SHORT', deriv),
-      available(liquidationsOf, sym, book?.bid>0&&book?.ask>=book.bid?(book.bid+book.ask)/2:null)
+      available(liquidationsOf, sym, book?.bid>0&&book?.ask>=book.bid?(book.bid+book.ask)/2:null),
+      available(commanderTradeFlow, sym, clock())
     ]);
     const packedAt = clock();
     if (closedAt !== expectedFrameClose('15m', packedAt)) {
@@ -1662,16 +1683,21 @@ function createSpartacus({
       entryMode:policy.entryMode, maxSpreadBps:policy.maxSpreadBps, armed:armed()
     };
     const coreMarketPacket = context;
+    const timing={packedAt,candidateAt,frames:spartacusFrameContext(frames,packedAt)};
+    const takerFlow=tradeFlow?.available&&Number.isFinite(tradeFlow.asOf)&&tradeFlow.asOf<=packedAt&&packedAt-tradeFlow.asOf<=8000
+      ? {...tradeFlow,ageMs:packedAt-tradeFlow.asOf}
+      : {available:false,source:tradeFlow?.source??null,asOf:tradeFlow?.asOf??null,reason:tradeFlow?.reason??'NO_CURRENT_TAKER_FLOW'};
     const evidence = {
       snapshotId:sym+':'+closedAt+':'+packedAt, source:'SPARTACUS_WINDOWS_PC',
       unavailableSides,
-      timing:{ packedAt, candidateAt, frames:spartacusFrameContext(frames, packedAt) },
+      timing,
       chart:ev.humanChart,
+      chartNow:commanderChartNow(context,liveBook,timing),
       strategies:(ev.all || []).map(({ side,setup,readout,structure15m,relativeVolume })=>({
         side,setup,readout,structure15m,relativeVolume
       })),
       radar:{ tier:uRow.tier, rank:uRow.rank, change24Pct:uRow.chg24, volumeM:uRow.volM, velocity:uRow.velocity },
-      binance:{book:liveBook, spreadBps:marketGate.spreadBps, derivatives:deriv,
+      binance:{book:liveBook, takerFlow, spreadBps:marketGate.spreadBps, derivatives:deriv,
         orderFlow:{LONG:longFlow,SHORT:shortFlow}, liquidations:latestLiq},
       agents:{goxel:{LONG:gx?.L??null,SHORT:gx?.S??null},committee},
       verifiedResearch:(research?.references??[]).slice(0,3).map(ref=>({
@@ -1696,7 +1722,8 @@ function createSpartacus({
       snapshotId:evidence.snapshotId, traceId:jev?.entryTrace?.requestId??null, preflightBlocked,
       offeredSides:plans.map(p=>p.side), unavailableSides,
       sources:{fullChart:!!coreMarketPacket,research:evidence.verifiedResearch.length,github:evidence.githubReferences.length,
-        goxel:!!gx,committee:!!committee,derivatives:deriv?.available===true} };
+        goxel:!!gx,committee:!!committee,derivatives:deriv?.available===true,takerFlow:takerFlow.available,
+        takerFlowSource:takerFlow.source} };
     if (jev?.ok) telemetry.jevOk++;
     if (jev?.ok && jev.decision === 'WAIT') {
       uRow.skipReason = 'JEV_BEKLE';
@@ -2104,6 +2131,7 @@ function createSpartacus({
 
 module.exports = {
   parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext,
+  commanderChartNow,
   createSpartacus, createSpartacusBrain, evaluateCandidate, extractHumanChart, liquidityCheck, loadCleanKnowledge,
   readConfig, writeConfig, normalizeConfig, DEFAULT_CFG, TRAIL, SETUP_TYPES, SPARTACUS_VERSION
 };
