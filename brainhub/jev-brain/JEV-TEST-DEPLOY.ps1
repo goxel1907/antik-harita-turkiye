@@ -1,4 +1,4 @@
-# JEV-Brain TEST DEPLOY (R2544.71). Yalniz TEST (sanal hesap) modunda kullanilir:
+# JEV-Brain TEST ve CANLI DEPLOY (R2544.229).
 #  1) TEST'in YENI GIRISLERI durdurulur (PAUSE_TEST). Acik sanal lotlar KAPATILMAZ: stop/TP emirleri sanal borsada kalir,
 #     yoneticileri calismaya devam eder, o anki durumlari beyne yazilir (kullanici 21.10: "acik pozlari beyine yaz, deploy
 #     sonrasi kapanacagindan garantiye alalim"). Restart boslugu 1 dk mumlardan islenir (kacan stop/TP o fiyattan dolar).
@@ -35,20 +35,25 @@ function Core-Post([string]$p, $body) {
 try {
   Assert-Admin
   $st = Core-Get '/live/status'
-  # R2544.147 (kullanici 11.11: "canlida kalacagiz, JEV-TEST-DEPLOY.cmd'ye yukle"): CANLI modda da kurar. CANLI'yi KENDISI durdurmaz /
-  # baslatmaz (son basis kullanicida) ve acik GERCEK pozisyon varken kurmaz (R2544.29). Kurulumdan sonra CANLI kapali kalir.
   if ($st.tradingMode -and $st.tradingMode.mode -eq 'LIVE') {
     Write-Host "CANLI modu. surum=$($st.runtimeRelease) baslatma=$($st.armed)"
     $posL = Open-Positions $RT
     if ($null -eq $posL) { throw 'Acik pozisyon durumu okunamadi; guvenlik icin kurulum yapilmadi.' }
     if ($posL.Count -gt 0) { throw "CANLI'da ACIK GERCEK POZISYON VAR: $($posL -join ', '). Pozisyon kapaninca bu betigi yeniden calistirin (stop / hedef emirleri Binance'te duruyor)." }
-    $wasArmed = ($st.armed -eq $true)
+    if ($st.tradingMode.run.liveWindDown -eq $true) { throw 'CANLI kapanis sureci devam ediyor; kurulum yapilmadi.' }
+    $spBefore = Core-Get '/live/spartacus'
+    if ($spBefore.ok -ne $true -or $spBefore.commanderRecoveryBlocked -eq $true -or $spBefore.commanderInflight -gt 0 -or @($spBefore.commanderPending | Where-Object { $_ }).Count -gt 0) {
+      throw 'SPARTACUS bekleyen emir dogrulamasi var; kurulum yapilmadi.'
+    }
+    $wasArmed = ($st.armed -eq $true -or $st.tradingMode.run.liveAutoRun -eq $true)
+    $enableCommander = $wasArmed -and $spBefore.config.enabled -eq $true -and $spBefore.config.live -eq $true -and $spBefore.config.jevEnabled -eq $true
     $restartHint = "Office'ten onceki duzenle yeniden baslatin: JEV + Kurul acikti ise 'JEV + Kurul ile CANLI'ya gec' (yalniz kurul icin 'Kurulla CANLI'ya gec' JEV'i kapatir)."
     if ($wasArmed) {
       # kullanici 11.11: "canlida kalacagiz ... ben deploy ederim". CANLI'yi durdurup yeniden baslatmak yalniz kullanicinin BURADA yazdigi onayla.
       Write-Host ''
       Write-Host 'CANLI CALISIYOR, acik pozisyon yok.'
       Write-Host 'Kurulum icin CANLI kisa sure DURDURULUR (yeni giris yok), yeni surum kurulur, sonra CANLI AYNI HATLARLA YENIDEN BASLATILIR (gercek para).'
+      if ($enableCommander) { Write-Host 'SPARTACUS giris yonunu yeni surumde JEV Komutan secer. Mevcut SPARTACUS marj, kaldirac, giris tipi ve hat secimleri korunur.' }
       $ans = (Read-Host 'Onayliyorsaniz CANLI yazin (baska bir sey yazarsaniz hicbir sey yapilmaz)').Trim().ToUpperInvariant()
       if ($ans -ne 'CANLI') { throw 'Onay verilmedi; hicbir sey degismedi (CANLI calismaya devam ediyor).' }
       Write-Host '== CANLI yeni girisleri durduruluyor (Durdur)'
@@ -68,6 +73,17 @@ try {
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'JEV-DEPLOY.ps1')
     if ($LASTEXITCODE -ne 0) { throw "JEV-DEPLOY basarisiz (exit $LASTEXITCODE). CANLI DURDURULMUS durumda: $restartHint" }
     if ($wasArmed) {
+      if ($enableCommander) {
+        $sp = Core-Get '/live/spartacus'
+        if ($sp.version -ne 'R2544.229-SPARTACUS' -or $sp.mode -ne 'LIVE' -or $sp.armed -eq $true -or
+            $sp.config.enabled -ne $true -or $sp.config.live -ne $true -or $sp.config.jevEnabled -ne $true -or
+            $sp.commanderRecoveryBlocked -eq $true -or $sp.commanderInflight -gt 0 -or @($sp.commanderPending | Where-Object { $_ }).Count -gt 0) {
+          throw 'SPARTACUS LIVE Komutan kurulumu dogrulanamadi; CANLI yeniden baslatilmadi.'
+        }
+        $sp = Core-Post '/live/spartacus' @{ commanderScan = $true }
+        if ($sp.ok -ne $true -or $sp.config.commanderScan -ne $true) { throw 'SPARTACUS Komutan onayi kaydedilemedi; CANLI yeniden baslatilmadi.' }
+        Write-Host 'SPARTACUS_COMMANDER_LIVE_READY'
+      }
       Write-Host '== CANLI yeniden baslatiliyor (onayinizla; ayni hatlar)'
       $r = $null; $why = ''
       for ($i = 1; $i -le 6; $i++) {
@@ -78,10 +94,8 @@ try {
         Write-Host "CANLI baslatma denemesi $i/6 olmadi ($why); tekrar denenecek"
       }
       $st = Core-Get '/live/status'
-      if (-not $r -or $r.ok -ne $true -or $st.armed -ne $true) {
-        Write-Host "JEV_TEST_DEPLOY_OK surum=$($st.runtimeRelease) mod=$($st.tradingMode.mode) baslatma=$($st.armed)"
-        Write-Host "UYARI: yeni surum KURULDU ama CANLI YENIDEN BASLATILAMADI ($why). $restartHint"
-        return
+      if ($st.runtimeRelease -ne 'R2544.229' -or $st.tradingMode.mode -ne 'LIVE' -or $st.armed -ne $true) {
+        throw "Yeni surum kuruldu ancak CANLI yeniden baslatma dogrulanamadi ($why). $restartHint"
       }
       Write-Host "JEV_TEST_DEPLOY_OK surum=$($st.runtimeRelease) mod=$($st.tradingMode.mode) baslatma=$($st.armed) CANLI_YENIDEN_BASLADI"
       return

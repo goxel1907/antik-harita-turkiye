@@ -2235,7 +2235,12 @@ function renderSpartacus(s){
   const margin=Number(cfg.marginQuote)||15,lev=Number(cfg.leverage)||10,notional=margin*lev,estRisk=(notional*0.0065).toFixed(2),estFee=(notional*0.0005).toFixed(2);
 
   // 1) JEV KOMUTANI HERO PANELİ
-  const jevStateTxt=!cfg.jevEnabled?'KAPALI':jl.budgetBlocked?'BÜTÇE SINIRDA (KURUL YEDEKTE)':jl.configured===false?'ANAHTAR YOK':jl.ok?'KOMUTA AKTİF':'HAZIR';
+  const jevStateTxt=!cfg.jevEnabled?'KAPALI':jl.budgetBlocked?'BÜTÇE SINIRDA':jl.configured===false?'ANAHTAR YOK':jl.ok?'KOMUTA AKTİF':'HAZIR';
+  const review=jl.lastVerdict?.snapshotId?jl.lastVerdict:null;
+  const unavailableReason={OFFICE_DIRECTION_DISABLED:'panelde yön kapalı',INVALID_STOP_SIDE:'geçerli stop yok',
+    STOP_OUT_OF_LIMITS:'stop mesafesi sınır dışında',PANEL_LEVERAGE_UNSAFE_FOR_STOP:'kaldıraç bu stop için fazla',
+    INSUFFICIENT_LIQUIDITY_ROOM:'karşı likidite yakın'};
+  const unavailable=Object.entries(review?.unavailableSides||{}).map(([side,reason])=>side+' '+(unavailableReason[reason]||reason)).join(' • ');
   const heroHtml=`<div class="sp-hero">`+
     `<div>${spCommanderSvg()}</div>`+
     `<div>`+
@@ -2249,6 +2254,8 @@ function renderSpartacus(s){
         `<span>Kurul masası: <b>${ct.healthy??0}/${ct.total??0}</b> sağlıklı</span>`+
         `<span>Beyin dersi: <b>${allSt.n??0}</b> (+${legTotal} arşiv)</span>`+
         `<span>GitHub kural: <b>${sp.knowledge?.usable??0}</b> aktif</span>`+
+        (review?`<span>Son komutan kararı <b>${esc(review.sym)} ${esc(review.decision==='WAIT'?'BEKLE':review.side||'YANIT YOK')}</b>${review.traceId?' • istek kaydedildi':''}</span>`:'')+
+        (unavailable?`<span>Emir koşulları <b>${esc(unavailable)}</b></span>`:'')+
       `</div>`+
     `</div>`+
   `</div>`;
@@ -2271,6 +2278,7 @@ function renderSpartacus(s){
     `<button type="button" id="spBtnLong" class="${cfg.longEnabled?'on':''}">LONG: ${cfg.longEnabled?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnShort" class="${cfg.shortEnabled?'on':''}">SHORT: ${cfg.shortEnabled?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnJev" class="${cfg.jevEnabled?'on':''}">JEV: ${cfg.jevEnabled?'AÇIK':'KAPALI'}</button>`+
+    `<button type="button" id="spBtnCommander" aria-pressed="${cfg.commanderScan===true}" class="${cfg.commanderScan?'on':''}">JEV YÖN SEÇİMİ ${cfg.commanderScan?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnCm" class="${cfg.committeeEnabled?'on':''}">Kurul: ${cfg.committeeEnabled?'AÇIK':'KAPALI'}</button>`+
     `<label>Marj <input id="spMargin" type="number" min="1" max="100000" step="any" value="${esc(margin)}"> $</label>`+
     `<label>Kaldıraç <input id="spLev" type="number" min="1" max="50" step="1" value="${esc(lev)}">x</label>`+
@@ -2289,6 +2297,10 @@ function renderSpartacus(s){
 
   // 4) AÇIK POZİSYONLAR (AYRINTILI GİRİŞ + ANLIK TAKİP + STOP & JEV YÖNETİM GEÇMİŞİ)
   const open=Array.isArray(sp.open)?sp.open:[];
+  const pending=Array.isArray(sp.commanderPending)?sp.commanderPending:[];
+  const pendingLabels={ENTRY:'giriş emri',STOP:'koruyucu stop',EXIT:'koruma amaçlı çıkış'};
+  const recoveryWarning=sp.commanderRecoveryBlocked?'SPARTACUS emir kaydı okunamadı. Yeni girişler durduruldu.':
+    pending.length?`Binance doğrulaması bekleniyor: ${pending.map(p=>`${p.symbol} (${pendingLabels[p.phase]||'emir'})`).join(', ')}. Yeni SPARTACUS girişleri durduruldu.`:'';
   const openRows=open.map(l=>{
     const pct=Number(l.pnlPct),notl=(Number(l.marginQuote)||0)*(Number(l.leverage)||0),uUsd=Number.isFinite(pct)&&notl>0?(pct/100)*notl:null;
     const stopMoveTxt=Array.isArray(l.stopHistory)&&l.stopHistory.length?l.stopHistory.map(h=>`${fmtTime(h.at)} ${h.phase||''}→${h.to}`).join(' | '):'ilk koruma stopunda';
@@ -2426,7 +2438,9 @@ function renderSpartacus(s){
 
   const oldBar=document.getElementById('spBar'),keepBar=!!(oldBar&&(oldBar.dataset.dirty==='1'||oldBar.contains(document.activeElement)));
   const oldTv=document.getElementById('spTvBox'),keepTv=!!oldTv;
-  el.innerHTML=heroHtml+walletStrip+(keepBar?'<div id="spBarSlot"></div>':barHtml)+gearHtml+`<div class="sp-grid">`+openBox+tradesLedgerBox+(keepTv?'<div id="spTvSlot" class="sp-full"></div>':tvBox)+agentsBox+radarBox+cardStat('TEST Karnesi (kâğıt)',ts,'gerçek fiyat • %0,02/%0,05 ücret')+cardStat('CANLI Karnesi (Binance)',ls,'gerçek para • gerçek dolum & kayma')+matrixBox+decBox+autoBox+`</div>`;
+  el.innerHTML=heroHtml+walletStrip+(keepBar?'<div id="spBarSlot"></div>':barHtml)+
+    (recoveryWarning?`<div class="sp-action-msg show err" role="alert">${esc(recoveryWarning)}</div>`:'')+
+    gearHtml+`<div class="sp-grid">`+openBox+tradesLedgerBox+(keepTv?'<div id="spTvSlot" class="sp-full"></div>':tvBox)+agentsBox+radarBox+cardStat('TEST Karnesi (kâğıt)',ts,'gerçek fiyat • %0,02/%0,05 ücret')+cardStat('CANLI Karnesi (Binance)',ls,'gerçek para • gerçek dolum & kayma')+matrixBox+decBox+autoBox+`</div>`;
   if(keepBar){const sl=document.getElementById('spBarSlot');if(sl)sl.replaceWith(oldBar);}
   if(keepTv){
     const sl=document.getElementById('spTvSlot');if(sl)sl.replaceWith(oldTv);
@@ -2443,6 +2457,7 @@ function renderSpartacus(s){
   wire('spBtnLong',()=>spSave({longEnabled:!cfg.longEnabled}));
   wire('spBtnShort',()=>spSave({shortEnabled:!cfg.shortEnabled}));
   wire('spBtnJev',()=>spSave({jevEnabled:!cfg.jevEnabled}));
+  wire('spBtnCommander',()=>spSave({commanderScan:!cfg.commanderScan}));
   wire('spBtnCm',()=>spSave({committeeEnabled:!cfg.committeeEnabled}));
   const nb=document.getElementById('spBar');
   if(nb)nb.oninput=()=>{nb.dataset.dirty='1';const sv=document.getElementById('spSave');if(sv){sv.classList.add('on');sv.textContent='Kaydet • değişti';}};

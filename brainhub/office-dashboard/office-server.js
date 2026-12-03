@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.204-R2544.228-JEV-Brain';
+const OFFICE_VERSION = '2.5.205-R2544.229-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -123,7 +123,7 @@ const CONTROL_BODY = {
   // R2544.217 SPARTACUS: tek ana strateji — yalnız izinli aç/kapa, yön, JEV/kurul, marj, kaldıraç, lot ve giriş tipi alanları
   '/api/control/spartacus': b => {
     const out = {};
-    for (const k of ['enabled', 'test', 'live', 'longEnabled', 'shortEnabled', 'jevEnabled', 'committeeEnabled']) if (typeof b[k] === 'boolean') out[k] = b[k];
+    for (const k of ['enabled', 'test', 'live', 'longEnabled', 'shortEnabled', 'jevEnabled', 'commanderScan', 'committeeEnabled']) if (typeof b[k] === 'boolean') out[k] = b[k];
     for (const k of ['marginQuote', 'leverage', 'maxPositions', 'maxSpreadBps']) if (b[k] != null && Number.isFinite(Number(b[k]))) out[k] = Number(b[k]);
     if (b.entryMode === 'SMART_LIMIT' || b.entryMode === 'MARKET') out.entryMode = b.entryMode;
     return out;

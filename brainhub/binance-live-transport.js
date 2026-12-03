@@ -113,7 +113,7 @@ const PAPER_REAL_SIGNED_READS = new Set(['/fapi/v1/leverageBracket']);
 const PAPER_ROUTES = new Set([
   'GET /fapi/v3/account','GET /fapi/v3/positionRisk','GET /fapi/v1/positionSide/dual','GET /fapi/v1/symbolConfig',
   'GET /fapi/v1/commissionRate','GET /fapi/v1/order','GET /fapi/v1/income','GET /fapi/v1/userTrades','GET /fapi/v1/allAlgoOrders',
-  'POST /fapi/v1/order','POST /fapi/v1/leverage','POST /fapi/v1/algoOrder','DELETE /fapi/v1/algoOrder'
+  'POST /fapi/v1/order','POST /fapi/v1/leverage','POST /fapi/v1/algoOrder','GET /fapi/v1/algoOrder','DELETE /fapi/v1/algoOrder'
 ]);
 function tradingModeFile(root) { return path.join(String(root || '.'), 'config', 'trading-mode.json'); }
 function readTradingMode(root, defaultMode = 'LIVE') {
@@ -391,10 +391,29 @@ class PaperExchange {
       if (key === 'GET /fapi/v3/account') { await this._refreshOpen(); return this._account(); }
       if (key === 'GET /fapi/v3/positionRisk') { await this._refreshOpen(); return Object.keys(this.state.positions).filter(s => !sym || s === sym).map(s => this._positionRow(s)); }
       if (key === 'POST /fapi/v1/order') {
-        if (String(P.type || 'MARKET').toUpperCase() !== 'MARKET') throw paperError(400, -1116, 'TEST mode supports MARKET orders only.', p);
+        const type = String(P.type || 'MARKET').toUpperCase();
+        const ioc = type === 'LIMIT' && P.timeInForce === 'IOC';
+        if (type !== 'MARKET' && !ioc) throw paperError(400, -1116, 'TEST mode supports MARKET and LIMIT IOC.', p);
         const side = String(P.side || '').toUpperCase(); if (!['BUY','SELL'].includes(side)) throw paperError(400, -1117, 'Invalid side.', p);
         if (P.newClientOrderId && this.state.orders.some(o => o.symbol === sym && o.clientOrderId === P.newClientOrderId)) throw paperError(400, -4116, 'ClientOrderId is duplicated.', p);
-        const o = await this._fill({ symbol:sym, side, qty:P.quantity, reduceOnly:String(P.reduceOnly) === 'true', closePosition:String(P.closePosition) === 'true', clientOrderId:P.newClientOrderId || null, endpoint:p });
+        let fillPrice = null, limitPrice = null;
+        if (ioc) {
+          limitPrice = finite(P.price);
+          if (!(limitPrice > 0 && finite(P.quantity) > 0)) throw paperError(400, -1102, 'Invalid IOC price or quantity.', p);
+          const px = await this._px(sym);
+          fillPrice = side === 'BUY' ? px.ask : px.bid;
+          if (side === 'BUY' ? fillPrice > limitPrice : fillPrice < limitPrice) {
+            const orderId = this.state.nextOrderId++, now = this.clock();
+            const expired = { orderId, symbol:sym, status:'EXPIRED', clientOrderId:P.newClientOrderId || ('paper' + orderId),
+              price:s8(limitPrice), avgPrice:'0', origQty:s8(P.quantity), executedQty:'0', cumQuote:'0',
+              type, timeInForce:'IOC', side, positionSide:'BOTH', time:now, updateTime:now, paper:true };
+            this.state.orders.push(expired); this._save();
+            return expired;
+          }
+        }
+        const o = await this._fill({ symbol:sym, side, qty:P.quantity, reduceOnly:String(P.reduceOnly) === 'true',
+          closePosition:String(P.closePosition) === 'true', clientOrderId:P.newClientOrderId || null, endpoint:p, type, atPrice:fillPrice });
+        if (ioc) { o.price = s8(limitPrice); o.timeInForce = 'IOC'; }
         this._save(); return o;
       }
       if (key === 'GET /fapi/v1/order') {
@@ -410,6 +429,11 @@ class PaperExchange {
           priceProtect:String(P.priceProtect) === 'true', reduceOnly:String(P.reduceOnly) === 'true' || closePosition, closePosition, createTime:now, updateTime:now, paper:true };
         if (this._wouldTrigger(algo, this._trigPx(algo, px))) throw paperError(400, -2021, 'Order would immediately trigger.', p);
         this.state.algos.push(algo); this._save(); return algo;
+      }
+      if (key === 'GET /fapi/v1/algoOrder') {
+        const algo = this.state.algos.find(a => P.algoId !== undefined ? String(a.algoId) === String(P.algoId) : a.clientAlgoId === P.clientAlgoId);
+        if (!algo) throw paperError(400, -2013, 'Order does not exist.', p);
+        return algo;
       }
       if (key === 'DELETE /fapi/v1/algoOrder') {
         const a = this.state.algos.find(x => x.algoStatus === 'NEW' && (P.algoId !== undefined ? String(x.algoId) === String(P.algoId) : x.clientAlgoId === P.clientAlgoId));

@@ -5,8 +5,8 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 $SRC = Join-Path $PSScriptRoot 'source'
 $EXPECTED_FILE = Join-Path $PSScriptRoot 'BEKLENEN-SURUM.txt'
-$EXPECTED_RELEASE = 'R2544.228'
-$EXPECTED_OFFICE = '2.5.204-R2544.228-JEV-Brain'
+$EXPECTED_RELEASE = 'R2544.229'
+$EXPECTED_OFFICE = '2.5.205-R2544.229-JEV-Brain'
 $deployLogDir = Join-Path $PSScriptRoot 'logs'
 $ts = Get-Date -Format 'yyyyMMdd-HHmmss'
 New-Item -ItemType Directory -Force -Path $deployLogDir | Out-Null
@@ -29,6 +29,12 @@ try {
   # R2544.78: LIVE renews itself until the user ends it; between a failed renewal and the retry the arm can be off for a moment
   $autoRenew = $false; try { $autoRenew = ($liveState.tradingMode.run.liveAutoRun -eq $true) } catch { $autoRenew = $false }
   if ($tmode -eq 'LIVE' -and $autoRenew) { throw 'LIVE ACIK (otomatik yenileme). Once Office/telefon: Durdur ya da TEST e don, sonra deploy edin.' }
+  try { $spartacus = Invoke-RestMethod -Uri 'http://127.0.0.1:8787/live/spartacus' -Headers (Core-Headers $RT) -TimeoutSec 8 }
+  catch { throw 'SPARTACUS emir durumu okunamadi; guvenlik icin deploy durduruldu.' }
+  if ($spartacus.ok -ne $true -or $spartacus.commanderRecoveryBlocked -eq $true -or $spartacus.commanderInflight -gt 0 -or
+      @($spartacus.commanderPending | Where-Object { $_ }).Count -gt 0) {
+    throw 'SPARTACUS emir dogrulamasi suruyor; guvenlik icin deploy durduruldu.'
+  }
   $pos = Open-Positions $RT
   # R2544.142 (10.11): the running core's /live/positions failed on every call (store spread overflow) and blocked this deploy, which
   # carries the fix. In TEST the lots are virtual and allowed through the restart anyway (R2544.71), so the paper exchange's own list

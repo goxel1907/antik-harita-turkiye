@@ -3365,6 +3365,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
       // the real account must also be flat before either switch (a real lot must never be left unmanaged)
       try{const creds=currentCredentials();if(credentialsReady(creds)){const rows=await transport._fetchJsonReal('GET','/fapi/v3/positionRisk',{credentials:creds,signed:true});if(Array.isArray(rows)&&rows.some(x=>Math.abs(finite(x?.positionAmt)||0)>0))reasons.push('REAL_POSITION_OPEN');}}catch{/* unreadable real account: switch allowed; after TEST->LIVE any real lot shows in the ledger as before */}
     }
+    if(spartacusInst?.hasCommanderExposure?.())reasons.push('SPARTACUS_COMMANDER_ENTRY_OR_POSITION');
     if(reasons.length)return {ok:false,mode:cur.mode,reasons:[...new Set(reasons)]};
     const now=clock();
     writeTradingMode(root,{mode:want,changedAt:new Date(now).toISOString(),testStartedAt:null,testAutoRun:want==='TEST'});
@@ -3460,6 +3461,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
   function runJournal(kind,payload){try{store.journal(kind,null,{...payload,at:new Date(clock()).toISOString()});}catch{}}
   function switchWaitReasons(){
     const w=[];
+    if(spartacusInst?.hasCommanderExposure?.())w.push('SPARTACUS_COMMANDER_ENTRY_OR_POSITION');
     if(testModeNow()&&paper.hasExposure())w.push('TEST_POSITION_OPEN');
     if(Array.isArray(ledgerState.open)&&ledgerState.open.length)w.push(testModeNow()?'TEST_POSITION_OPEN':'POSITION_OPEN');
     if(burst.active.size>0)w.push('BURST_ACTIVE');
@@ -3530,6 +3532,10 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     const sw=runState.liveSwitch;
     if(sw.state==='CLOSING_TEST'||sw.state==='RESETTING_TEST'){
       if(!testModeNow())return failSwitch('MODE_CHANGED_DURING_SWITCH');
+      if(spartacusInst?.hasCommanderPending?.()){
+        const waiting=['SPARTACUS_COMMANDER_ENTRY_OR_POSITION'];sw.waiting=waiting;
+        return now>sw.deadline?failSwitch('TEST_CLOSE_NOT_CONFIRMED',{waiting}):{ok:true,waiting};
+      }
       if(paper.hasExposure()){top3MarkSystemClose(sw.state==='CLOSING_TEST'?'SWITCH_TO_LIVE':'TEST_RESET');const c=await paper.closeAll(sw.state==='CLOSING_TEST'?'TOLIVE':'TESTRESET');sw.paperClosed=(sw.paperClosed||0)+c.closed;}
       try{await positionLedgerTick();}catch{}
       await top3Settle();
@@ -3544,6 +3550,8 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
       }
       const pre=await liveAccountPreflight(); // the account may have changed while paper lots were closing
       if(!pre.ok)return failSwitch(pre.reasons[0],pre.detail);
+      const pending=switchWaitReasons();
+      if(pending.length){sw.waiting=pending;return {ok:true,waiting:pending};}
       applyMode('LIVE',{autoRun:false});
       const o=applyLiveLanes();
       if(!o.ok)return failSwitch('LEADER_AUTO_CONFIG_INVALID',{reasons:o.reasons});
@@ -3652,6 +3660,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
       return r.ok===false?{ok:false,reasons:r.reasons,detail:r.detail||null,tradingMode:tradingModeStatus()}:done({action:act,progress:r});
     }
     if(act==='GO_LIVE'){
+      if(spartacusInst?.hasCommanderPending?.())return {ok:false,reasons:['SPARTACUS_COMMANDER_ENTRY_OR_POSITION']};
       if(m.mode==='LIVE'&&armedNow()){setLiveAutoRun(true,'USER_GO_LIVE');return done({action:act,unchanged:true});}
       const pre=await liveAccountPreflight();
       if(!pre.ok){runJournal('RUN_CONTROL_REFUSED',{action:act,reasons:pre.reasons,detail:pre.detail||null});return {ok:false,reasons:pre.reasons,detail:pre.detail||null,tradingMode:tradingModeStatus()};}
@@ -8052,6 +8061,8 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     anlikGoxel:async sym=>{if(!/^[A-Z0-9]{1,28}USDT$/.test(String(sym||'')))return null;const {sc,pk}=await gxScreens(sym,clock());return {L:KESIF.goxelEntry('LONG',sc,pk),S:KESIF.goxelEntry('SHORT',sc,pk)};},
     registerSpartacus:sp=>{spartacusInst=sp;},
     spartacusDeps:()=>({transport,credentials:()=>currentCredentials(),credentialsReady,armed:()=>armedNow(),testMode:()=>testModeNow(),
+      commanderEntryAllowed:()=>!['LIVE_WIND_DOWN','CLOSING_TEST','RESETTING_TEST'].includes(runState.liveSwitch?.state)
+        && !readTradingMode(root,defaultTradingMode).liveWindDownAt,
       topUp:m=>testTopUp(m,'SPARTACUS'),
       balance:()=>{const v=accountSummaryCache.value;return v&&v.ok?{ok:true,kip:testModeNow()?'TEST':'LIVE',available:finite(v.availableBalance),wallet:finite(v.walletBalance),yasSn:Math.round((clock()-accountSummaryCache.at)/1000)}:{ok:false,kip:testModeNow()?'TEST':'LIVE',reason:String((v?.reasons||[])[0]||'HENUZ_OKUNMADI').slice(0,60)};},
       symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(anlikExec&&anlikExec.hasOpen(s))||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));},
