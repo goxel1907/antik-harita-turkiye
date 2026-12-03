@@ -11,7 +11,7 @@ const engine = require('./engine'), chartReadoutLib = require('./chart-readout')
 const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 
-const SPARTACUS_VERSION = 'R2544.227-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.228-SPARTACUS';
 const EV_WIN_R = 1.25;
 const JEV_EDGE_VERSION = 2;
 const DEFAULT_CFG = {
@@ -330,6 +330,54 @@ function extractHumanChart(analyzed, fibo, px) {
   };
 }
 
+function parseSpartacusFrame(raw, observedAt, requestAt = observedAt) {
+  const last = raw?.at(-1);
+  const [open, high, low, close] = (last || []).slice(1, 5).map(Number);
+  const validPrices = [open, high, low, close].every(v => Number.isFinite(v) && v > 0)
+    && high >= Math.max(open, close) && low <= Math.min(open, close);
+  return {
+    // A row sampled before its close may arrive after it. Only trust closes before the request.
+    candles: engine.parseKlines(raw, requestAt),
+    observation: { observedAt, forming: validPrices ? engine.formingCandle(raw, observedAt) : null }
+  };
+}
+
+function parseSpartacusBookTicker(row, sym, receivedAt) {
+  if (row?.symbol !== sym) return null;
+  const bid = Number(row.bidPrice), ask = Number(row.askPrice);
+  if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask < bid) return null;
+  const exchangeAt = Number(row.time);
+  return {
+    bid, ask, bq: Number(row.bidQty) || null, aq: Number(row.askQty) || null,
+    exchangeAt: Number.isSafeInteger(exchangeAt) && exchangeAt > 0 ? exchangeAt : null, receivedAt
+  };
+}
+
+const FRAME_MS = { '5m': 300_000, '15m': 900_000, '1h': 3_600_000, '4h': 14_400_000 };
+
+function expectedFrameClose(tf, now) {
+  const interval = FRAME_MS[tf];
+  return Math.floor(now / interval) * interval - 1;
+}
+
+function spartacusFrameContext(frames, now) {
+  return Object.fromEntries(Object.keys(FRAME_MS).map(tf => {
+    const observed = frames?.observations?.[tf];
+    const observedAt = observed?.observedAt ?? null;
+    const lastClosedAt = normCandles(frames?.[tf])?.at(-1)?.closeTime ?? null;
+    const expectedClosedAt = expectedFrameClose(tf, now);
+    const forming = observed?.forming;
+    return [tf, {
+      observedAt,
+      observationAgeMs: observedAt === null ? null : Math.max(0, now - observedAt),
+      lastClosedAt,
+      expectedClosedAt,
+      closedStatus: lastClosedAt === null ? 'MISSING' : lastClosedAt === expectedClosedAt ? 'CURRENT' : 'STALE',
+      forming: forming && forming.openTime <= now && now <= forming.closeTime ? forming : null
+    }];
+  }));
+}
+
 function evaluateCandidate({ sym, frames, ticker = null, cfg = DEFAULT_CFG, now = Date.now() } = {}) {
   const closed = tf => (normCandles(frames?.[tf]) || []).filter(c => c && Number.isFinite(c.closeTime) && c.closeTime < now);
   const k5 = closed('5m'), k15 = closed('15m'), k1h = closed('1h'), k4h = closed('4h');
@@ -517,8 +565,22 @@ function evaluateCandidate({ sym, frames, ticker = null, cfg = DEFAULT_CFG, now 
       nextLiqPx, nextLiqR, entryReasonTr,
       ownerTF: '15m', closedAt: last15.closeTime,
       closed15m: { open: last15.open, high: last15.high, low: last15.low, close: last15.close, volume: last15.volume },
+      structure15m: {
+        breakRetest: br15Hit ? { level: rPx(br15Hit.lvl), breakoutAt: k15.at(-1 - br15Hit.barsAgo).closeTime } : null,
+        sweeps: sfpHits15.slice(-2).map(hit => ({
+          level: rPx(hit.level), wick: rPx(hit.extreme),
+          pivotAt: k15[hit.swingI].closeTime, sweptAt: k15[hit.at].closeTime
+        })),
+        zones: { obNear, fvgNear, inOte, trendLineNear: tlNear }
+      },
       safeLev: levSafe, bias, rsi15: r2(rsi15), atrPct: r4(atr15Pct),
       tier: ticker?.tier || null, rank: ticker?.rank ?? null,
+      radar: {
+        change24Pct: finite(ticker?.priceChangePercent ?? undefined),
+        quoteVolume24h: finite(ticker?.quoteVolume ?? undefined),
+        range24Pct: finite(ticker?.rngPct ?? undefined),
+        velocity: finite(ticker?.velocity ?? undefined), approach: ticker?.approach ?? null
+      },
       relativeVolume: { m5: volRel5 === null ? null : r2(volRel5), m15: r2(volRel15) },
       humanChart,
       readout: { chase: chase || 'LOW', stretch: stretchState || 'NORMAL', squeeze: String(ro?.squeeze?.state || 'OFF').toUpperCase(), liquidity: hasTrueSfp ? 'TRUE_SFP_RECLAIMED' : (humanChart.liquidity?.lastSweep || 'NONE') }
@@ -800,13 +862,15 @@ function createSpartacus({
   }
 
   // Giriş yürütmesi: SMART_LIMIT (8bps kayma korumalı limit) veya MARKET (gerçek dolum doğrulamalı + ayrıntılı giriş/çıkış kaydı)
-  async function openLot({ cand, book, l2DepthUsd = null, goxel = null, micro = null, liq = null, derivatives = null, committee = null, jev = null, evInfo = null, driftBps = null, entryStyle = null, leverageWant = null } = {}) {
+  async function openLot({ cand, book, l2DepthUsd = null, goxel = null, micro = null, liq = null, derivatives = null, committee = null, jev = null, evInfo = null, driftBps = null, entryStyle = null, leverageWant = null, signalClosedAt = null } = {}) {
     cfg = readConfig(root);
     const mode = modeNow();
     if (!enabledNow(cfg)) return block(mode === 'TEST' ? 'SPARTACUS_TEST_OFF' : 'SPARTACUS_LIVE_OFF', cand?.sym);
     if (!armed()) return block('LIVE_NOT_ARMED', cand?.sym);
     const creds = credentials(); if (!credentialsReady(creds)) return block('BINANCE_CREDENTIALS_REQUIRED', cand?.sym);
     if (!cand || !['LONG', 'SHORT'].includes(cand.side) || !(cand.px > 0) || !(cand.stopPct > 0)) return block('SPARTACUS_INPUT_INVALID', cand?.sym);
+    const signalExpired = () => signalClosedAt !== null && signalClosedAt !== expectedFrameClose('15m', clock());
+    if (signalExpired()) return block('SPARTACUS_CLOSED_15M_STALE', cand.sym, { side: cand.side, setup: cand.setup, signalClosedAt });
     if (lots.size + inflight.size >= cfg.maxPositions) return block('SPARTACUS_MAX_POSITIONS', cand.sym);
     if (inflight.has(cand.sym) || [...lots.values()].some(l => l.sym === cand.sym) || symbolBusy(cand.sym)) return block('SPARTACUS_SYMBOL_BUSY', cand.sym);
     const lastCd = cooldown.get(cand.sym) || 0;
@@ -828,6 +892,9 @@ function createSpartacus({
       if (mode === 'TEST') { try { await topUp(cfg.marginQuote); } catch {} }
 
       const hm = await hedgeMode(), id = 'sp' + crypto.randomBytes(6).toString('hex');
+      if (signalExpired()) {
+        return block('SPARTACUS_CLOSED_15M_STALE', cand.sym, { side: cand.side, setup: cand.setup, signalClosedAt });
+      }
       const useLimit = (entryStyle || cfg.entryMode) === 'SMART_LIMIT';
       let entry = null, fillType = 'MARKET';
 
@@ -1093,6 +1160,7 @@ function createSpartacus({
       if (cfg.jevEnabled && typeof jevManage === 'function' && lots.size) {
         const due = [...lots.values()].filter(l => l.status === 'OPEN' && now - Math.max(l.lastJev?.at || 0, l.lastJevAttemptAt || 0) >= 55e3);
         if (due.length) {
+          const framesByLot = new Map();
           for (const l of due) l.lastJevAttemptAt = now;
           const openList = await Promise.all(due.map(async l => {
             let chartPulse = null;
@@ -1103,6 +1171,7 @@ function createSpartacus({
                 const a5 = Array.isArray(k5) && k5.length >= 20 ? engine.structure(k5, '5m') : null;
                 const a15 = Array.isArray(k15) && k15.length >= 20 ? engine.structure(k15, '15m') : null;
                 const mLive = typeof microstructureOf === 'function' ? await Promise.resolve(microstructureOf(l.sym, l.side, null)).catch(() => null) : null;
+                framesByLot.set(l.id, fr);
                 chartPulse = {
                   m5Trend: a5?.trend || null, m15Trend: a15?.trend || null,
                   m5Bos: a5?.breakOfStructure || a5?.swingStructure?.event || null,
@@ -1123,6 +1192,12 @@ function createSpartacus({
               lessons: brain.jevContext(l.sym, l.side, l.setup, l.mode)
             };
           }));
+          const packedAt = clock();
+          for (const position of openList) {
+            if (!position.chartPulse) continue;
+            position.chartPulse.packedAt = packedAt;
+            position.chartPulse.frames = spartacusFrameContext(framesByLot.get(position.id), packedAt);
+          }
           telemetry.jevCalls++;
           telemetry.jevManageCalls++;
           try {
@@ -1205,7 +1280,8 @@ function createSpartacus({
         }
         const frames = await fetchFrames(sym).catch(() => null);
         const livePx = book?.bid > 0 && book?.ask >= book.bid ? (book.bid + book.ask) / 2 : item?.lastPrice;
-        const ev = evaluateCandidate({ sym, frames, ticker: { ...item, lastPrice: livePx }, cfg, now: clock() });
+        const candidateAt = clock();
+        const ev = evaluateCandidate({ sym, frames, ticker: { ...item, lastPrice: livePx }, cfg, now: candidateAt });
         const pxNow = finite(ev?.best?.px) || finite(item?.lastPrice) || finite(book?.bid);
         const liq0 = typeof liquidationsOf === 'function' ? await Promise.resolve().then(() => liquidationsOf(sym, pxNow)).catch(() => null) : null;
         // R2544.222 FIX: ilk 6 coin + kurulum çıkan her coin için 60sn önbellekli Binance Türev (OI/Funding/Taker/TopL/S)
@@ -1230,6 +1306,7 @@ function createSpartacus({
         }
         telemetry.setupsFound++;
         const cand = ev.best;
+        const signalClosedAt = frames?.observations?.['15m'] ? cand.closedAt : null;
         const rejKey = sym + ':' + cand.side;
         const previousRejection = rejectedSignals.get(rejKey);
         if (previousRejection?.closedAt === cand.closedAt && previousRejection.setup === cand.setup) {
@@ -1269,20 +1346,36 @@ function createSpartacus({
         // Çark 7: JEV Ana Beyin Son Kararı + TypeSafe p(+1R) Beklenen Değer Kapısı!
         let jev = null, evInfo = null, entryStyle = cfg.entryMode, levWant = cfg.leverage;
         {
-          telemetry.jevCalls++;
-          telemetry.jevEntryCalls++;
           const brainCtx = brain.jevContext(sym, cand.side, cand.setup, modeNow());
           const kbSlice = knowledge.entries.slice(0, 6);
           try {
             const [latestBook, latestMicro, latestLiq] = await Promise.all([
-              comm && typeof fetchBook === 'function' ? Promise.resolve().then(() => fetchBook(sym)).catch(() => null) : book,
-              comm && typeof microstructureOf === 'function' ? Promise.resolve().then(() => microstructureOf(sym, cand.side, deriv)).catch(() => null) : micro,
-              comm && typeof liquidationsOf === 'function' ? Promise.resolve().then(() => liquidationsOf(sym, cand.px)).catch(() => null) : liq
+              typeof fetchBook === 'function' ? Promise.resolve().then(() => fetchBook(sym, { fresh: true })).catch(() => null) : null,
+              typeof microstructureOf === 'function' ? Promise.resolve().then(() => microstructureOf(sym, cand.side, deriv)).catch(() => null) : null,
+              typeof liquidationsOf === 'function' ? Promise.resolve().then(() => liquidationsOf(sym, cand.px)).catch(() => null) : null
             ]);
+            const packedAt = clock();
+            if (signalClosedAt !== null && signalClosedAt !== expectedFrameClose('15m', packedAt)) {
+              uRow.skipReason = '15M_MUM_YENILENDI';
+              block('SPARTACUS_CLOSED_15M_STALE', sym, { side: cand.side, setup: cand.setup, signalClosedAt });
+              continue;
+            }
+            if (!(Number.isFinite(latestBook?.bid) && Number.isFinite(latestBook?.ask)
+              && latestBook.bid > 0 && latestBook.ask >= latestBook.bid)) {
+              uRow.skipReason = 'FIYAT_YOK';
+              block('SPARTACUS_FRESH_BOOK_MISSING', sym, { side: cand.side, setup: cand.setup, stage: 'BEFORE_JEV' });
+              continue;
+            }
+            telemetry.jevCalls++;
+            telemetry.jevEntryCalls++;
             jev = await jevEntry({
               sym, candidate: cand, book: latestBook, goxel: gx, microstructure: latestMicro, liquidations: latestLiq, derivatives: deriv,
               committee: comm, brain: brainCtx, knowledge: kbSlice,
-              evidenceTiming: { packedAt: clock(), candidateAt: fullChartRec.at, derivativesAt: derivCache.get(sym)?.at ?? null },
+              evidenceTiming: {
+                packedAt, candidateAt,
+                frames: spartacusFrameContext(frames, packedAt),
+                derivativesAt: derivCache.get(sym)?.at ?? null
+              },
               userSettings: { marginQuote: cfg.marginQuote, leverage: cfg.leverage, entryMode: cfg.entryMode },
               evCalibration: { winR: EV_WIN_R, minEvR: cfg.evMinR, minConfidence: cfg.jevConfMin }
             });
@@ -1298,7 +1391,7 @@ function createSpartacus({
             const feeR = cand.stopPct > 0 ? feeRt / cand.stopPct : 0.1;
             const evR = p1R !== null ? r4(p1R * EV_WIN_R - (1 - p1R) - feeR) : null;
             evInfo = { p1R: p1R !== null ? r4(p1R) : null, confidence: jevConf !== null ? r4(jevConf) : null, feeR: r4(feeR), evR };
-            lastJevVerdict = { at: clock(), sym, side: cand.side, setup: cand.setup, decision: jev.decision, entryStyle: jev.entryStyle, p1R: evInfo.p1R, evR: evInfo.evR, confidence: evInfo.confidence, reason: jev.reason || null };
+            lastJevVerdict = { at: clock(), sym, side: cand.side, setup: cand.setup, decision: jev.decision, entryStyle: jev.entryStyle, p1R: evInfo.p1R, evR: evInfo.evR, confidence: evInfo.confidence, requestBytes: jev.requestBytes ?? null, reason: jev.reason || null };
             if (jev.decision === 'REJECT') {
               telemetry.jevRejects++; uRow.skipReason = 'JEV_RET';
               rejectedSignals.set(rejKey, { at: clock(), closedAt: cand.closedAt, setup: cand.setup });
@@ -1325,7 +1418,7 @@ function createSpartacus({
             }
             telemetry.evGate.passed++;
           } else {
-            lastJevVerdict = { at: clock(), sym, side: cand.side, setup: cand.setup, decision: 'UNAVAILABLE', reason: jev?.reason || 'NO_RESPONSE' };
+            lastJevVerdict = { at: clock(), sym, side: cand.side, setup: cand.setup, decision: 'UNAVAILABLE', requestBytes: jev?.requestBytes ?? null, reason: jev?.reason || 'NO_RESPONSE' };
             uRow.skipReason = 'JEV_YOK';
             block('SPARTACUS_JEV_UNAVAILABLE', sym, { side: cand.side, setup: cand.setup, jevErr: lastJevVerdict.reason });
             continue;
@@ -1338,6 +1431,11 @@ function createSpartacus({
           continue;
         }
         // R2544.221 EMİR ÖNCESİ TAZE FİYAT & 30 SN KAYMA KALKANI: Kurul+JEV beklerken fiyat kaçtıysa veya yapı bozulduysa İPTAL!
+        if (signalClosedAt !== null && signalClosedAt !== expectedFrameClose('15m', clock())) {
+          uRow.skipReason = '15M_MUM_YENILENDI';
+          block('SPARTACUS_CLOSED_15M_STALE', sym, { side: cand.side, setup: cand.setup, signalClosedAt });
+          continue;
+        }
         const freshBook = typeof fetchBook === 'function' ? await fetchBook(sym, { fresh: true }).catch(() => null) : null;
         const bookFresh = freshBook && freshBook.bid > 0 && freshBook.ask >= freshBook.bid;
         if (!bookFresh) {
@@ -1362,7 +1460,8 @@ function createSpartacus({
         const orderMicro = bookFresh && typeof microstructureOf === 'function'
           ? await Promise.resolve().then(() => microstructureOf(sym, cand.side, deriv)).catch(() => null)
           : null;
-        await openLot({ cand, book: bNow, l2DepthUsd: orderMicro?.l2DepthUsd, goxel: gx, micro, liq, derivatives: deriv, committee: comm, jev, evInfo, driftBps, entryStyle, leverageWant: levWant });
+        const order = await openLot({ cand, book: bNow, l2DepthUsd: orderMicro?.l2DepthUsd, goxel: gx, micro, liq, derivatives: deriv, committee: comm, jev, evInfo, driftBps, entryStyle, leverageWant: levWant, signalClosedAt });
+        if (order.reason === 'SPARTACUS_CLOSED_15M_STALE') uRow.skipReason = '15M_MUM_YENILENDI';
       }
       return { ok: true, scanned: list.length };
     } catch (e) { lastError = String(e?.message || e).slice(0, 120); return { ok: false, error: lastError }; }
@@ -1473,6 +1572,7 @@ function createSpartacus({
 }
 
 module.exports = {
+  parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext,
   createSpartacus, createSpartacusBrain, evaluateCandidate, extractHumanChart, liquidityCheck, loadCleanKnowledge,
   readConfig, writeConfig, normalizeConfig, DEFAULT_CFG, TRAIL, SETUP_TYPES, SPARTACUS_VERSION
 };

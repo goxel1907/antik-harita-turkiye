@@ -11,7 +11,7 @@ const pipeline=require('./pipeline');
 const {openStore}=require('./store');
 const {createLiveController}=require('./live-controller');
 const {createAnlikLane}=require('./anlik-hat'); // R2544.198 ANLIK HAT (gölge, emir yok)
-const {createSpartacus}=require('./spartacus'); // R2544.217 SPARTACUS tek ana strateji & beyin
+const {createSpartacus,parseSpartacusFrame,parseSpartacusBookTicker,expectedFrameClose}=require('./spartacus'); // R2544.217 SPARTACUS tek ana strateji & beyin
 const {createJevClient}=require('./jev-decision');
 const {createCommitteeFallback}=require('./decision-failover');
 const {createOpenRouterFreeWorker}=require('./openrouter-free-worker');
@@ -1816,7 +1816,11 @@ function spartacusJevStatus(){
 }
 async function spartacusFetchUniverse(c){
   const r=await (await fetch('https://fapi.binance.com/fapi/v1/ticker/24hr',{signal:AbortSignal.timeout(8000)})).json();
-  const ok=(Array.isArray(r)?r:[]).filter(x=>/USDT$/.test(x.symbol)&&Number(x.quoteVolume)>=c.minQuoteVolume);
+  const ok=(Array.isArray(r)?r:[]).filter(x=>/USDT$/.test(x.symbol)&&Number(x.quoteVolume)>=c.minQuoteVolume)
+    .map(x=>{
+      const high=Number(x.highPrice),low=Number(x.lowPrice);
+      return {...x,rngPct:Number.isFinite(high)&&low>0&&high>=low?(high-low)/low*100:null};
+    });
   const bySym=new Map(ok.map(x=>[x.symbol,x]));
   const sorted=[...ok].sort((a,b)=>Number(b.priceChangePercent)-Number(a.priceChangePercent));
   const out=[],seen=new Set();
@@ -1841,8 +1845,7 @@ async function spartacusFetchUniverse(c){
     const x=sorted[i]; if(Number(x.priceChangePercent)>0)addAday(x.symbol,{rank:i+1,velocity:null,approach:'TOP6_ADAY'});
   }
   // 3) Gün içi fiyat aralığı geniş dönüş/kırılım adayları, ortak hacim tabanıyla.
-  const volCand=ok.filter(x=>!seen.has(x.symbol)&&Number(x.lowPrice)>0)
-    .map(x=>({...x,rngPct:((Number(x.highPrice)-Number(x.lowPrice))/Number(x.lowPrice))*100}))
+  const volCand=ok.filter(x=>!seen.has(x.symbol)&&x.rngPct!==null)
     .sort((a,b)=>b.rngPct-a.rngPct);
   for(const x of volCand){
     if(out.length>=16)break;
@@ -1869,21 +1872,32 @@ async function spartacusFetchBook(sym,{fresh=false}={}){
     const hit=spBulkBook.map.get(s);
     if(hit)return hit;
   }
-  const r=await (await fetch('https://fapi.binance.com/fapi/v1/ticker/bookTicker?symbol='+encodeURIComponent(s),{signal:AbortSignal.timeout(6000)})).json();
-  return r&&Number(r.bidPrice)>0?{bid:Number(r.bidPrice),ask:Number(r.askPrice),bq:Number(r.bidQty)||null,aq:Number(r.askQty)||null}:null;
+  const res=await fetch('https://fapi.binance.com/fapi/v1/ticker/bookTicker?symbol='+encodeURIComponent(s),{signal:AbortSignal.timeout(6000)});
+  if(!res.ok)return null;
+  const row=await res.json();
+  return parseSpartacusBookTicker(row,s,Date.now());
 }
 async function spartacusFetchFrames(sym){
   const now=Date.now(),c=spFrameCache.get(sym);
-  if(c&&now-c.at<25000)return c.frames;
-  const eng=require('./engine'),out={};
+  if(c&&now-c.at<25000&&c.frames['15m'].at(-1)?.closeTime===expectedFrameClose('15m',now))return c.frames;
+  const out={observations:{}};
   const htf=spHtfCache.get(sym),htfFresh=htf&&now-htf.at<180000;
   const wantTfs=htfFresh?['5m','15m']:['5m','15m','1h','4h'];
-  if(htfFresh){out['1h']=htf.h1;out['4h']=htf.h4;}
+  if(htfFresh){out['1h']=htf.h1;out['4h']=htf.h4;Object.assign(out.observations,htf.observations);}
   await Promise.all(wantTfs.map(async tf=>{
+    const requestAt=Date.now();
     try{const r=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=${tf}&limit=80`,{signal:AbortSignal.timeout(8000)});
-      if(r.ok){const raw=await r.json();out[tf]=eng.parseKlines(raw,Date.now());}}catch{}
+      if(r.ok){
+        const raw=await r.json();
+        const frame=parseSpartacusFrame(raw,Date.now(),requestAt);
+        out[tf]=frame.candles;
+        out.observations[tf]=frame.observation;
+      }}catch{}
   }));
-  if(!htfFresh&&(out['1h']||out['4h'])){spHtfCache.set(sym,{at:now,h1:out['1h'],h4:out['4h']});if(spHtfCache.size>60){spHtfCache.delete(spHtfCache.keys().next().value);}}
+  if(!htfFresh&&(out['1h']||out['4h'])){
+    spHtfCache.set(sym,{at:now,h1:out['1h'],h4:out['4h'],observations:{'1h':out.observations['1h'],'4h':out.observations['4h']}});
+    if(spHtfCache.size>60)spHtfCache.delete(spHtfCache.keys().next().value);
+  }
   if(out['5m']&&out['15m']){spFrameCache.set(sym,{at:now,frames:out});if(spFrameCache.size>60){const k=spFrameCache.keys().next().value;spFrameCache.delete(k);}}
   return out;
 }
@@ -2925,7 +2939,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.227';
+const RUNTIME_RELEASE='R2544.228';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

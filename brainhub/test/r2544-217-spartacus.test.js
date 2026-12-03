@@ -304,6 +304,174 @@ test('R2544.217 SPARTACUS: JEV REJECT blocks entry and sovereignSpartacusEntry /
   assert.ok(Buffer.byteLength(capturedBody, 'utf8') < 48000, 'JEV manage packet under 48 kB');
 });
 
+test('SPARTACUS sends observed forming candles and market context through the actual JEV request', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-jev-observation-'));
+  spLib.writeConfig(root, { enabled: true, test: true, jevEnabled: true });
+  fs.writeFileSync(path.join(root, 'config', 'jev.json'), JSON.stringify({ enabled: true }));
+  const c15 = mkSweep15();
+  const signal = c15.at(-1);
+  const nextOpen = signal.closeTime + 1;
+  let now = nextOpen + 60_000;
+  const raw = (bars) => bars.map(c => [c.openTime, c.open, c.high, c.low, c.close, c.volume, c.closeTime, 100_000, 0, 0, 45_000]);
+  const forming = [nextOpen, signal.close, signal.close, signal.close * 0.97, signal.close * 0.97, 500, nextOpen + 899_999, 50_000, 0, 0, 20_000];
+  const engine = require('../engine');
+  const rows = [...raw(c15), forming];
+  const observed = { observedAt: now, forming: engine.formingCandle(rows, now) };
+
+  let captured, opened = 0, freshBookCalls = 0;
+  const jev = createJevClient({
+    root, clock: () => now, apiKey: 'sk-or-v1-' + 'x'.repeat(40),
+    fetchImpl: async (_url, init) => {
+      captured = init.body;
+      return new Response(JSON.stringify({ answers: { decision: { choice: 'REJECT', confidence: 0.6 }, p_1r: { probability: 0.4 } } }));
+    }
+  });
+  const scanner = spLib.createSpartacus({
+    root, clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,
+    credentials: () => ({ apiKey: 'TESTKEY', apiSecret: 'TESTSECRET' }),
+    fetchUniverse: async () => [{ symbol: 'SOLUSDT', tier: 'VOLATIL', rank: 14, priceChangePercent: 6, quoteVolume: 80e6, rngPct: 18 }],
+    fetchFrames: async () => ({ '15m': c15, observations: { '15m': observed } }),
+    fetchBook: async (_sym, opts) => {
+      if (opts?.fresh) freshBookCalls++;
+      return { bid: signal.close, ask: signal.close * 1.0002, bq: 50, aq: 50 };
+    },
+    goxelCheck: async () => ({ L: { against: 5 } }),
+    derivativesOf: async () => ({ available: true, funding: { basisBps: 7 } }),
+    microstructureOf: async () => ({ available: true, l2DepthUsd: 80_000 }),
+    liquidationsOf: async () => ({ ws15m: { count: 2 }, semantics: 'OBSERVED_BINANCE_FORCE_ORDER_ONLY' }),
+    committeeVote: async () => ({ majority: 'APPROVE', voters: 3 }),
+    jevEntry: jev.sovereignSpartacusEntry,
+    transport: { _fetchJson: async () => { opened++; return {}; } }
+  });
+  await scanner.scanTick();
+  const record = JSON.parse(captured).state.record;
+  const quote = signal.close * 1.0002;
+  assert.equal(record.probabilityAnchor.entryPx, quote);
+  assert.equal(record.probabilityAnchor.source, 'EXECUTION_QUOTE');
+  assert.equal(record.probabilityAnchor.stopPx, Number((quote * (1 - record.candidate.stopPct)).toPrecision(6)));
+  assert.ok(JSON.parse(captured).questions.p_1r.instructions.includes('from entry ' + quote));
+  assert.equal(record.candidate.closedAt, signal.closeTime);
+  assert.equal(record.candidate.structure15m.sweeps.at(-1).sweptAt, signal.closeTime);
+  assert.ok(record.candidate.structure15m.sweeps.at(-1).level > signal.low);
+  assert.equal(record.evidenceTiming.frames['15m'].forming.changePct, -3);
+  assert.equal(record.evidenceTiming.frames['15m'].observedAt, now);
+  assert.equal(record.evidenceTiming.frames['15m'].closedStatus, 'CURRENT');
+  assert.equal(record.evidenceTiming.frames['5m'].closedStatus, 'MISSING');
+  assert.equal(record.candidate.radar.range24Pct, 18);
+  assert.equal(record.candidate.radar.quoteVolume24h, 80e6);
+  assert.equal(record.derivatives.funding.basisBps, 7);
+  assert.equal(record.liquidations.ws15m.count, 2);
+  assert.equal(record.goxel.against, 5);
+  assert.equal(record.committee.majority, 'APPROVE');
+  assert.equal(freshBookCalls, 1);
+  assert.equal(scanner.status().jevLive.lastVerdict.requestBytes, Buffer.byteLength(captured, 'utf8'));
+  assert.equal(scanner.status().telemetry.jevRejects, 1);
+  assert.equal(opened, 0);
+
+  now = nextOpen + 900_010;
+  const expired = spLib.spartacusFrameContext({ '15m': c15, observations: { '15m': observed } }, now);
+  assert.equal(expired['15m'].closedStatus, 'STALE');
+  assert.equal(expired['15m'].forming, null);
+  const parsed = spLib.parseSpartacusFrame(rows, nextOpen + 60_000);
+  assert.equal(parsed.candles.at(-1).closeTime, signal.closeTime);
+  assert.deepEqual(parsed.observation, observed);
+});
+
+test('SPARTACUS waits for a missing quote without caching a strategic rejection', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-quote-retry-'));
+  spLib.writeConfig(root, { enabled: true, test: true, committeeEnabled: false });
+  const bars = mkSweep15();
+  const px = bars.at(-1).close;
+  const now = bars.at(-1).closeTime + 30_000;
+  let quoteRequests = 0, decisions = 0;
+  const scan = spLib.createSpartacus({
+    root, clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,
+    fetchUniverse: async () => [{ symbol: 'SOLUSDT', quoteVolume: 80e6 }],
+    fetchFrames: async () => ({ '15m': bars, observations: { '15m': { observedAt: now, forming: null } } }),
+    fetchBook: async (_sym, options) => {
+      if (options?.fresh && ++quoteRequests === 1) return null;
+      return { bid: px, ask: px * 1.0002, bq: 100, aq: 100 };
+    },
+    jevEntry: async () => {
+      decisions++;
+      return { ok: true, decision: 'REJECT', p1R: 0.3, confidence: 0.6 };
+    }
+  });
+  await scan.scanTick();
+  assert.equal(decisions, 0);
+  assert.equal(scan.status().telemetry.blocked.SPARTACUS_FRESH_BOOK_MISSING, 1);
+  await scan.scanTick();
+  assert.equal(decisions, 1);
+  assert.equal(scan.status().telemetry.jevRejects, 1);
+  assert.equal(scan.status().telemetry.blocked.SPARTACUS_REJECT_COOLDOWN, undefined);
+});
+
+test('SPARTACUS rejects invalid market observations and keeps exchange and receipt times distinct', () => {
+  const now = 54_060_000;
+  const invalid = [54_000_000, '100', null, null, null, '1', 54_899_999, '1', 0, 0, '1'];
+  assert.equal(spLib.parseSpartacusFrame([invalid], now).observation.forming, null);
+  const crossing = [54_000_000, '100', '102', '99', '101', '1', 54_899_999, '1', 0, 0, '1'];
+  const late = spLib.parseSpartacusFrame([crossing], 54_900_001, 54_899_900);
+  assert.equal(late.candles.length, 0, 'an interval ending during the REST round trip is unconfirmed');
+  assert.equal(late.observation.forming, null, 'the forming observation expired before receipt');
+  const row = { symbol: 'SOLUSDT', bidPrice: '100', askPrice: '100.1', bidQty: '5', askQty: '4', time: now - 300 };
+  assert.equal(spLib.parseSpartacusBookTicker({ ...row, askPrice: '0' }, 'SOLUSDT', now), null);
+  assert.equal(spLib.parseSpartacusBookTicker({ ...row, askPrice: '99' }, 'SOLUSDT', now), null);
+  assert.equal(spLib.parseSpartacusBookTicker(row, 'BTCUSDT', now), null);
+  assert.deepEqual(spLib.parseSpartacusBookTicker(row, 'SOLUSDT', now), {
+    bid: 100, ask: 100.1, bq: 5, aq: 4, exchangeAt: now - 300, receivedAt: now
+  });
+});
+
+test('SPARTACUS discards a 15m setup that expires before the JEV request or exchange order', async (t) => {
+  for (const delay of ['BOOK', 'JEV', 'LEVERAGE']) {
+    await t.test(delay, async () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-candle-boundary-'));
+      spLib.writeConfig(root, { enabled: true, test: true, committeeEnabled: false });
+      const bars = mkSweep15();
+      const signal = bars.at(-1);
+      const boundary = signal.closeTime + 900_001;
+      let now = boundary - 500;
+      let calls = 0, orders = 0, leverageCalls = 0;
+      const scan = spLib.createSpartacus({
+        root, clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,
+        credentials: () => ({ apiKey: 'TESTKEY', apiSecret: 'TESTSECRET' }),
+        fetchUniverse: async () => [{ symbol: 'SOLUSDT', quoteVolume: 80e6 }],
+        fetchFrames: async () => ({ '15m': bars, observations: { '15m': { observedAt: now, forming: null } } }),
+        fetchBook: async (_sym, opts) => {
+          if (delay === 'BOOK' && opts?.fresh) now = boundary;
+          return { bid: signal.close, ask: signal.close * 1.0002, bq: 100, aq: 100 };
+        },
+        jevEntry: async () => {
+          calls++;
+          if (delay === 'JEV') now = boundary;
+          return { ok: true, decision: 'APPROVE', p1R: 0.85, confidence: 0.70, entryStyle: 'MARKET_NOW' };
+        },
+        transport: {
+          async _fetchJson(_method, endpoint, { params = {} } = {}) {
+            if (endpoint === '/fapi/v1/exchangeInfo') return { symbols: [{
+              symbol: 'SOLUSDT', filters: [{ filterType: 'LOT_SIZE', stepSize: '0.01', minQty: '0.01' },
+                { filterType: 'PRICE_FILTER', tickSize: '0.01' }, { filterType: 'MIN_NOTIONAL', notional: '5' }]
+            }] };
+            if (endpoint === '/fapi/v1/leverage') {
+              leverageCalls++;
+              if (delay === 'LEVERAGE') now = boundary;
+              return { leverage: Number(params.leverage) };
+            }
+            if (endpoint === '/fapi/v1/order') orders++;
+            return {};
+          }
+        }
+      });
+      await scan.scanTick();
+      assert.equal(scan.status().telemetry.blocked.SPARTACUS_CLOSED_15M_STALE, 1);
+      assert.equal(calls, delay === 'BOOK' ? 0 : 1);
+      assert.equal(leverageCalls, delay === 'LEVERAGE' ? 1 : 0);
+      assert.equal(orders, 0);
+    });
+  }
+});
+
 test('R2544.217 SPARTACUS: wiring in server.js, live-controller.js, office-server.js, office.html (TOP card!), manage.ps1 & JEV-DEPLOY.ps1', () => {
   const bh = path.join(__dirname, '..');
   const srv = fs.readFileSync(path.join(bh, 'server.js'), 'utf8');
@@ -374,7 +542,7 @@ test('SPARTACUS fail-closed: Committee can never authorize an entry during JEV o
 
   // mobileStatus projects compact spartacus for Android APK
   const m = mobileStatus({ spartacus: st2 });
-  assert.equal(m.mobileFeatures, 'R2544.227');
+  assert.equal(m.mobileFeatures, 'R2544.228');
   assert.ok(m.spartacus && m.spartacus.cfg && m.spartacus.gears.length === 8);
   assert.ok(Array.isArray(m.spartacus.agents) && m.spartacus.agents.length >= 8, 'agents projected to APK');
   assert.ok(Array.isArray(m.spartacus.universe) && m.spartacus.universe.length === 1, 'universe projected to APK');
