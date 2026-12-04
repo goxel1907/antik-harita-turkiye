@@ -15,17 +15,25 @@ function expandMarketPacket(packet){
   for(const [tag,keys] of Object.entries(wire.fields)){
     if(!tag.startsWith(PREFIX)||!Array.isArray(keys)||keys.length<2||new Set(keys).size!==keys.length||keys.some(k=>typeof k!=='string'||!safeKey(k)))throw new Error('JEV_WIRE_SCHEMA_INVALID');
   }
-  const visit=v=>{
+  const activeValues=new Set();let nodes=0;
+  if(wire.values!==undefined&&(!Array.isArray(wire.values)||wire.values.length>10000))throw new Error('JEV_WIRE_VALUES_INVALID');
+  const visit=(v,depth=0)=>{
+    if(depth>128||++nodes>1000000)throw new Error('JEV_WIRE_EXPANSION_LIMIT');
     if(Array.isArray(v)){
+      if(v[0]==='@v'&&wire.values!==undefined){
+        const id=v[1];
+        if(v.length!==2||!Number.isInteger(id)||id<0||!Array.isArray(wire.values)||id>=wire.values.length||activeValues.has(id))throw new Error('JEV_WIRE_VALUE_INVALID');
+        activeValues.add(id);try{return visit(wire.values[id],depth+1);}finally{activeValues.delete(id);}
+      }
       const keys=typeof v[0]==='string'&&Object.hasOwn(wire.fields,v[0])?wire.fields[v[0]]:null;
       if(keys){
         if(v.length!==keys.length+1)throw new Error('JEV_WIRE_ROW_INVALID');
-        return Object.fromEntries(keys.map((k,i)=>[k,visit(v[i+1])]));
+        return Object.fromEntries(keys.map((k,i)=>[k,visit(v[i+1],depth+1)]));
       }
       if(typeof v[0]==='string'&&v[0].startsWith(PREFIX))throw new Error('JEV_WIRE_TAG_UNKNOWN');
-      return v.map(visit);
+      return v.map(x=>visit(x,depth+1));
     }
-    if(object(v))return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,visit(x)]));
+    if(object(v))return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,visit(x,depth+1)]));
     return v;
   };
   return Object.fromEntries(Object.entries(packet).filter(([k])=>k!=='wire').map(([k,v])=>[k,visit(v)]));
@@ -67,4 +75,32 @@ function encodeMarketPacket(packet){
   return {packet:result,encoded:true,beforeBytes,afterBytes,schemaCount:Object.keys(fields).length};
 }
 
-module.exports={VERSION,encodeMarketPacket,expandMarketPacket};
+// Repeated exact values share a self-contained JSON dictionary. No fact is summarized or removed.
+function internMarketValues(packet){
+  if(!object(packet)||packet.wire?.values)return {packet,encoded:false};
+  const counts=new Map();let collision=false;
+  const count=v=>{
+    if(Array.isArray(v)&&v[0]==='@v')collision=true;
+    if(Array.isArray(v)&&typeof v[0]==='string'&&v[0].startsWith(PREFIX)&&!Object.hasOwn(packet.wire?.fields||{},v[0]))collision=true;
+    if(object(v)&&Object.keys(v).some(k=>!safeKey(k)))collision=true;
+    const key=JSON.stringify(v);if(key?.length>=24)counts.set(key,(counts.get(key)||0)+1);
+    if(Array.isArray(v))v.forEach(count);else if(object(v))Object.values(v).forEach(count);
+  };
+  const data=Object.fromEntries(Object.entries(packet).filter(([k])=>k!=='wire'));
+  Object.values(data).forEach(count);if(collision)return {packet,encoded:false,reason:'RESERVED_VALUE_TAG_OR_FIELD'};
+  const ids=new Map(),values=[];
+  const visit=v=>{
+    const key=JSON.stringify(v),share=key?.length>=24&&(counts.get(key)||0)>1;
+    if(share&&ids.has(key))return ['@v',ids.get(key)];
+    const out=Array.isArray(v)?v.map(visit):object(v)?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,visit(x)])):v;
+    if(!share)return out;
+    const id=values.length;ids.set(key,id);values.push(out);return ['@v',id];
+  };
+  const result={...Object.fromEntries(Object.entries(data).map(([k,v])=>[k,visit(v)])),wire:{...(packet.wire||{version:VERSION,fields:{}}),values,
+    interpretation:'Lossless JSON: ["@rN",...values] maps to wire.fields["@rN"] in field order. ["@v",i] means recursively decode wire.values[i]. Preserve null, false, zero, prices and timestamps exactly. No fact is omitted.'}};
+  const beforeBytes=bytes(packet),afterBytes=bytes(result);
+  if(afterBytes>=beforeBytes)return {packet,encoded:false};
+  if(JSON.stringify(expandMarketPacket(result))!==JSON.stringify(expandMarketPacket(packet)))throw new Error('JEV_WIRE_VALUE_ROUND_TRIP_FAILED');
+  return {packet:result,encoded:true,beforeBytes,afterBytes,valueCount:values.length};
+}
+module.exports={VERSION,encodeMarketPacket,expandMarketPacket,internMarketValues};

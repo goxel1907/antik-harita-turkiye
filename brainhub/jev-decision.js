@@ -6,7 +6,7 @@ const crypto=require('node:crypto');
 const {AsyncLocalStorage}=require('node:async_hooks');
 const failoverPolicy=require('./decision-failover');
 const {marketPacket,mirrorDigest,rankPatterns,formingDigest,volDigest,readoutDigest}=require('./jev-market-packet');
-const {encodeMarketPacket,expandMarketPacket}=require('./jev-wire-market');
+const {encodeMarketPacket,expandMarketPacket,internMarketValues}=require('./jev-wire-market');
 const {BURST_STRICTNESS,BURST_TTL_MS}=require('./burst-scalp');
 // Measured on this account 05.10.2026: CTUSDT round trip commission 0.298 USDT on 300 USDT notional (taker both sides).
 const BURST_ROUND_TRIP_FEE_PCT=0.10;
@@ -1423,6 +1423,12 @@ function prepareDecisionRequest(input,opts={}){
   }
   // R2544.55: last step before a size block - drop the edge questions/context (decision proceeds without them).
   if(byteSize(body)>hardCap&&jevEdge.dropEdgeQuestions(body)>0){fitOmitted.push('EDGE_QUESTIONS');trimStepsApplied.push('FIT_BEFORE_BLOCK_EDGE_QUESTIONS');serialized=refresh();}
+  if(commander&&byteSize(body)>targetCap){
+    for(const [holder,key] of [[state,'coreMarketPacket'],[state.record,'evidence']]){
+      const packed=internMarketValues(holder?.[key]);
+      if(packed.encoded){holder[key]=packed.packet;trimStepsApplied.push(key==='evidence'?'COMMANDER_EXACT_VALUE_REFERENCES':'MARKET_EXACT_VALUE_REFERENCES');}
+    }
+  }
   serialized=refresh();const bytes=Buffer.byteLength(serialized,'utf8');
   const coreHashAfter=hashJson(protectedCoreTruth(body));const coreTruthProtected=coreHashBefore===coreHashAfter;
   const essentialBytes=byteSize(minimalEssentialEnvelope(body));
