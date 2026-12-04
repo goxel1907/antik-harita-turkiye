@@ -704,6 +704,21 @@ body.sp-studio-focus details.legacy-jev{display:none!important}
 .sp-hc-pills span{font:700 11px system-ui,sans-serif;padding:2px 8px;border-radius:7px;background:#0d1326;border:1px solid #283458;color:#d6e0f7}
 .sp-hc-pills span.hi{border-color:#f5b942;color:#ffe299}
 .sp-focus-btn{margin-left:auto;font:700 11px system-ui,sans-serif;padding:4px 10px;border-radius:8px;border:1px solid rgba(245,185,66,.45);background:rgba(245,185,66,.1);color:#ffe299;cursor:pointer}
+
+body.sp-studio-focus #spartacusCard{display:block!important}
+.sp-pc-section-head,.sp-pc-head,.sp-pc-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.sp-pc-section-head{margin-bottom:12px}.sp-pc-section-head h4{margin:0}.sp-pc-section-head>span{color:#9aaec4;font-size:12px}
+.sp-position-chart-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,620px),1fr));gap:14px}
+.sp-position-chart{min-width:0;padding:12px;background:#101622;border:1px solid #334155;border-radius:9px}
+.sp-pc-symbol{font-size:16px;color:#edf4ff}.sp-pc-tf{margin-left:9px;color:#a7bdd3;font-size:12px}
+.sp-pc-actions{gap:10px}.sp-pc-actions a{color:#9fc9ff;text-decoration:underline}.sp-pc-actions button{padding:4px 10px}
+.sp-pc-levels{margin:12px 0;color:#d8e5f4;font:14px/1.75 Arial,Helvetica,sans-serif;font-variant-numeric:tabular-nums;white-space:pre-line}
+.sp-pc-picture{aspect-ratio:1280/760;background:#0d1420;border-radius:5px;overflow:hidden}
+.sp-pc-img{display:block;width:100%;height:100%;object-fit:contain}.sp-pc-img[hidden]{display:none}
+.sp-pc-status{min-height:18px;margin-top:8px;color:#9aaec4;font-size:12px}.sp-pc-status[data-state="live"]{color:#6ed5b0}.sp-pc-status[data-state="error"]{color:#fbbf24}
+.sp-pc-dialog{width:min(1400px,94vw);max-width:94vw;max-height:92vh;padding:16px;color:#edf4ff;background:#101927;border:1px solid #48617c;border-radius:12px}.sp-pc-dialog::backdrop{background:#000b}.sp-pc-dialog>div{overflow:auto;max-height:78vh}.sp-pc-dialog img{display:block;width:100%;min-width:900px}.sp-pc-dialog button{float:right;margin-bottom:12px}.sp-pc-dialog p{font:14px Arial;color:#c1cfe0}
+@media(max-width:700px){.sp-position-chart-grid{grid-template-columns:1fr}.sp-pc-section-head{align-items:flex-start;flex-direction:column}.sp-position-chart{padding:9px}}
+
 </style>
 </head>
 <body>
@@ -2218,10 +2233,110 @@ function spRefreshChart(force,freshBypass){
   };
   pre.src=url;
 }
+/* SP_POSITION_CHARTS_START */
+function spCreatePositionCharts(env={}){
+  const doc=env.document||document,fetchImage=env.fetch||fetch,clock=env.now||Date.now;
+  const urls=env.URL||URL,ImageType=env.Image||Image,AbortType=env.AbortController||AbortController;
+  const every=env.setInterval||setInterval,stopEvery=env.clearInterval||clearInterval;
+  const later=env.setTimeout||setTimeout,stopLater=env.clearTimeout||clearTimeout;
+  const price=env.formatPrice||(v=>v==null?'—':String(v));
+  const states=new Map();let active=0,timer=null,disposed=false,zoom=null,zoomKey=null;
+  function showZoom(st){
+    if(!st.url)return;
+    if(!zoom){zoom=doc.createElement('dialog');zoom.className='sp-pc-dialog';zoom.setAttribute('aria-label','Büyük pozisyon grafiği');zoom.innerHTML='<button type="button">Kapat ✕</button><p>15 dk · Küçük ekranda sağa kaydırarak seviyeleri okuyabilirsiniz.</p><div><img alt="Büyük 15 dakika pozisyon grafiği"></div>';doc.body.appendChild(zoom);zoom.querySelector('button').onclick=()=>zoom.close();const dialog=zoom;zoom.addEventListener('close',()=>{if(zoom===dialog)zoomKey=null;dialog.querySelector('img').removeAttribute('src');});}
+    zoomKey=st.key;zoom.querySelector('img').src=st.url;if(!zoom.open)zoom.showModal();
+  }
+  const time=ms=>new Date(ms).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Europe/Istanbul'});
+  const live=st=>!disposed&&states.get(st.key)===st;
+  function release(st){st.controller?.abort();if(zoomKey===st.key)zoom?.close();if(st.url)urls.revokeObjectURL(st.url);st.node.remove();}
+  function pump(){
+    if(disposed||doc.hidden)return;
+    for(const st of [...states.values()].sort((a,b)=>a.lastAttempt-b.lastAttempt)){
+      if(active>=2)break;
+      if(st.busy||clock()-st.lastAttempt<15000)continue;
+      load(st);
+    }
+  }
+  async function load(st){
+    st.busy=true;st.lastAttempt=clock();active++;
+    const controller=new AbortType();st.controller=controller;
+    const timeout=later(()=>controller.abort(),20000);
+    st.status.textContent=st.url?'Görüntü yenileniyor…':'Binance grafiği yükleniyor…';st.status.dataset.state='loading';
+    let pendingUrl=null;
+    try{
+      const qs=new URLSearchParams({symbol:st.position.sym,tf:'15m',mode:'sade',source:'spartacus',view:'position',htf:'0',pos:'1',bars:'64',_t:String(clock())});
+      qs.set('fresh','1');st.force=false;
+      const response=await fetchImage('/api/chart?'+qs,{signal:controller.signal,cache:'no-store',credentials:'same-origin'});
+      if(!response.ok||!/^image\/(png|svg\+xml)(;|$)/i.test(String(response.headers.get('content-type')||'')))throw new Error('CHART_UNAVAILABLE');
+      const blob=await response.blob();if(!live(st))return;
+      pendingUrl=urls.createObjectURL(blob);const image=new ImageType();image.src=pendingUrl;await image.decode();
+      if(!live(st))return;
+      const previous=st.url;st.url=pendingUrl;pendingUrl=null;
+      st.picture.src=st.url;st.picture.hidden=false;st.expand.href=st.url;st.expand.hidden=false;
+      if(zoomKey===st.key)zoom.querySelector('img').src=st.url;
+      const sourceTime=Date.parse(response.headers.get('x-chart-generated-at')||'');
+      st.lastSuccess=Number.isFinite(sourceTime)?sourceTime:clock();st.status.textContent=(Number.isFinite(sourceTime)?'Mum verisi ':'Görüntü alındı ')+time(st.lastSuccess);st.status.dataset.state='live';
+      if(previous)urls.revokeObjectURL(previous);
+    }catch(error){
+      if(live(st)){st.status.dataset.state='error';st.status.textContent=st.lastSuccess?'Veri gecikti · son görüntü '+time(st.lastSuccess):'Grafik alınamadı · tekrar denenecek';}
+    }finally{
+      if(pendingUrl)urls.revokeObjectURL(pendingUrl);
+      stopLater(timeout);st.busy=false;st.controller=null;active--;pump();
+    }
+  }
+  function sync(positions){
+    if(disposed)return;
+    const wanted=new Map();
+    for(const position of Array.isArray(positions)?positions:[]){
+      if(!/^[A-Z0-9]{1,28}USDT$/.test(String(position?.sym||'')))continue;
+      const key=String(position.id||position.sym+':'+position.side);wanted.set(key,position);
+    }
+    for(const [key,st] of states)if(!wanted.has(key)){states.delete(key);release(st);}
+    const host=doc.getElementById('spPositionCharts'),grid=doc.getElementById('spPositionChartsGrid');
+    if(!host||!grid){for(const st of states.values())release(st);states.clear();if(timer){stopEvery(timer);timer=null;}return;}
+    host.hidden=wanted.size===0;
+    for(const [key,position] of wanted){
+      let st=states.get(key);
+      if(!st){
+        const node=doc.createElement('article');node.className='sp-position-chart';node.dataset.positionId=key;
+        node.innerHTML='<div class="sp-pc-head"><div><strong class="sp-pc-symbol"></strong> <span class="sp-pc-side pill"></span><span class="sp-pc-tf">15 dk</span></div><div class="sp-pc-actions"><a class="sp-pc-expand" target="_blank" rel="noopener" hidden>Büyüt</a><button class="sp-pc-reload" type="button">Yenile</button></div></div><div class="sp-pc-levels"></div><div class="sp-pc-picture"><img class="sp-pc-img" hidden></div><div class="sp-pc-status" role="status" aria-live="polite"></div>';
+        st={key,node,position,status:node.querySelector('.sp-pc-status'),picture:node.querySelector('.sp-pc-img'),expand:node.querySelector('.sp-pc-expand'),lastAttempt:-Infinity,lastSuccess:0,busy:false,url:null};
+        states.set(key,st);node.querySelector('.sp-pc-reload').onclick=()=>{if(!st.busy){st.force=true;st.lastAttempt=-Infinity;pump();}};
+        st.expand.onclick=e=>{e.preventDefault();showZoom(st);};
+      }
+      st.position=position;
+      st.node.querySelector('.sp-pc-symbol').textContent=position.sym.replace(/USDT$/,'')+'/USDT';
+      const side=st.node.querySelector('.sp-pc-side');side.textContent=position.side||'—';side.className='sp-pc-side pill '+(position.side==='SHORT'?'SHORT':'LONG');
+      const known=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v));
+      const dir=position.side==='SHORT'?-1:position.side==='LONG'?1:null;
+      const gross=dir!==null&&[position.entry,position.curPx,position.qty].every(known)?dir*(Number(position.curPx)-Number(position.entry))*Number(position.qty):null;
+      const money=v=>known(v)?(Number(v)>0?'+':'')+Number(v).toFixed(2)+' USDT':'alınamadı';
+      const phase={KORUMA:'Koruma',BASABAS:'Başabaş',IZ_SUREN:'İz süren stop'}[position.stopPhase]||position.stopPhase||'alınamadı';
+      st.node.querySelector('.sp-pc-levels').textContent=
+        'Giriş: '+price(position.entry)+'   |   Son takip fiyatı: '+price(position.curPx)+'\n'+
+        'İlk SL: '+price(position.initialStop)+' → Güncel SL: '+price(position.stop)+'   |   Hedef: '+price(position.target)+'\n'+
+        'Açık miktar K/Z: '+money(gross)+'   |   '+(known(position.pnlR)?Number(position.pnlR).toFixed(2)+'R':'R alınamadı')+' (brüt; komisyon/fonlama hariç)\n'+
+        'Stop: '+phase+' · '+(known(position.stopMoves)?position.stopMoves+' kez taşındı':'taşıma kaydı alınamadı')+' · '+(position.stopOnExchange===true?'Borsa stop kaydı var':position.stopOnExchange===false?'Borsa stop kaydı yok':'Borsa stop kaydı alınamadı')+'\n'+
+        (position.partialDone===true?'Kısmi satış yapıldı · gerçekleşen net K/Z bu kayıtta yok':position.partialDone===false?'Kısmi satış yapılmadı':'Kısmi satış durumu alınamadı')+'\n'+
+        'Likidasyon fiyatı: alınamadı (likidite seviyelerinden farklıdır)';
+      st.picture.alt=position.sym+' Binance 15 dakikalık mum grafiği; giriş, stop ve hedef seviyeleri';
+      if(st.node.parentElement!==grid)grid.appendChild(st.node);
+    }
+    if(states.size&&!timer)timer=every(pump,1000);
+    if(!states.size&&timer){stopEvery(timer);timer=null;}
+    pump();
+  }
+  function dispose(){disposed=true;if(timer)stopEvery(timer);timer=null;for(const st of states.values())release(st);states.clear();if(zoom){zoom.remove();zoom=null;zoomKey=null;}doc.removeEventListener('visibilitychange',pump);}
+  doc.addEventListener('visibilitychange',pump);
+  return {sync,dispose};
+}
+/* SP_POSITION_CHARTS_END */
+const SP_POSITION_CHARTS=spCreatePositionCharts({formatPrice:spFmtPx});
+
 function renderSpartacus(s){
   const el=document.getElementById('spartacusHost'),badge=document.getElementById('spBadge');if(!el)return;
   const sp=s?.spartacus;
-  if(!sp||sp.ok===false){el.innerHTML='<div class="an-mut">SPARTACUS verisi henüz yok (PC sürümü R2544.219 sonrası gelir).</div>';if(badge){badge.textContent='BEKLİYOR';badge.className='sp-badge';}return;}
+  if(!sp||sp.ok===false){SP_POSITION_CHARTS.sync([]);el.innerHTML='<div class="an-mut">SPARTACUS verisi henüz yok (PC sürümü R2544.219 sonrası gelir).</div>';if(badge){badge.textContent='BEKLİYOR';badge.className='sp-badge';}return;}
   const cfg=sp.config||{},gears=Array.isArray(sp.gears)?sp.gears:[],agents=Array.isArray(sp.agents)?sp.agents:[];
   const uni=Array.isArray(sp.universe)?sp.universe:[],ct=sp.committeeTable||{healthy:0,total:0,models:[]},jl=sp.jevLive||{};
   const ts=sp.stats?.TEST||{},ls=sp.stats?.LIVE||{},allSt=sp.stats?.ALL||{};
@@ -2436,12 +2551,18 @@ function renderSpartacus(s){
   const autos=(sp.recentAutopsies||[]).slice(0,8).map(a=>`<tr><td>${esc(fmtTime(Date.parse(a.at)))}</td><td><b>${esc(String(a.sym||'').replace(/USDT$/,''))}</b></td><td><span class="pill ${esc(a.side)}">${esc(a.side)}</span></td><td>${esc(a.mode||'')}</td><td>${esc(SP_WHY_TR[a.why]||a.why||'')}</td><td>${spFmtUsd(a.netUsd)} (${spFmtR(a.rMultiple)})</td><td style="text-align:left">${esc(a.autopsyTr||'')}</td></tr>`).join('');
   const autoBox=`<div class="an-box sp-full"><h4>🔬 Birleşik Beyin Otopsileri — Her Kapanan İşlemden Çıkan Ders</h4><table><tr><th>saat</th><th>coin</th><th>yön</th><th>kip</th><th>çıkış</th><th>sonuç</th><th style="text-align:left">otopsi dersi</th></tr>${autos||'<tr><td colspan="7" class="an-mut">Henüz kapanan SPARTACUS işlemi yok — ilk kapanışta otopsi burada oluşur.</td></tr>'}</table></div>`;
 
+  const oldPositionCharts=document.getElementById('spPositionCharts');
+  const savedChartScroll=oldPositionCharts&&!oldPositionCharts.hidden&&oldPositionCharts.getBoundingClientRect().top<innerHeight?window.scrollY:null;
+  const positionChartsBox=oldPositionCharts?'<div id="spPositionChartsSlot" class="sp-full"></div>':
+    '<section id="spPositionCharts" class="an-box sp-full" aria-label="Açık pozisyonların canlı grafikleri"><div class="sp-pc-section-head"><h4>Açık Pozisyonlar · Binance 15 Dakika</h4><span>15 sn otomatik yenileme · son mum henüz kapanmamış olabilir</span></div><div id="spPositionChartsGrid" class="sp-position-chart-grid"></div></section>';
   const oldBar=document.getElementById('spBar'),keepBar=!!(oldBar&&(oldBar.dataset.dirty==='1'||oldBar.contains(document.activeElement)));
   const oldTv=document.getElementById('spTvBox'),keepTv=!!oldTv;
   el.innerHTML=heroHtml+walletStrip+(keepBar?'<div id="spBarSlot"></div>':barHtml)+
     (recoveryWarning?`<div class="sp-action-msg show err" role="alert">${esc(recoveryWarning)}</div>`:'')+
-    gearHtml+`<div class="sp-grid">`+openBox+tradesLedgerBox+(keepTv?'<div id="spTvSlot" class="sp-full"></div>':tvBox)+agentsBox+radarBox+cardStat('TEST Karnesi (kâğıt)',ts,'gerçek fiyat • %0,02/%0,05 ücret')+cardStat('CANLI Karnesi (Binance)',ls,'gerçek para • gerçek dolum & kayma')+matrixBox+decBox+autoBox+`</div>`;
+    gearHtml+`<div class="sp-grid">`+openBox+positionChartsBox+tradesLedgerBox+(keepTv?'<div id="spTvSlot" class="sp-full"></div>':tvBox)+agentsBox+radarBox+cardStat('TEST Karnesi (kâğıt)',ts,'gerçek fiyat • %0,02/%0,05 ücret')+cardStat('CANLI Karnesi (Binance)',ls,'gerçek para • gerçek dolum & kayma')+matrixBox+decBox+autoBox+`</div>`;
   if(keepBar){const sl=document.getElementById('spBarSlot');if(sl)sl.replaceWith(oldBar);}
+  if(oldPositionCharts)document.getElementById('spPositionChartsSlot')?.replaceWith(oldPositionCharts);
+  SP_POSITION_CHARTS.sync(open);
   if(keepTv){
     const sl=document.getElementById('spTvSlot');if(sl)sl.replaceWith(oldTv);
     const sEl=document.getElementById('spTvSym');
@@ -2491,6 +2612,7 @@ function renderSpartacus(s){
     vp.addEventListener('dblclick',()=>{SP_TV.z=1;SP_TV.x=0;SP_TV.y=0;spApplyTvZoom();});
   }
   spRefreshChart(false);spApplyTvZoom();
+  if(savedChartScroll!==null)window.scrollTo(window.scrollX,savedChartScroll);
 }
 // R2544.219 SPARTACUS STUDIO Odak Modu: gereksiz eski kartlar varsayılan gizli, tek tıkla açılır
 (function(){

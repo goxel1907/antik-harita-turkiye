@@ -12,7 +12,7 @@ const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 
-const SPARTACUS_VERSION = 'R2544.233-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.234-SPARTACUS';
 const EV_WIN_R = 1.25;
 const JEV_EDGE_VERSION = 2;
 const DEFAULT_CFG = {

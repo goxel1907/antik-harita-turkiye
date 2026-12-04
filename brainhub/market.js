@@ -1726,6 +1726,49 @@ function renderChartPng(chart, mode = 'clean', options = {}) {
   return encodePng(outWidth,outHeight,scaled);
 }
 
+// Display-only SVG: browser system fonts stay readable at any zoom. No trading decisions.
+function renderPositionChartSvg(chart, position = {}) {
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+  const good = v => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+  const candles = (chart?.candles || []).filter(c => ['open','high','low','close'].every(k => good(c[k]))).slice(-64);
+  if (candles.length < 2) throw new Error('chart candles required');
+  const W=1280,H=760,L=110,R=875,T=58,B=580,V=624,VB=700;
+  const fmt = p => {const text=Number(p).toLocaleString('en-US',{useGrouping:false,maximumSignificantDigits:7});return text.length>14?Number(p).toExponential(5):text;};
+  const axisFmt=p=>Math.abs(p)>=.0001&&Math.abs(p)<1e7?String(Number(Number(p).toPrecision(5))):Number(p).toExponential(3);
+  const levels=[];
+  const add=(p,name,color,kind='primary')=>{if(good(p)&&Number(p)>0)levels.push({price:Number(p),name,color,kind});};
+  add(position.entryPrice,'GİRİŞ','#edf4ff'); add(position.stopPrice,'GÜNCEL SL','#ff6b79'); add(position.takeProfit1,'HEDEF','#49ddac');
+  const last=Number(candles.at(-1).close);
+  add(last,'SON MUM FİYATI','#ffd66b');
+  // Price range always includes the open position's SL/target, even outside recent candles.
+  const lo=Math.min(...candles.map(c=>Number(c.low)),...levels.map(l=>l.price)),hi=Math.max(...candles.map(c=>Number(c.high)),...levels.map(l=>l.price));
+  const pad=Math.max(hi-lo,Math.abs(last)*.001)*.09,min=lo-pad,max=hi+pad;
+  const y=p=>T+(max-p)/(max-min)*(B-T),step=(R-L)/candles.length,x=i=>L+(i+.5)*step;
+  const ob=chart?.analysis?.orderBlocks||{};
+  const zones=[];
+  for(const [list,bull] of [[ob.bullish,true],[ob.bearish,false]]){
+    const zone=(Array.isArray(list)?list:[]).filter(q=>!q.broken&&good(q.low)&&good(q.high)&&Number(q.high)>=min&&Number(q.low)<=max).sort((a,b)=>Math.abs((Number(a.high)+Number(a.low))/2-last)-Math.abs((Number(b.high)+Number(b.low))/2-last))[0];
+    if(zone){const color=bull?'#56c4ee':'#bd9aff';zones.push({low:Number(zone.low),high:Number(zone.high),color});add((Number(zone.low)+Number(zone.high))/2,bull?'ALIM EMİR BLOĞU':'SATIŞ EMİR BLOĞU',color,'study');}
+  }
+  try{
+    const closed=candles.filter(c=>c.forming!==true),ctx=PA.context(closed,closed.length-1,null,{n:3,lookback:64,within:24});
+    for(const [q,name,color] of [[ctx.liquidityAbove?.[0],'ÜST LİKİDİTE','#ffa66b'],[ctx.liquidityBelow?.[0],'ALT LİKİDİTE','#78bfff']])if(q&&q.price>=min&&q.price<=max)add(q.price,name,color,'study');
+  }catch{}
+  const svg=[`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Arial, Helvetica, sans-serif"><rect width="100%" height="100%" fill="#0d1420"/><text x="${L}" y="30" font-size="22" font-weight="700" fill="#e6eefb">${esc(chart.symbol||'')} · 15 dakika · ${esc(position.side||'')}</text>`];
+  const line=(x1,y1,x2,y2,color,extra='')=>svg.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" ${extra}/>`);
+  for(let i=0;i<=5;i++){const yy=T+(B-T)*i/5;line(L,yy,R,yy,'#263344');svg.push(`<text x="${L-8}" y="${yy+5}" text-anchor="end" font-size="18" fill="#96a9bf">${axisFmt(max-(max-min)*i/5)}</text>`);}
+  for(const z of zones)svg.push(`<rect x="${L}" y="${y(z.high)}" width="${R-L}" height="${Math.max(1,y(z.low)-y(z.high))}" fill="${z.color}" opacity=".09"/>`);
+  const vol=Math.max(1,...candles.map(c=>Number(c.volume)||0));
+  candles.forEach((c,i)=>{const col=+c.close>=+c.open?'#36d49a':'#ff6b79',xx=x(i),bw=Math.max(3,step*.65),yy=Math.min(y(c.open),y(c.close));line(xx,y(c.high),xx,y(c.low),col,'stroke-width="1.5"');svg.push(`<rect x="${xx-bw/2}" y="${yy}" width="${bw}" height="${Math.max(2,Math.abs(y(c.open)-y(c.close)))}" fill="${col}"/><rect x="${xx-bw/2}" y="${VB-(Number(c.volume)||0)/vol*(VB-V)}" width="${bw}" height="${(Number(c.volume)||0)/vol*(VB-V)}" fill="${col}" opacity=".45"/>`);});
+  levels.sort((a,b)=>b.price-a.price);
+  let next=T;
+  levels.forEach(l=>{l.labelY=Math.max(y(l.price)-21,next);next=l.labelY+58;});
+  for(let i=levels.length-1;i>=0;i--)levels[i].labelY=Math.min(levels[i].labelY,i===levels.length-1?B-48:levels[i+1].labelY-58);
+  for(const l of levels){const yy=y(l.price),ly=l.labelY;line(L,yy,R,yy,l.color,`stroke-width="${l.kind==='primary'?1.5:1}" stroke-dasharray="${l.kind==='primary'?'6 4':'2 7'}" opacity=".65"`);line(R,yy,R+23,ly+25,l.color);svg.push(`<rect x="${R+23}" y="${ly}" width="365" height="51" rx="6" fill="#172334"/><rect x="${R+23}" y="${ly}" width="4" height="51" fill="${l.color}"/><text data-level-label="${esc(l.name)}" x="${R+37}" y="${ly+22}" font-size="22" font-weight="700" fill="${l.color}">${esc(l.name)}</text><text x="${R+37}" y="${ly+47}" font-size="27" font-weight="700" fill="#f3f7ff">${fmt(l.price)}</text>`);}
+  svg.push(`<text x="${L}" y="${V-9}" font-size="15" fill="#96a9bf">HACİM</text><text x="${L}" y="739" font-size="17" fill="#a8bbd1">Binance USDT-M · Son mum henüz kapanmamış olabilir · Likidite ≠ likidasyon</text></svg>`);
+  return svg.join('');
+}
+
 async function globalContext() {
   const now = Date.now();
   if (globalCache.result && now - globalCache.at < 60000) return globalCache.result;
@@ -1764,4 +1807,4 @@ async function globalContext() {
   globalCache = { at: now, result };
   return result;
 }
-module.exports = { warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, commanderTradeFlow, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };
+module.exports = { warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, commanderTradeFlow, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };

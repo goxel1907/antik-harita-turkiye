@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.208-R2544.233-JEV-Brain';
+const OFFICE_VERSION = '2.5.208-R2544.234-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -235,7 +235,7 @@ async function brainBinary(p, query = '') {
   try {
     const r = await fetch(BRAIN_URL + p + (query ? '?' + query : ''), { method:'GET', headers, signal:AbortSignal.timeout(20000) });
     const buf = Buffer.from(await r.arrayBuffer());
-    return { ok:r.ok, status:r.status, data:buf, type:String(r.headers.get('content-type')||'application/octet-stream'), ms:Date.now()-started };
+    return { ok:r.ok, status:r.status, data:buf, type:String(r.headers.get('content-type')||'application/octet-stream'), generatedAt:String(r.headers.get('x-chart-generated-at')||''), ms:Date.now()-started };
   } catch (e) {
     return { ok:false, status:0, data:Buffer.alloc(0), type:'application/octet-stream', error:clip(e?.cause?.code || e?.message || e,160), ms:Date.now()-started };
   }
@@ -770,7 +770,7 @@ async function buildSnapshot() {
   return snap;
 }
 
-function send(res, code, body, type = 'application/json; charset=utf-8') {
+function send(res, code, body, type = 'application/json; charset=utf-8', extraHeaders = {}) {
   const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
   res.writeHead(code, {
     'content-type': type,
@@ -778,7 +778,8 @@ function send(res, code, body, type = 'application/json; charset=utf-8') {
     'cache-control': 'no-store',
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'no-referrer',
-    'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'"
+    'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'",
+    ...extraHeaders
   });
   res.end(buf);
 }
@@ -849,10 +850,10 @@ const server = http.createServer(async (req, res) => {
       if(!/^[A-Z0-9]{1,28}USDT$/.test(symbol)) return send(res,400,{ok:false,error:'invalid symbol'});
       if(!['5m','15m'].includes(tf)) return send(res,400,{ok:false,error:'invalid tf'});
       if(!['clean','annotated','sade'].includes(mode)) return send(res,400,{ok:false,error:'invalid mode'});
-      const qs=new URLSearchParams({symbol,tf,mode,bars:String(bars),...(source==='spartacus'?{source:'spartacus'}:{}),...(snapshotId?{snapshotId}:{}),...(u.searchParams.get('htf')==='0'?{htf:'0'}:{}),...(u.searchParams.get('pos')==='0'?{pos:'0'}:{})}).toString();
+      const qs=new URLSearchParams({symbol,tf,mode,bars:String(bars),...(source==='spartacus'?{source:'spartacus'}:{}),...(u.searchParams.get('view')==='position'?{view:'position'}:{}),...(snapshotId?{snapshotId}:{}),...(u.searchParams.get('htf')==='0'?{htf:'0'}:{}),...(u.searchParams.get('pos')==='0'?{pos:'0'}:{})}).toString();
       const nowMs=Date.now();
       const hit=!fresh&&!snapshotId?chartPngCache.get(qs):null;
-      if(hit&&nowMs-hit.at<15000)return send(res,200,hit.data,'image/png');
+      if(hit&&nowMs-hit.at<15000)return send(res,200,hit.data,hit.type||'image/png',{'x-chart-generated-at':hit.generatedAt||''});
       let task=chartPngInFlight.get(qs);
       if(!task){
         task=brainBinary('/chart/png',qs).finally(()=>{if(chartPngInFlight.get(qs)===task)chartPngInFlight.delete(qs);});
@@ -861,10 +862,10 @@ const server = http.createServer(async (req, res) => {
       const upstream=await task;
       if(!upstream.ok)return send(res,upstream.status||503,{ok:false,error:upstream.error||'chart unavailable'});
       if(!snapshotId&&upstream.data?.length){
-        chartPngCache.set(qs,{at:Date.now(),data:upstream.data});
+        chartPngCache.set(qs,{at:Date.now(),data:upstream.data,type:upstream.type,generatedAt:upstream.generatedAt});
         if(chartPngCache.size>24){const oldest=chartPngCache.keys().next().value;chartPngCache.delete(oldest);}
       }
-      return send(res,200,upstream.data,'image/png');
+      return send(res,200,upstream.data,upstream.type==='image/svg+xml'?'image/svg+xml':'image/png',{'x-chart-generated-at':upstream.generatedAt||''});
     }
     if (u.pathname === '/api/ping') return send(res, 200, { ok: true, officeVersion: OFFICE_VERSION, demo: DEMO, time: nowIso() });
     return send(res, 404, { ok: false, error: 'not found' });

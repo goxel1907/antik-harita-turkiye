@@ -2787,6 +2787,8 @@ const server=http.createServer(async(req,res)=>{
       const mode=(u.searchParams.get('mode')||'clean').toLowerCase();
       const bars=Number(u.searchParams.get('bars')||128);
       const snapshotId=String(u.searchParams.get('snapshotId')||'');
+      const positionView=u.searchParams.get('view')==='position';
+      if(positionView&&(tf!=='15m'||mode!=='sade'||u.searchParams.get('source')!=='spartacus'||snapshotId))return send(res,400,{ok:false,error:'invalid position chart view'});
       if(!market.validSymbol(symbol))return send(res,400,{ok:false,error:'invalid symbol'});
       try{
         let chart,observedLiquidations=[],htfLevels=[],resolvedSnapshotId=snapshotId;
@@ -2798,6 +2800,10 @@ const server=http.createServer(async(req,res)=>{
           chart=remembered.chart;
           observedLiquidations=remembered.observedLiquidations||[];
           htfLevels=Array.isArray(remembered.htfLevels)?remembered.htfLevels:[];
+        }else if(positionView){
+          // Read-only open-position view needs one Binance timeframe, not the complete decision packet.
+          chart=await market.chartContext(symbol,'15m',bars);
+          resolvedSnapshotId='';
         }else{
           // Yalnız snapshotId verilmemiş bağımsız grafik isteğinde yeni atomik snapshot üret.
           const atomic=await market.atomicMirrorContext(symbol,tf,bars);
@@ -2815,9 +2821,10 @@ const server=http.createServer(async(req,res)=>{
           try{
             const spOpen=isSpartacusChart?(spartacus.status()?.open||[]).find(p=>String(p?.sym||'').toUpperCase()===symbol):null;
             if(spOpen){position={side:spOpen.side,entryPrice:spOpen.entry,stopPrice:spOpen.stop,takeProfit1:spOpen.target,markPrice:spOpen.curPx,openedAt:new Date(spOpen.openedAt).toISOString()};}
-            else{position=(live.positionsStatus({closedLimit:0})?.open||[]).find(p=>String(p?.symbol||'').toUpperCase()===symbol)||null;}
+            else if(!positionView){position=(live.positionsStatus({closedLimit:0})?.open||[]).find(p=>String(p?.symbol||'').toUpperCase()===symbol)||null;}
           }catch{position=null;}
         }
+        if(positionView&&!position)return send(res,409,{ok:false,error:'SPARTACUS_POSITION_NO_LONGER_OPEN'});
         // R2544.58 sade: previous day/week/month highs/lows + the İlk 3 view; R2544.222: SPARTACUS grafikte eski İlk 3 / ZİRVE-5 etiketi çizilmez
         if(mode==='sade'){
           if(!isSpartacusChart){
@@ -2825,11 +2832,12 @@ const server=http.createServer(async(req,res)=>{
             if(sade?.lot)position={side:sade.lot.side,entryPrice:sade.lot.entryPrice,stopPrice:sade.lot.stopPrice,takeProfit1:sade.lot.tpPrice,markPrice:sade.lot.markPrice,openedAt:new Date(sade.lot.openedAt).toISOString()};
           }
         }
-        const png=market.renderChartPng(chart,mode,{observedLiquidations:mode==='sade'?[]:observedLiquidations,htfLevels:mode==='sade'||u.searchParams.get('htf')==='0'?[]:htfLevels,position,sade,spartacus:isSpartacusChart});
-        return sendBuffer(res,200,png,'image/png',{
+        const png=positionView?Buffer.from(market.renderPositionChartSvg(chart,position||{})):market.renderChartPng(chart,mode,{observedLiquidations:mode==='sade'?[]:observedLiquidations,htfLevels:mode==='sade'||u.searchParams.get('htf')==='0'?[]:htfLevels,position,sade,spartacus:isSpartacusChart});
+        return sendBuffer(res,200,png,positionView?'image/svg+xml':'image/png',{
           'x-brainhub-symbol':symbol,
           'x-brainhub-timeframe':tf,
           'x-brainhub-chart-mode':mode,
+          'x-chart-generated-at':positionView?String(chart.generatedAt||''):'',
           'x-brainhub-snapshot-id':resolvedSnapshotId,
           'x-brainhub-overlay-contract':mode==='annotated'?'R2541_ATOMIC_FULL_SMC_TURKISH_LABELS':mode==='sade'?'R2544_58_SADE':'R2541_ATOMIC_CLEAN'
         });
@@ -2962,7 +2970,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.233';
+const RUNTIME_RELEASE='R2544.234';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);
