@@ -65,3 +65,11 @@ test('quote samples and management execution remain linked through an actual sim
  const execution=JSON.parse(fs.readFileSync(path.join(root,'logs','management-decisions','audit-fixture.execution.jsonl'),'utf8').trim());
  assert.equal(execution.id,lot.id);assert.equal(execution.result.closeOrder.orderId,502);assert.equal(execution.reason,'FLOW_REVERSAL');assert.equal(execution.result.netUsd,-2.2);
 });
+
+test('a malformed lossless audit record cannot throw through the management boundary',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'sp-audit-invalid-wire-'));
+ const body={state:{record:{contract:'R2544.232_SPARTACUS_MANAGE',wire:{version:'INVALID',fields:{}},openPositions:[]}}};
+ const prepared={body,serialized:JSON.stringify(body),diagnostics:{bytes:100},ok:true};
+ let result;assert.doesNotThrow(()=>{result=saveManagementTrace(root,prepared,{at:new Date().toISOString()})});
+ assert.equal(result.recorded,false);assert.equal(result.reason,'MANAGEMENT_TRACE_WRITE_FAILED');
+});

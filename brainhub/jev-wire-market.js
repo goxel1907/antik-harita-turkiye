@@ -83,14 +83,14 @@ function internMarketValues(packet){
     if(Array.isArray(v)&&v[0]==='@v')collision=true;
     if(Array.isArray(v)&&typeof v[0]==='string'&&v[0].startsWith(PREFIX)&&!Object.hasOwn(packet.wire?.fields||{},v[0]))collision=true;
     if(object(v)&&Object.keys(v).some(k=>!safeKey(k)))collision=true;
-    const key=JSON.stringify(v);if(key?.length>=24)counts.set(key,(counts.get(key)||0)+1);
+    const key=JSON.stringify(v);if(key?.length>=12)counts.set(key,(counts.get(key)||0)+1);
     if(Array.isArray(v))v.forEach(count);else if(object(v))Object.values(v).forEach(count);
   };
   const data=Object.fromEntries(Object.entries(packet).filter(([k])=>k!=='wire'));
   Object.values(data).forEach(count);if(collision)return {packet,encoded:false,reason:'RESERVED_VALUE_TAG_OR_FIELD'};
   const ids=new Map(),values=[];
   const visit=v=>{
-    const key=JSON.stringify(v),share=key?.length>=24&&(counts.get(key)||0)>1;
+    const key=JSON.stringify(v),share=key?.length>=12&&(counts.get(key)||0)>1;
     if(share&&ids.has(key))return ['@v',ids.get(key)];
     const out=Array.isArray(v)?v.map(visit):object(v)?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,visit(x)])):v;
     if(!share)return out;

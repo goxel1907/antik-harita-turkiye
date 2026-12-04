@@ -17,10 +17,10 @@ function directory(root){
 }
 function saveManagementTrace(root,prepared,{trace=null,at,reply=null,parentId,status,attempts=0}={}){
   const rawRecord=prepared?.body?.state?.record;if(rawRecord?.contract!==CONTRACT)return null;
-  const record=expandMarketPacket(rawRecord);
   const requestId=trace?.requestId||crypto.randomUUID();
   const meta={requestId,requestHash:crypto.createHash('sha256').update(prepared.serialized).digest('hex'),relativeFile:path.join('logs','management-decisions',requestId+'.json'),at:trace?.at||at,parentId:parentId??trace?.parentId??null};
   try{
+    const record=expandMarketPacket(rawRecord);
     const dir=directory(root),completedAt=reply?.at||new Date().toISOString();
     // Only the prepared model/state/questions payload is eligible; HTTP options are never accepted.
     const source=JSON.parse(prepared.serialized);

@@ -12,7 +12,7 @@ const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 
-const SPARTACUS_VERSION = 'R2544.239-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.240-SPARTACUS';
 // A +1R-before-stop probability prices a unit-win/unit-loss barrier event.
 // This is an admission proxy, not a forecast of the managed trade's final PnL.
 const EV_WIN_R = 1;
