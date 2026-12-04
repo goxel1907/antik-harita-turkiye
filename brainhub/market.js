@@ -877,7 +877,7 @@ async function derivativesContext(symbol) {
     source:'Binance USD-M public REST',
     asOf:now,
     openInterest:{
-      current:finite(by.openInterest?.openInterest),
+      lastBucketAt:finite(hist.at(-1)?.timestamp),current:finite(by.openInterest?.openInterest),
       time:finite(by.openInterest?.time),
       delta5mPct:oiDeltaPct===null?null:round(oiDeltaPct,4),
       valueDelta5mPct:oiValueDeltaPct===null?null:round(oiValueDeltaPct,4),
@@ -885,7 +885,7 @@ async function derivativesContext(symbol) {
       valueLast:Number.isFinite(last)?round(last,2):null
     },
     funding:by.premium?{
-      markPrice:finite(by.premium.markPrice),indexPrice:finite(by.premium.indexPrice),
+      time:finite(by.premium.time),markPrice:finite(by.premium.markPrice),indexPrice:finite(by.premium.indexPrice),
       lastFundingRate:finite(by.premium.lastFundingRate),nextFundingTime:finite(by.premium.nextFundingTime),
       interestRate:finite(by.premium.interestRate)
     }:null,
@@ -904,7 +904,7 @@ async function derivativesContext(symbol) {
 async function frameSet(symbol, base = FUTURES, path = '/fapi/v1/klines') {
   const cacheKey = `${base}:${symbol}`;
   const cached = frameCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < 30000) return cached.result;
+  if (cached && Date.now() - cached.at < 30000 && ['5m','15m'].every(tf=>cached.result?.frames?.[tf]?.asOf===Math.floor(Date.now()/({ '5m':300000,'15m':900000 }[tf]))*({ '5m':300000,'15m':900000 }[tf])-1)) return cached.result;
   const result = {}, errors = {}, requestedAtByFrame = {};
   let next = 0;
   async function worker() {

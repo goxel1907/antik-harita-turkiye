@@ -1,3 +1,4 @@
+const {saveManagementTrace}=require('./spartacus-management-audit');
 const fs=require('fs');
 const jevEdge=require('./jev-edge'); // R2544.55: narrow +1R-before-stop questions + kept probabilities/confidence
 const path=require('path');
@@ -570,6 +571,7 @@ const ENTRY_INFERENCE_NOTE='record.entryFeatures carries the computed entry obse
 // Each distinct prepared entry body has its own identity. Prepared/blocked/attempted states stay separate. No model calls or orders are made here.
 function saveEntryTrace(root,prepared,{trace=null,at,reply=null,parentId,status,attempts=0}={}){
   const record=prepared?.body?.state?.record;
+  if(record?.contract==='R2544.232_SPARTACUS_MANAGE')return saveManagementTrace(root,prepared,{trace,at,reply,parentId,status,attempts});
   if(!ENTRY_GATE_CONTRACTS.has(record?.contract))return null;
   const requestId=trace?.requestId||crypto.randomUUID(),relativeFile=path.join('logs','entry-decisions',requestId+'.json');
   const meta={requestId,requestHash:crypto.createHash('sha256').update(prepared.serialized).digest('hex'),
@@ -1655,7 +1657,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
           if(!r)throw lastError||new Error('JEV_DECISION_NO_RESPONSE');
         }
       }
-      if(entryTrace)entryTrace=saveEntryTrace(root,prepared,{trace:entryTrace,status:'REPLIED',attempts,reply:{ok:r.ok,httpStatus:r.status,answers:r.ok?(r.data?.answers||null):null}});
+      if(entryTrace)entryTrace=saveEntryTrace(root,prepared,{trace:entryTrace,status:'REPLIED',attempts,reply:{ok:r.ok,httpStatus:r.status,at:new Date(clock()).toISOString(),answers:r.ok?(r.data?.answers||null):null}});
       if(!r.ok){
         if(reserve)settleBudget(reservation,Number(r.status)===402?0:cfg.reservePerCallUsd);
         const pe=noteProviderError(r.status,r.data);
@@ -2460,15 +2462,25 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     const state={description:'JEV SPARTACUS 15m position management. Use the closed 15m structure and actual entry, stop, target, PnL, MFE/MAE, and comparable wins and losses in each position’s lessons. The 5m chart and L2 show timing and liquidity. '+
       'Check chartPulse.frames for the latest closed candles and treat forming candles as timing and risk context only. HOLD normal pullbacks while the 15m setup is intact. EXIT_NOW for decisive structural invalidation or an immediate execution risk backed by evidence. TIGHTEN only with the existing profit and breathing-room guard. Consider PARTIAL_TP near actual opposing liquidity when the position already has a clear fee-adjusted gain. Use past giveback examples as hypotheses about exits. A reached price is not a proven fill.',
       record:{contract:'R2544.232_SPARTACUS_MANAGE',ownerTF:'15m',openPositions:list,brain}};
+    const reasons={THESIS_INTACT:'Current thesis remains intact.',STRUCTURE_INVALIDATION:'Closed structure invalidated.',FLOW_REVERSAL:'Observed flow reversed.',EXECUTION_RISK:'Immediate quote/liquidity execution risk.',PROFIT_PROTECTION:'Protect measured profit.',OPPOSING_LEVEL:'Actual opposing level.',INSUFFICIENT_EVIDENCE:'Evidence is missing or conflicting.'};
+    const evidenceFields={CLOSED_15M:'chartPulse.m15Closed / frames.15m',CLOSED_5M:'chartPulse.m5Candle / frames.5m',MICROSTRUCTURE:'chartPulse.microState / cvd120s',EXECUTION_QUOTE:'quoteEvidence',POSITION_RISK:'entry / stop / pnl / MFE / MAE',LESSONS:'Comparable measured lessons',UNKNOWN:'No specific supplied evidence supports explanation'};
     const questions={};
     list.forEach((p,i)=>{questions['pos_'+(i+1)]={type:'choice',
       instructions:p.sym+' '+p.side+' ('+p.setup+', age '+p.ageSec+'s, pnl '+p.pnlR+'R / '+p.pnlPct+'%, mfe '+p.mfeR+'R, stop '+p.stopPhase+', pulse 5m='+p.chartPulse?.m5Trend+' 15m='+p.chartPulse?.m15Trend+' micro='+p.chartPulse?.microState+'): action?',
-      criteria:{HOLD:'Keep holding: structure and flow still support the trade.',TIGHTEN:'Immediately tighten stop closer to lock profit or reduce exposure.',PARTIAL_TP:'Close 40% now and lock breakeven stop on remainder.',EXIT_NOW:'Close entire position immediately at market: structure/flow broke against the position.'}};});
+      criteria:{HOLD:'Keep holding: structure and flow still support the trade.',TIGHTEN:'Immediately tighten stop closer to lock profit or reduce exposure.',PARTIAL_TP:'Close 40% now and lock breakeven stop on remainder.',EXIT_NOW:'Close entire position immediately at market: structure/flow broke against the position.'}};
+      questions['pos_'+(i+1)+'_reason']={type:'choice',instructions:p.sym+' '+p.id+': concise reason category for your action; no hidden reasoning.',criteria:reasons};
+      questions['pos_'+(i+1)+'_evidence']={type:'choice',instructions:p.sym+' '+p.id+': primary supplied evidence field for that reason. UNKNOWN if unavailable.',criteria:evidenceFields};});
     const out=await decisions({model:cfg.model,state,questions},{reserve:true});
-    if(!out.ok)return {ok:false,called:out.called!==false,reason:out.reason||'JEV_FAILED',budget:out.budget};
+    if(!out.ok)return {ok:false,called:out.called!==false,reason:out.reason||'JEV_FAILED',budget:out.budget,managementTrace:out.entryTrace||null};
     const a=out.data?.answers||{},posActions=[];
-    list.forEach((p,i)=>{const act=String(choiceValue(a['pos_'+(i+1)])||'').toUpperCase();if(['HOLD','TIGHTEN','PARTIAL_TP','EXIT_NOW'].includes(act))posActions.push({id:p.id,sym:p.sym,side:p.side,action:act});});
-    return {ok:true,called:true,posActions,costUsd:out.costUsd,durationMs:out.durationMs,budget:out.budget};
+    list.forEach((p,i)=>{
+      const key='pos_'+(i+1),act=String(choiceValue(a[key])||'').toUpperCase();
+      const r=String(choiceValue(a[key+'_reason'])||'').toUpperCase(),e=String(choiceValue(a[key+'_evidence'])||'').toUpperCase();
+      if(['HOLD','TIGHTEN','PARTIAL_TP','EXIT_NOW'].includes(act))posActions.push({id:p.id,sym:p.sym,side:p.side,action:act,
+        reason:Object.hasOwn(reasons,r)?r:null,reasonStatus:Object.hasOwn(reasons,r)?'PROVIDED':'MISSING',
+        evidenceRef:Object.hasOwn(evidenceFields,e)?e:null,managementTrace:out.entryTrace||null});
+    });
+    return {ok:true,called:true,posActions,managementTrace:out.entryTrace||null,costUsd:out.costUsd,durationMs:out.durationMs,budget:out.budget};
   }
   async function sovereignZirve5Gate({symbol:requestedSymbol=null,signal,features,candle=null,chartContext=null,experience=null}={}){
     if(!configured)return {ok:false,configured:false,called:false,decision:'REJECT_ENTRY',reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};

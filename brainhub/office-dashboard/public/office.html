@@ -2124,14 +2124,14 @@ async function anToggle(a){
 }
 // R2544.221 SPARTACUS V2 STUDIO — en üst tek ana komuta merkezi (Kanıtlı Kırılım-Test + Gerçek SFP + L2 Tuzak + JEV EV Kapısı + Ayrıntılı Giriş/Çıkış Defteri)
 const SP_SETUP_TR={BREAK_RETEST_15M:'15m Kırılım + Geri Test',BREAK_RETEST_5M:'5m Kırılım + Geri Test (15m Hizalı)',SWEEP_RECLAIM:'Gerçek Fraktal SFP Süpürme',FIBO_OB_SFP_CONFLUENCE:'OB / FVG / Fibo + Red Fitili',FIBO_OTE_PULLBACK:'Fibo OTE (Eski)',OB_FVG_FORMATION:'OB/FVG (Eski)',SQUEEZE_EXPANSION:'Sıkışma (Eski)'};
-const SP_WHY_TR={STOP:'stop',KAR_STOPU:'kâr stopu',BORSA:'borsa kapanışı',JEV_CIK:'JEV çıkışı',NO_STOP_CLOSE:'stop kurulamadı',BASABAS:'başabaş',IZ_SUREN:'iz süren',JEV_SIKI:'JEV sıkı stop',OTO_KISMI_KAR:'oto kısmi kâr'};
+const SP_WHY_TR={EXTERNAL_UNKNOWN:'dış kapanış · nedeni doğrulanmadı',STOP:'stop',KAR_STOPU:'kâr stopu',BORSA:'borsa kapanışı',JEV_CIK:'JEV çıkışı',NO_STOP_CLOSE:'stop kurulamadı',BASABAS:'başabaş',IZ_SUREN:'iz süren',JEV_SIKI:'JEV sıkı stop',OTO_KISMI_KAR:'oto kısmi kâr'};
 const SP_SKIP_TR={SPARTACUS_SPREAD_TOO_WIDE:'spread geniş',SPARTACUS_THIN_BOOK:'ince defter',SPARTACUS_LOW_VOLUME:'düşük hacim',TREND_YATAY:'trend yatay',KURULUM_BEKLENIYOR:'15 dk kurulum bekleniyor',JEV_RET:'JEV ret',JEV_YOK:'JEV yanıtı yok',NEGATIF_EV:'EV / güven eşiği',FIYAT_KAYDI:'fiyat kaydı',FIYAT_YOK:'taze fiyat yok',YAPISAL_STOP_SINIR:'15 dk yapısal stop sınır dışında',ACIK_POZ:'açık poz',BEKLEME_SURESI:'soğuma',RET_SOGUMA:'aynı 15 dk kurulum JEV tarafından reddedildi'};
 function spSkipTr(s){if(!s)return '';const k=String(s);if(k.startsWith('DUVAR_YAKIN'))return k.replace('DUVAR_YAKIN','duvar yakın');return SP_SKIP_TR[k]||k;}
 function spDurTr(sec){const s=Math.max(0,Math.round(Number(sec)||0));if(s<60)return s+' sn';const m=Math.floor(s/60),r=s%60;if(m<60)return m+' dk'+(r?' '+r+' sn':'');return Math.floor(m/60)+' sa '+(m%60)+' dk';}
 function spFmtPx(v){const n=Number(v);if(!Number.isFinite(n)||n===0)return '—';const a=Math.abs(n);const d=a<0.01?6:a<1?5:a<10?4:a<1000?3:2;return Number(n.toFixed(d)).toString();}
 const SP_TV={sym:'',tf:'15m',mode:'annotated',z:1,x:0,y:0,lastUrl:'',loadedUrl:'',lastAt:0,loading:false,seq:0,userPicked:false};
-function spFmtUsd(v){const n=Number(v);if(!Number.isFinite(n))return '—';const c=n>0?'an-pos':n<0?'an-neg':'';return `<span class="${c}">${n>0?'+':''}${n.toFixed(2)} $</span>`;}
-function spFmtR(v){const n=Number(v);if(!Number.isFinite(n))return '—';const c=n>0?'an-pos':n<0?'an-neg':'';return `<span class="${c}">${n>0?'+':''}${n.toFixed(2)}R</span>`;}
+function spFmtUsd(v){if(v==null||v==='')return '—';const n=Number(v);if(!Number.isFinite(n))return '—';const c=n>0?'an-pos':n<0?'an-neg':'';return `<span class="${c}">${n>0?'+':''}${n.toFixed(2)} $</span>`;}
+function spFmtR(v){if(v==null||v==='')return '—';const n=Number(v);if(!Number.isFinite(n))return '—';const c=n>0?'an-pos':n<0?'an-neg':'';return `<span class="${c}">${n>0?'+':''}${n.toFixed(2)}R</span>`;}
 function spBuildChartMeta(sp){
   const bySym=sp?.chartsBySym||{};
   const rec=bySym[SP_TV.sym]||(sp?.lastChart?.sym===SP_TV.sym?sp.lastChart:null)||sp?.lastChart||null;
@@ -2341,7 +2341,7 @@ function renderSpartacus(s){
       `<td>%${t.slPct!=null?(Number(t.slPct)*100).toFixed(2):'—'}<br><span class="an-mut">kayma ${t.slippageBps!=null?Number(t.slippageBps).toFixed(1):'—'} / spr ${t.spreadBps!=null?Number(t.spreadBps).toFixed(1):'—'} bps</span></td>`+
       `<td>${t.mfeR!=null?'+'+Number(t.mfeR).toFixed(2)+'R':'—'} / ${t.maeR!=null?Number(t.maeR).toFixed(2)+'R':'—'}</td>`+
       `<td><b>${esc(SP_WHY_TR[t.why]||t.why||'—')}</b></td>`+
-      `<td>${spFmtUsd(t.netUsd)} (${spFmtR(t.rMultiple)})<br><span class="an-mut">brüt ${spFmtUsd(t.grossUsd)} • ücr ${Number(t.feeUsd||0).toFixed(2)}$</span></td>`+
+      `<td>${spFmtUsd(t.netUsd)} (${spFmtR(t.rMultiple)})<br><span class="an-mut">brüt ${spFmtUsd(t.grossUsd)} • ücr ${t.feeUsd==null?'—':Number(t.feeUsd).toFixed(2)+'$'}</span></td>`+
       `<td style="text-align:left">${t.entryReasonTr?`<div><b>Giriş:</b> ${esc(t.entryReasonTr)}</div>`:''}${meta?`<div class="an-mut">${esc(meta)}</div>`:''}<div class="an-mut"><b>Çıkış/Otopsi:</b> ${esc(t.diagnosis||t.autopsyTr||'—')}</div></td>`+
       `</tr>`;
   }).join('');

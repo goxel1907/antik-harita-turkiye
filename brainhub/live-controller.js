@@ -78,7 +78,7 @@ function readDpapi(file) {
   ].join(';');
   const out = spawnSync('powershell.exe', [
     '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script
-  ], { env:{ ...process.env, BH_DPAPI_FILE:String(file) }, encoding:'utf8', windowsHide:true, timeout:5000, maxBuffer:16384 });
+  ], { env:{ ...process.env, PSModulePath:path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','Modules'), BH_DPAPI_FILE:String(file) }, encoding:'utf8', windowsHide:true, timeout:5000, maxBuffer:16384 });
   if (out.error || out.status !== 0) return null;
   return text(out.stdout);
 }
@@ -95,7 +95,7 @@ function saveDpapi(file, value) {
     'Move-Item -LiteralPath $t -Destination $p -Force'
   ].join(';');
   const out = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-    { input:String(value), env:{ ...process.env, BH_DPAPI_FILE:String(file) }, encoding:'utf8', windowsHide:true, timeout:10000, maxBuffer:16384 });
+    { input:String(value), env:{ ...process.env, PSModulePath:path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','Modules'), BH_DPAPI_FILE:String(file) }, encoding:'utf8', windowsHide:true, timeout:10000, maxBuffer:16384 });
   if (out.error || out.status !== 0) throw new Error('DPAPI_WRITE_FAILED');
   if (readDpapi(file) !== String(value).trim()) throw new Error('DPAPI_VERIFY_FAILED');
 }

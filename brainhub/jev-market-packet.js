@@ -227,6 +227,8 @@ function marketPacket(u){
       available:d?.available===true,
       asOf:d?.asOf||null,source:d?.source||null,
       fundingRate:finite(d?.fundingRate??d?.funding?.lastFundingRate),
+      ...(d?.funding&&['time','markPrice','indexPrice'].some(k=>d.funding[k]!=null)?{funding:{time:finite(d.funding.time),markPrice:finite(d.funding.markPrice),indexPrice:finite(d.funding.indexPrice)}}:{}),
+      ...(()=>{const t={taker:finite(d?.taker?.timestamp),topTraderPosition:finite(d?.topTraderPosition?.timestamp),topTraderAccount:finite(d?.topTraderAccount?.timestamp),globalAccount:finite(d?.globalAccount?.timestamp),oiDelta5m:finite(d?.openInterest?.lastBucketAt)};return Object.values(t).some(v=>v!==null)?{bucketTimes:t}:{};})(),
       openInterest:d?.openInterest||null,
       oiDelta5mPct:finite(d?.openInterest?.delta5mPct??d?.oiDelta5mPct),
       oiValueDelta5mPct:finite(d?.openInterest?.valueDelta5mPct),oiDeltaBasis:d?.openInterest?.deltaBasis||null,
