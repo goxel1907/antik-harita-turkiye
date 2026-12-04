@@ -2317,8 +2317,10 @@ function spCreatePositionCharts(env={}){
         'İlk SL: '+price(position.initialStop)+' → Güncel SL: '+price(position.stop)+'   |   Hedef: '+price(position.target)+'\n'+
         'Açık miktar K/Z: '+money(gross)+'   |   '+(known(position.pnlR)?Number(position.pnlR).toFixed(2)+'R':'R alınamadı')+' (brüt; komisyon/fonlama hariç)\n'+
         'Stop: '+phase+' · '+(known(position.stopMoves)?position.stopMoves+' kez taşındı':'taşıma kaydı alınamadı')+' · '+(position.stopOnExchange===true?'Borsa stop kaydı var':position.stopOnExchange===false?'Borsa stop kaydı yok':'Borsa stop kaydı alınamadı')+'\n'+
-        (position.partialDone===true?'Kısmi satış yapıldı · gerçekleşen net K/Z bu kayıtta yok':position.partialDone===false?'Kısmi satış yapılmadı':'Kısmi satış durumu alınamadı')+'\n'+
-        'Likidasyon fiyatı: alınamadı (likidite seviyelerinden farklıdır)';
+        (position.partialDone===true?(position.partialRealized?.verified?'Kısmi gerçekleşen net: '+money(position.partialRealized.netUsd)+' (giriş payı + çıkış komisyonu düşüldü; fonlama hariç)':'Kısmi satış yapıldı · net sonuç doğrulanamadı: '+(position.partialRealized?.reason||'dolum kaydı bekleniyor')):position.partialDone===false?'Kısmi satış yapılmadı':'Kısmi satış durumu alınamadı')+'\n'+
+        (position.liquidation?.available&&known(position.liquidation.liquidationPrice)&&Number(position.liquidation.liquidationPrice)>0?
+          'Borsa likidasyon fiyatı: '+price(position.liquidation.liquidationPrice)+' · '+(position.liquidation.current?'Güncel':'ESKİ VERİ')+' · '+time(position.liquidation.observedAt):
+          'Likidasyon fiyatı: alınamadı'+(position.liquidation?.reason?' · '+position.liquidation.reason:''))+' (likiditeden farklıdır)';
       st.picture.alt=position.sym+' Binance 15 dakikalık mum grafiği; giriş, stop ve hedef seviyeleri';
       if(st.node.parentElement!==grid)grid.appendChild(st.node);
     }
@@ -2401,7 +2403,7 @@ function renderSpartacus(s){
     `<label>Maks spread <input id="spSpread" type="number" min="2" max="25" step="1" value="${esc(cfg.maxSpreadBps??8)}"> bps</label>`+
     `<label>Giriş <select id="spEntry"><option value="SMART_LIMIT"${cfg.entryMode==='SMART_LIMIT'?' selected':''}>Akıllı Limit (8bps koruma)</option><option value="MARKET"${cfg.entryMode==='MARKET'?' selected':''}>Piyasa (MARKET)</option></select></label>`+
     `<button type="button" id="spSave" class="save">Kaydet</button>`+
-    `<span class="an-mut">Pozisyon: <b>${notional.toFixed(0)} $</b> • 1R stop ≈ ${estRisk} $ • komisyon ≈ ${estFee} $${sp.lastError?' • son hata: '+esc(sp.lastError):''}</span>`+
+    `<span class="an-mut">Pozisyon: <b>${notional.toFixed(0)} $</b> • 1R stop ≈ ${estRisk} $ • komisyon ≈ ${estFee} $</span>`+
     `</div>`;
 
   // 3) 8 ÇARK ŞERİDİ
@@ -2557,7 +2559,10 @@ function renderSpartacus(s){
     '<section id="spPositionCharts" class="an-box sp-full" aria-label="Açık pozisyonların canlı grafikleri"><div class="sp-pc-section-head"><h4>Açık Pozisyonlar · Binance 15 Dakika</h4><span>15 sn otomatik yenileme · son mum henüz kapanmamış olabilir</span></div><div id="spPositionChartsGrid" class="sp-position-chart-grid"></div></section>';
   const oldBar=document.getElementById('spBar'),keepBar=!!(oldBar&&(oldBar.dataset.dirty==='1'||oldBar.contains(document.activeElement)));
   const oldTv=document.getElementById('spTvBox'),keepTv=!!oldTv;
-  el.innerHTML=heroHtml+walletStrip+(keepBar?'<div id="spBarSlot"></div>':barHtml)+
+  const diag=sp.diagnostics,df=diag?.lastFailure,activeIssues=diag?.activeFailures||[];
+  const diagTime=v=>new Date(v).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'});
+  const diagnosticBox=df?'<div class="an-box sp-full" role="status" style="margin:10px 0;border-color:'+(activeIssues.length?'#b97637':'#326b5a')+'"><b>'+esc(activeIssues.length?'Yeniden başarısı henüz doğrulanmamış kaynak · '+activeIssues.length+' kaynak':'Son bağlantı / veri hatası · düzeldi')+'</b><div style="margin-top:6px">'+esc(df.stage)+(df.symbol?' · '+esc(df.symbol):'')+' · '+esc(df.errorType)+' · '+esc(diagTime(df.at))+' · '+esc((df.durationMs/1000).toFixed(2))+' sn'+(df.code?' · '+esc(df.code):'')+(df.httpStatus?' · HTTP '+esc(df.httpStatus):'')+(df.recoveredAt?' · aynı kaynak yeniden başarılı: '+esc(diagTime(df.recoveredAt)):'')+'</div>'+(activeIssues.length?'<div style="margin-top:5px">Son denemesi başarısız kaynaklar: '+activeIssues.slice(0,5).map(e=>esc(e.stage)+(e.symbol?' '+esc(e.symbol):'')+' ('+esc(diagTime(e.at))+')').join(' · ')+'</div>':'')+'</div>':sp.lastError?'<div class="an-box sp-full">Önceki hata kaydı (kaynak/saat ayrıntısı yok): '+esc(sp.lastError)+'</div>':'';
+  el.innerHTML=heroHtml+walletStrip+(keepBar?'<div id="spBarSlot"></div>':barHtml)+diagnosticBox+
     (recoveryWarning?`<div class="sp-action-msg show err" role="alert">${esc(recoveryWarning)}</div>`:'')+
     gearHtml+`<div class="sp-grid">`+openBox+positionChartsBox+tradesLedgerBox+(keepTv?'<div id="spTvSlot" class="sp-full"></div>':tvBox)+agentsBox+radarBox+cardStat('TEST Karnesi (kâğıt)',ts,'gerçek fiyat • %0,02/%0,05 ücret')+cardStat('CANLI Karnesi (Binance)',ls,'gerçek para • gerçek dolum & kayma')+matrixBox+decBox+autoBox+`</div>`;
   if(keepBar){const sl=document.getElementById('spBarSlot');if(sl)sl.replaceWith(oldBar);}

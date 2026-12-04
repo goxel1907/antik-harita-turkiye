@@ -11,3 +11,6 @@ test('readable chart rejects empty candles and escapes text',()=>{
  assert.throws(()=>renderPositionChartSvg({candles:[]},{}));
  const svg=renderPositionChartSvg({symbol:'<script>',candles},{side:'SHORT',entryPrice:100,stopPrice:100.001,takeProfit1:99.999});assert.doesNotMatch(svg,/<script>/);assert.match(svg,/&lt;script&gt;/);
 });
+test('liquidation label is distinct from liquidity, and offscreen actual liquidation remains visible',()=>{
+ const svg=renderPositionChartSvg({symbol:'SOLUSDT',frame:'15m',candles},{side:'LONG',entryPrice:100,stopPrice:90,takeProfit1:120,liquidationPrice:70});assert.match(svg,/BORSA LİKİDASYON/);assert.match(svg,/>70<\/text>/);
+});

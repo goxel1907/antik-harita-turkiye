@@ -1740,6 +1740,7 @@ function renderPositionChartSvg(chart, position = {}) {
   add(position.entryPrice,'GİRİŞ','#edf4ff'); add(position.stopPrice,'GÜNCEL SL','#ff6b79'); add(position.takeProfit1,'HEDEF','#49ddac');
   const last=Number(candles.at(-1).close);
   add(last,'SON MUM FİYATI','#ffd66b');
+  add(position.liquidationPrice,'BORSA LİKİDASYON','#ff8af0');
   // Price range always includes the open position's SL/target, even outside recent candles.
   const lo=Math.min(...candles.map(c=>Number(c.low)),...levels.map(l=>l.price)),hi=Math.max(...candles.map(c=>Number(c.high)),...levels.map(l=>l.price));
   const pad=Math.max(hi-lo,Math.abs(last)*.001)*.09,min=lo-pad,max=hi+pad;

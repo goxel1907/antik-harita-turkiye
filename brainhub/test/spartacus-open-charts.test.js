@@ -42,7 +42,7 @@ test('position view uses only Binance 15m candles and overlays the matching open
 });
 test('position chart details show remaining-quantity gross PnL and actual stop state without inventing liquidation',()=>{
  const f=fixture();f.controller.sync([{...positions(1)[0],side:'SHORT',entry:100,curPx:90,qty:3,initialStop:110,stop:98,target:80,pnlR:1,stopPhase:'BASABAS',stopMoves:2,partialDone:true,stopOnExchange:true}]);
- const t=f.grid.children[0].querySelector('.sp-pc-levels').textContent;assert.match(t,/\+30.00 USDT/);assert.match(t,/110 → Güncel SL: 98/);assert.match(t,/Başabaş/);assert.match(t,/gerçekleşen net K\/Z bu kayıtta yok/);assert.match(t,/Likidasyon fiyatı: alınamadı/);f.controller.dispose();
+ const t=f.grid.children[0].querySelector('.sp-pc-levels').textContent;assert.match(t,/\+30.00 USDT/);assert.match(t,/110 → Güncel SL: 98/);assert.match(t,/Başabaş/);assert.match(t,/net sonuç doğrulanamadı/);assert.match(t,/Likidasyon fiyatı: alınamadı/);f.controller.dispose();
 });
 test('unknown price does not become zero PnL',()=>{
  const f=fixture();f.controller.sync([{...positions(1)[0],curPx:null,qty:3}]);assert.match(f.grid.children[0].querySelector('.sp-pc-levels').textContent,/K\/Z: alınamadı/);f.controller.dispose();
@@ -50,4 +50,8 @@ test('unknown price does not become zero PnL',()=>{
 
 test('disposing an open zoom dialog handles its asynchronous close event',async()=>{
  const f=fixture();f.controller.sync(positions(1));f.responses[0]();await f.flush();f.grid.children[0].querySelector('.sp-pc-expand').onclick({preventDefault(){}});assert.equal(f.document.body.children[0].open,true);f.controller.dispose();await f.flush();assert.equal(f.document.body.children.length,0);
+});
+
+test('verified partial result and stale liquidation are distinctly labelled',()=>{
+ const f=fixture();f.controller.sync([{...positions(1)[0],partialDone:true,partialRealized:{verified:true,netUsd:7.192},liquidation:{available:true,current:false,liquidationPrice:80,observedAt:1000}}]);const text=f.grid.children[0].querySelector('.sp-pc-levels').textContent;assert.match(text,/Kısmi gerçekleşen net: \+7.19 USDT/);assert.match(text,/fonlama hariç/);assert.match(text,/Borsa likidasyon fiyatı: 80 · ESKİ VERİ/);f.controller.dispose();
 });

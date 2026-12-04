@@ -12,7 +12,7 @@ const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 
-const SPARTACUS_VERSION = 'R2544.234-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.235-SPARTACUS';
 const EV_WIN_R = 1.25;
 const JEV_EDGE_VERSION = 2;
 const DEFAULT_CFG = {
@@ -886,6 +886,54 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
   return { record, digest, jevContext, buildAdvisories, archiveSummary, all: () => lessons, statsOf };
 }
 
+// R235: display evidence only; never changes order direction, quantity or risk policy.
+function spartacusRiskEvidence(lot, rows, observedAt) {
+  const n=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))?Number(v):null;
+  const bad=reason=>({available:false,reason,observedAt,source:lot.mode==='LIVE'?'BINANCE_POSITION_RISK_V3':'PAPER_POSITION_RISK'});
+  if(!Array.isArray(rows))return bad('INVALID_RISK_RESPONSE');
+  const matches=rows.filter(r=>r.symbol===lot.sym&&r.positionSide===(lot.hedge?lot.side:'BOTH')&&n(r.positionAmt)!==null&&(lot.side==='LONG'?n(r.positionAmt)>0:n(r.positionAmt)<0));
+  if(matches.length!==1)return bad('POSITION_NOT_UNIQUE_OR_MISSING');
+  const r=matches[0],tol=Math.max(1e-9,(n(lot.lotStep)||1e-6)*1e-6);
+  if(Math.abs(Math.abs(n(r.positionAmt))-lot.qty)>tol)return bad('POSITION_QUANTITY_MISMATCH');
+  const priceTolerance=Math.max((n(lot.tickSize)||0)*.51,Math.abs(lot.entryPrice)*1e-7,1e-10);
+  if(!(n(r.entryPrice)>0)||Math.abs(n(r.entryPrice)-lot.entryPrice)>priceTolerance)return bad('POSITION_ENTRY_PRICE_MISMATCH');
+  return {available:true,source:lot.mode==='LIVE'?'BINANCE_POSITION_RISK_V3':'PAPER_POSITION_RISK',observedAt,
+    exchangeUpdatedAt:n(r.updateTime),liquidationPrice:n(r.liquidationPrice)>0?n(r.liquidationPrice):null,
+    markPrice:n(r.markPrice)>0?n(r.markPrice):null,unrealizedUsd:n(r.unRealizedProfit),positionAmt:n(r.positionAmt),
+    reason:n(r.liquidationPrice)>0?null:'LIQUIDATION_PRICE_NOT_PROVIDED'};
+}
+
+function spartacusPartialEvidence(lot, entryRows, exitRows, observedAt) {
+  const bad=reason=>({verified:false,reason,observedAt,source:'BINANCE_ORDER_FILLS',fundingIncluded:false});
+  const n=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))?Number(v):null;
+  const partial=lot.partialOrder;
+  if(!/^\d+$/.test(String(lot.entryOrderId??''))||!/^\d+$/.test(String(partial?.orderId??'')))return bad('ORDER_ID_MISSING');
+  if(!Array.isArray(entryRows)||!Array.isArray(exitRows))return bad('FILLS_UNAVAILABLE');
+  if(entryRows.length>=1000||exitRows.length>=1000)return bad('FILL_PAGE_POSSIBLY_TRUNCATED');
+  const sum=(rows,id,side,qty)=>{
+    const fills=rows.filter(t=>t.symbol===lot.sym&&String(t.orderId)===String(id));
+    if(!fills.length)return null;
+    const ids=new Set();let size=0,fee=0,gross=0;
+    for(const t of fills){
+      if(t.side!==side||t.positionSide!==(lot.hedge?lot.side:'BOTH')||!/^\d+$/.test(String(t.id??''))||ids.has(String(t.id))
+        ||!(n(t.qty)>0)||!(n(t.price)>0)||n(t.realizedPnl)===null||n(t.commission)===null||n(t.commission)<0
+        ||(n(t.commission)>0&&t.commissionAsset!=='USDT'))return null;
+      ids.add(String(t.id));size+=n(t.qty);fee+=n(t.commission);gross+=n(t.realizedPnl);
+    }
+    const tol=Math.max(1e-9,(n(lot.lotStep)||1e-6)*1e-6);
+    return Math.abs(size-qty)<=tol?{size,fee,gross,fillIds:[...ids]}:null;
+  };
+  const expected=n(partial.requestedQty),original=n(lot.origQty);
+  if(!(expected>0&&original>0&&expected<original))return bad('EXPECTED_QUANTITY_MISSING');
+  const en=sum(entryRows,lot.entryOrderId,lot.side==='LONG'?'BUY':'SELL',original);
+  const ex=sum(exitRows,partial.orderId,lot.side==='LONG'?'SELL':'BUY',expected);
+  if(!en||!ex)return bad('FILL_QUANTITY_SIDE_OR_COMMISSION_UNVERIFIED');
+  const allocated=en.fee*ex.size/original;
+  return {verified:true,source:'BINANCE_ORDER_FILLS',observedAt,orderId:String(partial.orderId),entryOrderId:String(lot.entryOrderId),
+    closedQty:ex.size,grossUsd:ex.gross,exitFeeUsd:ex.fee,entryFeeAllocatedUsd:allocated,netUsd:ex.gross-ex.fee-allocated,
+    fillIds:ex.fillIds,entryFillIds:en.fillIds,commissionAsset:'USDT',fundingIncluded:false};
+}
+
 // ANA MAKİNE — createSpartacus(): tüm çarkları (Evren + 9TF SMC/Fibo + Mikroyapı/Likidasyon + Goxel + Kurul + GitHub Bilgi + Beyin + JEV + Akıllı Yürütücü) birbirine bağlar.
 function createSpartacus({
   root, dataDir = null, transport = null, credentials = () => null, credentialsReady = c => !!c,
@@ -921,6 +969,52 @@ function createSpartacus({
     evGate: { evOnly: 0, confidenceOnly: 0, both: 0, passed: 0 },
     jevEntryCalls: 0, jevManageCalls: 0, commanderPreflightBlocks: 0, noSetup15m: 0
   };
+  // Each awaited dependency owns its correlation id. Parallel symbols cannot overwrite a shared stage.
+  const operationActive=new Map(),operationFailures=new Map(),tracedErrors=new WeakMap();
+  let lastOperationFailure=null,operationAuditErrors=0;
+  const partialEvidenceJobs=new Map();
+  const emitOperation=(kind,sym,event)=>{try{journal(kind,sym,{...event});}catch{operationAuditErrors++;}};
+  function operationFailed(stage,sym,startedAt,error,id){
+    const code=String(error?.cause?.code||error?.code||'');
+    const safeCode=/^[A-Z][A-Z0-9_]{0,39}$/.test(code)?code:null;
+    const timeout=/timeout|timed?out|aborted/i.test(String(error?.message||''))||/TIMEOUT|TIMEDOUT/.test(code);
+    const event={id,stage,symbol:sym||null,startedAt,at:clock(),durationMs:Math.max(0,clock()-startedAt),
+      errorType:timeout?'TIMEOUT':'REQUEST_ERROR',code:safeCode,httpStatus:Number.isInteger(error?.status)?error.status:null,
+      exchangeCode:Number.isFinite(Number(error?.body?.code))?Number(error.body.code):null,recoveredAt:null};
+    const key=stage+':'+(sym||'');operationFailures.delete(key);operationFailures.set(key,event);
+    while(operationFailures.size>64)operationFailures.delete(operationFailures.keys().next().value);
+    lastOperationFailure=event;if(error&&typeof error==='object')tracedErrors.set(error,event);
+    emitOperation('SPARTACUS_OPERATION_ERROR',sym,event);return event;
+  }
+  async function observeOperation(stage,sym,fn){
+    const startedAt=clock(),id=crypto.randomUUID(),key=stage+':'+(sym||'');
+    operationActive.set(id,{id,stage,symbol:sym||null,startedAt});
+    try{
+      const result=await fn(),previous=operationFailures.get(key);
+      if(previous&&!previous.recoveredAt&&startedAt>=previous.at){previous.recoveredAt=clock();emitOperation('SPARTACUS_OPERATION_RECOVERED',sym,previous);}
+      return result;
+    }catch(error){operationFailed(stage,sym,startedAt,error,id);throw error;}
+    finally{operationActive.delete(id);}
+  }
+  const traced=(stage,fn)=>typeof fn!=='function'?fn:(...args)=>{
+    const first=args[0],sym=typeof first==='string'?first:first?.sym;
+    return observeOperation(stage,/^[A-Z0-9]{1,28}USDT$/.test(sym||'')?sym:null,()=>fn(...args));
+  };
+  fetchUniverse=traced('fetchUniverse',fetchUniverse);fetchFrames=traced('fetchFrames',fetchFrames);fetchBook=traced('fetchBook',fetchBook);
+  derivativesOf=traced('derivativesOf',derivativesOf);goxelCheck=traced('goxelCheck',goxelCheck);
+  commanderMarket=traced('commanderMarket',commanderMarket);commanderResearch=traced('commanderResearch',commanderResearch);
+  commanderTradeFlow=traced('commanderTradeFlow',commanderTradeFlow);committeeVote=traced('committeeVote',committeeVote);
+  microstructureOf=traced('microstructureOf',microstructureOf);liquidationsOf=traced('liquidationsOf',liquidationsOf);topUp=traced('topUp',topUp);
+  jevCommander=traced('jevCommander',jevCommander);jevEntry=traced('jevEntry',jevEntry);jevManage=traced('jevManage',jevManage);
+  const diagnostics=()=>({lastFailure:lastOperationFailure?{...lastOperationFailure}:null,
+    activeFailures:[...operationFailures.values()].filter(e=>!e.recoveredAt).map(e=>({...e})),
+    inFlight:[...operationActive.values()].map(e=>({...e,elapsedMs:Math.max(0,clock()-e.startedAt)})),auditErrors:operationAuditErrors});
+  function loopFailure(error,stage){
+    const failure=error&&typeof error==='object'?tracedErrors.get(error):null;
+    const event=failure||operationFailed(stage,null,clock(),error,crypto.randomUUID());
+    return event.stage+': '+event.errorType;
+  }
+
   if (openFile) try { const a = JSON.parse(fs.readFileSync(openFile, 'utf8')); if (Array.isArray(a)) for (const l of a) if (l && l.id && l.sym) lots.set(l.id, { ...l, status: 'OPEN' }); } catch {}
   const saveOpen = () => !openFile || writeOrders(openFile, lots);
   if (pendingFile) {
@@ -939,7 +1033,12 @@ function createSpartacus({
     return { ok: false, reason };
   };
   const pushDecision = d => { recentDecisions.push(d); while (recentDecisions.length > 30) recentDecisions.shift(); };
-  const call = (m, ep, params, signed = true) => transport._fetchJson(m, ep, { params, credentials: credentials(), signed });
+  async function exchangeResponse(m,ep,options){
+    const result=await transport._fetchJson(m,ep,options);
+    if(m==='GET'&&['/fapi/v3/positionRisk','/fapi/v1/userTrades'].includes(ep)&&!Array.isArray(result))throw Object.assign(new Error('EXCHANGE_SCHEMA_INVALID'),{code:'SCHEMA_INVALID'});
+    return result;
+  }
+  const call = (m, ep, params, signed = true) => observeOperation(m+' '+ep,params?.symbol||null,()=>exchangeResponse(m, ep, { params, credentials: credentials(), signed }));
   const hasCommanderPending = () => pendingUnreadable || commanderPending.size > 0 || commanderInflight.size > 0;
 
   function writeOrders(file, collection) {
@@ -980,7 +1079,7 @@ function createSpartacus({
   }
 
   async function checkedOrderQuery(path, params, credentials) {
-    try { return { row: await transport._fetchJson('GET', path, { params, credentials, signed: true }) }; }
+    try { return { row: await observeOperation('GET '+path,params?.symbol||null,()=>exchangeResponse('GET', path, { params, credentials, signed: true })) }; }
     catch (error) { return { row: null, absent: [-2011, -2013].includes(Number(error?.body?.code)) }; }
   }
   const signedOrderQuery = async (path, params, creds) => (await checkedOrderQuery(path, params, creds)).row;
@@ -1182,6 +1281,7 @@ function createSpartacus({
     const commSum = committee ? `${committee.majority || '?'} (${committee.approve ?? 0}/${committee.voters ?? 0})` : null;
     const lot = {
       id, sym: cand.sym, side: cand.side, setup: cand.setup, mode, qty: executed, origQty: executed,
+      entryOrderId:entry?.orderId==null?null:String(entry.orderId),
       entryPrice: ep, signalPx: refPx, scanPx: cand.px, driftBps: driftBps ?? null, slippageBps, spreadBps: liqOk.spreadBps,
       stopPx, initialStopPx: stopPx, targetPx: tickPx(L ? ep * (1 + cand.targetPct) : ep * (1 - cand.targetPct), f.tickSize, L ? 'up' : 'down'),
       nextLiqPx: cand.nextLiqPx ?? null, nextLiqR: cand.nextLiqR ?? null,
@@ -1373,13 +1473,15 @@ function createSpartacus({
       });
       partialOrder={orderId:ack?.orderId??null,clientOrderId:ack?.clientOrderId||'SPP'+l.id,status:ack?.status??null,executedQty:ack?.executedQty??null,avgPrice:ack?.avgPrice??null,updateTime:ack?.updateTime??null};
     } catch (e) { return { ok: false, reason: String(e?.message || e).slice(0, 100) }; }
+    l.partialOrder={...partialOrder,requestedQty:partQty,recordedAt:clock()};
     l.qty = remQty; l.partialDone = true; telemetry.partialTps++;
+    saveOpen(); // Preserve the exact partial order before any stop update/restart.
     // Kalan miktar için güvenli başa baş stop güncelle (volatilite tamponlu)
     const L = l.side === 'LONG', beBuf = Math.max(TRAIL.beFeeBuf, (l.slPct || 0.01) * TRAIL.beSlFrac);
     const bePx = L ? l.entryPrice * (1 + beBuf) : l.entryPrice * (1 - beBuf);
     const stopUpdate=await moveStop(l, bePx, 'BASABAS', reason).catch(() => ({ok:false,reason:'STOP_UPDATE_EXCEPTION'}));
     saveOpen();
-    journal('SPARTACUS_KISMI_KAR', l.sym, { id: l.id, mode: l.mode, side: l.side, closedQty: partQty, remQty, reason });
+    journal('SPARTACUS_KISMI_KAR', l.sym, { id: l.id, mode: l.mode, side: l.side, closedQty: partQty, remQty, reason,order:l.partialOrder });
     return { ok: true, closedQty: partQty, requestedQty:partQty,executedQty:partialOrder.executedQty==null?null:finite(partialOrder.executedQty),
       quantityVerified:partialOrder.status==='FILLED'&&finite(partialOrder.executedQty)===partQty,remQty,order:partialOrder,stopUpdate };
   }
@@ -1546,6 +1648,27 @@ function createSpartacus({
     return { ok: true, action: 'HOLD' };
   }
 
+  // Display reconciliation runs outside the order-management lock. One worker bounds API pressure.
+  function schedulePartialEvidence(){
+    if(partialEvidenceJobs.size)return;
+    const l=[...lots.values()].filter(l=>l.status==='OPEN'&&l.mode===modeNow()&&l.partialDone&&!l.partialRealized?.verified&&clock()-(l.partialEvidenceAttemptAt||0)>=30000)
+      .sort((a,b)=>(a.partialEvidenceAttemptAt||0)-(b.partialEvidenceAttemptAt||0))[0];
+    if(!l)return;l.partialEvidenceAttemptAt=clock();
+    if(!l.partialOrder?.orderId||!l.entryOrderId){l.partialRealized={verified:false,reason:'ORDER_ID_MISSING',observedAt:clock()};return;}
+    const snapshot={...l,partialOrder:{...l.partialOrder}},current=()=>lots.get(l.id)===l&&l.status==='OPEN'&&l.mode===modeNow()&&String(l.partialOrder?.orderId)===String(snapshot.partialOrder.orderId);
+    const job=Promise.resolve().then(async()=>{
+      try{
+        const entries=await call('GET','/fapi/v1/userTrades',{symbol:snapshot.sym,orderId:String(snapshot.entryOrderId),limit:'1000'});
+        if(!current())return;
+        const exits=await call('GET','/fapi/v1/userTrades',{symbol:snapshot.sym,orderId:String(snapshot.partialOrder.orderId),limit:'1000'});
+        if(!current())return;
+        l.partialRealized=spartacusPartialEvidence(snapshot,entries,exits,clock());
+        if(l.partialRealized.verified){saveOpen();journal('SPARTACUS_PARTIAL_RECONCILED',l.sym,{id:l.id,...l.partialRealized});}
+      }catch{if(current())l.partialRealized={verified:false,reason:'FILL_LOOKUP_FAILED',observedAt:clock()};}
+    }).finally(()=>partialEvidenceJobs.delete(l.id));
+    partialEvidenceJobs.set(l.id,job);
+  }
+
   async function manageTick() {
     if (managing || (!lots.size && !commanderPending.size)) return; managing = true;
     try {
@@ -1579,6 +1702,7 @@ function createSpartacus({
           if(lastError?.startsWith('spPosRisk:'))lastError=null;
           if (Array.isArray(rows)) for (const l of [...lots.values()]) {
             if (l.status !== 'OPEN' || clock() - l.openedAt < 3000) continue;
+            l.liquidation=spartacusRiskEvidence(l,rows,clock());
             const amt = rows.filter(r => r.symbol === l.sym && (!l.hedge || r.positionSide === l.side)).reduce((a, r) => a + (finite(r.positionAmt) || 0), 0);
             if (!(l.side === 'LONG' ? amt > 0 : amt < 0)) { l.status = 'CLOSING'; await finalize(l, 'BORSA'); }
           }
@@ -1588,6 +1712,7 @@ function createSpartacus({
             lastExchangeCode:e?.body?.code==null?null:Number(e.body.code),lastHttpStatus:e?.status??null};
         }
       }
+      schedulePartialEvidence();
       // JEV açık pozisyon yönetimi (60 sn'de bir; canlı 5m/15m yapı + fitil + L2 akış bağlamıyla!)
       cfg = readConfig(root);
       if (cfg.jevEnabled && typeof jevManage === 'function' && lots.size) {
@@ -1645,7 +1770,7 @@ function createSpartacus({
           } catch {}
         }
       }
-    } catch (e) { lastError = String(e?.message || e).slice(0, 120); }
+    } catch (e) { lastError = loopFailure(e,'manageTick'); }
     finally { managing = false; }
   }
 
@@ -2106,7 +2231,7 @@ function createSpartacus({
         await executeApprovedEntry({ sym, uRow, cand, signalClosedAt, jev, evInfo, gx, micro, liq, deriv, comm, entryStyle, levWant });
       }
       return { ok: true, scanned: list.length };
-    } catch (e) { lastError = String(e?.message || e).slice(0, 120); return { ok: false, error: lastError }; }
+    } catch (e) { lastError = loopFailure(e,'scanTick'); return { ok: false, error: lastError }; }
     finally { scanning = false; }
   }
 
@@ -2185,11 +2310,14 @@ function createSpartacus({
         id: p.id, symbol: p.cand.sym, mode: p.mode, clientOrderId: p.clientOrderId,
         phase: p.exit ? 'EXIT' : p.stop ? 'STOP' : 'ENTRY'
       })),
+      diagnostics: diagnostics(),
       telemetry: { ...telemetry, minutes: r2((now - telemetry.startedAt) / 60000) },
       open: [...lots.values()].map(l => ({
         id: l.id, mode: l.mode, sym: l.sym, side: l.side, setup: l.setup, fillType: l.fillType,
         openedAt: l.openedAt, entry: l.entryPrice, curPx: l.curPx,
         initialStop: l.initialStopPx ?? l.stopPx, stop: l.stopPx, target: l.targetPx,
+        liquidation:l.liquidation?{...l.liquidation,current:l.liquidation.available===true&&Math.abs(Math.abs(Number(l.liquidation.positionAmt))-l.qty)<=Math.max(1e-9,(finite(l.lotStep)||1e-6)*1e-6)&&now>=l.liquidation.observedAt&&now-l.liquidation.observedAt<=15000,ageMs:Math.max(0,now-l.liquidation.observedAt)}:null,
+        partialRealized:l.partialRealized||null,
         nextLiqPx: l.nextLiqPx ?? null, nextLiqR: l.nextLiqR ?? null,
         qty: l.qty, origQty: l.origQty || l.qty, leverage: l.leverage, marginQuote: l.marginQuote, slPct: l.slPct,
         sec: Math.round((now - l.openedAt) / 100) / 10, pnlPct: r2((l.curPct || 0) * 100),
@@ -2222,11 +2350,11 @@ function createSpartacus({
     hasCommanderPending,
     hasCommanderExposure: () => hasCommanderPending() || [...lots.values()].some(l=>l.setup==='JEV_COMMANDER_15M'),
     readConfig: () => readConfig(root), setConfig: patch => { cfg = writeConfig(root, patch); return cfg; },
-    _test: { lots, brain, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
+    _test: { waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
   };
 }
 
-module.exports = { commanderDerivatives, commanderDerivativePair,
+module.exports = { spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
   parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext,
   commanderChartNow,
   createSpartacus, createSpartacusBrain, evaluateCandidate, extractHumanChart, liquidityCheck, loadCleanKnowledge,
