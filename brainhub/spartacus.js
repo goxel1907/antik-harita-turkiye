@@ -12,7 +12,7 @@ const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 
-const SPARTACUS_VERSION = 'R2544.235-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.236-SPARTACUS';
 const EV_WIN_R = 1.25;
 const JEV_EDGE_VERSION = 2;
 const DEFAULT_CFG = {
@@ -1541,7 +1541,7 @@ function createSpartacus({
     const rec = {
       id: l.id, mode: l.mode, sym: l.sym, side: l.side, setup: l.setup, fillType: l.fillType,
       entryAt: new Date(l.openedAt).toISOString(), exitAt: new Date(now).toISOString(),
-      sec: Math.round((now - l.openedAt) / 100) / 10, entry: l.entryPrice, exit: fillsVerified?rPx(exit):null,
+      sec: Math.round((now - l.openedAt) / 100) / 10, entry: l.entryPrice,exitExact:fillsVerified?exit:null, exit: fillsVerified?rPx(exit):null,
       initialStop: l.initialStopPx ?? l.stopPx, finalStop: l.stopPx, target: l.targetPx ?? null,
       stopPhase: l.stopPhase || 'KORUMA', stopMoves: l.stopMoves || 0, partialDone: l.partialDone === true,
       qty: l.origQty || l.qty, leverage: l.leverage, marginQuote: l.marginQuote, slPct: l.slPct,
@@ -1746,6 +1746,7 @@ function createSpartacus({
               entry: l.entryPrice, curPx: l.curPx, stopPx: l.stopPx, targetPx: l.targetPx ?? null,
               stopPhase: l.stopPhase, partialDone: l.partialDone,
               pnlPct: r2((l.curPct || 0) * 100), pnlR: r2((l.curPct || 0) / l.slPct), mfeR: r2((l.bestPct || 0) / l.slPct),
+              marketLiquidations:typeof liquidationsOf==='function'?await Promise.resolve(liquidationsOf(l.sym,l.curPx)).then(x=>x?.marketOverlay||null).catch(()=>null):null,
               maeR: r2((l.worstPct || 0) / l.slPct), slippageBps: l.slippageBps, chartPulse,
               quoteEvidence:l.quoteEvidence?{...l.quoteEvidence,ageMs:Math.max(0,clock()-l.quoteEvidence.last.observedAt)}:null,
               lessons: brain.jevContext(l.sym, l.side, l.setup, l.mode)

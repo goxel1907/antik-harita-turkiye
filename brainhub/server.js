@@ -1962,7 +1962,7 @@ function spartacusLiquidations(sym,px){
       above24h:cl?.above?.slice(0,3)||[],
       below24h:cl?.below?.slice(0,3)||[],
       ws15m:wsObs&&wsObs.count>0?{count:wsObs.count,longQuote:wsObs.longLiquidatedQuote,shortQuote:wsObs.shortLiquidatedQuote,cascade:wsObs.cascade?.available?wsObs.cascade:null,zones:(wsObs.zones||[]).slice(0,3)}:null,
-      semantics:'OBSERVED_BINANCE_FORCE_ORDER_ONLY'
+      marketOverlay:market.compactLiquidationContext(market.positionLiquidations(sym,px)),semantics:'OBSERVED_BINANCE_FORCE_ORDER_ONLY'
     };
   }catch{return null;}
 }
@@ -2832,6 +2832,7 @@ const server=http.createServer(async(req,res)=>{
             if(sade?.lot)position={side:sade.lot.side,entryPrice:sade.lot.entryPrice,stopPrice:sade.lot.stopPrice,takeProfit1:sade.lot.tpPrice,markPrice:sade.lot.markPrice,openedAt:new Date(sade.lot.openedAt).toISOString()};
           }
         }
+        if(positionView)position.marketLiquidations=market.positionLiquidations?.(symbol,Number(chart.candles.at(-1)?.close));
         const png=positionView?Buffer.from(market.renderPositionChartSvg(chart,position||{})):market.renderChartPng(chart,mode,{observedLiquidations:mode==='sade'?[]:observedLiquidations,htfLevels:mode==='sade'||u.searchParams.get('htf')==='0'?[]:htfLevels,position,sade,spartacus:isSpartacusChart});
         return sendBuffer(res,200,png,positionView?'image/svg+xml':'image/png',{
           'x-brainhub-symbol':symbol,
@@ -2970,7 +2971,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.235';
+const RUNTIME_RELEASE='R2544.236';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

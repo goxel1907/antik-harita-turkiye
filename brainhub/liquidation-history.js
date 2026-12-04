@@ -142,7 +142,7 @@ class LiquidationHistory {
     out.longLiquidatedQuote = round(out.longLiquidatedQuote, 0); out.shortLiquidatedQuote = round(out.shortLiquidatedQuote, 0);
     out.clusters = bins.sort((a, b) => b.quote - a.quote).slice(0, top).map(b => {
       const p = b.pq / b.quote;
-      return { price: sig(p), side: b.side === 1 ? 'LONG_LIQUIDATED' : 'SHORT_LIQUIDATED', quote: round(b.quote, 0), count: b.count,
+      return { price: sig(p), side: b.side === 1 ? 'LONG_LIQUIDATED' : 'SHORT_LIQUIDATED', quote: round(b.quote, 0), count: b.count,lastAt:b.lastAt,
         lo: sig(b.lo), hi: sig(b.hi), hoursAgo: round((this.now() - b.lastAt) / 3600000, 1), distPct: round((p - ref) / ref * 100, 2) };
     });
     return out;

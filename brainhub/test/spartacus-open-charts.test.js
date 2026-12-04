@@ -55,3 +55,7 @@ test('disposing an open zoom dialog handles its asynchronous close event',async(
 test('verified partial result and stale liquidation are distinctly labelled',()=>{
  const f=fixture();f.controller.sync([{...positions(1)[0],partialDone:true,partialRealized:{verified:true,netUsd:7.192},liquidation:{available:true,current:false,liquidationPrice:80,observedAt:1000}}]);const text=f.grid.children[0].querySelector('.sp-pc-levels').textContent;assert.match(text,/Kısmi gerçekleşen net: \+7.19 USDT/);assert.match(text,/fonlama hariç/);assert.match(text,/Borsa likidasyon fiyatı: 80 · ESKİ VERİ/);f.controller.dispose();
 });
+
+test('card shows structural stop risk rather than the old fixed 0.65 percent estimate',()=>{
+ const f=fixture();f.controller.sync([{...positions(1)[0],entry:.1175033348880597,initialStop:.11435,origQty:4288,marginQuote:42}]);assert.match(f.grid.children[0].querySelector('.sp-pc-levels').textContent,/Başlangıç riski \(brüt\): \+13.52 USDT/);f.controller.dispose();
+});

@@ -11,7 +11,7 @@ function fixture(fetcher){
  let now=1796369229000;
  return {root,client:createJevClient({root,apiKey:'sk-or-v1-'+'x'.repeat(40),clock:()=>now,fetchImpl:async(u,i)=>{now+=250;return fetcher(u,i);}})};
 }
-const position={id:'sp-fixture',sym:'OUSDT',side:'SHORT',setup:'JEV_COMMANDER_15M',entry:.6309,curPx:.6403,pnlR:-.48,chartPulse:{packedAt:1796369229000,frames:{'5m':{closedStatus:'CURRENT',lastClosedAt:1796369099999}}}};
+const position={marketLiquidations:{version:'MARKET_LIQUIDATIONS_V1',observed:{kind:'OBSERVED',zones:[]},modeled:{kind:'ESTIMATED',available:false},executionAuthority:false},id:'sp-fixture',sym:'OUSDT',side:'SHORT',setup:'JEV_COMMANDER_15M',entry:.6309,curPx:.6403,pnlR:-.48,chartPulse:{packedAt:1796369229000,frames:{'5m':{closedStatus:'CURRENT',lastClosedAt:1796369099999}}}};
 test('management preserves exact sent packet, categorical evidence and action correlation',async()=>{
  let sent;
  const {root,client}=fixture(async(_u,i)=>{sent=JSON.parse(i.body);return new Response(JSON.stringify({answers:{pos_1:{choice:'EXIT_NOW'},pos_1_reason:{choice:'FLOW_REVERSAL'},pos_1_evidence:{choice:'MICROSTRUCTURE'}}}));});
@@ -21,7 +21,7 @@ test('management preserves exact sent packet, categorical evidence and action co
  assert.ok(sent.questions.pos_1_reason);assert.ok(sent.questions.pos_1_evidence);
  assert.equal(result.managementTrace.recorded,true);
  const saved=JSON.parse(fs.readFileSync(path.join(root,result.managementTrace.relativeFile),'utf8'));
- assert.deepEqual(saved.body,sent);assert.equal(saved.status,'REPLIED');assert.equal(saved.positions[0].id,position.id);
+ assert.deepEqual(saved.body,sent);assert.deepEqual(sent.state.record.openPositions[0].marketLiquidations,position.marketLiquidations);assert.equal(saved.status,'REPLIED');assert.equal(saved.positions[0].id,position.id);
  assert.equal(saved.reply.answers.pos_1.choice,'EXIT_NOW');assert.ok(saved.durationMs>=250);assert.ok(saved.completedAt);
  assert.equal(result.posActions[0].managementTrace.requestId,saved.requestId);
  assert.ok(!JSON.stringify(saved).includes('sk-or-v1-'));

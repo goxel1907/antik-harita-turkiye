@@ -735,6 +735,24 @@ const marketStream = new StreamingMarket();
 // CLAUDE_R2544_15_LIQUIDATION_HISTORY: tüm piyasa likidasyon akışı (24 saat, diske kalıcı). Testte başlatılmaz.
 const { LiquidationHistory } = require('./liquidation-history');
 const liquidationHistory = new LiquidationHistory();
+const {BybitLiquidations,buildLiquidationOverlay,compactLiquidationContext}=require('./market-liquidation-overlay');
+const bybitLiquidations=new BybitLiquidations();
+const liquidationModelJobs=new Map();
+function positionLiquidations(symbol,ref,{start=true}={}){
+  if(!validSymbol(symbol))return null;
+  const now=Date.now();
+  if(start&&!process.env.NODE_TEST_CONTEXT){
+    bybitLiquidations.ensureSymbol(symbol);
+    const hit=derivativesCache.get(symbol);
+    if((!hit||now-hit.at>30000)&&!liquidationModelJobs.has(symbol)){
+      const job=derivativesContext(symbol).catch(()=>null).finally(()=>liquidationModelJobs.delete(symbol));liquidationModelJobs.set(symbol,job);
+    }
+  }
+  const cl=liquidationHistory.clusters(symbol,ref),h=liquidationHistory.health(),cached=derivativesCache.get(symbol)?.result;
+  return buildLiquidationOverlay({symbol,referencePrice:ref,now,
+    binance:{connected:h.connected,asOf:h.lastEventAgeMs===null?null:now-h.lastEventAgeMs,coverageSince:h.coverageH?now-h.coverageH*3600000:null,zones:cl.clusters||[],reason:cl.available?'PUBLISHED_SAMPLE':'NO_OBSERVED_EVENTS'},
+    bybit:bybitLiquidations.snapshot(symbol),model:cached?{...cached.modeledLiquidation,asOf:cached.asOf}:{} });
+}
 
 async function getJson(base, endpoint, timeout = 10000, { withDispatchTime = false } = {}) {
   const isBinance=/\.binance\.com$/i.test(new URL(base).hostname);
@@ -836,11 +854,11 @@ function modeledLiquidationDensityFromOi(rows, markPrice){
     const ratio=dq/ma;if(ratio<1.2)continue;const tier=ratio>=3?'H3':ratio>=2?'H2':'H1';const levs=tier==='H3'?[100,50,25,10,5]:tier==='H2'?[100,50,25,10]:[100,50,25];const side=pts[i].p>=pts[i-1].p?'LONG':'SHORT';const tierW=tier==='H3'?3:tier==='H2'?2:1.2;events++;
     for(const lev of levs){const liq=side==='LONG'?pts[i].p*(1-1/lev):pts[i].p*(1+1/lev);if(!(liq>0))continue;zones.push({side,liq,weight:dq*pts[i].p*tierW/levs.length});}
   }
-  if(!zones.length)return {...base,available:true,events:0,lookbackHours:round(pts.length*.25,1),baselineHours:60,density:{aboveNear:0,aboveMid:0,aboveFar:0,belowNear:0,belowMid:0,belowFar:0},note:'No qualifying positive OI anomaly in the modeled window; zero is model output, not observed liquidation absence.'};
+  if(!zones.length)return {...base,available:true,dataAt:pts.at(-1).t,referencePrice:mark,events:0,lookbackHours:round(pts.length*.25,1),baselineHours:60,density:{aboveNear:0,aboveMid:0,aboveFar:0,belowNear:0,belowMid:0,belowFar:0},note:'No qualifying positive OI anomaly in the modeled window; zero is model output, not observed liquidation absence.'};
   const bucket={aboveNear:0,aboveMid:0,aboveFar:0,belowNear:0,belowMid:0,belowFar:0};let total=0;
   for(const z of zones){const d=(z.liq-mark)/mark*10000,ad=Math.abs(d);const side=d>=0?'above':'below';const band=ad<=150?'Near':ad<=500?'Mid':'Far';bucket[side+band]+=z.weight;total+=z.weight;}
   for(const k of Object.keys(bucket))bucket[k]=total>0?round(bucket[k]/total,4):0;
-  return {...base,available:true,events,lookbackHours:round(pts.length*.25,1),baselineHours:60,density:bucket,semantics:'MODELED_OI_LIQUIDATION_DENSITY_NOT_OBSERVED_FORCEORDER',note:'OI-anomaly/leverage zones are modeled research only. Entry/leverage distribution is unknown; observed Binance forceOrder remains separate and authoritative only as observed prints.'};
+  return {...base,available:true,dataAt:pts.at(-1).t,referencePrice:mark,events,lookbackHours:round(pts.length*.25,1),baselineHours:60,density:bucket,semantics:'MODELED_OI_LIQUIDATION_DENSITY_NOT_OBSERVED_FORCEORDER',note:'OI-anomaly/leverage zones are modeled research only. Entry/leverage distribution is unknown; observed Binance forceOrder remains separate and authoritative only as observed prints.'};
 }
 
 async function derivativesContext(symbol) {
@@ -1732,7 +1750,7 @@ function renderPositionChartSvg(chart, position = {}) {
   const good = v => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
   const candles = (chart?.candles || []).filter(c => ['open','high','low','close'].every(k => good(c[k]))).slice(-64);
   if (candles.length < 2) throw new Error('chart candles required');
-  const W=1280,H=760,L=110,R=875,T=58,B=580,V=624,VB=700;
+  const W=1280,H=1120,L=110,R=875,T=58,B=580,V=624,VB=700;
   const fmt = p => {const text=Number(p).toLocaleString('en-US',{useGrouping:false,maximumSignificantDigits:7});return text.length>14?Number(p).toExponential(5):text;};
   const axisFmt=p=>Math.abs(p)>=.0001&&Math.abs(p)<1e7?String(Number(Number(p).toPrecision(5))):Number(p).toExponential(3);
   const levels=[];
@@ -1757,6 +1775,18 @@ function renderPositionChartSvg(chart, position = {}) {
   }catch{}
   const svg=[`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Arial, Helvetica, sans-serif"><rect width="100%" height="100%" fill="#0d1420"/><text x="${L}" y="30" font-size="22" font-weight="700" fill="#e6eefb">${esc(chart.symbol||'')} · 15 dakika · ${esc(position.side||'')}</text>`];
   const line=(x1,y1,x2,y2,color,extra='')=>svg.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" ${extra}/>`);
+  const overlay=position.marketLiquidations,legend=[];
+  const when=t=>Number.isFinite(t)?new Date(t).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Europe/Istanbul'}):'saat yok';
+  for(const z of (overlay?.observed?.zones||[]).slice(0,3)){
+    if(z.price<min||z.price>max)continue;const col=z.side==='LONG_LIQUIDATED'?'#ff774d':'#50bcff',yy=y(z.price);
+    svg.push(`<rect x="${L}" y="${Math.max(T,yy-3)}" width="${R-L}" height="6" fill="${col}" opacity=".55"/>`);
+    legend.push((z.exchange==='Binance'?'YAYIMLANAN TASFİYE EMRİ · ':'TASFİYE OLAYI · ')+z.exchange+' · '+z.side+' · '+fmt(z.price)+' · '+Math.round(z.quote)+' USD emir/iflas nominali · '+when(z.lastAt)+(z.exchange==='Bybit'?' (iflas fiyatı)':''));
+  }
+  for(const b of [...(overlay?.modeled?.bands||[])].sort((a,b)=>b.relativeWeight-a.relativeWeight).slice(0,3)){
+    const hi=Math.min(max,b.high),lo=Math.max(min,b.low);if(!(hi>lo))continue;
+    svg.push(`<rect x="${L}" y="${y(hi)}" width="${R-L}" height="${y(lo)-y(hi)}" fill="#b79cff" opacity="${Math.min(.18,.03+b.relativeWeight*.18)}"/>`);
+    legend.push('TAHMİNİ · Binance OI modeli · '+fmt(b.low)+'–'+fmt(b.high)+' · göreli ağırlık %'+(100*b.relativeWeight).toFixed(1)+' · '+when(b.dataAt));
+  }
   for(let i=0;i<=5;i++){const yy=T+(B-T)*i/5;line(L,yy,R,yy,'#263344');svg.push(`<text x="${L-8}" y="${yy+5}" text-anchor="end" font-size="18" fill="#96a9bf">${axisFmt(max-(max-min)*i/5)}</text>`);}
   for(const z of zones)svg.push(`<rect x="${L}" y="${y(z.high)}" width="${R-L}" height="${Math.max(1,y(z.low)-y(z.high))}" fill="${z.color}" opacity=".09"/>`);
   const vol=Math.max(1,...candles.map(c=>Number(c.volume)||0));
@@ -1767,6 +1797,13 @@ function renderPositionChartSvg(chart, position = {}) {
   for(let i=levels.length-1;i>=0;i--)levels[i].labelY=Math.min(levels[i].labelY,i===levels.length-1?B-48:levels[i+1].labelY-58);
   for(const l of levels){const yy=y(l.price),ly=l.labelY;line(L,yy,R,yy,l.color,`stroke-width="${l.kind==='primary'?1.5:1}" stroke-dasharray="${l.kind==='primary'?'6 4':'2 7'}" opacity=".65"`);line(R,yy,R+23,ly+25,l.color);svg.push(`<rect x="${R+23}" y="${ly}" width="365" height="51" rx="6" fill="#172334"/><rect x="${R+23}" y="${ly}" width="4" height="51" fill="${l.color}"/><text data-level-label="${esc(l.name)}" x="${R+37}" y="${ly+22}" font-size="22" font-weight="700" fill="${l.color}">${esc(l.name)}</text><text x="${R+37}" y="${ly+47}" font-size="27" font-weight="700" fill="#f3f7ff">${fmt(l.price)}</text>`);}
   svg.push(`<text x="${L}" y="${V-9}" font-size="15" fill="#96a9bf">HACİM</text><text x="${L}" y="739" font-size="17" fill="#a8bbd1">Binance USDT-M · Son mum henüz kapanmamış olabilir · Likidite ≠ likidasyon</text></svg>`);
+  const tail=svg.pop().replace('</svg>','');svg.push(tail);
+  svg.push('<text x="'+L+'" y="775" font-size="18" fill="#c5d2e3">Piyasa tasfiyeleri: Binance + Bybit · sınırlı kapsam · tüm borsalar değil</text>');
+  const stamp=t=>Number.isFinite(t)?new Date(t).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'}):'bilinmiyor';
+  (overlay?.sources||[]).forEach((q,i)=>svg.push('<text x="'+L+'" y="'+(800+i*25)+'" font-size="16" fill="#a9bcd1">'+esc(q.exchange+': '+(q.connected?'bağlı':'bağlı değil')+' · mesaj '+when(q.asOf)+' · '+(q.exchange==='Bybit'?'ilk abonelik isteği ':'ilk saklanan olay ')+stamp(q.coverageSince)+' · kopma '+(q.disconnects??'?')+' · atılan '+(q.dropped??'?')+' · sürekli kapsam değil')+'</text>'));
+  svg.push('<text x="'+L+'" y="850" font-size="17" fill="#b79cff">'+esc('TAHMİNİ · Binance OI modeli · '+(overlay?.modeled?.available?'hazır':'veri eksik/eski')+' · veri '+stamp(overlay?.modeled?.dataAt))+'</text>');
+  legend.forEach((t,i)=>svg.push('<text x="'+L+'" y="'+(875+i*24)+'" font-size="17" fill="#c5d2e3">'+esc(t)+'</text>'));
+  svg.push('<text x="'+L+'" y="1095" font-size="16" fill="#a9bcd1">Tahmini ağırlık para/olasılık değil; %5 ötesi kuyruklar yerelleştirilmez. Veri yokluğu tasfiye yokluğu değildir.</text></svg>');
   return svg.join('');
 }
 
@@ -1808,4 +1845,4 @@ async function globalContext() {
   globalCache = { at: now, result };
   return result;
 }
-module.exports = { warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, commanderTradeFlow, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };
+module.exports = { compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, commanderTradeFlow, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };

@@ -713,7 +713,7 @@ body.sp-studio-focus #spartacusCard{display:block!important}
 .sp-pc-symbol{font-size:16px;color:#edf4ff}.sp-pc-tf{margin-left:9px;color:#a7bdd3;font-size:12px}
 .sp-pc-actions{gap:10px}.sp-pc-actions a{color:#9fc9ff;text-decoration:underline}.sp-pc-actions button{padding:4px 10px}
 .sp-pc-levels{margin:12px 0;color:#d8e5f4;font:14px/1.75 Arial,Helvetica,sans-serif;font-variant-numeric:tabular-nums;white-space:pre-line}
-.sp-pc-picture{aspect-ratio:1280/760;background:#0d1420;border-radius:5px;overflow:hidden}
+.sp-pc-picture{aspect-ratio:1280/1120;background:#0d1420;border-radius:5px;overflow:hidden}
 .sp-pc-img{display:block;width:100%;height:100%;object-fit:contain}.sp-pc-img[hidden]{display:none}
 .sp-pc-status{min-height:18px;margin-top:8px;color:#9aaec4;font-size:12px}.sp-pc-status[data-state="live"]{color:#6ed5b0}.sp-pc-status[data-state="error"]{color:#fbbf24}
 .sp-pc-dialog{width:min(1400px,94vw);max-width:94vw;max-height:92vh;padding:16px;color:#edf4ff;background:#101927;border:1px solid #48617c;border-radius:12px}.sp-pc-dialog::backdrop{background:#000b}.sp-pc-dialog>div{overflow:auto;max-height:78vh}.sp-pc-dialog img{display:block;width:100%;min-width:900px}.sp-pc-dialog button{float:right;margin-bottom:12px}.sp-pc-dialog p{font:14px Arial;color:#c1cfe0}
@@ -2314,6 +2314,7 @@ function spCreatePositionCharts(env={}){
       const phase={KORUMA:'Koruma',BASABAS:'Başabaş',IZ_SUREN:'İz süren stop'}[position.stopPhase]||position.stopPhase||'alınamadı';
       st.node.querySelector('.sp-pc-levels').textContent=
         'Giriş: '+price(position.entry)+'   |   Son takip fiyatı: '+price(position.curPx)+'\n'+
+        'Başlangıç riski (brüt): '+money([position.entry,position.initialStop,position.origQty].every(known)?Math.abs(Number(position.entry)-Number(position.initialStop))*Number(position.origQty):null)+'   |   Marj: '+money(position.marginQuote)+'\n'+
         'İlk SL: '+price(position.initialStop)+' → Güncel SL: '+price(position.stop)+'   |   Hedef: '+price(position.target)+'\n'+
         'Açık miktar K/Z: '+money(gross)+'   |   '+(known(position.pnlR)?Number(position.pnlR).toFixed(2)+'R':'R alınamadı')+' (brüt; komisyon/fonlama hariç)\n'+
         'Stop: '+phase+' · '+(known(position.stopMoves)?position.stopMoves+' kez taşındı':'taşıma kaydı alınamadı')+' · '+(position.stopOnExchange===true?'Borsa stop kaydı var':position.stopOnExchange===false?'Borsa stop kaydı yok':'Borsa stop kaydı alınamadı')+'\n'+
@@ -2403,7 +2404,7 @@ function renderSpartacus(s){
     `<label>Maks spread <input id="spSpread" type="number" min="2" max="25" step="1" value="${esc(cfg.maxSpreadBps??8)}"> bps</label>`+
     `<label>Giriş <select id="spEntry"><option value="SMART_LIMIT"${cfg.entryMode==='SMART_LIMIT'?' selected':''}>Akıllı Limit (8bps koruma)</option><option value="MARKET"${cfg.entryMode==='MARKET'?' selected':''}>Piyasa (MARKET)</option></select></label>`+
     `<button type="button" id="spSave" class="save">Kaydet</button>`+
-    `<span class="an-mut">Pozisyon: <b>${notional.toFixed(0)} $</b> • 1R stop ≈ ${estRisk} $ • komisyon ≈ ${estFee} $</span>`+
+    `<span class="an-mut">Pozisyon: <b>${notional.toFixed(0)} $</b> • gerçek 1R riski: işlem planındaki giriş–SL mesafesine göre değişir • komisyon ≈ ${estFee} $</span>`+
     `</div>`;
 
   // 3) 8 ÇARK ŞERİDİ
