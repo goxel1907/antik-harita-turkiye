@@ -12,8 +12,14 @@ const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 
-const SPARTACUS_VERSION = 'R2544.237-SPARTACUS';
-const EV_WIN_R = 1.25;
+const SPARTACUS_VERSION = 'R2544.238-SPARTACUS';
+// A +1R-before-stop probability prices a unit-win/unit-loss barrier event.
+// This is an admission proxy, not a forecast of the managed trade's final PnL.
+const EV_WIN_R = 1;
+function spartacusBarrierEdge(p1R,stopPct){
+  if(!Number.isFinite(p1R)||p1R<0||p1R>1||!Number.isFinite(stopPct)||stopPct<=0)return null;
+  return p1R * EV_WIN_R - (1-p1R) - 0.0012/stopPct;
+}
 const JEV_EDGE_VERSION = 2;
 const DEFAULT_CFG = {
   enabled: true,
@@ -1979,7 +1985,7 @@ function createSpartacus({
     const entryStyle = policy.entryMode === 'MARKET' ? 'MARKET_NOW' : 'SMART_LIMIT';
     // Marketable IOC can take liquidity. Use the existing MARKET round-trip cost estimate for both modes.
     const feeR = 0.0012 / cand.stopPct;
-    const evR = r4(p1R * EV_WIN_R - (1 - p1R) - feeR);
+    const evR = r4(spartacusBarrierEdge(p1R,cand.stopPct));
     const evInfo = { p1R:r4(p1R), confidence:r4(confidence), feeR:r4(feeR), evR };
     Object.assign(lastJevVerdict,{setup:cand.setup,...evInfo});
     const evFail = evR < policy.evMinR, confFail = confidence < policy.jevConfMin;
@@ -2193,7 +2199,7 @@ function createSpartacus({
             if (finite(jev.leverage) >= 1 && finite(jev.leverage) <= cfg.leverage) levWant = finite(jev.leverage);
             const feeRt = entryStyle === 'SMART_LIMIT' ? 0.0006 : 0.0012;
             const feeR = cand.stopPct > 0 ? feeRt / cand.stopPct : 0.1;
-            const evR = p1R !== null ? r4(p1R * EV_WIN_R - (1 - p1R) - feeR) : null;
+            const evR = p1R !== null ? r4(spartacusBarrierEdge(p1R,cand.stopPct)) : null;
             evInfo = { p1R: p1R !== null ? r4(p1R) : null, confidence: jevConf !== null ? r4(jevConf) : null, feeR: r4(feeR), evR };
             lastJevVerdict = { at: clock(), sym, side: cand.side, setup: cand.setup, decision: jev.decision, entryStyle: jev.entryStyle, p1R: evInfo.p1R, evR: evInfo.evR, confidence: evInfo.confidence, requestBytes: jev.requestBytes ?? null, reason: jev.reason || null };
             if (jev.decision === 'REJECT') {
@@ -2358,6 +2364,6 @@ function createSpartacus({
 module.exports = { spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
   parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext,
   commanderChartNow,
-  createSpartacus, createSpartacusBrain, evaluateCandidate, extractHumanChart, liquidityCheck, loadCleanKnowledge,
+  spartacusBarrierEdge, createSpartacus, createSpartacusBrain, evaluateCandidate, extractHumanChart, liquidityCheck, loadCleanKnowledge,
   readConfig, writeConfig, normalizeConfig, DEFAULT_CFG, TRAIL, SETUP_TYPES, SPARTACUS_VERSION
 };

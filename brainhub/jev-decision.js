@@ -2380,7 +2380,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       structure:'Use the closed 15m breakout/retest, confirmed 15m fractal sweep or 15m zone rejection as the primary structure. Compare current price with the 15m invalidation and opposing liquidity.',
       conflicts:'Use 5m timing, 1h/4h, Goxel, L2 and committee votes as advisory evidence. Explain any conflict in your internal reasoning and make the decision yourself.',
       calibration:'Estimate p_1r honestly for touching +1R before the structural stop within 4 hours. The engine enforces its own fee-adjusted EV and confidence floors.'+
-        (evCalibration?' EV = p_1r * '+evCalibration.winR+' - (1 - p_1r) - feeR. Minimum EV: '+evCalibration.minEvR+'R. Minimum decision confidence: '+evCalibration.minConfidence+'.':'')
+        (evCalibration?' Unit-barrier admission proxy (not final managed PnL): EV = p_1r * '+evCalibration.winR+' - (1 - p_1r) - feeR. Minimum EV: '+evCalibration.minEvR+'R. Minimum decision confidence: '+evCalibration.minConfidence+'.':'')
     };
     const state={description:'JEV SPARTACUS: you are the sole strategic decision maker for '+sym+' '+candidate.side+' '+candidate.setup+'. Primary timeframe is the last closed 15m candle. '+
       'Read the chart, 15m candle/range/stop, opposing liquidity, 5m/15m relative volume, fresh bid/ask, derivatives, L2/order flow and actual liquidations. Goxel and committee votes are observational input even when unanimous. Daily rank is discovery metadata. '+
