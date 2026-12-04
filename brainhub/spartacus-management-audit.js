@@ -1,5 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {expandMarketPacket}=require('./jev-wire-market');
 const CONTRACT='R2544.232_SPARTACUS_MANAGE';
 const MAX_BYTES=128*1024*1024;
 function redact(value){
@@ -15,7 +16,8 @@ function directory(root){
   return dir;
 }
 function saveManagementTrace(root,prepared,{trace=null,at,reply=null,parentId,status,attempts=0}={}){
-  const record=prepared?.body?.state?.record;if(record?.contract!==CONTRACT)return null;
+  const rawRecord=prepared?.body?.state?.record;if(rawRecord?.contract!==CONTRACT)return null;
+  const record=expandMarketPacket(rawRecord);
   const requestId=trace?.requestId||crypto.randomUUID();
   const meta={requestId,requestHash:crypto.createHash('sha256').update(prepared.serialized).digest('hex'),relativeFile:path.join('logs','management-decisions',requestId+'.json'),at:trace?.at||at,parentId:parentId??trace?.parentId??null};
   try{

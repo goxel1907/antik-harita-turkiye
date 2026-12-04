@@ -1916,13 +1916,14 @@ function spartacusMicrostructure(sym,side,deriv=null){
     market.marketStream?.ensureSymbol?.(sym);
     market.marketStream?.ensureLocalL2?.(sym);
     const snap=market.marketStream?.snapshot?.(sym);
-    if(!snap||!snap.available)return {available:false,note:'STREAM_WARMING'};
+    if(!snap||!snap.available)return {available:false,source:snap?.source??'BINANCE_WS',asOf:snap?.asOf??null,ageMs:snap?.ageMs??null,reason:snap?.reason??'STREAM_WARMING'};
     const derivForMm=deriv?.available?{available:true,openInterest:{delta5mPct:deriv.oi?.delta5mPct??null},taker:{buySellRatio:deriv.takerBuySellRatio??null}}:undefined;
     const mm=buildMarketMakerEvidence({streaming:snap,derivatives:derivForMm,microstructure:snap});
     const pre=mm?.preEntryAdverseSelection||{};
     const sideKey=side==='LONG'?'long':'short';
     const sideEv=pre[sideKey]||null;
     const dyn=snap.depthDynamics||{},soft=snap.depthSoftContext||{},f30=snap.orderFlow?.windows?.['30s']||null;
+    const f120=snap.orderFlow?.windows?.['120s']||null;
     const abs=dyn.absorption?.available?dyn.absorption:null;
     const pulls=Array.isArray(dyn.possibleLiquidityPulls)?dyn.possibleLiquidityPulls.slice(0,3):[];
     const repl=Array.isArray(dyn.replenishment)?dyn.replenishment.slice(0,2):[];
@@ -1938,12 +1939,14 @@ function spartacusMicrostructure(sym,side,deriv=null){
     const askNotional=Number(snap.depth20AskNotional??soft.askTotalUsd??mm?.localL2?.askNotional);
     const l2DepthUsd=Number.isFinite(bidNotional)&&Number.isFinite(askNotional)&&bidNotional>0&&askNotional>0?Number(Math.min(bidNotional,askNotional).toFixed(2)):null;
     return {
-      available:true,state,trapReason,l2DepthUsd,
+      available:true,state,trapReason,l2DepthUsd,source:snap.source??null,asOf:snap.asOf??null,depthAsOf:snap.depthAsOf??null,
+      cvdAsOf:snap.cvdAsOf??null,cvdAgeMs:snap.cvdAgeMs??null,cvdCoverageMs:snap.cvdCoverageMs??null,cvdComplete:snap.cvdComplete??null,
       preEntry:sideEv?{state:sideEv.state,supportIndex:sideEv.supportIndex,trapRiskIndex:sideEv.trapRiskIndex,netEvidence:sideEv.netEvidence,reliability:pre.reliability?.quality||null,top:(sideEv.components||[]).slice(0,3).map(c=>`${c.id}:${c.value}`)}:null,
       spreadBps:snap.spreadBps??null,depth20Imbalance:snap.depth20Imbalance??null,
       localL2:mm?.localL2?.available?{ofi:mm.localL2.multiLevelOfi,depth:mm.localL2.depthImbalance,conf:mm.localL2.confidence}:null,
       cvdQuote120s:snap.cvdQuote120s??null,cvdTrades120s:snap.cvdTrades120s??null,
       flow30s:f30?{buyRatio:f30.buyRatio??null,sellRatio:f30.sellRatio??null,priceMoveBps:f30.priceMoveBps??null,trades:f30.trades??0}:null,
+      flow120s:f120?{buyRatio:f120.buyRatio??null,sellRatio:f120.sellRatio??null,priceMoveBps:f120.priceMoveBps??null,trades:f120.trades??0}:null,
       wallPressure:soft.wallPressure??null,bidWallShare:soft.bidWallShare??null,askWallShare:soft.askWallShare??null,micropriceBps:soft.micropriceBps??null,
       absorption:abs,possibleLiquidityPulls:pulls,replenishment:repl,
       bidWalls:Array.isArray(dyn.bidWalls)?dyn.bidWalls.slice(0,2):[],
@@ -2971,7 +2974,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.238';
+const RUNTIME_RELEASE='R2544.239';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

@@ -617,7 +617,7 @@ function protectedCoreTruth(body){
     : ENTRY_GATE_CONTRACTS.has(record?.contract)?record:null;
   const management=record?.contract==='R2.5.3.2_JEV_SOVEREIGN_POSITION_MANAGEMENT';
   const p=expandMarketPacket(body?.state?.coreMarketPacket)||(management?{...record,coreFrames:record.frames,microstructure:{orderFlow:record.orderFlow,depth:record.depth,preEntryAdverseSelection:record.currentAdverseSelection}}:null);
-  if(!p||typeof p!=='object')return entryGate?{entryGate}:null;
+  if(!p||typeof p!=='object')return record?.contract==='R2544.232_SPARTACUS_MANAGE'?{spartacusManagement:record}:entryGate?{entryGate}:null;
   return {
     contract:p.contract??null,symbol:p.symbol??null,livePrice:p.livePrice??null,levelMap:p.levelMap??null,liquidationHistory:p.liquidationHistory??null,
     priceActionSetups:p.priceActionSetups??null, // R2544.69: ZİRVE-5 zone state + İlk 3 levels survive every trim step
@@ -1428,6 +1428,11 @@ function prepareDecisionRequest(input,opts={}){
       const packed=internMarketValues(holder?.[key]);
       if(packed.encoded){holder[key]=packed.packet;trimStepsApplied.push(key==='evidence'?'COMMANDER_EXACT_VALUE_REFERENCES':'MARKET_EXACT_VALUE_REFERENCES');}
     }
+  }
+  if(state.record?.contract==='R2544.232_SPARTACUS_MANAGE'&&byteSize(body)>targetCap){
+    const packed=encodeMarketPacket(state.record);if(packed.encoded)state.record=packed.packet;
+    const shared=internMarketValues(state.record);if(shared.encoded)state.record=shared.packet;
+    trimStepsApplied.push('SPARTACUS_MANAGEMENT_LOSSLESS');
   }
   serialized=refresh();const bytes=Buffer.byteLength(serialized,'utf8');
   const coreHashAfter=hashJson(protectedCoreTruth(body));const coreTruthProtected=coreHashBefore===coreHashAfter;
@@ -2468,26 +2473,37 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     const state={description:'JEV SPARTACUS 15m position management. Use the closed 15m structure and actual entry, stop, target, PnL, MFE/MAE, and comparable wins and losses in each position’s lessons. The 5m chart and L2 show timing and liquidity. '+
       'Check chartPulse.frames for the latest closed candles and treat forming candles as timing and risk context only. HOLD normal pullbacks while the 15m setup is intact. EXIT_NOW for decisive structural invalidation or an immediate execution risk backed by evidence. TIGHTEN only with the existing profit and breathing-room guard. Consider PARTIAL_TP near actual opposing liquidity when the position already has a clear fee-adjusted gain. Use past giveback examples as hypotheses about exits. A reached price is not a proven fill. marketLiquidations is context only: distinguish published historical events from estimated OI bands, check venue coverage and data times; relative weights are not probabilities or money.',
       record:{contract:'R2544.232_SPARTACUS_MANAGE',ownerTF:'15m',openPositions:list,brain}};
-    const reasons={THESIS_INTACT:'Current thesis remains intact.',STRUCTURE_INVALIDATION:'Closed structure invalidated.',FLOW_REVERSAL:'Observed flow reversed.',EXECUTION_RISK:'Immediate quote/liquidity execution risk.',PROFIT_PROTECTION:'Protect measured profit.',OPPOSING_LEVEL:'Actual opposing level.',INSUFFICIENT_EVIDENCE:'Evidence is missing or conflicting.'};
-    const evidenceFields={MARKET_LIQUIDATIONS:'marketLiquidations: published vs estimated layers, venues and times',CLOSED_15M:'chartPulse.m15Closed / frames.15m',CLOSED_5M:'chartPulse.m5Candle / frames.5m',MICROSTRUCTURE:'chartPulse.microState / cvd120s',EXECUTION_QUOTE:'quoteEvidence',POSITION_RISK:'entry / stop / pnl / MFE / MAE',LESSONS:'Comparable measured lessons',UNKNOWN:'No specific supplied evidence supports explanation'};
-    const questions={};
-    list.forEach((p,i)=>{questions['pos_'+(i+1)]={type:'choice',
-      instructions:p.sym+' '+p.side+' ('+p.setup+', age '+p.ageSec+'s, pnl '+p.pnlR+'R / '+p.pnlPct+'%, mfe '+p.mfeR+'R, stop '+p.stopPhase+', pulse 5m='+p.chartPulse?.m5Trend+' 15m='+p.chartPulse?.m15Trend+' micro='+p.chartPulse?.microState+'): action?',
-      criteria:{HOLD:'Keep holding: structure and flow still support the trade.',TIGHTEN:'Immediately tighten stop closer to lock profit or reduce exposure.',PARTIAL_TP:'Close 40% now and lock breakeven stop on remainder.',EXIT_NOW:'Close entire position immediately at market: structure/flow broke against the position.'}};
-      questions['pos_'+(i+1)+'_reason']={type:'choice',instructions:p.sym+' '+p.id+': concise reason category for your action; no hidden reasoning.',criteria:reasons};
-      questions['pos_'+(i+1)+'_evidence']={type:'choice',instructions:p.sym+' '+p.id+': primary supplied evidence field for that reason. UNKNOWN if unavailable.',criteria:evidenceFields};});
+    // One question owns action + evidence category. Parallel questions cannot explain each other's answers.
+    const options={
+      HOLD_THESIS:{action:'HOLD',reason:'THESIS_INTACT',ref:'ENTRY_CONTEXT',text:'Keep holding: the supplied original entry context and closed 15m structure still justify this position; ordinary pullback alone is not invalidation.'},
+      HOLD_UNCERTAIN:{action:'HOLD',reason:'INSUFFICIENT_EVIDENCE',ref:'DATA_QUALITY',text:'Keep existing exchange protection and await fresh evidence: supplied context is missing or conflicting and shows no evidenced urgent exit.'},
+      EXIT_STRUCTURE:{action:'EXIT_NOW',reason:'STRUCTURE_INVALIDATION',ref:'CLOSED_15M',text:'Close at market: supplied closed structure and actual levels decisively invalidate this position. Name this option only when those supplied facts support it.'},
+      EXIT_EXECUTION:{action:'EXIT_NOW',reason:'EXECUTION_RISK',ref:'EXECUTION_QUOTE',text:'Close at market for an immediate execution risk backed by current quoteEvidence or supplied depth facts; a missing explanation never cancels an otherwise valid urgent exit.'},
+      EXIT_FLOW:{action:'EXIT_NOW',reason:'FLOW_REVERSAL',ref:'MICROSTRUCTURE',text:'Close at market: fresh supplied microContext flow/depth demonstrates a decisive reversal against this position. Missing or incomplete flow alone is not reversal.'},
+      TIGHTEN_PROFIT:{action:'TIGHTEN',reason:'PROFIT_PROTECTION',ref:'POSITION_RISK',text:'Tighten the stop using measured profit; existing execution profit and breathing-room guards still apply.'},
+      PARTIAL_LEVEL:{action:'PARTIAL_TP',reason:'OPPOSING_LEVEL',ref:'MARKET_LEVELS',text:'Take 40% profit near an actual supplied opposing level with clear fee-adjusted gain; existing partial execution guards still apply.'},
+      PARTIAL_PROFIT:{action:'PARTIAL_TP',reason:'PROFIT_PROTECTION',ref:'POSITION_RISK',text:'Take 40% measured fee-adjusted profit and protect the remainder; existing partial execution guards still apply.'}
+    };
+    state.record.decisionContract='SP_JOINT_ACTION_EVIDENCE_V1';
+    state.description+=' entryContext contains supplied entry facts, not a verified model explanation. Its risk stop is not proof of structural invalidation. Compare entryContext with chartPulse.levels and microContext; missing data is unknown. Each choice below is a complete action and evidence category; no answer relies on another question.';
+    const questions=Object.fromEntries(list.map((p,i)=>['pos_'+(i+1),{type:'choice',
+      instructions:p.sym+' '+p.side+' position '+p.id+': choose one complete management action from supplied facts. Current PnL '+p.pnlR+'R; compare this position entryContext, closed chartPulse, microContext, quoteEvidence and lessons.',
+      criteria:Object.fromEntries(Object.entries(options).map(([k,v])=>[k,v.text]))}]));
     const out=await decisions({model:cfg.model,state,questions},{reserve:true});
     if(!out.ok)return {ok:false,called:out.called!==false,reason:out.reason||'JEV_FAILED',budget:out.budget,managementTrace:out.entryTrace||null};
-    const a=out.data?.answers||{},posActions=[];
+    const a=out.data?.answers||{},posActions=[],invalidPositions=[];
     list.forEach((p,i)=>{
-      const key='pos_'+(i+1),act=String(choiceValue(a[key])||'').toUpperCase();
-      const r=String(choiceValue(a[key+'_reason'])||'').toUpperCase(),e=String(choiceValue(a[key+'_evidence'])||'').toUpperCase();
-      if(['HOLD','TIGHTEN','PARTIAL_TP','EXIT_NOW'].includes(act))posActions.push({id:p.id,sym:p.sym,side:p.side,action:act,
-        reason:Object.hasOwn(reasons,r)?r:null,reasonStatus:Object.hasOwn(reasons,r)?'PROVIDED':'MISSING',
-        evidenceRef:Object.hasOwn(evidenceFields,e)?e:null,managementTrace:out.entryTrace||null});
+      const answer=a['pos_'+(i+1)],choice=String(choiceValue(answer)||'').toUpperCase(),option=options[choice];
+      if(!Object.hasOwn(options,choice)){invalidPositions.push(p.id);return;}
+      posActions.push({id:p.id,sym:p.sym,side:p.side,action:option.action,reason:option.reason,evidenceRef:option.ref,
+        decision:{contract:'SP_JOINT_ACTION_EVIDENCE_V1',choice,confidence:finiteNumber(answer?.confidence),
+          probabilities:answer?.probabilities??null,reasonStatus:'JOINT_CHOICE_LABEL'},managementTrace:out.entryTrace||null});
     });
-    return {ok:true,called:true,posActions,managementTrace:out.entryTrace||null,costUsd:out.costUsd,durationMs:out.durationMs,budget:out.budget};
+    return {ok:posActions.length>0,called:true,posActions,invalidPositions,
+      ...(invalidPositions.length?{reason:'SPARTACUS_MANAGE_SCHEMA_MISMATCH'}:{}),
+      managementTrace:out.entryTrace||null,costUsd:out.costUsd,durationMs:out.durationMs,budget:out.budget};
   }
+
   async function sovereignZirve5Gate({symbol:requestedSymbol=null,signal,features,candle=null,chartContext=null,experience=null}={}){
     if(!configured)return {ok:false,configured:false,called:false,decision:'REJECT_ENTRY',reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
     const symbol=String(requestedSymbol||chartContext?.symbol||'').toUpperCase()||null;

@@ -14,24 +14,24 @@ function fixture(fetcher){
 const position={marketLiquidations:{version:'MARKET_LIQUIDATIONS_V1',observed:{kind:'OBSERVED',zones:[]},modeled:{kind:'ESTIMATED',available:false},executionAuthority:false},id:'sp-fixture',sym:'OUSDT',side:'SHORT',setup:'JEV_COMMANDER_15M',entry:.6309,curPx:.6403,pnlR:-.48,chartPulse:{packedAt:1796369229000,frames:{'5m':{closedStatus:'CURRENT',lastClosedAt:1796369099999}}}};
 test('management preserves exact sent packet, categorical evidence and action correlation',async()=>{
  let sent;
- const {root,client}=fixture(async(_u,i)=>{sent=JSON.parse(i.body);return new Response(JSON.stringify({answers:{pos_1:{choice:'EXIT_NOW'},pos_1_reason:{choice:'FLOW_REVERSAL'},pos_1_evidence:{choice:'MICROSTRUCTURE'}}}));});
+ const {root,client}=fixture(async(_u,i)=>{sent=JSON.parse(i.body);return new Response(JSON.stringify({answers:{pos_1:{choice:'EXIT_FLOW'}}}));});
  const result=await client.sovereignSpartacusManage({openPositions:[position],brain:{n:1}});
  assert.equal(result.ok,true);assert.equal(result.posActions[0].action,'EXIT_NOW');
  assert.equal(result.posActions[0].reason,'FLOW_REVERSAL');assert.equal(result.posActions[0].evidenceRef,'MICROSTRUCTURE');
- assert.ok(sent.questions.pos_1_reason);assert.ok(sent.questions.pos_1_evidence);
+ assert.deepEqual(Object.keys(sent.questions),['pos_1']);
  assert.equal(result.managementTrace.recorded,true);
  const saved=JSON.parse(fs.readFileSync(path.join(root,result.managementTrace.relativeFile),'utf8'));
  assert.deepEqual(saved.body,sent);assert.deepEqual(sent.state.record.openPositions[0].marketLiquidations,position.marketLiquidations);assert.equal(saved.status,'REPLIED');assert.equal(saved.positions[0].id,position.id);
- assert.equal(saved.reply.answers.pos_1.choice,'EXIT_NOW');assert.ok(saved.durationMs>=250);assert.ok(saved.completedAt);
+ assert.equal(saved.reply.answers.pos_1.choice,'EXIT_FLOW');assert.ok(saved.durationMs>=250);assert.ok(saved.completedAt);
  assert.equal(result.posActions[0].managementTrace.requestId,saved.requestId);
  assert.ok(!JSON.stringify(saved).includes('sk-or-v1-'));
 });
-test('legacy missing explanation stays unknown and archival failure never blocks EXIT',async()=>{
- const {root,client}=fixture(async()=>new Response(JSON.stringify({answers:{pos_1:{choice:'EXIT_NOW'}}})));
+test('joint exit remains executable when audit archival fails',async()=>{
+ const {root,client}=fixture(async()=>new Response(JSON.stringify({answers:{pos_1:{choice:'EXIT_EXECUTION'}}})));
  fs.mkdirSync(path.join(root,'logs'));fs.writeFileSync(path.join(root,'logs','management-decisions'),'blocked-directory');
  const result=await client.sovereignSpartacusManage({openPositions:[position]});
  assert.equal(result.ok,true);assert.equal(result.posActions[0].action,'EXIT_NOW');
- assert.equal(result.posActions[0].reason,null);assert.equal(result.posActions[0].reasonStatus,'MISSING');
+ assert.equal(result.posActions[0].reason,'EXECUTION_RISK');assert.equal(result.posActions[0].decision.reasonStatus,'JOINT_CHOICE_LABEL');
  assert.equal(result.managementTrace.recorded,false);assert.equal(result.managementTrace.reason,'MANAGEMENT_TRACE_WRITE_FAILED');
 });
 const spLib=require('../spartacus');

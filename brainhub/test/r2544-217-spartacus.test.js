@@ -276,7 +276,7 @@ test('R2544.217 SPARTACUS: JEV REJECT blocks entry and sovereignSpartacusEntry /
     fetchImpl: async (_u, init) => {
       capturedBody = String(init.body || '');
       const payload = capturedBody.includes('SPARTACUS_MANAGE')
-        ? { answers: { pos_1: { choice: 'TIGHTEN' } }, usage: { cost: 0.001 } }
+        ? { answers: { pos_1: { choice: 'TIGHTEN_PROFIT' } }, usage: { cost: 0.001 } }
         : { answers: { decision: { choice: 'APPROVE', confidence: 0.72 }, p_1r: { probability: 0.68 }, entry_style: { choice: 'SMART_LIMIT' }, leverage: { choice: 'LEV_15' } }, usage: { cost: 0.001 } };
       return {
         ok: true, status: 200,
@@ -542,7 +542,7 @@ test('SPARTACUS fail-closed: Committee can never authorize an entry during JEV o
 
   // mobileStatus projects compact spartacus for Android APK
   const m = mobileStatus({ spartacus: st2 });
-  assert.equal(m.mobileFeatures, 'R2544.238');
+  assert.equal(m.mobileFeatures, 'R2544.239');
   assert.ok(m.spartacus && m.spartacus.cfg && m.spartacus.gears.length === 8);
   assert.ok(Array.isArray(m.spartacus.agents) && m.spartacus.agents.length >= 8, 'agents projected to APK');
   assert.ok(Array.isArray(m.spartacus.universe) && m.spartacus.universe.length === 1, 'universe projected to APK');

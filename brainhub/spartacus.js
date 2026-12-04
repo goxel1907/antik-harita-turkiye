@@ -12,13 +12,38 @@ const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 
-const SPARTACUS_VERSION = 'R2544.238-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.239-SPARTACUS';
 // A +1R-before-stop probability prices a unit-win/unit-loss barrier event.
 // This is an admission proxy, not a forecast of the managed trade's final PnL.
 const EV_WIN_R = 1;
 function spartacusBarrierEdge(p1R,stopPct){
   if(!Number.isFinite(p1R)||p1R<0||p1R>1||!Number.isFinite(stopPct)||stopPct<=0)return null;
   return p1R * EV_WIN_R - (1-p1R) - 0.0012/stopPct;
+}
+function commanderEntryContext({cand,jev,evidence}){
+  const c=evidence?.chartNow||{};
+  return {version:'SP_ENTRY_CONTEXT_V1',source:'SUPPLIED_ENTRY_EVIDENCE',snapshotId:evidence?.snapshotId??null,
+    entryRequestId:jev?.entryTrace?.requestId??null,at:evidence?.timing?.packedAt??null,
+    ownerTF:'15m',side:cand.side,plannedEntry:cand.px,plannedTarget:cand.targetPx,
+    invalidation:{price:cand.stopPx,basis:'OFFERED_PLAN_RISK_STOP',structuralThesisVerified:false},
+    modelForecast:{p1R:jev?.p1R??null,confidence:jev?.confidence??null},
+    independentReasonFamily:jev?.reason??null,reasonIsConditionalExplanation:false,
+    trends:c.trends??null,trendAgainst:c.trendAgainst?.[cand.side]??[],closed15m:c.closed15m??null,
+    nearestBelow:c.below??null,nearestAbove:c.above??null,
+    formations:(evidence?.chart?.formations||[]).slice(0,9).map(x=>({tf:x.tf??null,name:x.name??null,side:x.side??null,status:x.status??null})),
+    flow:evidence?.binance?.takerFlow??null,microState:evidence?.binance?.orderFlow?.[cand.side]?.state??null};
+}
+function managementMicroContext(m,now){
+  const available=m?.available===true,asOf=Number.isFinite(m?.asOf)?m.asOf:null;
+  return {available,source:m?.source??null,asOf,ageMs:asOf!==null&&now>=asOf?now-asOf:null,
+    reason:available?null:(m?.reason||m?.note||'MICRO_OBSERVATION_UNAVAILABLE'),
+    state:m?.state??null,trapReason:m?.trapReason??null,
+    flow:{cvd:{quote:m?.cvdQuote120s??null,trades:m?.cvdTrades120s??null,asOf:m?.cvdAsOf??null,
+      ageMs:m?.cvdAgeMs??null,coverageMs:m?.cvdCoverageMs??null,complete:m?.cvdComplete??null},
+      window30s:m?.flow30s??null,window120s:m?.flow120s??null},
+    l2:{available:!!m?.localL2,summary:m?.localL2??null,depthUsd:m?.l2DepthUsd??null,
+      depthAsOf:m?.depthAsOf??null,spreadBps:m?.spreadBps??null,imbalance:m?.depth20Imbalance??null,
+      absorption:m?.absorption??null,bidWalls:(m?.bidWalls||[]).slice(0,2),askWalls:(m?.askWalls||[]).slice(0,2)}};
 }
 const JEV_EDGE_VERSION = 2;
 const DEFAULT_CFG = {
@@ -1291,7 +1316,7 @@ function createSpartacus({
       entryPrice: ep, signalPx: refPx, scanPx: cand.px, driftBps: driftBps ?? null, slippageBps, spreadBps: liqOk.spreadBps,
       stopPx, initialStopPx: stopPx, targetPx: tickPx(L ? ep * (1 + cand.targetPct) : ep * (1 - cand.targetPct), f.tickSize, L ? 'up' : 'down'),
       nextLiqPx: cand.nextLiqPx ?? null, nextLiqR: cand.nextLiqR ?? null,
-      entryReasonTr: cand.entryReasonTr || null,
+      entryReasonTr: cand.entryReasonTr || null, entryContext:cand.entryContext??null,
       p1R: evInfo?.p1R ?? finite(jev?.p1R), evR: evInfo?.evR ?? null, jevConf: evInfo?.confidence ?? finite(jev?.confidence),
       committeeSummary: commSum, microState: micro?.state || null,
       oiDelta5m: derivatives?.oi?.delta5mPct ?? null, fundingPct: derivatives?.funding?.ratePct ?? null,
@@ -1555,7 +1580,7 @@ function createSpartacus({
       nextLiqR: l.nextLiqR ?? null, p1R: l.p1R ?? null, evR: l.evR ?? null, jevConf: l.jevConf ?? null,
       committeeSummary: l.committeeSummary || null, microState: l.microState || null,
       oiDelta5m: l.oiDelta5m ?? null, fundingPct: l.fundingPct ?? null,
-      entryReasonTr: l.entryReasonTr || null,
+      entryReasonTr: l.entryReasonTr || null, entryContext:l.entryContext??null,
       stopHistory: Array.isArray(l.stopHistory) ? l.stopHistory.slice(-5) : [],
       jevManageLog: Array.isArray(l.jevManageLog) ? l.jevManageLog.slice(-5) : [],
       mfeR: r2((l.bestPct || 0) / (l.slPct || 0.01)), maeR: r2((l.worstPct || 0) / (l.slPct || 0.01)),
@@ -1611,7 +1636,7 @@ function createSpartacus({
 
   async function applyJevManage(id, action, options = {}) {
     const startedAt=clock(),position=lots.get(id);
-    const event={id,sym:position?.sym??null,side:position?.side??null,action,reason:options.reason??null,
+    const event={id,sym:position?.sym??null,side:position?.side??null,action,reason:options.reason??null,decision:options.decision??null,
       evidenceRef:options.evidenceRef??null,startedAt,quoteEvidence:position?.quoteEvidence||null};
     let result;
     try { result=await applyJevManageAction(id,action,options); }
@@ -1627,13 +1652,13 @@ function createSpartacus({
     return result;
   }
 
-  async function applyJevManageAction(id, action, { now = clock(), reason = null, evidenceRef = null, managementTrace = null } = {}) {
+  async function applyJevManageAction(id, action, { now = clock(), reason = null, evidenceRef = null, managementTrace = null, decision = null } = {}) {
     const l = lots.get(id); if (!l || l.status !== 'OPEN') return { ok: false, reason: 'LOT_NOT_OPEN' };
     const act = String(action || '').toUpperCase();
     if (!['HOLD', 'TIGHTEN', 'PARTIAL_TP', 'EXIT_NOW'].includes(act)) return { ok: false, reason: 'JEV_ACTION_INVALID' };
-    l.lastJev = { action: act, at: now, reason: reason || null, evidenceRef, requestId:managementTrace?.requestId||null };
+    l.lastJev = { action: act, at: now, reason: reason || null, evidenceRef, decision, requestId:managementTrace?.requestId||null };
     if (!Array.isArray(l.jevManageLog)) l.jevManageLog = [];
-    l.jevManageLog.push({ at: now, action: act, pnlR: r2((l.curPct || 0) / (l.slPct || 0.01)), reason: reason || null, evidenceRef, requestId:managementTrace?.requestId||null });
+    l.jevManageLog.push({ at: now, action: act, pnlR: r2((l.curPct || 0) / (l.slPct || 0.01)), reason: reason || null, evidenceRef, decision, requestId:managementTrace?.requestId||null });
     if (l.jevManageLog.length > 8) l.jevManageLog = l.jevManageLog.slice(-8);
     saveOpen();
     if (act === 'EXIT_NOW') return closeLot(l, 'JEV_CIK');
@@ -1727,14 +1752,15 @@ function createSpartacus({
           const framesByLot = new Map();
           for (const l of due) l.lastJevAttemptAt = now;
           const openList = await Promise.all(due.map(async l => {
-            let chartPulse = null;
+            let chartPulse = null, microContext=managementMicroContext(null,clock());
             if (typeof fetchFrames === 'function') {
               try {
                 const fr = await fetchFrames(l.sym);
                 const k5 = normCandles(fr?.['5m']), k15 = normCandles(fr?.['15m']);
                 const a5 = Array.isArray(k5) && k5.length >= 20 ? engine.structure(k5, '5m') : null;
                 const a15 = Array.isArray(k15) && k15.length >= 20 ? engine.structure(k15, '15m') : null;
-                const mLive = typeof microstructureOf === 'function' ? await Promise.resolve(microstructureOf(l.sym, l.side, null)).catch(() => null) : null;
+                const mLive = typeof microstructureOf === 'function' ? await Promise.resolve(microstructureOf(l.sym, l.side, null)).catch(() => ({available:false,reason:'MICRO_OBSERVATION_FAILED'})) : {available:false,reason:'MICRO_PROVIDER_UNAVAILABLE'};
+                microContext=managementMicroContext(mLive,clock());
                 framesByLot.set(l.id, fr);
                 chartPulse = {
                   m5Trend: a5?.trend || null, m15Trend: a15?.trend || null,
@@ -1743,12 +1769,14 @@ function createSpartacus({
                   m15Closed: k15?.length ? { at: k15.at(-1).closeTime, open: k15.at(-1).open, high: k15.at(-1).high, low: k15.at(-1).low, close: k15.at(-1).close } : null,
                   m5Candle: a5?.candle ? { dir: a5.candle.direction, bodyPct: a5.candle.bodyPct, upWick: a5.candle.upperWickPct, loWick: a5.candle.lowerWickPct } : null,
                   rsi15: a15?.rsi14 ?? null,
+                  levels:{buySideLiquidity:a15?.buySideLiquidity??null,sellSideLiquidity:a15?.sellSideLiquidity??null,
+                    fvg:(a15?.recentFairValueGaps||[]).slice(-3),swingStructure:a15?.swingStructure??null},
                   microState: mLive?.state || null, cvd120s: mLive?.cvdQuote120s ?? null
                 };
               } catch {}
             }
             return {
-              id: l.id, sym: l.sym, side: l.side, setup: l.setup, ageSec: Math.round((now - l.openedAt) / 1000),
+              id: l.id, sym: l.sym, side: l.side, setup: l.setup, entryContext:l.entryContext??{available:false,reason:'ENTRY_CONTEXT_NOT_RECORDED'},microContext, ageSec: Math.round((now - l.openedAt) / 1000),
               entry: l.entryPrice, curPx: l.curPx, stopPx: l.stopPx, targetPx: l.targetPx ?? null,
               stopPhase: l.stopPhase, partialDone: l.partialDone,
               pnlPct: r2((l.curPct || 0) * 100), pnlR: r2((l.curPct || 0) / l.slPct), mfeR: r2((l.bestPct || 0) / l.slPct),
@@ -1772,7 +1800,7 @@ function createSpartacus({
               telemetry.jevOk++;
               if(res.managementTrace?.recorded===false)telemetry.managementAuditFailures=(telemetry.managementAuditFailures||0)+1;
               for (const act of res.posActions || []) await applyJevManage(act.id, act.action, {
-                now:clock(),reason:act.reason??null,evidenceRef:act.evidenceRef??null,managementTrace:act.managementTrace||res.managementTrace||null});
+                now:clock(),reason:act.reason??null,evidenceRef:act.evidenceRef??null,managementTrace:act.managementTrace||res.managementTrace||null,decision:act.decision??null});
             }
           } catch {}
         }
@@ -2001,6 +2029,7 @@ function createSpartacus({
       block('SPARTACUS_COMMANDER_POLICY_CHANGED',sym);
       return true;
     }
+    cand.entryContext=commanderEntryContext({cand,jev,evidence});
     await executeApprovedEntry({sym,uRow,cand,signalClosedAt:closedAt,jev,evInfo,
       gx:cand.side==='LONG'?gx?.L:gx?.S,micro:cand.side==='LONG'?longFlow:shortFlow,
       liq:latestLiq,deriv,comm:committee,entryStyle,levWant:policy.leverage,commanderPermit});
@@ -2334,7 +2363,7 @@ function createSpartacus({
         p1R: l.p1R ?? null, evR: l.evR ?? null, jevConf: l.jevConf ?? null,
         committeeSummary: l.committeeSummary || null, microState: l.microState || null,
         oiDelta5m: l.oiDelta5m ?? null, fundingPct: l.fundingPct ?? null,
-        entryReasonTr: l.entryReasonTr || null,
+        entryReasonTr: l.entryReasonTr || null, entryContext:l.entryContext??null,
         stopPhase: l.stopPhase, stopMoves: l.stopMoves, partialDone: l.partialDone,
         stopHistory: Array.isArray(l.stopHistory) ? l.stopHistory.slice(-4) : [],
         jevManageLog: Array.isArray(l.jevManageLog) ? l.jevManageLog.slice(-4) : [],
@@ -2364,6 +2393,6 @@ function createSpartacus({
 module.exports = { spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
   parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext,
   commanderChartNow,
-  spartacusBarrierEdge, createSpartacus, createSpartacusBrain, evaluateCandidate, extractHumanChart, liquidityCheck, loadCleanKnowledge,
+  commanderEntryContext, managementMicroContext, spartacusBarrierEdge, createSpartacus, createSpartacusBrain, evaluateCandidate, extractHumanChart, liquidityCheck, loadCleanKnowledge,
   readConfig, writeConfig, normalizeConfig, DEFAULT_CFG, TRAIL, SETUP_TYPES, SPARTACUS_VERSION
 };
