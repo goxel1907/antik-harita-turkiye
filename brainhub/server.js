@@ -11,7 +11,7 @@ const pipeline=require('./pipeline');
 const {openStore}=require('./store');
 const {createLiveController}=require('./live-controller');
 const {createAnlikLane}=require('./anlik-hat'); // R2544.198 ANLIK HAT (gölge, emir yok)
-const {createSpartacus,parseSpartacusFrame,parseSpartacusBookTicker,expectedFrameClose}=require('./spartacus'); // R2544.217 SPARTACUS tek ana strateji & beyin
+const {createSpartacus,parseSpartacusFrame,parseSpartacusBookTicker,expectedFrameClose,scoreEarlyTop3Ignition}=require('./spartacus'); // R2544.217 SPARTACUS tek ana strateji & beyin
 const {createJevClient}=require('./jev-decision');
 const {createCommitteeFallback}=require('./decision-failover');
 const {createOpenRouterFreeWorker}=require('./openrouter-free-worker');
@@ -1823,8 +1823,11 @@ function spartacusJevStatus(){
     return {configured:l.configured===true,model:l.model||null,ok:l.configured===true&&b.budgetCallBlocked!==true,budgetBlocked:b.budgetCallBlocked===true||b.canReserveNextCall===false,remainingUsd:b.remainingUsd??null,spentUsd:b.spentUsd??null,dailyCapUsd:b.dailyCapUsd??null,failoverWired:l.decisionFailover?.wired===true};
   }catch{return {configured:false,ok:false};}
 }
+const spUniverseHistory=new Map();
+let spLastBgScanAt=0;
 async function spartacusFetchUniverse(c){
   const r=await (await fetch('https://fapi.binance.com/fapi/v1/ticker/24hr',{signal:AbortSignal.timeout(8000)})).json();
+  const now=Date.now();
   const ok=(Array.isArray(r)?r:[]).filter(x=>/USDT$/.test(x.symbol)&&Number(x.quoteVolume)>=c.minQuoteVolume)
     .map(x=>{
       const high=Number(x.highPrice),low=Number(x.lowPrice);
@@ -1832,30 +1835,56 @@ async function spartacusFetchUniverse(c){
     });
   const bySym=new Map(ok.map(x=>[x.symbol,x]));
   const sorted=[...ok].sort((a,b)=>Number(b.priceChangePercent)-Number(a.priceChangePercent));
+  for(let i=0;i<sorted.length;i++){
+    const x=sorted[i],px=Number(x.lastPrice),qv=Number(x.quoteVolume);
+    if(!(px>0))continue;
+    let arr=spUniverseHistory.get(x.symbol);
+    if(!arr){arr=[];spUniverseHistory.set(x.symbol,arr);}
+    if(!arr.length||now-arr[arr.length-1].at>=20000)arr.push({at:now,rank:i+1,px,qv});
+    while(arr.length&&(now-arr[0].at>900000||arr.length>12))arr.shift();
+  }
+  if(spUniverseHistory.size>600){for(const k of [...spUniverseHistory.keys()].slice(0,100))if(!bySym.has(k))spUniverseHistory.delete(k);}
+  const scanData=scanner.lastScan?.()||null;
+  if((!scanData||Number(scanData.cacheAgeMs)>90000)&&now-spLastBgScanAt>60000){
+    spLastBgScanAt=now;
+    Promise.resolve().then(()=>scanner.scan?.()).catch(()=>{});
+  }
+  const preMoveHits=scanner.readPreMoveHits?.()||{};
   const out=[],seen=new Set();
-  const lad=scanner.lastScan?.()?.gainerLadder||null;
+  const lad=scanData?.gainerLadder||null;
   const apRows=Array.isArray(lad?.approach)?lad.approach:[];
   const ladRows=Array.isArray(lad?.rows)?lad.rows:[];
   const ladBySym=new Map(ladRows.map(row=>[row.symbol,row]));
-  // 1) TOP 6 GAINERS (yükseliş devamı LONG + tepe dönüşü erken SHORT)
+  // 1) TOP 6 GAINERS (yükseliş devamı / tepe dönüşü)
   for(let i=0;i<Math.min(6,sorted.length);i++){
     const x=sorted[i]; seen.add(x.symbol);
     const ladRow=ladBySym.get(x.symbol);
     out.push({...x,tier:'TOP6',rank:i+1,velocity:ladRow?.velocity??0,approach:i<3?'TOP3_LIDER':'TOP6_LIDER'});
   }
-  // 2) TOP 1-2-3 / TOP 6 ADAYLARI (erken yükseliş radarı: approach + tırmanan hız + sıra 7-24)
+  // 2A) ERKEN TOP-3 / SIKIŞMA ATEŞLEME HAVUZU (4 slot — henüz şişmemiş -2.5%..+11.5% LONG patlama adayları)
+  const rankMap=new Map(sorted.map((x,i)=>[x.symbol,i+1]));
+  const ignitionPool=sorted.filter(x=>!seen.has(x.symbol)).map(x=>{
+    const hit=scoreEarlyTop3Ignition({ticker:x,histRows:spUniverseHistory.get(x.symbol)||[],scanData,preMoveHit:preMoveHits[x.symbol]||null});
+    return {x,hit,rank:rankMap.get(x.symbol)||null};
+  }).filter(z=>z.hit.eligible).sort((a,b)=>b.hit.score-a.hit.score);
+  for(const z of ignitionPool){
+    if(out.length>=10)break;
+    seen.add(z.x.symbol);
+    out.push({...z.x,tier:'ADAY',rank:z.rank,velocity:z.hit.rankJump||0,approach:z.hit.approach,ignitionScore:z.hit.score,shortGainPct:z.hit.shortGainPct,rankJump:z.hit.rankJump});
+  }
+  // 2B) POTANSİYEL TOP 6 TIRMANICILARI (4 slot — toplam 8 ADAY -> 6+8 = 14)
   const addAday=(sym,meta={})=>{
-    if(out.length>=12||seen.has(sym))return;
+    if(out.length>=14||seen.has(sym))return;
     const tk=bySym.get(sym); if(!tk)return;
     seen.add(sym);
-    out.push({...tk,tier:'ADAY',rank:meta.rank??null,velocity:meta.velocity??null,approach:meta.approach||'TOP6_ADAY'});
+    out.push({...tk,tier:'ADAY',rank:meta.rank??rankMap.get(sym)??null,velocity:meta.velocity??null,approach:meta.approach||'POTANSIYEL_TOP6'});
   };
   for(const a of apRows)addAday(a.symbol,{rank:a.rank,velocity:a.velocity,approach:a.approach||'TOP3_CANDIDATE'});
   for(const row of [...ladRows].filter(x=>Number(x.velocity)>0).sort((a,b)=>Number(b.velocity)-Number(a.velocity)))addAday(row.symbol,{rank:row.rank,velocity:row.velocity,approach:'HIZLA_TIRMANIYOR'});
-  for(let i=6;i<Math.min(24,sorted.length)&&out.length<12;i++){
-    const x=sorted[i]; if(Number(x.priceChangePercent)>0)addAday(x.symbol,{rank:i+1,velocity:null,approach:'TOP6_ADAY'});
+  for(let i=6;i<Math.min(28,sorted.length)&&out.length<14;i++){
+    const x=sorted[i]; if(Number(x.priceChangePercent)>0)addAday(x.symbol,{rank:i+1,velocity:null,approach:'POTANSIYEL_TOP6'});
   }
-  // 3) Gün içi fiyat aralığı geniş dönüş/kırılım adayları, ortak hacim tabanıyla.
+  // 3) VOLATIL DÖNÜŞ / KIRILIM ADAYLARI (son 2 slot -> toplam 16)
   const volCand=ok.filter(x=>!seen.has(x.symbol)&&x.rngPct!==null)
     .sort((a,b)=>b.rngPct-a.rngPct);
   for(const x of volCand){
@@ -3050,7 +3079,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.248';
+const RUNTIME_RELEASE='R2544.249';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);
