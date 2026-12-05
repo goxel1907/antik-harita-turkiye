@@ -20,6 +20,9 @@ test('relative return uses identical closed candles rather than different six-ba
  assert.ok(Math.abs(r.frames['5m'].excessReturnPp-4)<1e-10);
  assert.ok(Math.abs(r.frames['15m'].excessReturnPp-4)<1e-10);
  assert.equal(r.frames['5m'].assetReturnPct,2);
+ const preProj=structuredClone(ctx);preProj.coreFrames['5m'].fresh=false;preProj.coreFrames['15m'].fresh=false;
+ assert.equal(benchmarkComparison(preProj,now).frames['5m'].available,true);
+ assert.equal(benchmarkComparison(preProj,now).frames['15m'].available,true);
  const bad=structuredClone(ctx);bad.global.btc.frames['5m'].closedCandle.openTime--;
  assert.equal(benchmarkComparison(bad,now).frames['5m'].available,false);
  const stale=structuredClone(ctx);stale.coreFrames['5m']=frame(100,102,300000,closeTime-300000);

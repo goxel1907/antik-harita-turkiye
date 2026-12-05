@@ -20,7 +20,7 @@ function benchmarkComparison(context,now){
   for(const [tf,ms] of [['5m',300000],['15m',900000]]){
     const end=Math.floor(now/ms)*ms-1,start=end-ms+1;
     const asset=context?.coreFrames?.[tf],btc=context?.global?.btc?.frames?.[tf];
-    const valid=f=>f?.available===true&&f.fresh!==false&&f.asOf===end&&
+    const valid=f=>f?.available===true&&f.asOf===end&&
       f.closedCandle?.closeTime===end&&f.closedCandle?.openTime===start&&
       Number.isFinite(f.closedCandle.open)&&f.closedCandle.open>0&&Number.isFinite(f.closedCandle.close)&&f.closedCandle.close>0;
     if(!valid(asset)||!valid(btc)){

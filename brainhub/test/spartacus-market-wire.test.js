@@ -12,7 +12,7 @@ test('exchange identity and aligned BTC comparison reach the actual fetch and ex
   openTime:Math.floor(now/ms)*ms-(64-i)*ms,closeTime:Math.floor(now/ms)*ms-(63-i)*ms-1,
   open:100,high:100.6,low:99.4,close:100,volume:10000
  }))]));
- const analyses=Object.fromEntries(Object.entries(frames).map(([tf,k])=>[tf,{...engine.structure(k,tf),fresh:true}]));
+ const analyses=Object.fromEntries(Object.entries(frames).map(([tf,k])=>[tf,engine.structure(k,tf)]));
  const btc=Object.fromEntries(Object.entries(analyses).map(([tf,f])=>[tf,{...f,closedCandle:{...f.closedCandle,open:100,close:99}}]));
  const quote={bid:100,ask:100.01,bidQty:2000,askQty:2000};let sent,requests=0,mutations=0;
  const client=createJevClient({root,clock:()=>now,apiKey:'sk-or-v1-'+'x'.repeat(40),fetchImpl:async(_url,init)=>{
