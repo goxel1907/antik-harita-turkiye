@@ -1833,15 +1833,17 @@ async function spartacusFetchUniverse(c){
   const bySym=new Map(ok.map(x=>[x.symbol,x]));
   const sorted=[...ok].sort((a,b)=>Number(b.priceChangePercent)-Number(a.priceChangePercent));
   const out=[],seen=new Set();
-  // 1) TOP 6 GAINERS (yükseliş devamı LONG + tepe dönüşü erken SHORT)
-  for(let i=0;i<Math.min(6,sorted.length);i++){
-    const x=sorted[i]; seen.add(x.symbol);
-    out.push({...x,tier:'TOP6',rank:i+1,velocity:null,approach:null});
-  }
-  // 2) TOP 1-2-3 / TOP 6 ADAYLARI (erken yükseliş radarı: approach + tırmanan hız + sıra 7-24)
   const lad=scanner.lastScan?.()?.gainerLadder||null;
   const apRows=Array.isArray(lad?.approach)?lad.approach:[];
   const ladRows=Array.isArray(lad?.rows)?lad.rows:[];
+  const ladBySym=new Map(ladRows.map(row=>[row.symbol,row]));
+  // 1) TOP 6 GAINERS (yükseliş devamı LONG + tepe dönüşü erken SHORT)
+  for(let i=0;i<Math.min(6,sorted.length);i++){
+    const x=sorted[i]; seen.add(x.symbol);
+    const ladRow=ladBySym.get(x.symbol);
+    out.push({...x,tier:'TOP6',rank:i+1,velocity:ladRow?.velocity??0,approach:i<3?'TOP3_LIDER':'TOP6_LIDER'});
+  }
+  // 2) TOP 1-2-3 / TOP 6 ADAYLARI (erken yükseliş radarı: approach + tırmanan hız + sıra 7-24)
   const addAday=(sym,meta={})=>{
     if(out.length>=12||seen.has(sym))return;
     const tk=bySym.get(sym); if(!tk)return;
@@ -1918,12 +1920,13 @@ function spartacusMicrostructure(sym,side,deriv=null){
     const snap=market.marketStream?.snapshot?.(sym);
     const rest=market.cachedRestDepth?.(sym)||null;
     const restCvd=market.cachedRestCvd120?.(sym)||null;
-    const rawL2=snap?.localL2?.available?snap.localL2:null;
+    const restL2=market.cachedRestL2Depth?.(sym)||null;
+    const rawL2=snap?.localL2&&(snap.localL2.available||(Number(snap.localL2.bidNotional)>0&&Number(snap.localL2.askNotional)>0))?snap.localL2:null;
     const finitePos=(a,b)=>{const x=Number(a),y=Number(b);return Number.isFinite(x)&&Number.isFinite(y)&&x>0&&y>0?Number(Math.min(x,y).toFixed(2)):null;};
     if(!snap||!snap.available){
-      if(!rest&&!rawL2)return {available:false,source:snap?.source??'BINANCE_WS',asOf:snap?.asOf??null,ageMs:snap?.ageMs??null,reason:snap?.reason??'STREAM_WARMING'};
+      if(!rest&&!rawL2&&!restL2)return {available:false,source:snap?.source??'BINANCE_WS',asOf:snap?.asOf??null,ageMs:snap?.ageMs??null,reason:snap?.reason??'STREAM_WARMING'};
       const depth20Usd=finitePos(rest?.bidNotional??rest?.depthSoftContext?.bidTotalUsd,rest?.askNotional??rest?.depthSoftContext?.askTotalUsd);
-      const l2DepthUsd=finitePos(rawL2?.bidNotional,rawL2?.askNotional);
+      const l2DepthUsd=finitePos(rawL2?.bidNotional,rawL2?.askNotional)??finitePos(restL2?.bidNotional,restL2?.askNotional);
       const hasWsTrades=Number(snap?.cvdTrades120s)>0&&snap?.cvdQuote120s!=null;
       const nowMs=Date.now();
       const cvdQuote120s=hasWsTrades?snap.cvdQuote120s:(restCvd?.cvdQuote??null);
@@ -1934,19 +1937,24 @@ function spartacusMicrostructure(sym,side,deriv=null){
       const cvdAgeMs=hasWsTrades?(snap.cvdAgeMs??null):(Number.isFinite(cvdAsOf)&&nowMs>=cvdAsOf?nowMs-cvdAsOf:null);
       const w30=snap?.orderFlow?.windows?.['30s'],w120=snap?.orderFlow?.windows?.['120s'];
       const soft=rest?.depthSoftContext||{};
+      const fallbackL2=rawL2
+        ? {ofi:rawL2.multiLevelOfi??null,depth:rawL2.depthImbalance??restL2?.imbalance??null,conf:rawL2.confidence??0.5,source:'LOCAL_L2_SEEDED'}
+        : (restL2?{ofi:null,depth:restL2.imbalance??null,conf:0.5,source:restL2.source||'REST_DEPTH500_30BPS'}:null);
       return {
         available:true,state:'NEUTRAL',trapReason:null,l2DepthUsd,depth20Usd,
-        source:rest?'BINANCE_REST_DEPTH20_FALLBACK':(snap?.source??'BINANCE_WS'),
-        asOf:rest?.at??snap?.asOf??null,depthAsOf:rest?.at??null,
+        source:rest?'BINANCE_REST_DEPTH20_FALLBACK':(restL2?restL2.source:(snap?.source??'BINANCE_WS')),
+        asOf:rest?.at??restL2?.at??snap?.asOf??null,depthAsOf:rest?.at??restL2?.at??null,
         cvdAsOf,cvdAgeMs,cvdCoverageMs,cvdComplete,preEntry:null,
         spreadBps:rest?.spreadBps??snap?.spreadBps??null,
-        depth20Imbalance:rest?.depth20Imbalance??null,
-        localL2:rawL2?{ofi:rawL2.multiLevelOfi,depth:rawL2.depthImbalance,conf:rawL2.confidence}:null,
+        depth20Imbalance:rest?.depth20Imbalance??restL2?.imbalance??null,
+        localL2:fallbackL2,
         cvdQuote120s,cvdTrades120s,
         flow30s:w30&&w30.trades>0?{buyRatio:w30.buyRatio??null,sellRatio:w30.sellRatio??null,priceMoveBps:w30.priceMoveBps??null,trades:w30.trades}:null,
         flow120s:w120&&w120.trades>0?{buyRatio:w120.buyRatio??null,sellRatio:w120.sellRatio??null,priceMoveBps:w120.priceMoveBps??null,trades:w120.trades}:null,
         wallPressure:soft.wallPressure??null,bidWallShare:soft.bidWallShare??null,askWallShare:soft.askWallShare??null,micropriceBps:soft.micropriceBps??null,
-        absorption:null,possibleLiquidityPulls:[],replenishment:[],bidWalls:[],askWalls:[],
+        absorption:null,possibleLiquidityPulls:[],replenishment:[],
+        bidWalls:Array.isArray(restL2?.bidWalls)?restL2.bidWalls:[],
+        askWalls:Array.isArray(restL2?.askWalls)?restL2.askWalls:[],
         liqCascade:snap?.observedLiquidations?.cascade?.available?snap.observedLiquidations.cascade:null,
         semantics:'BINANCE_REST_DEPTH20_AND_AGGTRADES_FALLBACK_WHILE_WS_WARMS'
       };
@@ -1974,7 +1982,7 @@ function spartacusMicrostructure(sym,side,deriv=null){
     const depth20Usd=Number.isFinite(d20Bid)&&Number.isFinite(d20Ask)&&d20Bid>0&&d20Ask>0?Number(Math.min(d20Bid,d20Ask).toFixed(2)):null;
     const l2Bid=mm?.localL2?.available?Number(mm.localL2.bidNotional):NaN;
     const l2Ask=mm?.localL2?.available?Number(mm.localL2.askNotional):NaN;
-    const l2DepthUsd=finitePos(Number.isFinite(l2Bid)?l2Bid:rawL2?.bidNotional,Number.isFinite(l2Ask)?l2Ask:rawL2?.askNotional);
+    const l2DepthUsd=finitePos(Number.isFinite(l2Bid)?l2Bid:rawL2?.bidNotional,Number.isFinite(l2Ask)?l2Ask:rawL2?.askNotional)??finitePos(restL2?.bidNotional,restL2?.askNotional);
     const nowMs=Date.now();
     const cvdQuote120s=snap.cvdQuote120s??restCvd?.cvdQuote??null;
     const cvdTrades120s=(snap.cvdTrades120s||0)>0?snap.cvdTrades120s:(restCvd?.trades??snap.cvdTrades120s??null);
@@ -1982,19 +1990,26 @@ function spartacusMicrostructure(sym,side,deriv=null){
     const cvdAgeMs=snap.cvdAgeMs??(Number.isFinite(cvdAsOf)&&nowMs>=cvdAsOf?nowMs-cvdAsOf:null);
     const cvdCoverageMs=snap.cvdQuote120s!=null?snap.cvdCoverageMs:(restCvd?.coverageMs??snap.cvdCoverageMs??null);
     const cvdComplete=snap.cvdQuote120s!=null?snap.cvdComplete:(restCvd?.complete??snap.cvdComplete??null);
+    const localL2Out=mm?.localL2?.available
+      ? {ofi:mm.localL2.multiLevelOfi,depth:mm.localL2.depthImbalance,conf:mm.localL2.confidence}
+      : (rawL2
+          ? {ofi:rawL2.multiLevelOfi??null,depth:rawL2.depthImbalance??restL2?.imbalance??null,conf:rawL2.confidence??0.5,source:'LOCAL_L2_SEEDED'}
+          : (restL2?{ofi:null,depth:restL2.imbalance??null,conf:0.5,source:restL2.source||'REST_DEPTH500_30BPS'}:null));
+    const bidWallsOut=Array.isArray(dyn.bidWalls)&&dyn.bidWalls.length?dyn.bidWalls.slice(0,2):(Array.isArray(restL2?.bidWalls)?restL2.bidWalls:[]);
+    const askWallsOut=Array.isArray(dyn.askWalls)&&dyn.askWalls.length?dyn.askWalls.slice(0,2):(Array.isArray(restL2?.askWalls)?restL2.askWalls:[]);
     return {
-      available:true,state,trapReason,l2DepthUsd,depth20Usd,source:snap.source??null,asOf:snap.asOf??null,depthAsOf:snap.depthAsOf??rest?.at??null,
+      available:true,state,trapReason,l2DepthUsd,depth20Usd,source:snap.source??null,asOf:snap.asOf??null,depthAsOf:snap.depthAsOf??rest?.at??restL2?.at??null,
       cvdAsOf,cvdAgeMs,cvdCoverageMs,cvdComplete,
       preEntry:sideEv?{state:sideEv.state,supportIndex:sideEv.supportIndex,trapRiskIndex:sideEv.trapRiskIndex,netEvidence:sideEv.netEvidence,reliability:pre.reliability?.quality||null,top:(sideEv.components||[]).slice(0,3).map(c=>`${c.id}:${c.value}`)}:null,
-      spreadBps:snap.spreadBps??rest?.spreadBps??null,depth20Imbalance:snap.depth20Imbalance??rest?.depth20Imbalance??null,
-      localL2:mm?.localL2?.available?{ofi:mm.localL2.multiLevelOfi,depth:mm.localL2.depthImbalance,conf:mm.localL2.confidence}:null,
+      spreadBps:snap.spreadBps??rest?.spreadBps??null,depth20Imbalance:snap.depth20Imbalance??rest?.depth20Imbalance??restL2?.imbalance??null,
+      localL2:localL2Out,
       cvdQuote120s,cvdTrades120s,
       flow30s:f30?{buyRatio:f30.buyRatio??null,sellRatio:f30.sellRatio??null,priceMoveBps:f30.priceMoveBps??null,trades:f30.trades??0}:null,
       flow120s:f120?{buyRatio:f120.buyRatio??null,sellRatio:f120.sellRatio??null,priceMoveBps:f120.priceMoveBps??null,trades:f120.trades??0}:null,
       wallPressure:soft.wallPressure??null,bidWallShare:soft.bidWallShare??null,askWallShare:soft.askWallShare??null,micropriceBps:soft.micropriceBps??null,
       absorption:abs,possibleLiquidityPulls:pulls,replenishment:repl,
-      bidWalls:Array.isArray(dyn.bidWalls)?dyn.bidWalls.slice(0,2):[],
-      askWalls:Array.isArray(dyn.askWalls)?dyn.askWalls.slice(0,2):[],
+      bidWalls:bidWallsOut,
+      askWalls:askWallsOut,
       liqCascade:snap.observedLiquidations?.cascade?.available?snap.observedLiquidations.cascade:null,
       semantics:'HEURISTIC_PUBLIC_L2_AGGTRADE_FOOTPRINT_NOT_MM_IDENTITY'
     };
@@ -2004,10 +2019,14 @@ function spartacusLiquidations(sym,px){
   try{
     const cl=market.liquidationHistory?.clusters?.(sym,px)||null;
     const wsObs=market.marketStream?.snapshot?.(sym)?.observedLiquidations||null;
+    const clusters=Array.isArray(cl?.clusters)?cl.clusters:[];
+    const refPx=Number(px),hasPx=Number.isFinite(refPx)&&refPx>0;
+    const above=Array.isArray(cl?.above)?cl.above:clusters.filter(c=>hasPx?Number(c.price)>refPx:Number(c.distPct)>0).sort((a,b)=>Number(a.price)-Number(b.price));
+    const below=Array.isArray(cl?.below)?cl.below:clusters.filter(c=>hasPx?Number(c.price)<=refPx:Number(c.distPct)<=0).sort((a,b)=>Number(b.price)-Number(a.price));
     return {
-      events24h:cl?.totalEvents??0,
-      above24h:cl?.above?.slice(0,3)||[],
-      below24h:cl?.below?.slice(0,3)||[],
+      events24h:cl?.totalEvents??cl?.count??0,
+      above24h:above.slice(0,3),
+      below24h:below.slice(0,3),
       ws15m:wsObs&&wsObs.count>0?{count:wsObs.count,longQuote:wsObs.longLiquidatedQuote,shortQuote:wsObs.shortLiquidatedQuote,cascade:wsObs.cascade?.available?wsObs.cascade:null,zones:(wsObs.zones||[]).slice(0,3)}:null,
       marketOverlay:market.compactLiquidationContext(market.positionLiquidations(sym,px)),semantics:'OBSERVED_BINANCE_FORCE_ORDER_ONLY'
     };
@@ -2050,7 +2069,14 @@ const spartacus=createSpartacus({
   liquidationsOf:spartacusLiquidations,
   derivativesOf:spartacusDerivatives,
   commanderMarket:async sym=>{
-    const [symbol,global]=await Promise.all([market.symbolContext(sym),market.globalContext().catch(()=>null)]);
+    market.marketStream?.ensureLocalL2?.(sym,{priority:'BURST',leaseMs:45000});
+    const l2Now=market.marketStream?.snapshot?.(sym)?.localL2;
+    const needRestL2=!(Number(l2Now?.bidNotional)>0&&Number(l2Now?.askNotional)>0);
+    const [symbol,global]=await Promise.all([
+      market.symbolContext(sym),
+      market.globalContext().catch(()=>null),
+      needRestL2&&typeof market.ensureRestL2Depth==='function'?market.ensureRestL2Depth(sym).catch(()=>null):Promise.resolve(null)
+    ]);
     const micro=symbol.microstructure;
     const livePrice=micro?.bid>0&&micro?.ask>=micro.bid?(micro.bid+micro.ask)/2:symbol.timeframes?.['15m']?.close;
     return marketPacket({...symbol,frames:symbol.timeframes,global,livePrice,liquidationContext:micro?.observedLiquidations});
@@ -3024,7 +3050,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.247';
+const RUNTIME_RELEASE='R2544.248';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

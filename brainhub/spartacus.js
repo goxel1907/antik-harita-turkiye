@@ -13,7 +13,7 @@ const top3Lib = require('./top3-hunter');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 
-const SPARTACUS_VERSION = 'R2544.247-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.248-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -659,35 +659,166 @@ function evaluateCandidate({ sym, frames, ticker = null, cfg = DEFAULT_CFG, now 
   return { ok: true, best: candidates[0], all: candidates, humanChart };
 }
 
-function buildCommanderPlans({ sym, frames, book, cfg, now, blocked = {} }) {
+function buildCommanderPlans({ sym, frames, book, cfg, now, blocked = {}, humanChart = null }) {
   const bars = (normCandles(frames?.['15m']) || []).filter(c => c.closeTime < now);
   const last = bars.at(-1);
   if (bars.length < 25 || last?.closeTime !== expectedFrameClose('15m', now)) return [];
   const atr = fiboLib.atrSeries(bars, 14).at(-1);
-  const plans = [];
-  for (const side of ['LONG', 'SHORT']) {
+  const k5 = (normCandles(frames?.['5m']) || []).filter(c => c.closeTime < now);
+  const k5Fresh = k5.length >= 20 && k5.at(-1)?.closeTime === expectedFrameClose('5m', now);
+  const atr5 = k5.length >= 15 ? fiboLib.atrSeries(k5, 14).at(-1) : null;
+  let lazyChart = humanChart;
+  const getHumanChart = () => {
+    if (lazyChart) return lazyChart;
+    try {
+      const a15 = engine.structure(bars, '15m');
+      lazyChart = extractHumanChart({ '15m': a15 }, fiboLib.fiboZones(bars), book?.bid > 0 ? (book.bid + book.ask) / 2 : last.close);
+    } catch { lazyChart = null; }
+    return lazyChart;
+  };
+  const evaluateAnchor = (side, px, stopBasis, boundary, atrFloor) => {
     const long = side === 'LONG', direction = long ? 1 : -1;
-    if (long ? !cfg.longEnabled : !cfg.shortEnabled) { blocked[side]='OFFICE_DIRECTION_DISABLED'; continue; }
-    const px = long ? book?.ask : book?.bid;
-    const boundary = long ? last.low * 0.9985 : last.high * 1.0015;
     const rawRisk = direction * (px - boundary);
-    if (!(px > 0 && rawRisk > 0)) { blocked[side]='INVALID_STOP_SIDE'; continue; }
-    const stopPct = Math.max(rawRisk / px, (atr > 0 ? atr * 1.1 / px : 0), cfg.minStopPct);
+    if (!(px > 0 && rawRisk > 0)) return { ok: false, reason: 'INVALID_STOP_SIDE' };
+    const stopPct = Math.max(rawRisk / px, atrFloor, cfg.minStopPct);
     const safeLev = safeLeverage(cfg.leverage, stopPct, cfg.leverage);
-    if (!(stopPct <= cfg.maxStopPct)) { blocked[side]='STOP_OUT_OF_LIMITS'; continue; }
-    if (safeLev !== cfg.leverage) { blocked[side]='PANEL_LEVERAGE_UNSAFE_FOR_STOP'; continue; }
+    if (!(stopPct <= cfg.maxStopPct)) return { ok: false, reason: 'STOP_OUT_OF_LIMITS' };
+    if (safeLev !== cfg.leverage) return { ok: false, reason: 'PANEL_LEVERAGE_UNSAFE_FOR_STOP' };
     const pool = paCore.nextLiquidity(bars, bars.length - 1, side, px);
     const nextLiqR = pool ? Math.abs(pool.price - px) / (px * stopPct) : null;
-    if (nextLiqR !== null && nextLiqR < cfg.minLiqRoomR) { blocked[side]='INSUFFICIENT_LIQUIDITY_ROOM'; continue; }
+    if (nextLiqR !== null && nextLiqR < cfg.minLiqRoomR) return { ok: false, reason: 'INSUFFICIENT_LIQUIDITY_ROOM' };
     const targetPct = stopPct * cfg.minRR;
-    plans.push({
-      sym, side, setup: 'JEV_COMMANDER_15M', ownerTF: '15m', closedAt: last.closeTime, safeLev,
-      px, stopPct, stopPx: px * (1 - direction * stopPct), targetPct, targetPx: px * (1 + direction * targetPct),
-      nextLiqPx: pool?.price ?? null, nextLiqR: nextLiqR === null ? null : r2(nextLiqR),
-      entryReasonTr: 'JEV Komutan • kapanmış 15 dk yapısına dayalı emir geometrisi'
-    });
+    const feeRt = cfg.entryMode === 'SMART_LIMIT' ? 0.0006 : 0.0012;
+    return {
+      ok: true,
+      plan: {
+        sym, side, setup: 'JEV_COMMANDER_15M', ownerTF: '15m', stopBasis, closedAt: last.closeTime, safeLev,
+        px, stopPct, stopPx: px * (1 - direction * stopPct), targetPct, targetPx: px * (1 + direction * targetPct),
+        feeR: r4(feeRt / stopPct),
+        nextLiqPx: pool?.price ?? null, nextLiqR: nextLiqR === null ? null : r2(nextLiqR),
+        entryReasonTr: 'JEV Komutan • ' + (stopBasis === '15M_CANDLE' ? 'kapanmış 15 dk yapısına dayalı emir geometrisi'
+          : stopBasis === '15M_ZONE_STRUCTURE' ? '15 dk OB/FVG yapısal bölge stop geometrisi' : '5 dk 3-mum swing yapısal stop geometrisi')
+      }
+    };
+  };
+  const plans = [];
+  for (const side of ['LONG', 'SHORT']) {
+    const long = side === 'LONG';
+    if (long ? !cfg.longEnabled : !cfg.shortEnabled) { blocked[side] = 'OFFICE_DIRECTION_DISABLED'; continue; }
+    const px = long ? book?.ask : book?.bid;
+    const primaryBoundary = long ? last.low * 0.9985 : last.high * 1.0015;
+    const primaryAtrFloor = atr > 0 && px > 0 ? atr * 1.1 / px : 0;
+    const primary = evaluateAnchor(side, px, '15M_CANDLE', primaryBoundary, primaryAtrFloor);
+    if (primary.ok) { plans.push(primary.plan); continue; }
+    if (primary.reason === 'PANEL_LEVERAGE_UNSAFE_FOR_STOP') { blocked[side] = primary.reason; continue; }
+
+    let selected = null;
+    const atr5Floor = atr5 > 0 && px > 0 ? (atr5 * 1.15) / px : cfg.minStopPct;
+    const hc = getHumanChart();
+    if (hc && px > 0) {
+      const zoneEdges = [];
+      for (const o of Array.isArray(hc.orderBlocks) ? hc.orderBlocks : []) {
+        if (o?.tf !== '15m' || o.broken) continue;
+        if (long && o.side === 'BULL' && o.low > 0 && o.low < px) zoneEdges.push(o.low * 0.9988);
+        if (!long && o.side === 'BEAR' && o.high > px) zoneEdges.push(o.high * 1.0012);
+      }
+      for (const g of Array.isArray(hc.fvg) ? hc.fvg : []) {
+        if (g?.tf !== '15m') continue;
+        if (long && g.side === 'BULL' && g.low > 0 && g.low < px) zoneEdges.push(g.low * 0.9988);
+        if (!long && g.side === 'BEAR' && g.high > px) zoneEdges.push(g.high * 1.0012);
+      }
+      zoneEdges.sort((a, b) => Math.abs(px - a) - Math.abs(px - b));
+      for (const edge of zoneEdges) {
+        const res = evaluateAnchor(side, px, '15M_ZONE_STRUCTURE', edge, atr5Floor);
+        if (res.ok) { selected = res.plan; break; }
+      }
+    }
+    if (!selected && k5Fresh && px > 0) {
+      const tail3 = k5.slice(-3);
+      const swingBoundary = long ? Math.min(...tail3.map(c => c.low)) * 0.9985 : Math.max(...tail3.map(c => c.high)) * 1.0015;
+      const swingRes = evaluateAnchor(side, px, '5M_SWING_3BAR', swingBoundary, atr5 > 0 ? (atr5 * 1.20) / px : cfg.minStopPct);
+      if (swingRes.ok) selected = swingRes.plan;
+    }
+    if (selected) plans.push(selected);
+    else blocked[side] = primary.reason;
   }
   return plans;
+}
+
+function scoreCommanderOpportunity({ plans = [], ev = null, uRow = null, micro = null, deriv = null } = {}) {
+  const planList = Array.isArray(plans) ? plans : [];
+  const hc = ev?.humanChart || {};
+  const pa = hc.paCore || {};
+  const bias = ev?.bias || {};
+  const forms = Array.isArray(hc.formations) ? hc.formations : [];
+  const obs = Array.isArray(hc.orderBlocks) ? hc.orderBlocks : [];
+  const fvgs = Array.isArray(hc.fvg) ? hc.fvg : [];
+  const setups = Array.isArray(ev?.all) ? ev.all : [];
+  const scoreSide = side => {
+    const plan = planList.find(p => p?.side === side);
+    if (!plan) return { score: 0, signals: [] };
+    const long = side === 'LONG', signals = [plan.stopBasis || '15M_CANDLE'];
+    let sc = 25;
+    if (plan.nextLiqR === null || plan.nextLiqR >= 2.5) { sc += 8; signals.push('WIDE_ROOM'); }
+    else if (plan.nextLiqR >= 1.8) { sc += 4; }
+    const feeR = finite(plan.feeR) ?? (plan.stopPct > 0 ? 0.0012 / plan.stopPct : 0.2);
+    if (feeR <= 0.09) { sc += 5; signals.push('LOW_FEE_R'); }
+    if (setups.some(s => s?.side === side)) { sc += 22; signals.push('CLASSICAL_SETUP'); }
+    const sweep15 = long ? (pa.sweeps15m?.long || 0) : (pa.sweeps15m?.short || 0);
+    const sweep5 = long ? (pa.sweeps5m?.long || 0) : (pa.sweeps5m?.short || 0);
+    if (sweep15 > 0 || sweep5 > 0) { sc += 12; signals.push(sweep15 > 0 ? 'SFP_15M' : 'SFP_5M'); }
+    if (forms.some(f => f?.side === side)) { sc += 8; signals.push('FORMATION'); }
+    const obFvgNear = obs.some(o => o?.near && !o.broken && (long ? o.side === 'BULL' : o.side === 'BEAR'))
+      || fvgs.some(g => g?.near && (long ? g.side === 'BULL' : g.side === 'BEAR'))
+      || (long ? hc.fiboOte?.inLongOte === true : hc.fiboOte?.inShortOte === true);
+    if (obFvgNear) { sc += 8; signals.push('ZONE_CONFLUENCE'); }
+    const wantTrend = long ? 'BULLISH' : 'BEARISH', oppTrend = long ? 'BEARISH' : 'BULLISH';
+    if (bias.m15 === wantTrend) sc += 8;
+    if (bias.h1 === wantTrend) sc += 6;
+    if (bias.h1 === oppTrend && bias.h4 === oppTrend) sc -= 8;
+    const pos15 = finite(pa.range15PosPct);
+    if (pos15 !== null && (long ? pos15 >= 90 : pos15 <= 10)) sc -= 10;
+    if (pa.preMove?.direction === side && finite(pa.preMove?.score) >= 45) { sc += 5; signals.push('PREMOVE'); }
+    const microState = String(micro?.state || '').toUpperCase();
+    const imb = finite(micro?.depth20Imbalance);
+    if (microState.includes('SUPPORT') || (imb !== null && (long ? imb >= 0.12 : imb <= -0.12))) { sc += 6; signals.push('FLOW_SUPPORT'); }
+    else if (microState.includes('TRAP_RISK')) { sc -= 12; signals.push('TRAP_RISK'); }
+    if ((finite(deriv?.oi?.delta5mPct) ?? 0) > 0.2) sc += 4;
+    if ((finite(uRow?.spreadBps) ?? 99) <= 5) sc += 4;
+    return { score: Math.max(0, Math.min(100, Math.round(sc))), signals };
+  };
+  const l = scoreSide('LONG'), s = scoreSide('SHORT');
+  const best = s.score > l.score ? { side: 'SHORT', ...s } : { side: 'LONG', ...l };
+  return { bestSide: best.score > 0 ? best.side : null, bestScore: best.score, longScore: l.score, shortScore: s.score, signals: best.signals };
+}
+
+function enrichCommanderGoxel(gxSide, side, { humanChart = null, chartNow = null, deriv = null, plan = null, unavailReason = null } = {}) {
+  if (!gxSide || !Array.isArray(gxSide.screens) || !gxSide.screens.some(sc => sc?.t === 'giriş öncesi')) return gxSide;
+  const long = side === 'LONG';
+  const m15c = humanChart?.wicksAndTraps?.m15Candle || null;
+  const brk = String(chartNow?.closed15m?.break || '').toUpperCase();
+  const oppBreak = brk && (long ? (brk.includes('BEAR') || brk.includes('DOWN')) : (brk.includes('BULL') || brk.includes('UP')));
+  const oppWick = m15c ? (finite(long ? m15c.upperWickPct : m15c.lowerWickPct) ?? 0) : 0;
+  const grafAgainst = Boolean(oppBreak || oppWick >= 45);
+  const grafTxt = m15c
+    ? `15dk ${m15c.dir || 'MUM'} gövde %${Math.round(m15c.bodyPct ?? 0)} • ters fitil %${Math.round(oppWick)}`
+    : (brk ? `15dk kırılım: ${brk}` : '15dk yapı dengeli');
+  const feeR = plan?.stopPct > 0 ? r2(0.0012 / plan.stopPct) : null;
+  const karAgainst = feeR !== null ? feeR > 0.12 : false;
+  const karTxt = plan
+    ? `ücret ${feeR}R • alan ${plan.nextLiqR != null ? plan.nextLiqR + 'R' : 'açık'}`
+    : `plan dışı (${unavailReason || 'YOK'})`;
+  const oiDelta = finite(deriv?.oi?.delta5mPct), fundPct = finite(deriv?.funding?.ratePct);
+  const turevAgainst = (oiDelta !== null && oiDelta <= -1.0) || (fundPct !== null && (long ? fundPct >= 0.08 : fundPct <= -0.08));
+  const turevTxt = `OI 5dk ${oiDelta !== null ? (oiDelta > 0 ? '+' : '') + r2(oiDelta) + '%' : 'yok'} • fon ${fundPct !== null ? r4(fundPct) + '%' : 'yok'}`;
+  const screens = gxSide.screens.map(sc => {
+    if (sc?.t !== 'giriş öncesi') return sc;
+    if (sc.k === 'GRAFIK') return { ...sc, a: grafAgainst, t: grafTxt };
+    if (sc.k === 'KAR') return { ...sc, a: karAgainst, t: karTxt };
+    if (sc.k === 'TUREV') return { ...sc, a: turevAgainst, t: turevTxt };
+    return sc;
+  });
+  return { ...gxSide, screens, against: screens.filter(sc => sc?.a === true).length };
 }
 
 function commanderCaseDigest(memory) {
@@ -1880,7 +2011,7 @@ function createSpartacus({
       uRow.skipReason = '15M_MUM_YENILENDI';
       return false;
     }
-    const provisional = buildCommanderPlans({ sym, frames, book, cfg: policy, now: clock() });
+    const provisional = buildCommanderPlans({ sym, frames, book, cfg: policy, now: clock(), humanChart: ev?.humanChart });
     const available = async (fn, ...args) => typeof fn === 'function'
       ? Promise.resolve().then(() => fn(...args)).catch(() => null)
       : null;
@@ -1906,11 +2037,14 @@ function createSpartacus({
       });
       if (committee) lastCommittee = { at:clock(), sym, side:'BOTH', setup:'JEV_COMMANDER_15M', ...committee };
     }
+    const fallbackLiqPx = book?.bid > 0 && book?.ask >= book.bid
+      ? (book.bid + book.ask) / 2
+      : (finite(core15?.close) ?? finite(ev?.humanChart?.fiboOte?.equilibrium));
     const [liveBook, longFlow, shortFlow, latestLiq, tradeFlow] = await Promise.all([
       available(fetchBook, sym, { fresh:true }),
       available(microstructureOf, sym, 'LONG', deriv),
       available(microstructureOf, sym, 'SHORT', deriv),
-      available(liquidationsOf, sym, book?.bid>0&&book?.ask>=book.bid?(book.bid+book.ask)/2:null),
+      available(liquidationsOf, sym, fallbackLiqPx),
       available(commanderTradeFlow, sym, clock())
     ]);
     const packedAt = clock();
@@ -1932,7 +2066,7 @@ function createSpartacus({
       return false;
     }
     const unavailableSides = {};
-    const plans = buildCommanderPlans({ sym, frames, book:liveBook, cfg:policy, now:packedAt, blocked:unavailableSides });
+    const plans = buildCommanderPlans({ sym, frames, book:liveBook, cfg:policy, now:packedAt, blocked:unavailableSides, humanChart: ev?.humanChart });
     const sameModeCases = Object.fromEntries(['LONG','SHORT'].map(side => [
       side, commanderCaseDigest(brain.jevContext(sym, side, 'JEV_COMMANDER_15M', mode))
     ]));
@@ -1955,6 +2089,10 @@ function createSpartacus({
       chart:ev.humanChart,coreMarketPacket,orderFlow:{LONG:longFlow,SHORT:shortFlow},
       liquidations:latestLiq,derivatives:deriv,instrument
     });
+    const chartNow = commanderChartNow(context, liveBook, timing);
+    const goxelLong = enrichCommanderGoxel(gx?.L ?? null, 'LONG', { humanChart: ev.humanChart, chartNow, deriv, plan: plans.find(p => p.side === 'LONG') || null, unavailReason: unavailableSides.LONG });
+    const goxelShort = enrichCommanderGoxel(gx?.S ?? null, 'SHORT', { humanChart: ev.humanChart, chartNow, deriv, plan: plans.find(p => p.side === 'SHORT') || null, unavailReason: unavailableSides.SHORT });
+    const opportunity = scoreCommanderOpportunity({ plans, ev, uRow: { ...uRow, spreadBps: marketGate.spreadBps }, micro: plans[0]?.side === 'SHORT' ? shortFlow : longFlow, deriv });
     const evidence = {
       snapshotId:sym+':'+closedAt+':'+packedAt, source:'SPARTACUS_WINDOWS_PC',
       instrument,
@@ -1962,14 +2100,15 @@ function createSpartacus({
       unavailableSides,
       timing,
       chart:ev.humanChart,
-      chartNow:commanderChartNow(context,liveBook,timing),
+      chartNow,
       strategies:(ev.all || []).map(({ side,setup,readout,structure15m,relativeVolume })=>({
         side,setup,readout,structure15m,relativeVolume
       })),
+      opportunity,
       radar:{ tier:uRow.tier, rank:uRow.rank, approach:uRow.approach??null, change24Pct:uRow.chg24, volumeM:uRow.volM, velocity:uRow.velocity },
       binance:{book:liveBook, takerFlow, spreadBps:marketGate.spreadBps, derivatives:deriv,
         orderFlow:{LONG:longFlow,SHORT:shortFlow}, liquidations:latestLiq},
-      agents:{goxel:{LONG:gx?.L??null,SHORT:gx?.S??null},committee},
+      agents:{goxel:{LONG:goxelLong,SHORT:goxelShort},committee},
       verifiedResearch:coinResearch.verifiedResearch,
       githubReferences:coinResearch.githubReferences,
       localResearch:coinResearch.localResearch,
@@ -2057,16 +2196,20 @@ function createSpartacus({
       const list = (Array.isArray(uni) ? uni : []).slice(0, 16);
       telemetry.lastUniverseCount = list.length;
       if (!list.length) return { ok: true, scanned: 0 };
-      const uniRows = list.map((it, idx) => ({
-        sym: String(it?.symbol || it || '').toUpperCase(),
-        tier: it?.tier || (idx < 6 ? 'TOP6' : (idx < 12 ? 'ADAY' : 'VOLATIL')),
-        rank: finite(it?.rank) ?? (idx + 1),
-        chg24: finite(it?.priceChangePercent) !== null ? r2(Number(it.priceChangePercent)) : null,
-        volM: finite(it?.quoteVolume) !== null ? r2(Number(it.quoteVolume) / 1e6) : null,
-        velocity: finite(it?.velocity),
-        approach: it?.approach || null,
-        spreadBps: null, setup: null, side: null, formations: 0, skipReason: null
-      }));
+      const uniRows = list.map((it, idx) => {
+        const tier = it?.tier || (idx < 6 ? 'TOP6' : (idx < 12 ? 'ADAY' : 'VOLATIL'));
+        const rank = finite(it?.rank) ?? (idx + 1);
+        return {
+          sym: String(it?.symbol || it || '').toUpperCase(),
+          tier,
+          rank,
+          chg24: finite(it?.priceChangePercent) !== null ? r2(Number(it.priceChangePercent)) : null,
+          volM: finite(it?.quoteVolume) !== null ? r2(Number(it.quoteVolume) / 1e6) : null,
+          velocity: finite(it?.velocity) ?? (tier === 'TOP6' ? 0 : null),
+          approach: it?.approach || (tier === 'TOP6' ? (rank <= 3 ? 'TOP3_LIDER' : 'TOP6_LIDER') : null),
+          spreadBps: null, setup: null, side: null, formations: 0, skipReason: null
+        };
+      });
       lastUniverse = uniRows;
       // R2544.220: tüm aday evreni WebSocket emir defteri / aggTrade / forceOrder akışına önceden abone et
       if (typeof warmSymbol === 'function') {
@@ -2142,8 +2285,10 @@ function createSpartacus({
           if (!ev.ok && ev.reason === 'SPARTACUS_NO_SETUP') telemetry.noSetup15m++;
           uRow.skipReason = ev.skipReason || ev.reason || null;
           if (ev?.humanChart) {
-            const hasExecutablePlan = buildCommanderPlans({ sym, frames, book, cfg, now: candidateAt }).length > 0;
-            commanderCandidates.push({ idx, sym, uRow, ev, frames, book, candidateAt, deriv0, liq0, hasExecutablePlan });
+            const candidatePlans = buildCommanderPlans({ sym, frames, book, cfg, now: candidateAt, humanChart: ev.humanChart });
+            const hasExecutablePlan = candidatePlans.length > 0;
+            const opportunity = scoreCommanderOpportunity({ plans: candidatePlans, ev, uRow, micro: snapMicro0, deriv: deriv0 });
+            commanderCandidates.push({ idx, sym, uRow, ev, frames, book, candidateAt, deriv0, liq0, hasExecutablePlan, opportunity });
           }
           continue;
         }
@@ -2276,10 +2421,10 @@ function createSpartacus({
         await executeApprovedEntry({ sym, uRow, cand, signalClosedAt, jev, evInfo, gx, micro, liq, deriv, comm, entryStyle, levWant });
       }
       if (useCommander && commanderCandidates.length && lots.size + inflight.size < cfg.maxPositions) {
-        const ordered = [
-          ...commanderCandidates.filter(c => c.hasExecutablePlan),
-          ...commanderCandidates.filter(c => !c.hasExecutablePlan)
-        ];
+        const ordered = [...commanderCandidates].sort((a, b) => {
+          if (a.hasExecutablePlan !== b.hasExecutablePlan) return a.hasExecutablePlan ? -1 : 1;
+          return (b.opportunity?.bestScore ?? 0) - (a.opportunity?.bestScore ?? 0);
+        });
         for (const c of ordered) {
           const deriv = c.deriv0 || await getDerivCached(c.sym);
           reviewedThisScan = await reviewWithCommander({
@@ -2418,7 +2563,7 @@ function createSpartacus({
 
 module.exports = { spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
   parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext,
-  commanderChartNow,
+  commanderChartNow, buildCommanderPlans, scoreCommanderOpportunity, enrichCommanderGoxel,
   commanderEntryContext, managementMicroContext, spartacusBarrierEdge, createSpartacus, createSpartacusBrain, evaluateCandidate, extractHumanChart, liquidityCheck, loadCleanKnowledge,
   readConfig, writeConfig, normalizeConfig, DEFAULT_CFG, TRAIL, SETUP_TYPES, SPARTACUS_VERSION
 };

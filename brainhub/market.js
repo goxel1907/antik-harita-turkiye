@@ -19,6 +19,7 @@ const depthCache = new Map();
 const derivativesCache = new Map();
 const publicGetInFlight = new Map();
 const restCvdCache = new Map();
+const l2DepthCache = new Map();
 let globalCache = { at: 0, result: null };
 
 function finite(v) {
@@ -811,6 +812,43 @@ function cachedRestDepth(symbol, now = Date.now(), maxAgeMs = 30000) {
 }
 function cachedRestCvd120(symbol, now = Date.now(), maxAgeMs = 30000) {
   const hit = restCvdCache.get(String(symbol || '').toUpperCase());
+  if (!hit?.result || !Number.isFinite(hit.at) || now < hit.at || now - hit.at > maxAgeMs) return null;
+  return hit.result;
+}
+async function ensureRestL2Depth(symbol, now = Date.now()) {
+  const s = String(symbol || '').toUpperCase();
+  if (!validSymbol(s)) return null;
+  const cached = l2DepthCache.get(s);
+  if (cached?.result && Number.isFinite(cached.at) && now >= cached.at && now - cached.at < 30000) return cached.result;
+  const book = await getJson(FUTURES, `/fapi/v1/depth?symbol=${s}&limit=500`, 7000);
+  const parse = rows => (Array.isArray(rows) ? rows : []).map(x => [finite(x?.[0]), finite(x?.[1])]).filter(x => x[0] > 0 && x[1] > 0);
+  const bids = parse(book?.bids), asks = parse(book?.asks);
+  if (!bids.length || !asks.length) return null;
+  const bestBid = Math.max(...bids.map(x => x[0])), bestAsk = Math.min(...asks.map(x => x[0]));
+  const mid = bestBid > 0 && bestAsk >= bestBid ? (bestBid + bestAsk) / 2 : null;
+  if (!(mid > 0)) return null;
+  const in30Bps = rows => rows.filter(([p]) => Math.abs(p - mid) / mid * 10000 <= 30);
+  const b30 = in30Bps(bids), a30 = in30Bps(asks);
+  const bidNotional = round(b30.reduce((sum, [p, q]) => sum + p * q, 0), 2);
+  const askNotional = round(a30.reduce((sum, [p, q]) => sum + p * q, 0), 2);
+  const tot = bidNotional + askNotional;
+  const imbalance = tot > 0 ? round((bidNotional - askNotional) / tot, 4) : null;
+  const topWalls = (rows, total) => {
+    if (!rows.length || !(total > 0)) return [];
+    return rows.map(([price, qty]) => ({ price: round(price), quote: round(price * qty, 2), persistence: 0.5 }))
+      .filter(w => w.quote >= total * 0.08).sort((a, b) => b.quote - a.quote).slice(0, 2);
+  };
+  const result = {
+    available: true, at: Date.now(), source: 'BINANCE_REST_DEPTH500_30BPS',
+    bidNotional, askNotional, imbalance,
+    bidWalls: topWalls(b30, bidNotional), askWalls: topWalls(a30, askNotional)
+  };
+  l2DepthCache.set(s, { at: result.at, result });
+  if (l2DepthCache.size > 120) { for (const k of [...l2DepthCache.keys()].slice(0, 30)) l2DepthCache.delete(k); }
+  return result;
+}
+function cachedRestL2Depth(symbol, now = Date.now(), maxAgeMs = 30000) {
+  const hit = l2DepthCache.get(String(symbol || '').toUpperCase());
   if (!hit?.result || !Number.isFinite(hit.at) || now < hit.at || now - hit.at > maxAgeMs) return null;
   return hit.result;
 }
@@ -1871,4 +1909,4 @@ async function globalContext() {
   globalCache = { at: now, result };
   return result;
 }
-module.exports = { compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, cachedRestDepth, cachedRestCvd120, commanderTradeFlow, globalCacheValid, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };
+module.exports = { compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, cachedRestDepth, cachedRestCvd120, ensureRestL2Depth, cachedRestL2Depth, commanderTradeFlow, globalCacheValid, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };
