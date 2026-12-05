@@ -1884,10 +1884,11 @@ async function spartacusFetchUniverse(c){
   for(let i=6;i<Math.min(28,sorted.length)&&out.length<14;i++){
     const x=sorted[i]; if(Number(x.priceChangePercent)>0)addAday(x.symbol,{rank:i+1,velocity:null,approach:'POTANSIYEL_TOP6'});
   }
-  // 3) VOLATIL DÖNÜŞ / KIRILIM ADAYLARI (son 2 slot -> toplam 16)
-  const volCand=ok.filter(x=>!seen.has(x.symbol)&&x.rngPct!==null)
-    .sort((a,b)=>b.rngPct-a.rngPct);
-  for(const x of volCand){
+  // 3) VOLATIL DÖNÜŞ / KIRILIM ADAYLARI (son 2 slot -> toplam 16; ölü çöküş/delist coinlerini ele)
+  const volPool=ok.filter(x=>!seen.has(x.symbol)&&x.rngPct!==null);
+  const volPrimary=volPool.filter(x=>Number(x.priceChangePercent)>=3).sort((a,b)=>b.rngPct-a.rngPct);
+  const volFallback=volPool.filter(x=>Number(x.priceChangePercent)<3&&Number(x.priceChangePercent)>-35).sort((a,b)=>b.rngPct-a.rngPct);
+  for(const x of [...volPrimary,...volFallback]){
     if(out.length>=16)break;
     seen.add(x.symbol);
     out.push({...x,tier:'VOLATIL',rank:out.length+1,velocity:null,approach:'VOLATIL_FIRSAT'});
@@ -2089,10 +2090,13 @@ const spartacus=createSpartacus({
   warmSymbol:(sym,opts)=>{try{
     market.marketStream?.ensureSymbol?.(sym);
     if(opts?.localL2!==false){
-      const l2Opts=opts?.activeCandidate&&!market.marketStream?.localL2?.state?.(sym)?{priority:'BURST',leaseMs:45000}:undefined;
+      const l2Opts=opts?.top3Arena===true
+        ? {priority:'BURST',leaseMs:65000}
+        : (opts?.activeCandidate&&!market.marketStream?.localL2?.state?.(sym)?{priority:'BURST',leaseMs:45000}:undefined);
       market.marketStream?.ensureLocalL2?.(sym,l2Opts);
     }
   }catch{}},
+  streamSnapshotOf:sym=>{try{return market.marketStream?.snapshot?.(sym,Date.now())||null;}catch{return null;}},
   microstructureOf:spartacusMicrostructure,
   commanderTradeFlow:market.commanderTradeFlow,
   liquidationsOf:spartacusLiquidations,
@@ -3079,7 +3083,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.250';
+const RUNTIME_RELEASE='R2544.251';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);
