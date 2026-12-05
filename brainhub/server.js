@@ -11,7 +11,7 @@ const pipeline=require('./pipeline');
 const {openStore}=require('./store');
 const {createLiveController}=require('./live-controller');
 const {createAnlikLane}=require('./anlik-hat'); // R2544.198 ANLIK HAT (gölge, emir yok)
-const {createSpartacus,parseSpartacusFrame,parseSpartacusBookTicker,expectedFrameClose,scoreEarlyTop3Ignition}=require('./spartacus'); // R2544.217 SPARTACUS tek ana strateji & beyin
+const { createSpartacus, createLiveTop3Feed, parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, scoreEarlyTop3Ignition } = require('./spartacus'); // R2544.217 SPARTACUS tek ana strateji & beyin
 const {createJevClient}=require('./jev-decision');
 const {createCommitteeFallback}=require('./decision-failover');
 const {createOpenRouterFreeWorker}=require('./openrouter-free-worker');
@@ -2082,9 +2082,11 @@ async function spartacusDerivatives(sym){
     };
   }catch{return null;}
 }
+const spLiveTop3=createLiveTop3Feed({minQuoteVolume:15e6});
 const spartacus=createSpartacus({
   root:ROOT,dataDir:require('path').join(ROOT,'data'),...live.spartacusDeps(),
   fetchUniverse:spartacusFetchUniverse,
+  liveTop3Of:c=>{try{return spLiveTop3.snapshot(c?.minQuoteVolume??15e6);}catch{return null;}},
   fetchFrames:spartacusFetchFrames,
   fetchBook:spartacusFetchBook,
   warmSymbol:(sym,opts)=>{try{
@@ -3014,7 +3016,7 @@ const server=http.createServer(async(req,res)=>{
 
 server.listen(PORT,HOST,()=>{
   log('BrainHub listening on http://'+HOST+':'+PORT);
-  if(process.env.BRAINHUB_ANLIK!=='0'&&!process.env.NODE_TEST_CONTEXT){anlik.start().catch(e=>log('ANLIK START FAIL '+String(e?.message||e).slice(0,120)));live.anlikExec?.start?.();spartacus.start();} // R2544.198 gölge hat + R2544.202 yürütücü + R2544.217 SPARTACUS
+  if(process.env.BRAINHUB_ANLIK!=='0'&&!process.env.NODE_TEST_CONTEXT){anlik.start().catch(e=>log('ANLIK START FAIL '+String(e?.message||e).slice(0,120)));live.anlikExec?.start?.();spLiveTop3.start().catch(()=>{});spartacus.start();} // R2544.198 gölge hat + R2544.202 yürütücü + R2544.217 SPARTACUS
   // CLAUDE_R2544_15_LIQUIDATION_HISTORY: tüm piyasa likidasyon kaydı açılışta başlar (analiz beklemeden birikir).
   try{if(process.env.BRAINHUB_LIQ_HISTORY!=='0'&&!process.env.NODE_TEST_CONTEXT){market.liquidationHistory.start();log('LIQUIDATION_HISTORY started '+JSON.stringify(market.liquidationHistory.health()));}}catch(e){log('LIQUIDATION_HISTORY FAIL '+String(e.message||e));}
 });
@@ -3083,7 +3085,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.251';
+const RUNTIME_RELEASE='R2544.252';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);
