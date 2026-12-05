@@ -1423,8 +1423,9 @@ function prepareDecisionRequest(input,opts={}){
   }
   // R2544.55: last step before a size block - drop the edge questions/context (decision proceeds without them).
   if(byteSize(body)>hardCap&&jevEdge.dropEdgeQuestions(body)>0){fitOmitted.push('EDGE_QUESTIONS');trimStepsApplied.push('FIT_BEFORE_BLOCK_EDGE_QUESTIONS');serialized=refresh();}
-  if(commander&&byteSize(body)>targetCap){
+  if(commander&&byteSize(body)>hardCap){
     for(const [holder,key] of [[state,'coreMarketPacket'],[state.record,'evidence']]){
+      if(byteSize(body)<=hardCap)break;
       const packed=internMarketValues(holder?.[key]);
       if(packed.encoded){holder[key]=packed.packet;trimStepsApplied.push(key==='evidence'?'COMMANDER_EXACT_VALUE_REFERENCES':'MARKET_EXACT_VALUE_REFERENCES');}
     }
@@ -1454,7 +1455,8 @@ function prepareDecisionRequest(input,opts={}){
       optionalSectionsCompacted:trimStepsApplied.filter(x=>['SEMANTIC_OPTIONAL_CONTEXT_PROJECTION','OPTIONAL_CONTEXT_TIGHT','PASS1_QUESTION_SCHEMA_COMPACT','PASS1_ROUTING_MEMORY_TIGHT','PASS2_QUESTION_SCHEMA_COMPACT','PASS2_RECORD_COMPACT','PASS2_MEMORY_TIGHT','PASS2_RESIDUAL_QUESTION_TIGHT','PASS2_RESIDUAL_RECORD_TIGHT','PASS2_RESIDUAL_MEMORY_TIGHT','PASS2_RESIDUAL_OPTIONAL_FINAL','ROUTING_MANAGEMENT_RESIDUAL_OPTIONAL','MANAGEMENT_EVIDENCE_RESIDUAL','MANAGEMENT_DESCRIPTION_COMPACT','FIT_BEFORE_BLOCK_SOFT_CONTEXT_MIN'].includes(x)),marketCompactionSteps:trimStepsApplied.filter(x=>['CHART_NARRATIVE_DEDUP','PATTERN_GEOMETRY','SWING_PIVOTS_TRENDLINES','DUP_FVG_SMC_TEXT','FIB_OTE_RAW','PATTERNS_TOP3_BOTH_SIDES_PER_TF','HIGHER_CONTEXT_SUMMARY','TIMING_FRAMES_SUMMARY','FIT_BEFORE_BLOCK_NARRATIVE_WHOLE_LINES'].includes(x)),coreMarketPriority:true}};
   if(commander&&state.coreMarketPacket&&opts.commanderFit!==true&&bytes>targetCap){
     const fitted=prepareDecisionRequest(input,{...opts,commanderFit:true});
-    if(fitted.ok&&fitted.diagnostics.bytes<bytes)return fitted;
+    const usedValRefs=b=>!!(b?.state?.coreMarketPacket?.wire?.values?.length||b?.state?.record?.evidence?.wire?.values?.length);
+    if(fitted.ok&&(fitted.diagnostics.bytes<bytes||(usedValRefs(body)&&!usedValRefs(fitted.body))))return fitted;
   }
   return {ok:bytes<=hardCap&&coreTruthProtected,body,serialized,diagnostics};
 }

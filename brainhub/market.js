@@ -1811,16 +1811,26 @@ function renderPositionChartSvg(chart, position = {}) {
   return svg.join('');
 }
 
+function globalCacheValid(cache, now = Date.now()) {
+  if (!cache?.result || now - cache.at >= 60000) return false;
+  const btc = cache.result.btc;
+  if (btc?.available !== true) return false;
+  return ['5m', '15m'].every(tf => {
+    const ms = tf === '5m' ? 300000 : 900000;
+    return btc.frames?.[tf]?.asOf === Math.floor(now / ms) * ms - 1;
+  });
+}
 async function globalContext() {
   const now = Date.now();
-  if (globalCache.result && now - globalCache.at < 60000) return globalCache.result;
+  if (globalCacheValid(globalCache, now)) return globalCache.result;
+  const reuseCap = globalCache.result?.marketCap?.available === true && now - globalCache.at < 300000;
   const [btc, eth, ethbtc, gecko] = await Promise.allSettled([
     frameSet('BTCUSDT'), frameSet('ETHUSDT'),
     frameSet('ETHBTC', SPOT, '/api/v3/klines'),
-    getJson(GECKO, '/global', 12000)
+    reuseCap ? Promise.resolve(null) : getJson(GECKO, '/global', 12000)
   ]);
-  const marketCap = { available: false, reason: 'GLOBAL_MARKET_CAP_UNAVAILABLE' };
-  if (gecko.status === 'fulfilled') {
+  const marketCap = reuseCap ? globalCache.result.marketCap : { available: false, reason: 'GLOBAL_MARKET_CAP_UNAVAILABLE' };
+  if (!reuseCap && gecko.status === 'fulfilled') {
     const d = gecko.value?.data || {};
     const total = Number(d.total_market_cap?.usd);
     const p = d.market_cap_percentage || {};
@@ -1837,7 +1847,7 @@ async function globalContext() {
       });
       delete marketCap.reason;
     } else marketCap.reason = 'GLOBAL_MARKET_CAP_STALE_OR_INVALID';
-  } else marketCap.reason = String(gecko.reason?.message || gecko.reason);
+  } else if (!reuseCap) marketCap.reason = String(gecko.reason?.message || gecko.reason);
   const unwrap = r => r.status === 'fulfilled'
     ? { available: !!r.value.frames['15m']?.available, source: 'Binance closed candles; synthetic 45m from closed 15m', ...r.value }
     : { available: false, reason: String(r.reason?.message || r.reason) };
@@ -1849,4 +1859,4 @@ async function globalContext() {
   globalCache = { at: now, result };
   return result;
 }
-module.exports = { compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, commanderTradeFlow, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };
+module.exports = { compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, commanderTradeFlow, globalCacheValid, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };
