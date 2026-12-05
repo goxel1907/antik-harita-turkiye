@@ -29,12 +29,12 @@ function makeCandles(now, ms, count = 64, base = 100, spread = 0.4, lastSpread =
 }
 
 test('R2544.253 computeTop3MaxSafeLeverage enforces 25% max 1R margin risk, >=1.8% liq buffer & 3.5% Top-3 stop cap', () => {
-  // Exact numbers from CKBUSDT (4.41% stop -> >3.5% / <6x capped) & STRKUSDT (1.27% -> 19x, 1R <= 25% of margin)
-  assert.equal(computeTop3MaxSafeLeverage(0.0055), 42); // min(floor(1/0.0235)=42, floor(0.25/0.0055)=45) = 42x
+  // Exact numbers with 21% max 1R margin risk, >=1.8% liq buffer & 2.5% Top-3 stop cap
+  assert.equal(computeTop3MaxSafeLeverage(0.0055), 38); // min(floor(1/0.0235)=42, floor(0.21/0.0055)=38) = 38x
   assert.equal(computeTop3MaxSafeLeverage(0.006, 25), 25); // 1m tight vurkac unlocks coin max bracket 25x
-  assert.equal(computeTop3MaxSafeLeverage(0.0127), 19); // STRK 1.27% stop capped at 19x ($4.83 1R on $20 margin vs $9.14 at 36x!)
-  assert.equal(computeTop3MaxSafeLeverage(0.025), 10);  // 2.5% stop capped at 10x ($5.00 1R on $20 margin)
-  assert.equal(computeTop3MaxSafeLeverage(0.0441), 5);  // liq buffer floor
+  assert.equal(computeTop3MaxSafeLeverage(0.0127), 16); // STRK 1.27% stop capped at 16x (~$4.06 1R on $20 margin)
+  assert.equal(computeTop3MaxSafeLeverage(0.025), 8);   // 2.5% stop capped at 8x ($4.00 1R on $20 margin)
+  assert.equal(computeTop3MaxSafeLeverage(0.0441), null); // 21% risk cap drops below min 5x
   assert.equal(computeTop3MaxSafeLeverage(0.055), null);
 
   // buildTop3ArenaPlans rejects 4.41% wide 15m candle stop (top3MaxStopPct tightened to 3.5%)

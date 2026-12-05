@@ -105,7 +105,7 @@ test('R2544.251 buildTop3ArenaPlans unlocks +90% gainers with 1m vurkac stops & 
   assert.equal(plans[0].stopBasis, '1M_VURKAC_SWING');
   assert.ok(plans[0].safeLev >= 30, 'tight 1m vurkac stop should unlock high liquidation-safe leverage, got ' + plans[0].safeLev);
   assert.equal(computeTop3MaxSafeLeverage(0.006, 25), 25); // respects exchange bracket ceiling
-  assert.equal(computeTop3MaxSafeLeverage(0.025), 10); // 25% max 1R risk ceiling on wide 2.5% stop
+  assert.equal(computeTop3MaxSafeLeverage(0.025), 8); // 21% max 1R risk ceiling on wide 2.5% stop
   assert.ok(plans[0].targetPct >= plans[0].stopPct * 4);
 
   // Verify adding top3Arena evidence stays <=48KB and coreTruthProtected=true

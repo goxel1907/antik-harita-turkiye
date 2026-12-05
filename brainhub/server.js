@@ -1996,7 +1996,8 @@ function spartacusMicrostructure(sym,side,deriv=null){
     const sideEv=pre[sideKey]||null;
     const dyn=snap.depthDynamics||{},soft=snap.depthSoftContext||rest?.depthSoftContext||{},f30=snap.orderFlow?.windows?.['30s']||null;
     const f120=snap.orderFlow?.windows?.['120s']||null;
-    const abs=dyn.absorption?.available?dyn.absorption:null;
+    const l2AbsSide=rawL2?.absorption?.side;
+    const abs=dyn.absorption?.available?dyn.absorption:((l2AbsSide==='BID'||l2AbsSide==='ASK')?{available:true,side:l2AbsSide,type:l2AbsSide==='BID'?'SELL_AGGRESSION_ABSORBED_AT_BID':'BUY_AGGRESSION_ABSORBED_AT_ASK',confidence:rawL2.absorption.confidence??0.5}:null);
     const pulls=Array.isArray(dyn.possibleLiquidityPulls)?dyn.possibleLiquidityPulls.slice(0,3):[];
     const repl=Array.isArray(dyn.replenishment)?dyn.replenishment.slice(0,2):[];
     const L=side==='LONG';
@@ -3085,7 +3086,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.253';
+const RUNTIME_RELEASE='R2544.254';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);
