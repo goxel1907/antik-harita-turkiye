@@ -1918,9 +1918,9 @@ async function spartacusFetchBook(sym,{fresh=false}={}){
   const row=await res.json();
   return parseSpartacusBookTicker(row,s,Date.now());
 }
-async function spartacusFetchFrames(sym){
+async function spartacusFetchFrames(sym, { fresh = false } = {}){
   const now=Date.now(),c=spFrameCache.get(sym);
-  if(c&&now-c.at<25000&&['5m','15m'].every(tf=>c.frames[tf]?.at(-1)?.closeTime===expectedFrameClose(tf,now)))return c.frames;
+  if(!fresh&&c&&now-c.at<25000&&['5m','15m'].every(tf=>c.frames[tf]?.at(-1)?.closeTime===expectedFrameClose(tf,now)))return c.frames;
   const out={observations:{}};
   const htf=spHtfCache.get(sym),htfFresh=htf&&now-htf.at<180000;
   const wantTfs=htfFresh?['5m','15m']:['5m','15m','1h','4h'];
@@ -2103,12 +2103,12 @@ const spartacus=createSpartacus({
   commanderTradeFlow:market.commanderTradeFlow,
   liquidationsOf:spartacusLiquidations,
   derivativesOf:spartacusDerivatives,
-  commanderMarket:async sym=>{
+  commanderMarket:async (sym, opts = {})=>{
     market.marketStream?.ensureLocalL2?.(sym,{priority:'BURST',leaseMs:45000});
     const l2Now=market.marketStream?.snapshot?.(sym)?.localL2;
     const needRestL2=!(Number(l2Now?.bidNotional)>0&&Number(l2Now?.askNotional)>0);
     const [symbol,global]=await Promise.all([
-      market.symbolContext(sym),
+      market.symbolContext(sym, { forceFreshFrames: opts?.fresh === true }),
       market.globalContext().catch(()=>null),
       needRestL2&&typeof market.ensureRestL2Depth==='function'?market.ensureRestL2Depth(sym).catch(()=>null):Promise.resolve(null)
     ]);
@@ -3085,7 +3085,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.252';
+const RUNTIME_RELEASE='R2544.253';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

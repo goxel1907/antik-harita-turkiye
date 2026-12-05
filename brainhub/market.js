@@ -759,9 +759,9 @@ function positionLiquidations(symbol,ref,{start=true}={}){
     bybit:bybitLiquidations.snapshot(symbol),model:cached?{...cached.modeledLiquidation,asOf:cached.asOf}:{} });
 }
 
-async function getJson(base, endpoint, timeout = 10000, { withDispatchTime = false } = {}) {
+async function getJson(base, endpoint, timeout = 10000, { withDispatchTime = false, bypassCoalesce = false } = {}) {
   const isBinance=/\.binance\.com$/i.test(new URL(base).hostname);
-  const key=isBinance?`${base}${endpoint}`:null;
+  const key=isBinance&&!bypassCoalesce?`${base}${endpoint}`:null;
   if(key&&publicGetInFlight.has(key)){
     const result=await publicGetInFlight.get(key);
     return withDispatchTime?result:result.data;
@@ -971,17 +971,18 @@ async function derivativesContext(symbol) {
   return out;
 }
 
-async function frameSet(symbol, base = FUTURES, path = '/fapi/v1/klines') {
+async function frameSet(symbol, base = FUTURES, path = '/fapi/v1/klines', options = {}) {
+  const forceFresh = options?.forceFresh === true;
   const cacheKey = `${base}:${symbol}`;
   const cached = frameCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < 30000 && ['5m','15m'].every(tf=>cached.result?.frames?.[tf]?.asOf===Math.floor(Date.now()/({ '5m':300000,'15m':900000 }[tf]))*({ '5m':300000,'15m':900000 }[tf])-1)) return cached.result;
+  if (!forceFresh && cached && Date.now() - cached.at < 30000 && ['5m','15m'].every(tf=>cached.result?.frames?.[tf]?.asOf===Math.floor(Date.now()/({ '5m':300000,'15m':900000 }[tf]))*({ '5m':300000,'15m':900000 }[tf])-1)) return cached.result;
   const result = {}, errors = {}, requestedAtByFrame = {};
   let next = 0;
   async function worker() {
     while (next < NATIVE_FRAMES.length) {
       const frame = NATIVE_FRAMES[next++];
       try {
-        const {data,requestedAt}=await getJson(base,`${path}?symbol=${symbol}&interval=${frame}&limit=${frame==='15m'?180:72}`,12000,{withDispatchTime:true});
+        const {data,requestedAt}=await getJson(base,`${path}?symbol=${symbol}&interval=${frame}&limit=${frame==='15m'?180:72}`,12000,{withDispatchTime:true,bypassCoalesce:forceFresh});
         result[frame]=data;
         requestedAtByFrame[frame]=requestedAt;
       }
@@ -1054,7 +1055,7 @@ async function symbolContext(symbol, options = {}) {
   const streamSeed=marketStream.snapshot(symbol,seedNow);
   const streamDepthFresh=streamSeed?.available===true&&streamSeed?.depth20Imbalance!==null&&streamSeed?.depthSoftContext;
   const [frames, depthResult, derivativesResult] = await Promise.allSettled([
-    options?.frameSnapshot ? Promise.resolve(options.frameSnapshot) : frameSet(symbol),
+    options?.frameSnapshot ? Promise.resolve(options.frameSnapshot) : frameSet(symbol, FUTURES, '/fapi/v1/klines', { forceFresh: options?.forceFreshFrames === true }),
     streamDepthFresh ? Promise.resolve(null) : getJson(FUTURES, `/fapi/v1/depth?symbol=${symbol}&limit=20`, 9000),
     derivativesContext(symbol)
   ]);
