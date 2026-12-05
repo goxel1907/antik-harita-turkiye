@@ -11,8 +11,9 @@ const engine = require('./engine'), chartReadoutLib = require('./chart-readout')
 const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 const {recordManagementExecution}=require('./spartacus-management-audit');
+const {instrumentEvidence,benchmarkComparison}=require('./spartacus-market-evidence');
 
-const SPARTACUS_VERSION = 'R2544.241-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.242-SPARTACUS';
 // A +1R-before-stop probability prices a unit-win/unit-loss barrier event.
 // This is an admission proxy, not a forecast of the managed trade's final PnL.
 const EV_WIN_R = 1;
@@ -31,7 +32,8 @@ function commanderEntryContext({cand,jev,evidence}){
     trends:c.trends??null,trendAgainst:c.trendAgainst?.[cand.side]??[],closed15m:c.closed15m??null,
     nearestBelow:c.below??null,nearestAbove:c.above??null,
     formations:(evidence?.chart?.formations||[]).slice(0,9).map(x=>({tf:x.tf??null,name:x.name??null,side:x.side??null,status:x.status??null})),
-    flow:evidence?.binance?.takerFlow??null,microState:evidence?.binance?.orderFlow?.[cand.side]?.state??null};
+    flow:evidence?.binance?.takerFlow??null,microState:evidence?.binance?.orderFlow?.[cand.side]?.state??null,
+    instrument:evidence?.instrument??null,benchmarkAtEntry:evidence?.benchmarkComparison??null};
 }
 function managementMicroContext(m,now){
   const available=m?.available===true,asOf=Number.isFinite(m?.asOf)?m.asOf:null;
@@ -1241,10 +1243,12 @@ function createSpartacus({
     const now = clock();
     if (!filters.map || now - filters.at > 600e3) {
       const info = await transport._fetchJson('GET', '/fapi/v1/exchangeInfo');
-      const m = new Map(); for (const si of Array.isArray(info?.symbols) ? info.symbols : []) m.set(si.symbol, filtersOf(si));
-      filters = { at: now, map: m };
+      const m = new Map(); for (const si of Array.isArray(info?.symbols) ? info.symbols : []) m.set(si.symbol, {
+        ...filtersOf(si),instrument:instrumentEvidence(si,si.symbol,now,now)
+      });
+      if (m.size > 0) filters = { at: now, map: m };
     }
-    return filters.map.get(sym) || null;
+    return filters.map?.get(sym) || null;
   }
   async function hedgeMode() {
     const now = clock(), mode = modeNow();
@@ -1882,8 +1886,8 @@ function createSpartacus({
       ? Promise.resolve().then(() => fn(...args)).catch(() => null)
       : null;
     if (typeof goxelCheck === 'function') telemetry.goxelChecks++;
-    const [gx, context, research] = await Promise.all([
-      available(goxelCheck, sym), available(commanderMarket, sym), available(commanderResearch, sym)
+    const [gx, context, research, symbolInfo] = await Promise.all([
+      available(goxelCheck, sym), available(commanderMarket, sym), available(commanderResearch, sym),available(symInfo,sym)
     ]);
     const core15 = context?.coreFrames?.['15m'];
     if (context?.symbol !== sym || core15?.available !== true || core15.asOf !== closedAt || core15.closedCandle?.closeTime !== closedAt) {
@@ -1946,6 +1950,8 @@ function createSpartacus({
       : {available:false,source:tradeFlow?.source??null,asOf:tradeFlow?.asOf??null,reason:tradeFlow?.reason??'NO_CURRENT_TAKER_FLOW'};
     const evidence = {
       snapshotId:sym+':'+closedAt+':'+packedAt, source:'SPARTACUS_WINDOWS_PC',
+      instrument:instrumentEvidence(symbolInfo?.instrument,sym,symbolInfo?.instrument?.asOf,packedAt),
+      benchmarkComparison:benchmarkComparison(context,packedAt),
       unavailableSides,
       timing,
       chart:ev.humanChart,

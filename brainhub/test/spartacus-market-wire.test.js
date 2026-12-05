@@ -1,0 +1,75 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const engine=require('../engine'),{marketPacket}=require('../jev-market-packet');
+const {createSpartacus,writeConfig,commanderEntryContext}=require('../spartacus');
+const {createJevClient,protectedCoreTruth}=require('../jev-decision');
+const {expandMarketPacket}=require('../jev-wire-market');
+test('exchange identity and aligned BTC comparison reach the actual fetch and exact archived body',async()=>{
+ const now=1796425808000,root=fs.mkdtempSync(path.join(os.tmpdir(),'sp-identity-wire-'));
+ writeConfig(root,{commanderScan:true,test:true,committeeEnabled:false,entryMode:'MARKET',marginQuote:35,leverage:10,maxPositions:2});
+ fs.writeFileSync(path.join(root,'config','jev.json'),'{"enabled":true}');
+ const frames=Object.fromEntries([['5m',300000],['15m',900000]].map(([tf,ms])=>[tf,Array.from({length:64},(_,i)=>({
+  openTime:Math.floor(now/ms)*ms-(64-i)*ms,closeTime:Math.floor(now/ms)*ms-(63-i)*ms-1,
+  open:100,high:100.6,low:99.4,close:100,volume:10000
+ }))]));
+ const analyses=Object.fromEntries(Object.entries(frames).map(([tf,k])=>[tf,{...engine.structure(k,tf),fresh:true}]));
+ const btc=Object.fromEntries(Object.entries(analyses).map(([tf,f])=>[tf,{...f,closedCandle:{...f.closedCandle,open:100,close:99}}]));
+ const quote={bid:100,ask:100.01,bidQty:2000,askQty:2000};let sent,requests=0,mutations=0;
+ const client=createJevClient({root,clock:()=>now,apiKey:'sk-or-v1-'+'x'.repeat(40),fetchImpl:async(_url,init)=>{
+  sent=JSON.parse(init.body);return new Response(JSON.stringify({answers:{decision:{choice:'WAIT'},reason:{choice:'STRUCTURE'}}}));
+ }});
+ const scanner=createSpartacus({root,dataDir:path.join(root,'data'),clock:()=>now,autoTimers:false,armed:()=>true,testMode:()=>true,
+  credentials:()=>({apiKey:'TESTKEY',apiSecret:'TESTSECRET'}),
+  fetchUniverse:async()=>[{symbol:'SOXSUSDT',quoteVolume:90e6},{symbol:'ETHUSDT',quoteVolume:90e6}],fetchFrames:async()=>frames,
+  fetchBook:async()=>quote,commanderMarket:async symbol=>marketPacket({symbol,frames:analyses,livePrice:100,
+   microstructure:{available:true,...quote},global:{btc:{available:true,asOf:now,frames:btc}}}),
+  microstructureOf:async()=>({available:true,l2DepthUsd:30000}),jevCommander:client.sovereignSpartacusCommander,
+  transport:{async _fetchJson(method,endpoint){
+   if(method!=='GET'){mutations++;throw Error('No mutations allowed in this test');}
+   if(endpoint==='/fapi/v1/exchangeInfo'){requests++;return {symbols:[{symbol:'SOXSUSDT',contractType:'TRADIFI_PERPETUAL',underlyingType:'EQUITY',underlyingSubType:['TradFi'],baseAsset:'SOXS',quoteAsset:'USDT',marginAsset:'USDT',status:'TRADING',filters:[]}]};}
+   return [];
+  }}
+ });
+ assert.equal((await scanner.scanTick()).ok,true);
+ assert.ok(sent,'actual JEV adapter fetch must receive the packet');
+ const evidence=expandMarketPacket(sent.state.record.evidence);
+ assert.equal(evidence.instrument.underlyingType,'EQUITY');assert.equal(evidence.instrument.contractType,'TRADIFI_PERPETUAL');
+ assert.equal(evidence.instrument.asOf,now);assert.equal(evidence.instrument.available,true);
+ assert.equal(evidence.benchmarkComparison.frames['5m'].available,true);
+ assert.equal(evidence.benchmarkComparison.frames['5m'].excessReturnPp,1);
+ assert.equal(protectedCoreTruth(sent).entryGate.evidence.instrument.underlyingType,'EQUITY');
+ const files=fs.readdirSync(path.join(root,'logs','entry-decisions'));
+ const archive=JSON.parse(fs.readFileSync(path.join(root,'logs','entry-decisions',files.find(n=>n.endsWith('.json')))));
+ assert.deepEqual(archive.body,sent);assert.equal(archive.bytes,Buffer.byteLength(JSON.stringify(sent)));
+ assert.equal(requests,1);assert.equal(mutations,0);
+ const entry=commanderEntryContext({cand:{side:'LONG',px:100,stopPx:99,targetPx:102},jev:{},evidence});
+ assert.deepEqual(entry.instrument,evidence.instrument);assert.deepEqual(entry.benchmarkAtEntry,evidence.benchmarkComparison);
+ const deploy=fs.readFileSync(path.join(__dirname,'..','jev-brain','JEV-DEPLOY.ps1'),'utf8');
+ assert.ok(deploy.includes("'spartacus-market-evidence.js'"),'new dependency must be hash-verified by deploy');
+ const manage=fs.readFileSync(path.join(__dirname,'..','manage.ps1'),'utf8');
+ assert.ok(manage.includes("'spartacus-market-evidence.js'"),'new dependency must be copied by manage.ps1');
+});
+
+test('R241 blocked Commander fixtures stay <=48KB with R242 instrument, benchmarkComparison and prompt text',()=>{
+ const fixtures=require('./fixtures/r241-commanders.json');
+ const {prepareDecisionRequest}=require('../jev-decision');
+ const {instrumentEvidence,benchmarkComparison}=require('../spartacus-market-evidence');
+ for(const fixture of fixtures){
+  const body=structuredClone(fixture.body);
+  body.state.coreMarketPacket=expandMarketPacket(body.state.coreMarketPacket);
+  body.state.record.evidence=expandMarketPacket(body.state.record.evidence);
+  const packedAt=body.state.record.evidence.timing?.packedAt||body.state.coreMarketPacket?.global?.btc?.asOf;
+  const sym=body.state.record.symbol;
+  body.state.record.evidence.instrument=instrumentEvidence({symbol:sym,contractType:'PERPETUAL',underlyingType:'COIN',underlyingSubType:['DeFi'],baseAsset:sym.replace('USDT',''),quoteAsset:'USDT',marginAsset:'USDT',status:'TRADING'},sym,packedAt-5000,packedAt);
+  body.state.record.evidence.benchmarkComparison=benchmarkComparison(body.state.coreMarketPacket,packedAt);
+  body.state.description='Choose LONG, SHORT or WAIT. record.evidence.instrument is exchange product identity; EQUITY/TradFi is not a crypto altcoin. benchmarkComparison compares identical closed candles in percentage points, not correlation or a win probability. BTC is context, not an automatic direction veto. '+body.state.description.replace(/^Choose LONG, SHORT or WAIT\. /,'');
+  const result=prepareDecisionRequest(body);
+  assert.equal(result.ok,true,fixture.id+' failed: '+JSON.stringify(result.diagnostics));
+  assert.ok(result.diagnostics.bytes<=48000,fixture.id+' bytes='+result.diagnostics.bytes);
+  assert.equal(result.diagnostics.coreTruthProtected,true);
+  const ev=expandMarketPacket(result.body.state.record.evidence);
+  assert.equal(ev.instrument.underlyingType,'COIN');
+  assert.equal(ev.benchmarkComparison.frames['5m'].available,true);
+  assert.equal(ev.benchmarkComparison.frames['15m'].available,true);
+ }
+});

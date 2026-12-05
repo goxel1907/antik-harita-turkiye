@@ -63,9 +63,9 @@ function encodeMarketPacket(packet){
   for(const v of Object.values(packet))count(v);
   if(collision)return {packet,encoded:false,reason:'RESERVED_TAG_OR_FIELD'};
   const tags=new Map(),fields={};let i=0;
-  for(const [id,l] of layouts){
-    const tag=PREFIX+(++i);
-    if(l.keys.length>1&&l.count*(bytes(l.keys)-bytes(tag)-3)>bytes(l.keys)+tag.length+8){tags.set(id,tag);fields[tag]=l.keys;}
+  for(const [id,l] of [...layouts.entries()].sort((a,b)=>b[1].count-a[1].count)){
+    const tag=PREFIX+(i+1);
+    if(l.keys.length>1&&l.count*(bytes(l.keys)-bytes(tag)-3)>bytes(l.keys)+tag.length+8){i++;tags.set(id,tag);fields[tag]=l.keys;}
   }
   const visit=v=>{
     if(Array.isArray(v))return v.map(visit);
@@ -89,14 +89,18 @@ function internMarketValues(packet){
     if(Array.isArray(v)&&v[0]==='@v')collision=true;
     if(Array.isArray(v)&&typeof v[0]==='string'&&v[0].startsWith(PREFIX)&&!Object.hasOwn(packet.wire?.fields||{},v[0]))collision=true;
     if(object(v)&&Object.keys(v).some(k=>!safeKey(k)))collision=true;
-    const key=JSON.stringify(v);if(key?.length>=12)counts.set(key,(counts.get(key)||0)+1);
+    const key=JSON.stringify(v);if(key?.length>=10)counts.set(key,(counts.get(key)||0)+1);
     if(Array.isArray(v))v.forEach(count);else if(object(v))Object.values(v).forEach(count);
   };
   const data=Object.fromEntries(Object.entries(packet).filter(([k])=>k!=='wire'));
   Object.values(data).forEach(count);if(collision)return {packet,encoded:false,reason:'RESERVED_VALUE_TAG_OR_FIELD'};
+  const profitable=new Set();
+  for(const [key,n] of counts){
+    if(n>1&&(n-1)*Buffer.byteLength(key,'utf8')>n*9+1)profitable.add(key);
+  }
   const ids=new Map(),values=[];
   const visit=v=>{
-    const key=JSON.stringify(v),share=key?.length>=12&&(counts.get(key)||0)>1;
+    const key=JSON.stringify(v),share=profitable.has(key);
     if(share&&ids.has(key))return ['@v',ids.get(key)];
     const out=Array.isArray(v)?v.map(visit):object(v)?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,visit(x)])):v;
     if(!share)return out;
@@ -115,7 +119,7 @@ function compactMarketFieldNames(packet){
   if(!object(packet)||packet.wire?.version!==VERSION||!object(packet.wire.fields))return {packet,encoded:false};
   const original=expandMarketPacket(packet),keys=[],ids=new Map(),fields={},counts=new Map();
   for(const names of Object.values(packet.wire.fields))for(const name of names)counts.set(name,(counts.get(name)||0)+1);
-  for(const [name,n] of counts){
+  for(const [name,n] of [...counts.entries()].sort((a,b)=>b[1]-a[1])){
     if((n-1)*bytes(name)>n*String(keys.length).length+1){ids.set(name,keys.length);keys.push(name);}
   }
   for(const [tag,names] of Object.entries(packet.wire.fields)){

@@ -1,0 +1,30 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {instrumentEvidence,benchmarkComparison}=require('../spartacus-market-evidence');
+const now=1796425808000,closeTime=Math.floor(now/300000)*300000-1;
+const frame=(open,close,ms,at=closeTime)=>({available:true,source:'BINANCE',asOf:at,closedCandle:{open,close,openTime:at-ms+1,closeTime:at}});
+test('exchange classification is explicit and never inferred from a ticker',()=>{
+ const raw={symbol:'SOXSUSDT',contractType:'TRADIFI_PERPETUAL',underlyingType:'EQUITY',underlyingSubType:['TradFi'],baseAsset:'SOXS',quoteAsset:'USDT',marginAsset:'USDT',status:'TRADING'};
+ const i=instrumentEvidence(raw,'SOXSUSDT',now-3000,now);
+ assert.equal(i.underlyingType,'EQUITY');assert.deepEqual(i.underlyingSubType,['TradFi']);assert.equal(i.source,'BINANCE_EXCHANGE_INFO');assert.equal(i.ageMs,3000);
+ assert.equal(instrumentEvidence(raw,'BTCUSDT',now,now).available,false);
+ assert.equal(instrumentEvidence({symbol:'MYSTERYUSDT'},'MYSTERYUSDT',now,now).underlyingType,null);
+ assert.equal(instrumentEvidence({symbol:'SOXSUSDT',contractType:'  ',underlyingType:'EQUITY'},'SOXSUSDT',now,now).available,false);
+ assert.equal(instrumentEvidence(raw,'SOXSUSDT',now+1,now).available,false);
+});
+test('relative return uses identical closed candles rather than different six-bar return periods',()=>{
+ const at15=Math.floor(now/900000)*900000-1;
+ const ctx={coreFrames:{'5m':{...frame(100,102,300000),returnPct:999},'15m':frame(100,103,900000,at15)},global:{btc:{frames:{'5m':{...frame(100,98,300000),returnPct:999},'15m':frame(100,99,900000,at15)}}}};
+ const r=benchmarkComparison(ctx,now);
+ assert.equal(r.frames['5m'].available,true);
+ assert.ok(Math.abs(r.frames['5m'].excessReturnPp-4)<1e-10);
+ assert.ok(Math.abs(r.frames['15m'].excessReturnPp-4)<1e-10);
+ assert.equal(r.frames['5m'].assetReturnPct,2);
+ const bad=structuredClone(ctx);bad.global.btc.frames['5m'].closedCandle.openTime--;
+ assert.equal(benchmarkComparison(bad,now).frames['5m'].available,false);
+ const stale=structuredClone(ctx);stale.coreFrames['5m']=frame(100,102,300000,closeTime-300000);
+ assert.equal(benchmarkComparison(stale,now).frames['5m'].available,false);
+ assert.equal(benchmarkComparison({},now).frames['15m'].available,false);
+ const invalid=structuredClone(ctx);invalid.coreFrames['5m'].closedCandle.open=0;
+ assert.equal(benchmarkComparison(invalid,now).frames['5m'].available,false);
+});
