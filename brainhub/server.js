@@ -1935,11 +1935,14 @@ function spartacusMicrostructure(sym,side,deriv=null){
     if(state==='TRAP_RISK_HIGH')trapReason=(sideEv?.components||[]).filter(c=>c.value<0).slice(0,2).map(c=>c.id).join('+')||'PRE_ENTRY_ADVERSE_HIGH';
     else if(oppAbs&&Number(abs.confidence)>=0.78){state='TRAP_RISK_HIGH';trapReason=abs.type;}
     else if(state==='TRAP_RISK_ELEVATED'||oppAbs||supPull){state='TRAP_RISK_ELEVATED';trapReason=oppAbs?abs.type:(supPull?'SUPPORT_WALL_PULLED':'PRE_ENTRY_ADVERSE_ELEVATED');}
-    const bidNotional=Number(snap.depth20BidNotional??soft.bidTotalUsd??mm?.localL2?.bidNotional);
-    const askNotional=Number(snap.depth20AskNotional??soft.askTotalUsd??mm?.localL2?.askNotional);
-    const l2DepthUsd=Number.isFinite(bidNotional)&&Number.isFinite(askNotional)&&bidNotional>0&&askNotional>0?Number(Math.min(bidNotional,askNotional).toFixed(2)):null;
+    const d20Bid=Number(snap.depth20BidNotional??soft.bidTotalUsd);
+    const d20Ask=Number(snap.depth20AskNotional??soft.askTotalUsd);
+    const depth20Usd=Number.isFinite(d20Bid)&&Number.isFinite(d20Ask)&&d20Bid>0&&d20Ask>0?Number(Math.min(d20Bid,d20Ask).toFixed(2)):null;
+    const l2Bid=mm?.localL2?.available?Number(mm.localL2.bidNotional):NaN;
+    const l2Ask=mm?.localL2?.available?Number(mm.localL2.askNotional):NaN;
+    const l2DepthUsd=Number.isFinite(l2Bid)&&Number.isFinite(l2Ask)&&l2Bid>0&&l2Ask>0?Number(Math.min(l2Bid,l2Ask).toFixed(2)):null;
     return {
-      available:true,state,trapReason,l2DepthUsd,source:snap.source??null,asOf:snap.asOf??null,depthAsOf:snap.depthAsOf??null,
+      available:true,state,trapReason,l2DepthUsd,depth20Usd,source:snap.source??null,asOf:snap.asOf??null,depthAsOf:snap.depthAsOf??null,
       cvdAsOf:snap.cvdAsOf??null,cvdAgeMs:snap.cvdAgeMs??null,cvdCoverageMs:snap.cvdCoverageMs??null,cvdComplete:snap.cvdComplete??null,
       preEntry:sideEv?{state:sideEv.state,supportIndex:sideEv.supportIndex,trapRiskIndex:sideEv.trapRiskIndex,netEvidence:sideEv.netEvidence,reliability:pre.reliability?.quality||null,top:(sideEv.components||[]).slice(0,3).map(c=>`${c.id}:${c.value}`)}:null,
       spreadBps:snap.spreadBps??null,depth20Imbalance:snap.depth20Imbalance??null,
@@ -2974,7 +2977,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.245';
+const RUNTIME_RELEASE='R2544.246';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

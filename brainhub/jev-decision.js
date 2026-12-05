@@ -1341,7 +1341,7 @@ function prepareDecisionRequest(input,opts={}){
     const packed=encodeMarketPacket(state.coreMarketPacket);
     if(packed.encoded){state.coreMarketPacket=packed.packet;wireEncoding={version:packed.packet.wire.version,beforeBytes:packed.beforeBytes,afterBytes:packed.afterBytes,schemaCount:packed.schemaCount,roundTripVerified:true};trimStepsApplied.push('LOSSLESS_MARKET_ROWS');}
   }
-  if(commander&&byteSize(body)>targetCap&&state.record?.evidence){
+  if(commander&&byteSize(body)>hardCap&&state.record?.evidence){
     const packed=encodeMarketPacket(state.record.evidence);
     if(packed.encoded){
       state.record.evidence=packed.packet;
@@ -1455,8 +1455,8 @@ function prepareDecisionRequest(input,opts={}){
       optionalSectionsCompacted:trimStepsApplied.filter(x=>['SEMANTIC_OPTIONAL_CONTEXT_PROJECTION','OPTIONAL_CONTEXT_TIGHT','PASS1_QUESTION_SCHEMA_COMPACT','PASS1_ROUTING_MEMORY_TIGHT','PASS2_QUESTION_SCHEMA_COMPACT','PASS2_RECORD_COMPACT','PASS2_MEMORY_TIGHT','PASS2_RESIDUAL_QUESTION_TIGHT','PASS2_RESIDUAL_RECORD_TIGHT','PASS2_RESIDUAL_MEMORY_TIGHT','PASS2_RESIDUAL_OPTIONAL_FINAL','ROUTING_MANAGEMENT_RESIDUAL_OPTIONAL','MANAGEMENT_EVIDENCE_RESIDUAL','MANAGEMENT_DESCRIPTION_COMPACT','FIT_BEFORE_BLOCK_SOFT_CONTEXT_MIN'].includes(x)),marketCompactionSteps:trimStepsApplied.filter(x=>['CHART_NARRATIVE_DEDUP','PATTERN_GEOMETRY','SWING_PIVOTS_TRENDLINES','DUP_FVG_SMC_TEXT','FIB_OTE_RAW','PATTERNS_TOP3_BOTH_SIDES_PER_TF','HIGHER_CONTEXT_SUMMARY','TIMING_FRAMES_SUMMARY','FIT_BEFORE_BLOCK_NARRATIVE_WHOLE_LINES'].includes(x)),coreMarketPriority:true}};
   if(commander&&state.coreMarketPacket&&opts.commanderFit!==true&&bytes>targetCap){
     const fitted=prepareDecisionRequest(input,{...opts,commanderFit:true});
-    const usedValRefs=b=>!!(b?.state?.coreMarketPacket?.wire?.values?.length||b?.state?.record?.evidence?.wire?.values?.length);
-    if(fitted.ok&&(fitted.diagnostics.bytes<bytes||(usedValRefs(body)&&!usedValRefs(fitted.body))))return fitted;
+    const wireRank=b=>(b?.state?.coreMarketPacket?.wire?.values?.length||b?.state?.record?.evidence?.wire?.values?.length?2:0)+(b?.state?.record?.evidence?.wire?1:0);
+    if(fitted.ok&&(wireRank(fitted.body)<wireRank(body)||(wireRank(fitted.body)===wireRank(body)&&fitted.diagnostics.bytes<bytes)))return fitted;
   }
   return {ok:bytes<=hardCap&&coreTruthProtected,body,serialized,diagnostics};
 }
