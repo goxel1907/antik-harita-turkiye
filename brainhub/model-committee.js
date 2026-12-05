@@ -232,7 +232,12 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
   // the caller keeps each answer. A benched member (benched for its EXIT calls) still forecasts: that is a different skill and it is
   // measured separately. Daily-pool members keep their pace. A time-out here is slowness, never sickness (soft).
   async function poll({ system, prompt, validate, parse, size:n = 99, filter = null, callTimeoutMs = null }) {
-    const team = healthy().filter(m => paceOk(m) && (typeof filter !== 'function' || filter(m.id) === true)).slice(0, Math.max(1, Number(n) || 99));
+    const eligible = healthy().filter(m => paceOk(m) && (typeof filter !== 'function' || filter(m.id) === true));
+    if (Number(callTimeoutMs) > 0) {
+      const lat = m => { const x = health[m.id] || {}; return x.callsToday ? (x.msToday || 0) / x.callsToday : (Number(x.latencyMs) || 1e9); };
+      eligible.sort((a, b) => lat(a) - lat(b));
+    }
+    const team = eligible.slice(0, Math.max(1, Number(n) || 99));
     if (!team.length) return { ok:false, reason:'COMMITTEE_NO_HEALTHY_MEMBER', votes:[] };
     // R2544.150: prompt may be a function of the member id (KEŞİF: every model its own role and its own record -> no herd)
     const promptOf = m => { if (typeof prompt !== 'function') return prompt; try { return String(prompt(m.id)); } catch { return ''; } };

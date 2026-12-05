@@ -11,9 +11,9 @@ const engine = require('./engine'), chartReadoutLib = require('./chart-readout')
 const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
 const {recordManagementExecution}=require('./spartacus-management-audit');
-const {instrumentEvidence,benchmarkComparison}=require('./spartacus-market-evidence');
+const {instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 
-const SPARTACUS_VERSION = 'R2544.242-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.243-SPARTACUS';
 // A +1R-before-stop probability prices a unit-win/unit-loss barrier event.
 // This is an admission proxy, not a forecast of the managed trade's final PnL.
 const EV_WIN_R = 1;
@@ -77,7 +77,7 @@ const DEFAULT_CFG = {
 };
 const TRAIL = { beAtR: 0.90, beFeeBuf: 0.0022, beSlFrac: 0.12, autoPartialAtR: 1.20, trailStartR: 1.50, trailGapR: 0.50, tightAtR: 2.20, tightGapR: 0.35, jevTightGapR: 0.50, jevTightMinR: 0.55, jevTightMinPct: 0.0035, minStepR: 0.15, curRoomPct: 0.0006, moveCoolMs: 3000, partialFrac: 0.40 };
 const SETUP_TYPES = ['BREAK_RETEST_15M', 'SWEEP_RECLAIM', 'FIBO_OB_SFP_CONFLUENCE'];
-const STUB_RE = /no information|do not contain information|does not contain|cannot be verified from|no closed-candle formation data|no verifiable/i;
+const STUB_RE = STUB_KNOWLEDGE_RE;
 
 const finite = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 const r4 = v => Number.isFinite(Number(v)) ? Number(Number(v).toFixed(4)) : null;
@@ -1885,6 +1885,7 @@ function createSpartacus({
     const available = async (fn, ...args) => typeof fn === 'function'
       ? Promise.resolve().then(() => fn(...args)).catch(() => null)
       : null;
+    if (typeof warmSymbol === 'function') { try { warmSymbol(sym, { localL2: true }); } catch {} }
     if (typeof goxelCheck === 'function') telemetry.goxelChecks++;
     const [gx, context, research, symbolInfo] = await Promise.all([
       available(goxelCheck, sym), available(commanderMarket, sym), available(commanderResearch, sym),available(symInfo,sym)
@@ -1948,10 +1949,17 @@ function createSpartacus({
     const takerFlow=tradeFlow?.available&&Number.isFinite(tradeFlow.asOf)&&tradeFlow.asOf<=packedAt&&packedAt-tradeFlow.asOf<=8000
       ? {...tradeFlow,ageMs:packedAt-tradeFlow.asOf}
       : {available:false,source:tradeFlow?.source??null,asOf:tradeFlow?.asOf??null,reason:tradeFlow?.reason??'NO_CURRENT_TAKER_FLOW'};
+    const instrument=instrumentEvidence(symbolInfo?.instrument,sym,symbolInfo?.instrument?.asOf,packedAt);
+    const benchmark=benchmarkComparison(context,packedAt);
+    const coinResearch=selectCoinResearch({
+      references:research?.references??[],localEntries:knowledge.entries,githubRepos:research?.githubRepos??[],
+      chart:ev.humanChart,coreMarketPacket,orderFlow:{LONG:longFlow,SHORT:shortFlow},
+      liquidations:latestLiq,derivatives:deriv,instrument
+    });
     const evidence = {
       snapshotId:sym+':'+closedAt+':'+packedAt, source:'SPARTACUS_WINDOWS_PC',
-      instrument:instrumentEvidence(symbolInfo?.instrument,sym,symbolInfo?.instrument?.asOf,packedAt),
-      benchmarkComparison:benchmarkComparison(context,packedAt),
+      instrument,
+      benchmarkComparison:benchmark,
       unavailableSides,
       timing,
       chart:ev.humanChart,
@@ -1963,13 +1971,9 @@ function createSpartacus({
       binance:{book:liveBook, takerFlow, spreadBps:marketGate.spreadBps, derivatives:deriv,
         orderFlow:{LONG:longFlow,SHORT:shortFlow}, liquidations:latestLiq},
       agents:{goxel:{LONG:gx?.L??null,SHORT:gx?.S??null},committee},
-      verifiedResearch:(research?.references??[]).slice(0,3).map(ref=>({
-        topic:ref.topic, family:ref.family, verifiedAt:ref.verifiedAt,
-        summary:String(ref.summary||'').slice(0,180), keyPoints:(ref.keyPoints||[]).slice(0,2).map(x=>String(x).slice(0,130)),
-        sourceUrls:(ref.sourceUrls||[]).slice(0,2)
-      })),
-      githubReferences:research?.githubRepos??[],
-      localResearch:knowledge.entries.slice(0,6),
+      verifiedResearch:coinResearch.verifiedResearch,
+      githubReferences:coinResearch.githubReferences,
+      localResearch:coinResearch.localResearch,
       sameModeCases, office,
       evCalibration:{ winR:EV_WIN_R, minEvR:policy.evMinR, minConfidence:policy.jevConfMin }
     };
@@ -2067,7 +2071,7 @@ function createSpartacus({
       lastUniverse = uniRows;
       // R2544.220: tüm aday evreni WebSocket emir defteri / aggTrade / forceOrder akışına önceden abone et
       if (typeof warmSymbol === 'function') {
-        for (const u of uniRows) if (/^[A-Z0-9]{1,28}USDT$/.test(u.sym)) { try { warmSymbol(u.sym); } catch {} }
+        uniRows.forEach((u, idx) => { if (/^[A-Z0-9]{1,28}USDT$/.test(u.sym)) { try { warmSymbol(u.sym, { localL2: idx < 6 }); } catch {} } });
       }
       const getDerivCached = async sym => {
         if (typeof derivativesOf !== 'function') return null;

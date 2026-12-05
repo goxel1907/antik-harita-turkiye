@@ -89,6 +89,8 @@ function depthSoftContext(bids, asks) {
 
   return {
     source:'BINANCE_DEPTH20_PARTIAL_BOOK',
+    bidTotalUsd:round(bidStats.totalQuote,2),
+    askTotalUsd:round(askStats.totalQuote,2),
     normalizedEntropy:round(weightedEntropy,4),
     concentration:round(weightedConcentration,4),
     bidEntropy:round(bidStats.normalizedEntropy,4),
@@ -657,6 +659,8 @@ class StreamingMarket {
       ask:round(ask),
       spreadBps:mid ? round((ask - bid) / mid * 10000, 3) : null,
       depth20Imbalance:depthFresh ? round(state.depth.imbalance, 4) : null,
+      depth20BidNotional:softDepth ? softDepth.bidTotalUsd : null,
+      depth20AskNotional:softDepth ? softDepth.askTotalUsd : null,
       depthAsOf:state.depthAt || null,
       depthSoftContext:softDepth,
       cvdQuote120s:state.trades.length ? round(cvdQuote, 2) : null,
