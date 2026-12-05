@@ -13,13 +13,12 @@ const top3Lib = require('./top3-hunter');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 
-const SPARTACUS_VERSION = 'R2544.246-SPARTACUS';
-// A +1R-before-stop probability prices a unit-win/unit-loss barrier event.
-// This is an admission proxy, not a forecast of the managed trade's final PnL.
-const EV_WIN_R = 1;
-function spartacusBarrierEdge(p1R,stopPct){
-  if(!Number.isFinite(p1R)||p1R<0||p1R>1||!Number.isFinite(stopPct)||stopPct<=0)return null;
-  return p1R * EV_WIN_R - (1-p1R) - 0.0012/stopPct;
+const SPARTACUS_VERSION = 'R2544.247-SPARTACUS';
+// R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
+const EV_WIN_R = 1.25;
+function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
+  if(!Number.isFinite(p1R)||p1R<0||p1R>1||!Number.isFinite(stopPct)||stopPct<=0||!Number.isFinite(feeRt)||feeRt<0)return null;
+  return p1R * EV_WIN_R - (1-p1R) - feeRt/stopPct;
 }
 function commanderEntryContext({cand,jev,evidence}){
   const c=evidence?.chartNow||{};
@@ -1885,7 +1884,7 @@ function createSpartacus({
     const available = async (fn, ...args) => typeof fn === 'function'
       ? Promise.resolve().then(() => fn(...args)).catch(() => null)
       : null;
-    if (typeof warmSymbol === 'function') { try { warmSymbol(sym, { localL2: true }); } catch {} }
+    if (typeof warmSymbol === 'function') { try { warmSymbol(sym, { localL2: true, activeCandidate: true }); } catch {} }
     if (typeof goxelCheck === 'function') telemetry.goxelChecks++;
     const [gx, context, research, symbolInfo] = await Promise.all([
       available(goxelCheck, sym), available(commanderMarket, sym), available(commanderResearch, sym),available(symInfo,sym)
@@ -1967,7 +1966,7 @@ function createSpartacus({
       strategies:(ev.all || []).map(({ side,setup,readout,structure15m,relativeVolume })=>({
         side,setup,readout,structure15m,relativeVolume
       })),
-      radar:{ tier:uRow.tier, rank:uRow.rank, change24Pct:uRow.chg24, volumeM:uRow.volM, velocity:uRow.velocity },
+      radar:{ tier:uRow.tier, rank:uRow.rank, approach:uRow.approach??null, change24Pct:uRow.chg24, volumeM:uRow.volM, velocity:uRow.velocity },
       binance:{book:liveBook, takerFlow, spreadBps:marketGate.spreadBps, derivatives:deriv,
         orderFlow:{LONG:longFlow,SHORT:shortFlow}, liquidations:latestLiq},
       agents:{goxel:{LONG:gx?.L??null,SHORT:gx?.S??null},committee},
@@ -2090,6 +2089,7 @@ function createSpartacus({
       const closeNow = expectedFrameClose('15m', clock());
       for (const [sym, seen] of reviewedCandles) if (seen !== closeNow) reviewedCandles.delete(sym);
       let reviewedThisScan = false;
+      const commanderCandidates = [];
 
       const firstIndex = useCommander ? commanderCursor % list.length : 0;
       for (let offset = 0; offset < list.length; offset++) {
@@ -2141,10 +2141,9 @@ function createSpartacus({
         if (useCommander) {
           if (!ev.ok && ev.reason === 'SPARTACUS_NO_SETUP') telemetry.noSetup15m++;
           uRow.skipReason = ev.skipReason || ev.reason || null;
-          if (!reviewedThisScan && ev.humanChart) {
-            const deriv = deriv0 || await getDerivCached(sym);
-            reviewedThisScan = await reviewWithCommander({sym,uRow,ev,frames,book,candidateAt,deriv,liq:liq0});
-            if (reviewedThisScan) commanderCursor = (idx + 1) % list.length;
+          if (ev?.humanChart) {
+            const hasExecutablePlan = buildCommanderPlans({ sym, frames, book, cfg, now: candidateAt }).length > 0;
+            commanderCandidates.push({ idx, sym, uRow, ev, frames, book, candidateAt, deriv0, liq0, hasExecutablePlan });
           }
           continue;
         }
@@ -2238,7 +2237,7 @@ function createSpartacus({
             if (finite(jev.leverage) >= 1 && finite(jev.leverage) <= cfg.leverage) levWant = finite(jev.leverage);
             const feeRt = entryStyle === 'SMART_LIMIT' ? 0.0006 : 0.0012;
             const feeR = cand.stopPct > 0 ? feeRt / cand.stopPct : 0.1;
-            const evR = p1R !== null ? r4(spartacusBarrierEdge(p1R,cand.stopPct)) : null;
+            const evR = p1R !== null ? r4(spartacusBarrierEdge(p1R,cand.stopPct,feeRt)) : null;
             evInfo = { p1R: p1R !== null ? r4(p1R) : null, confidence: jevConf !== null ? r4(jevConf) : null, feeR: r4(feeR), evR };
             lastJevVerdict = { at: clock(), sym, side: cand.side, setup: cand.setup, decision: jev.decision, entryStyle: jev.entryStyle, p1R: evInfo.p1R, evR: evInfo.evR, confidence: evInfo.confidence, requestBytes: jev.requestBytes ?? null, reason: jev.reason || null };
             if (jev.decision === 'REJECT') {
@@ -2275,6 +2274,23 @@ function createSpartacus({
         }
 
         await executeApprovedEntry({ sym, uRow, cand, signalClosedAt, jev, evInfo, gx, micro, liq, deriv, comm, entryStyle, levWant });
+      }
+      if (useCommander && commanderCandidates.length && lots.size + inflight.size < cfg.maxPositions) {
+        const ordered = [
+          ...commanderCandidates.filter(c => c.hasExecutablePlan),
+          ...commanderCandidates.filter(c => !c.hasExecutablePlan)
+        ];
+        for (const c of ordered) {
+          const deriv = c.deriv0 || await getDerivCached(c.sym);
+          reviewedThisScan = await reviewWithCommander({
+            sym: c.sym, uRow: c.uRow, ev: c.ev, frames: c.frames,
+            book: c.book, candidateAt: c.candidateAt, deriv, liq: c.liq0
+          });
+          if (reviewedThisScan) {
+            commanderCursor = (c.idx + 1) % list.length;
+            break;
+          }
+        }
       }
       return { ok: true, scanned: list.length };
     } catch (e) { lastError = loopFailure(e,'scanTick'); return { ok: false, error: lastError }; }

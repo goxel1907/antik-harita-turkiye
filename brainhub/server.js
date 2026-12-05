@@ -1916,13 +1916,47 @@ function spartacusMicrostructure(sym,side,deriv=null){
     market.marketStream?.ensureSymbol?.(sym);
     market.marketStream?.ensureLocalL2?.(sym);
     const snap=market.marketStream?.snapshot?.(sym);
-    if(!snap||!snap.available)return {available:false,source:snap?.source??'BINANCE_WS',asOf:snap?.asOf??null,ageMs:snap?.ageMs??null,reason:snap?.reason??'STREAM_WARMING'};
+    const rest=market.cachedRestDepth?.(sym)||null;
+    const restCvd=market.cachedRestCvd120?.(sym)||null;
+    const rawL2=snap?.localL2?.available?snap.localL2:null;
+    const finitePos=(a,b)=>{const x=Number(a),y=Number(b);return Number.isFinite(x)&&Number.isFinite(y)&&x>0&&y>0?Number(Math.min(x,y).toFixed(2)):null;};
+    if(!snap||!snap.available){
+      if(!rest&&!rawL2)return {available:false,source:snap?.source??'BINANCE_WS',asOf:snap?.asOf??null,ageMs:snap?.ageMs??null,reason:snap?.reason??'STREAM_WARMING'};
+      const depth20Usd=finitePos(rest?.bidNotional??rest?.depthSoftContext?.bidTotalUsd,rest?.askNotional??rest?.depthSoftContext?.askTotalUsd);
+      const l2DepthUsd=finitePos(rawL2?.bidNotional,rawL2?.askNotional);
+      const hasWsTrades=Number(snap?.cvdTrades120s)>0&&snap?.cvdQuote120s!=null;
+      const nowMs=Date.now();
+      const cvdQuote120s=hasWsTrades?snap.cvdQuote120s:(restCvd?.cvdQuote??null);
+      const cvdTrades120s=hasWsTrades?snap.cvdTrades120s:(restCvd?.trades??null);
+      const cvdCoverageMs=hasWsTrades?(snap.cvdCoverageMs??null):(restCvd?.coverageMs??null);
+      const cvdComplete=hasWsTrades?(snap.cvdComplete??null):(restCvd?.complete??null);
+      const cvdAsOf=hasWsTrades?(snap.cvdAsOf??null):(restCvd?.lastTradeAt??null);
+      const cvdAgeMs=hasWsTrades?(snap.cvdAgeMs??null):(Number.isFinite(cvdAsOf)&&nowMs>=cvdAsOf?nowMs-cvdAsOf:null);
+      const w30=snap?.orderFlow?.windows?.['30s'],w120=snap?.orderFlow?.windows?.['120s'];
+      const soft=rest?.depthSoftContext||{};
+      return {
+        available:true,state:'NEUTRAL',trapReason:null,l2DepthUsd,depth20Usd,
+        source:rest?'BINANCE_REST_DEPTH20_FALLBACK':(snap?.source??'BINANCE_WS'),
+        asOf:rest?.at??snap?.asOf??null,depthAsOf:rest?.at??null,
+        cvdAsOf,cvdAgeMs,cvdCoverageMs,cvdComplete,preEntry:null,
+        spreadBps:rest?.spreadBps??snap?.spreadBps??null,
+        depth20Imbalance:rest?.depth20Imbalance??null,
+        localL2:rawL2?{ofi:rawL2.multiLevelOfi,depth:rawL2.depthImbalance,conf:rawL2.confidence}:null,
+        cvdQuote120s,cvdTrades120s,
+        flow30s:w30&&w30.trades>0?{buyRatio:w30.buyRatio??null,sellRatio:w30.sellRatio??null,priceMoveBps:w30.priceMoveBps??null,trades:w30.trades}:null,
+        flow120s:w120&&w120.trades>0?{buyRatio:w120.buyRatio??null,sellRatio:w120.sellRatio??null,priceMoveBps:w120.priceMoveBps??null,trades:w120.trades}:null,
+        wallPressure:soft.wallPressure??null,bidWallShare:soft.bidWallShare??null,askWallShare:soft.askWallShare??null,micropriceBps:soft.micropriceBps??null,
+        absorption:null,possibleLiquidityPulls:[],replenishment:[],bidWalls:[],askWalls:[],
+        liqCascade:snap?.observedLiquidations?.cascade?.available?snap.observedLiquidations.cascade:null,
+        semantics:'BINANCE_REST_DEPTH20_AND_AGGTRADES_FALLBACK_WHILE_WS_WARMS'
+      };
+    }
     const derivForMm=deriv?.available?{available:true,openInterest:{delta5mPct:deriv.oi?.delta5mPct??null},taker:{buySellRatio:deriv.takerBuySellRatio??null}}:undefined;
     const mm=buildMarketMakerEvidence({streaming:snap,derivatives:derivForMm,microstructure:snap});
     const pre=mm?.preEntryAdverseSelection||{};
     const sideKey=side==='LONG'?'long':'short';
     const sideEv=pre[sideKey]||null;
-    const dyn=snap.depthDynamics||{},soft=snap.depthSoftContext||{},f30=snap.orderFlow?.windows?.['30s']||null;
+    const dyn=snap.depthDynamics||{},soft=snap.depthSoftContext||rest?.depthSoftContext||{},f30=snap.orderFlow?.windows?.['30s']||null;
     const f120=snap.orderFlow?.windows?.['120s']||null;
     const abs=dyn.absorption?.available?dyn.absorption:null;
     const pulls=Array.isArray(dyn.possibleLiquidityPulls)?dyn.possibleLiquidityPulls.slice(0,3):[];
@@ -1935,19 +1969,26 @@ function spartacusMicrostructure(sym,side,deriv=null){
     if(state==='TRAP_RISK_HIGH')trapReason=(sideEv?.components||[]).filter(c=>c.value<0).slice(0,2).map(c=>c.id).join('+')||'PRE_ENTRY_ADVERSE_HIGH';
     else if(oppAbs&&Number(abs.confidence)>=0.78){state='TRAP_RISK_HIGH';trapReason=abs.type;}
     else if(state==='TRAP_RISK_ELEVATED'||oppAbs||supPull){state='TRAP_RISK_ELEVATED';trapReason=oppAbs?abs.type:(supPull?'SUPPORT_WALL_PULLED':'PRE_ENTRY_ADVERSE_ELEVATED');}
-    const d20Bid=Number(snap.depth20BidNotional??soft.bidTotalUsd);
-    const d20Ask=Number(snap.depth20AskNotional??soft.askTotalUsd);
+    const d20Bid=Number(snap.depth20BidNotional??soft.bidTotalUsd??rest?.bidNotional);
+    const d20Ask=Number(snap.depth20AskNotional??soft.askTotalUsd??rest?.askNotional);
     const depth20Usd=Number.isFinite(d20Bid)&&Number.isFinite(d20Ask)&&d20Bid>0&&d20Ask>0?Number(Math.min(d20Bid,d20Ask).toFixed(2)):null;
     const l2Bid=mm?.localL2?.available?Number(mm.localL2.bidNotional):NaN;
     const l2Ask=mm?.localL2?.available?Number(mm.localL2.askNotional):NaN;
-    const l2DepthUsd=Number.isFinite(l2Bid)&&Number.isFinite(l2Ask)&&l2Bid>0&&l2Ask>0?Number(Math.min(l2Bid,l2Ask).toFixed(2)):null;
+    const l2DepthUsd=finitePos(Number.isFinite(l2Bid)?l2Bid:rawL2?.bidNotional,Number.isFinite(l2Ask)?l2Ask:rawL2?.askNotional);
+    const nowMs=Date.now();
+    const cvdQuote120s=snap.cvdQuote120s??restCvd?.cvdQuote??null;
+    const cvdTrades120s=(snap.cvdTrades120s||0)>0?snap.cvdTrades120s:(restCvd?.trades??snap.cvdTrades120s??null);
+    const cvdAsOf=snap.cvdAsOf??restCvd?.lastTradeAt??null;
+    const cvdAgeMs=snap.cvdAgeMs??(Number.isFinite(cvdAsOf)&&nowMs>=cvdAsOf?nowMs-cvdAsOf:null);
+    const cvdCoverageMs=snap.cvdQuote120s!=null?snap.cvdCoverageMs:(restCvd?.coverageMs??snap.cvdCoverageMs??null);
+    const cvdComplete=snap.cvdQuote120s!=null?snap.cvdComplete:(restCvd?.complete??snap.cvdComplete??null);
     return {
-      available:true,state,trapReason,l2DepthUsd,depth20Usd,source:snap.source??null,asOf:snap.asOf??null,depthAsOf:snap.depthAsOf??null,
-      cvdAsOf:snap.cvdAsOf??null,cvdAgeMs:snap.cvdAgeMs??null,cvdCoverageMs:snap.cvdCoverageMs??null,cvdComplete:snap.cvdComplete??null,
+      available:true,state,trapReason,l2DepthUsd,depth20Usd,source:snap.source??null,asOf:snap.asOf??null,depthAsOf:snap.depthAsOf??rest?.at??null,
+      cvdAsOf,cvdAgeMs,cvdCoverageMs,cvdComplete,
       preEntry:sideEv?{state:sideEv.state,supportIndex:sideEv.supportIndex,trapRiskIndex:sideEv.trapRiskIndex,netEvidence:sideEv.netEvidence,reliability:pre.reliability?.quality||null,top:(sideEv.components||[]).slice(0,3).map(c=>`${c.id}:${c.value}`)}:null,
-      spreadBps:snap.spreadBps??null,depth20Imbalance:snap.depth20Imbalance??null,
+      spreadBps:snap.spreadBps??rest?.spreadBps??null,depth20Imbalance:snap.depth20Imbalance??rest?.depth20Imbalance??null,
       localL2:mm?.localL2?.available?{ofi:mm.localL2.multiLevelOfi,depth:mm.localL2.depthImbalance,conf:mm.localL2.confidence}:null,
-      cvdQuote120s:snap.cvdQuote120s??null,cvdTrades120s:snap.cvdTrades120s??null,
+      cvdQuote120s,cvdTrades120s,
       flow30s:f30?{buyRatio:f30.buyRatio??null,sellRatio:f30.sellRatio??null,priceMoveBps:f30.priceMoveBps??null,trades:f30.trades??0}:null,
       flow120s:f120?{buyRatio:f120.buyRatio??null,sellRatio:f120.sellRatio??null,priceMoveBps:f120.priceMoveBps??null,trades:f120.trades??0}:null,
       wallPressure:soft.wallPressure??null,bidWallShare:soft.bidWallShare??null,askWallShare:soft.askWallShare??null,micropriceBps:soft.micropriceBps??null,
@@ -1997,7 +2038,13 @@ const spartacus=createSpartacus({
   fetchUniverse:spartacusFetchUniverse,
   fetchFrames:spartacusFetchFrames,
   fetchBook:spartacusFetchBook,
-  warmSymbol:(sym,opts)=>{try{market.marketStream?.ensureSymbol?.(sym);if(opts?.localL2!==false)market.marketStream?.ensureLocalL2?.(sym);}catch{}},
+  warmSymbol:(sym,opts)=>{try{
+    market.marketStream?.ensureSymbol?.(sym);
+    if(opts?.localL2!==false){
+      const l2Opts=opts?.activeCandidate&&!market.marketStream?.localL2?.state?.(sym)?{priority:'BURST',leaseMs:45000}:undefined;
+      market.marketStream?.ensureLocalL2?.(sym,l2Opts);
+    }
+  }catch{}},
   microstructureOf:spartacusMicrostructure,
   commanderTradeFlow:market.commanderTradeFlow,
   liquidationsOf:spartacusLiquidations,
@@ -2977,7 +3024,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.246';
+const RUNTIME_RELEASE='R2544.247';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

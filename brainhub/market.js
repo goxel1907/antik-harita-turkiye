@@ -804,6 +804,16 @@ async function restCvd120(symbol, now = Date.now()) {
   if(restCvdCache.size>200){for(const k of [...restCvdCache.keys()].slice(0,40))restCvdCache.delete(k);}
   return result;
 }
+function cachedRestDepth(symbol, now = Date.now(), maxAgeMs = 30000) {
+  const hit = depthCache.get(String(symbol || '').toUpperCase());
+  if (!hit || !Number.isFinite(hit.at) || now < hit.at || now - hit.at > maxAgeMs) return null;
+  return hit;
+}
+function cachedRestCvd120(symbol, now = Date.now(), maxAgeMs = 30000) {
+  const hit = restCvdCache.get(String(symbol || '').toUpperCase());
+  if (!hit?.result || !Number.isFinite(hit.at) || now < hit.at || now - hit.at > maxAgeMs) return null;
+  return hit.result;
+}
 
 async function commanderTradeFlow(symbol, now = Date.now(), stream = marketStream) {
   if (!validSymbol(symbol)) return {available:false,reason:'INVALID_SYMBOL'};
@@ -1016,7 +1026,9 @@ async function symbolContext(symbol, options = {}) {
     ? microstructure(depthResult.value, [], depthCache.get(symbol), now)
     : { available:false, reason:streamDepthFresh?'REST_DEPTH_SKIPPED_STREAM_FRESH':String(depthResult.reason?.message || depthResult.reason || 'NO_DEPTH') };
   if (micro.snapshot) {
-    depthCache.set(symbol, micro.snapshot);
+    const restSoft = depthSoftContext(depthResult.value.bids, depthResult.value.asks);
+    if (micro.available && restSoft) micro.depthSoftContext = restSoft;
+    depthCache.set(symbol, { ...micro.snapshot, spreadBps: micro.spreadBps ?? null, depth20Imbalance: micro.depth20Imbalance ?? null, depthSoftContext: restSoft ?? null });
     delete micro.snapshot;
   }
   const streaming = marketStream.snapshot(symbol, now);
@@ -1859,4 +1871,4 @@ async function globalContext() {
   globalCache = { at: now, result };
   return result;
 }
-module.exports = { compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, commanderTradeFlow, globalCacheValid, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };
+module.exports = { compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, cachedRestDepth, cachedRestCvd120, commanderTradeFlow, globalCacheValid, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };

@@ -54,7 +54,7 @@ function buildMarketMakerEvidence({streaming={},derivatives={},microstructure={}
         semantics:'PUBLIC_AGGTRADE_EVIDENCE_ONLY_NOT_EXCHANGE_CVD'
       };
     })(),
-    localL2:(()=>{const x=streaming?.localL2||{};return {available:x.available===true,state:x.state||null,sequenceHealthy:x.sequenceHealthy===true,ageMs:finite(x.ageMs),resyncCount5m:Number(x.resyncCount5m)||0,confidence:finite(x.confidence),confidenceQuality:x.confidenceQuality||null,multiLevelOfi:finite(x.multiLevelOfi),depthImbalance:finite(x.depthImbalance),wallPersistence:x.wallPersistence||null,liquidityPull:x.liquidityPull?{side:x.liquidityPull.side||'NONE'}:null,replenishment:x.replenishment?{side:x.replenishment.side||'NONE'}:null,absorption:x.absorption||null,authority:'EVIDENCE_ONLY_JEV_FINAL',canVeto:false,executionAuthority:false};})(),
+    localL2:(()=>{const x=streaming?.localL2||{};return {available:x.available===true,state:x.state||null,sequenceHealthy:x.sequenceHealthy===true,ageMs:finite(x.ageMs),resyncCount5m:Number(x.resyncCount5m)||0,confidence:finite(x.confidence),confidenceQuality:x.confidenceQuality||null,multiLevelOfi:finite(x.multiLevelOfi),depthImbalance:finite(x.depthImbalance),bidNotional:finite(x.bidNotional),askNotional:finite(x.askNotional),wallPersistence:x.wallPersistence||null,liquidityPull:x.liquidityPull?{side:x.liquidityPull.side||'NONE'}:null,replenishment:x.replenishment?{side:x.replenishment.side||'NONE'}:null,absorption:x.absorption||null,authority:'EVIDENCE_ONLY_JEV_FINAL',canVeto:false,executionAuthority:false};})(),
     bookBehavior:{
       available:dyn.available===true,
       bidWalls:Array.isArray(dyn.bidWalls)?dyn.bidWalls.slice(0,4):[],

@@ -287,12 +287,12 @@ test('R2544.217 SPARTACUS: JEV REJECT blocks entry and sovereignSpartacusEntry /
   });
   const eRes = await jev.sovereignSpartacusEntry({
     sym: 'SOLUSDT', candidate: { side: 'LONG', setup: 'SWEEP_RECLAIM', px: 100, stopPx: 99, targetPx: 102.5, stopPct: 0.01, rr: 2.5 },
-    evCalibration: { winR: 1, minEvR: 0.05, minConfidence: 0.04 }
+    evCalibration: { winR: 1.25, minEvR: 0.05, minConfidence: 0.04 }
   });
   assert.equal(eRes.ok, true, 'eRes ok: ' + JSON.stringify(eRes));
   assert.equal(eRes.decision, 'APPROVE');
   assert.equal(eRes.entryStyle, 'SMART_LIMIT');
-  assert.match(capturedBody, /p_1r \* 1/);
+  assert.match(capturedBody, /p_1r \* 1\.25/);
   assert.match(capturedBody, /Minimum decision confidence: 0\.04/);
   assert.ok(Buffer.byteLength(capturedBody, 'utf8') < 48000, 'JEV entry packet under 48 kB');
 
@@ -542,7 +542,7 @@ test('SPARTACUS fail-closed: Committee can never authorize an entry during JEV o
 
   // mobileStatus projects compact spartacus for Android APK
   const m = mobileStatus({ spartacus: st2 });
-  assert.equal(m.mobileFeatures, 'R2544.246');
+  assert.equal(m.mobileFeatures, 'R2544.247');
   assert.ok(m.spartacus && m.spartacus.cfg && m.spartacus.gears.length === 8);
   assert.ok(Array.isArray(m.spartacus.agents) && m.spartacus.agents.length >= 8, 'agents projected to APK');
   assert.ok(Array.isArray(m.spartacus.universe) && m.spartacus.universe.length === 1, 'universe projected to APK');
@@ -740,7 +740,7 @@ test('R2544.221 SPARTACUS V2: BREAK_RETEST_15M, Committee evidence, JEV p1R EV g
     fetchFrames: async () => ({ '5m': k5, '15m': k15 }),
     jevEntry: async ({ evCalibration }) => {
       edgeOnWire = evCalibration;
-      return { ok: true, decision: 'APPROVE', p1R: 0.60, confidence: 0.06, entryStyle: 'SMART_LIMIT' };
+      return { ok: true, decision: 'APPROVE', p1R: 0.52, confidence: 0.06, entryStyle: 'SMART_LIMIT' };
     },
     transport: {
       async _fetchJson(method, endpoint, { params = {} } = {}) {
@@ -769,7 +769,7 @@ test('R2544.221 SPARTACUS V2: BREAK_RETEST_15M, Committee evidence, JEV p1R EV g
   assert.equal(st224.telemetry.blocked.SPARTACUS_SPREAD_TOO_WIDE, 16);
   assert.equal(st224.universe[1].skipReason, 'SPARTACUS_SPREAD_TOO_WIDE');
   assert.equal(st224.recentDecisions[0].action, 'OPEN');
-  assert.deepEqual(edgeOnWire, { winR: 1, minEvR: 0.05, minConfidence: 0.04 });
+  assert.deepEqual(edgeOnWire, { winR: 1.25, minEvR: 0.05, minConfidence: 0.04 });
   assert.equal(st224.open[0].marginQuote, 35);
   assert.equal(st224.open[0].leverage, 10);
 
@@ -787,7 +787,7 @@ test('R2544.221 SPARTACUS V2: BREAK_RETEST_15M, Committee evidence, JEV p1R EV g
     fetchUniverse: async () => [{ symbol: 'ETHUSDT', rank: 18, quoteVolume: 19e6 }],
     fetchFrames: async () => shortFrames,
     fetchBook: async () => ({ bid: shortCandidate.px * 0.9998, ask: shortCandidate.px * 1.0002, bq: 5, aq: 5 }),
-    jevEntry: async () => ({ ok: true, decision: 'APPROVE', p1R: 0.70, confidence: shortConfidence, entryStyle: 'MARKET_NOW' }),
+    jevEntry: async () => ({ ok: true, decision: 'APPROVE', p1R: 0.56, confidence: shortConfidence, entryStyle: 'MARKET_NOW' }),
     transport: {
       async _fetchJson(method, endpoint, { params = {} } = {}) {
         if (endpoint === '/fapi/v1/exchangeInfo') return { symbols: [{
