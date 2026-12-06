@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.209-R2544.259-JEV-Brain';
+const OFFICE_VERSION = '2.5.210-R2544.260-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -40,7 +40,7 @@ const ALLOWED_BRAIN_PATHS = new Set([
   '/live/kesif', // R2544.148 KEŞİF: modellerin kendi tahmini + karne
   '/live/anlik', // R2544.200 ANLIK HAT (gölge): kapılar, JEV/kurul izinleri, Goxel, grafik
   '/live/spartacus', // R2544.217 SPARTACUS: tek ana strateji + birleşik beyin + çift yön yürütme
-  '/setup/status', '/setup/system-check' // R2544.259 kurulum sihirbazi + lisans + PC denetimi
+  '/setup/status', '/setup/system-check', '/setup/update-status' // R2544.260 kurulum + lisans + PC denetimi + guncelleme
 ]);
 
 function loadLocalLicenseGuard() {
@@ -140,7 +140,11 @@ const CONTROL_ROUTES = {
   '/api/control/setup/binance': '/setup/binance',
   '/api/control/setup/openrouter': '/setup/openrouter',
   '/api/control/setup/router-key': '/setup/router-key',
-  '/api/control/setup/disable-sleep': '/setup/disable-sleep'
+  '/api/control/setup/disable-sleep': '/setup/disable-sleep',
+  '/api/control/setup/update-channel': '/setup/update-channel',
+  '/api/control/setup/update-check': '/setup/update-check',
+  '/api/control/setup/update-apply': '/setup/update-apply',
+  '/api/control/setup/update-upload': '/setup/update-upload'
 };
 // Only these fields ever reach the core; anything else in the Office request is dropped (OTO sizing, burst switch etc.
 // stay with the user's existing config).
@@ -240,7 +244,18 @@ const CONTROL_BODY = {
   }),
   '/api/control/setup/openrouter': b => ({ apiKey: String(b.apiKey || '').trim() }),
   '/api/control/setup/router-key': b => ({ routerKey: String(b.routerKey || '').trim() }),
-  '/api/control/setup/disable-sleep': () => ({ confirm: true })
+  '/api/control/setup/disable-sleep': () => ({ confirm: true }),
+  '/api/control/setup/update-channel': b => ({
+    ...(typeof b.manifestUrl === 'string' ? { manifestUrl: b.manifestUrl.trim() } : {}),
+    ...(typeof b.driveFolderUrl === 'string' ? { driveFolderUrl: b.driveFolderUrl.trim() } : {}),
+    ...(typeof b.autoCheckEnabled === 'boolean' ? { autoCheckEnabled: b.autoCheckEnabled } : {})
+  }),
+  '/api/control/setup/update-check': b => (b?.manifest && typeof b.manifest === 'object' ? { manifest: b.manifest } : {}),
+  '/api/control/setup/update-apply': () => ({ confirm: true }),
+  '/api/control/setup/update-upload': b => ({
+    manifest: b?.manifest && typeof b.manifest === 'object' ? b.manifest : null,
+    zipBase64: typeof b?.zipBase64 === 'string' ? b.zipBase64.trim() : ''
+  })
 };
 function readSmallBody(req, limit) {
   return new Promise((resolve, reject) => {
@@ -801,6 +816,7 @@ async function buildSnapshot() {
     .sort((a, b) => b.ts - a.ts)
     .slice(0, 120);
   const localLic = snapLicenseStatus(status?.data?.license);
+  if (status?.data?.appUpdate) localLic.appUpdate = status.data.appUpdate;
   const snap = {
     officeVersion: OFFICE_VERSION,
     generatedAt: nowIso(),
@@ -890,7 +906,7 @@ const server = http.createServer(async (req, res) => {
       if (!keyOk(req, u)) return send(res, 401, { ok: false, error: 'office key required' });
       if (req.headers['x-jev-office-control'] !== '1' || !String(req.headers['content-type'] || '').toLowerCase().startsWith('application/json')) return send(res, 403, { ok: false, error: 'control header required' });
       let raw = '';
-      try { raw = await readSmallBody(req, u.pathname.startsWith('/api/control/setup/') ? 16384 : 2048); } catch { return send(res, 413, { ok: false, error: 'body too large' }); }
+      try { raw = await readSmallBody(req, u.pathname === '/api/control/setup/update-upload' ? (24 * 1024 * 1024) : (u.pathname.startsWith('/api/control/setup/') ? 262144 : 2048)); } catch { return send(res, 413, { ok: false, error: 'body too large' }); }
       let parsed;
       try { parsed = raw ? JSON.parse(raw) : {}; } catch { return send(res, 400, { ok: false, error: 'invalid json' }); }
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parsed = {};
@@ -919,6 +935,11 @@ const server = http.createServer(async (req, res) => {
       const guard = loadLocalLicenseGuard();
       if (guard) return send(res, 200, scrub(await guard.inspectSystemReadiness({ root: BRAIN_ROOT })));
       return send(res, 503, { ok: false, error: 'system check unavailable' });
+    }
+    if (u.pathname === '/api/setup/update-status') {
+      const upstream = await brainGet('/setup/update-status');
+      if (upstream.ok) return send(res, 200, scrub(upstream.data));
+      return send(res, 503, { ok: false, error: 'update status unavailable' });
     }
     if (u.pathname === '/api/snapshot') { DEMO_SCENARIO = u.searchParams.get('demo') === 'sim' ? 'sim' : 'base'; return send(res, 200, await buildSnapshot()); }
     if (u.pathname === '/api/jev-mirror') {

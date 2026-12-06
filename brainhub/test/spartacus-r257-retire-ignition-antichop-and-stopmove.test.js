@@ -268,12 +268,12 @@ test('R2544.257 (3 & 4) tightens +0.60R YARI_KORUMA (-0.14R) / +0.66R BASABAS, c
 });
 
 test('R2544.257 (5) version identity and root deploy script byte-parity', () => {
-  assert.match(SPARTACUS_VERSION, /^R2544\.25\d+-SPARTACUS$/);
+  assert.match(SPARTACUS_VERSION, /^R2544\.2[56]\d+-SPARTACUS$/);
   const rootDir = path.join(__dirname, '..');
   const outerRoot = path.join(rootDir, '..', '..');
-  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.259';/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.209-R2544\.259-JEV-Brain/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.259'/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.260';/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.210-R2544\.260-JEV-Brain/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.260'/);
   const html = fs.readFileSync(path.join(rootDir, 'office-dashboard', 'public', 'office.html'), 'utf8');
   assert.match(html, /TESTERE_SOGUMA/);
   assert.match(html, /\+0\.50R\/\+0\.66R/);
@@ -281,6 +281,6 @@ test('R2544.257 (5) version identity and root deploy script byte-parity', () => 
     const repoCopy = fs.readFileSync(path.join(rootDir, 'jev-brain', name), 'utf8');
     const diskCopy = fs.readFileSync(path.join(outerRoot, name), 'utf8');
     assert.equal(repoCopy, diskCopy, name + ' root copy must stay byte-identical to source copy');
-    assert.match(repoCopy, /R2544\.259/);
+    assert.match(repoCopy, /R2544\.260/);
   }
 });

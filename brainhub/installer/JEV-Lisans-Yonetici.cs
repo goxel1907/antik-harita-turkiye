@@ -232,6 +232,71 @@ namespace JevAdminLicenseManager
             };
         }
 
+        public static string ComputeSha256Hex(string filePath)
+        {
+            using (var sha = SHA256.Create())
+            using (var fs = File.OpenRead(filePath))
+            {
+                byte[] hash = sha.ComputeHash(fs);
+                return BitConverter.ToString(hash).Replace("-", "").ToUpperInvariant();
+            }
+        }
+
+        public static Dictionary<string, object> BuildSignedUpdateManifest(
+            AdminVaultData vault,
+            string pcRelease,
+            string officeVersion,
+            string pcSha256,
+            long pcSizeBytes,
+            string pcUpdateUrl,
+            string pcSetupExeUrl,
+            string apkVersion,
+            string apkSha256,
+            string apkUrl,
+            string driveFolderUrl,
+            string notesTr)
+        {
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var payload = new
+            {
+                v = 1,
+                kid = vault.kid ?? "",
+                issuedAtMs = nowMs,
+                pcRelease = (pcRelease ?? "").Trim(),
+                officeVersion = (officeVersion ?? "").Trim(),
+                pcSha256 = (pcSha256 ?? "").Trim().ToUpperInvariant(),
+                pcSizeBytes = pcSizeBytes,
+                pcUpdateUrl = (pcUpdateUrl ?? "").Trim(),
+                pcSetupExeUrl = (pcSetupExeUrl ?? "").Trim(),
+                apkVersion = (apkVersion ?? "").Trim(),
+                apkSha256 = (apkSha256 ?? "").Trim().ToUpperInvariant(),
+                apkUrl = (apkUrl ?? "").Trim(),
+                driveFolderUrl = (driveFolderUrl ?? "").Trim(),
+                notesTr = (notesTr ?? "").Trim()
+            };
+            string sigPair = SignPayload(vault.privateXml, payload, "");
+            int dot = sigPair.IndexOf('.');
+            return new Dictionary<string, object>
+            {
+                { "v", 1 },
+                { "kid", vault.kid ?? "" },
+                { "issuedAtMs", nowMs },
+                { "pcRelease", payload.pcRelease },
+                { "officeVersion", payload.officeVersion },
+                { "pcSha256", payload.pcSha256 },
+                { "pcSizeBytes", pcSizeBytes },
+                { "pcUpdateUrl", payload.pcUpdateUrl },
+                { "pcSetupExeUrl", payload.pcSetupExeUrl },
+                { "apkVersion", payload.apkVersion },
+                { "apkSha256", payload.apkSha256 },
+                { "apkUrl", payload.apkUrl },
+                { "driveFolderUrl", payload.driveFolderUrl },
+                { "notesTr", payload.notesTr },
+                { "payloadB64Url", sigPair.Substring(0, dot) },
+                { "sigB64Url", sigPair.Substring(dot + 1) }
+            };
+        }
+
         public static void SaveEncryptedVault(string path, AdminVaultData vault, string passphrase, bool setupPending)
         {
             string pass = setupPending ? BOOTSTRAP_PASSPHRASE : passphrase;
@@ -548,6 +613,7 @@ namespace JevAdminLicenseManager
             tabs.TabPages.Add(BuildIssueTab());
             tabs.TabPages.Add(BuildCustomersTab());
             tabs.TabPages.Add(BuildControllersTab());
+            tabs.TabPages.Add(BuildUpdatePublishTab());
             Controls.Add(tabs);
             tabs.BringToFront();
 
@@ -691,6 +757,65 @@ namespace JevAdminLicenseManager
             return p;
         }
 
+        private TabPage BuildUpdatePublishTab()
+        {
+            var p = new TabPage("4. Guncelleme Yayinla (PC & APK)") { BackColor = Color.FromArgb(18, 22, 30), Padding = new Padding(16) };
+            int y = 16;
+            Func<string, string, int, TextBox> addField = (lbl, defVal, width) =>
+            {
+                p.Controls.Add(new Label { Left = 16, Top = y, Width = 260, Text = lbl });
+                var tb = new TextBox { Left = 280, Top = y - 2, Width = width, Text = defVal ?? "", BackColor = Color.FromArgb(28, 33, 44), ForeColor = Color.White };
+                p.Controls.Add(tb);
+                y += 34;
+                return tb;
+            };
+            var txtZip = addField("PC Guncelleme Arsivi (.zip):", "", 490);
+            var btnPickZip = new Button { Left = 778, Top = 13, Width = 140, Height = 26, Text = "Zip Dosyasi Sec..." };
+            p.Controls.Add(btnPickZip);
+            var txtPcRel = addField("PC Surum Etiketi:", "R2544.260", 220);
+            var txtOffVer = addField("Office Surum Etiketi:", "2.5.210-R2544.260-JEV-Brain", 320);
+            var txtPcUrl = addField("PC Zip Indirme Linki (Drive / HTTPS):", "", 640);
+            var txtExeUrl = addField("Tam Kurulum EXE Linki (Opsiyonel):", "", 640);
+            var txtApkVer = addField("Android APK Surumu:", "9.5.150", 220);
+            var txtApkUrl = addField("Android APK Indirme Linki:", "", 640);
+            var txtDriveUrl = addField("Google Drive jev-spartacus Linki:", "", 640);
+            var txtNotes = addField("Musteriye Surum Notu (Turkce):", "Yeni otomatik guncelleme ve koruma kalkanlari.", 640);
+
+            btnPickZip.Click += (s, e) =>
+            {
+                using (var dlg = new OpenFileDialog { Filter = "Guncelleme Zip|*.zip|Tum Dosyalar|*.*" })
+                {
+                    if (dlg.ShowDialog() == DialogResult.OK) txtZip.Text = dlg.FileName;
+                }
+            };
+
+            var btnSignPub = new Button
+            {
+                Left = 16, Top = y + 6, Width = 360, Height = 36,
+                BackColor = Color.FromArgb(46, 128, 226), ForeColor = Color.White, FlatStyle = FlatStyle.Flat,
+                Text = "Imzali jev-update-manifest.json Olustur"
+            };
+            btnSignPub.Click += (s, e) =>
+            {
+                string zipFile = (txtZip.Text ?? "").Trim();
+                if (string.IsNullOrEmpty(zipFile) || !File.Exists(zipFile))
+                {
+                    MessageBox.Show("Gecerli bir PC guncelleme .zip dosyasi secin.", "Uyari"); return;
+                }
+                string sha = CryptoUtil.ComputeSha256Hex(zipFile);
+                long sz = new FileInfo(zipFile).Length;
+                var mf = CryptoUtil.BuildSignedUpdateManifest(
+                    _vault, txtPcRel.Text, txtOffVer.Text, sha, sz, txtPcUrl.Text, txtExeUrl.Text,
+                    txtApkVer.Text, "", txtApkUrl.Text, txtDriveUrl.Text, txtNotes.Text);
+                string outPath = Path.Combine(Path.GetDirectoryName(_vaultPath), "jev-update-manifest.json");
+                var js = new JavaScriptSerializer { MaxJsonLength = 4194304 };
+                File.WriteAllText(outPath, js.Serialize(mf), new UTF8Encoding(false));
+                _lblInfo.Text = "Imzali guncelleme manifestosu yazildi: " + outPath + " (SHA256=" + sha.Substring(0, 12) + "...)";
+            };
+            p.Controls.Add(btnSignPub);
+            return p;
+        }
+
         private void SaveVault()
         {
             CryptoUtil.SaveEncryptedVault(_vaultPath, _vault, _passphrase, false);
@@ -821,6 +946,32 @@ namespace JevAdminLicenseManager
                 return RunSelfTest(Path.GetFullPath(args[1]));
             }
 
+            if (args.Length >= 7 && args[0] == "--sign-update-manifest")
+            {
+                string vaultPath = Path.GetFullPath(args[1]);
+                string outManifestPath = Path.GetFullPath(args[2]);
+                string pcRelease = args[3];
+                string officeVersion = args[4];
+                string zipPath = Path.GetFullPath(args[5]);
+                string apkVersion = args[6];
+                string pcUpdateUrl = (args.Length > 7 && args[7] != "-") ? args[7] : "";
+                string apkUrl = (args.Length > 8 && args[8] != "-") ? args[8] : "";
+                string driveFolderUrl = (args.Length > 9 && args[9] != "-") ? args[9] : "";
+                string notesTr = (args.Length > 10 && args[10] != "-") ? args[10] : "";
+                string pass = Environment.GetEnvironmentVariable("JEV_VAULT_PASSPHRASE") ?? "";
+                var vault = CryptoUtil.OpenEncryptedVault(vaultPath, pass);
+                string sha = CryptoUtil.ComputeSha256Hex(zipPath);
+                long sz = new FileInfo(zipPath).Length;
+                var mf = CryptoUtil.BuildSignedUpdateManifest(
+                    vault, pcRelease, officeVersion, sha, sz, pcUpdateUrl, "", apkVersion, "", apkUrl, driveFolderUrl, notesTr);
+                string outDir = Path.GetDirectoryName(outManifestPath);
+                if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
+                var js = new JavaScriptSerializer { MaxJsonLength = 4194304 };
+                File.WriteAllText(outManifestPath, js.Serialize(mf) + "\n", new UTF8Encoding(false));
+                Console.WriteLine("UPDATE_MANIFEST_OK release=" + pcRelease + " sha256=" + sha);
+                return 0;
+            }
+
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
@@ -878,6 +1029,11 @@ namespace JevAdminLicenseManager
             string manifestPath = Path.Combine(dir, "uzaktan-kontrol.json");
             File.WriteAllText(manifestPath, js.Serialize(manifest), new UTF8Encoding(false));
             File.WriteAllText(Path.Combine(dir, "sample-token.txt"), token, new UTF8Encoding(false));
+            var updManifest = CryptoUtil.BuildSignedUpdateManifest(
+                vHome, "R2544.260", "2.5.210-R2544.260-JEV-Brain",
+                "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", 12345,
+                "https://example.com/update.zip", "", "9.5.150", "", "https://example.com/app.apk", "", "Test guncelleme");
+            if (!updManifest.ContainsKey("sigB64Url") || string.IsNullOrEmpty(Convert.ToString(updManifest["sigB64Url"]))) return 3;
             Console.WriteLine("SELF_TEST_OK hwid=" + targetHwid + " controllers=" + vHome.authorizedControllers.Count);
             return 0;
         }

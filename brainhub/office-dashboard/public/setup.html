@@ -65,6 +65,37 @@ textarea{min-height:76px;font-family:Consolas,monospace;font-size:12px}
     <div class="msg" id="msgCore"></div>
   </div>
 
+  <section class="card" id="updateCenterCard">
+    <h2>🔄 Otomatik Güncelleme Merkezi (PC Sistemi &amp; Mobil APK) <span class="badge" id="badgeUpdate">GÜNCEL</span></h2>
+    <div id="updateSummaryLine" class="muted">PC Sürümü: <b>R2544.260</b> • Hedef APK: <b>9.5.150</b> • İmza doğrulaması (RSA-2048) aktif.</div>
+    <div id="updateNotesBox" class="steps" style="display:none;margin-top:8px"></div>
+    <div class="row">
+      <button class="primary" id="btnCheckUpdates">🔍 Güncellemeleri Denetle</button>
+      <button class="good" id="btnApplyPcUpdate" disabled>⬆ Tek Tıkla PC'yi Güncelle (Ayarlar &amp; API Korunur)</button>
+      <a class="btn" id="btnDownloadApk" href="#" target="_blank" rel="noopener" style="display:none">📲 Son Android APK'yı İndir</a>
+      <a class="btn" id="btnOpenDriveFolder" href="#" target="_blank" rel="noopener" style="display:none">☁️ Google Drive (jev-spartacus)</a>
+    </div>
+    <details style="margin-top:10px">
+      <summary class="muted" style="cursor:pointer">📦 Çevrimdışı Paket Yükle (Google Drive .zip + manifest) veya Kanal URL Ayarla</summary>
+      <div class="grid2" style="margin-top:10px">
+        <div class="specbox">
+          <h3>Google Drive'dan İndirilen Paketi Yükle</h3>
+          <div class="muted" style="margin-bottom:6px">1) <code>jev-update-manifest.json</code> ve 2) <code>JEV-Brain-Guncelleme-*.zip</code> dosyalarını seçin:</div>
+          <div style="margin-bottom:6px"><label class="muted">Manifest (.json):</label><input type="file" id="updManifestFile" accept=".json,application/json"></div>
+          <div style="margin-bottom:8px"><label class="muted">Güncelleme Paketi (.zip):</label><input type="file" id="updZipFile" accept=".zip,application/zip"></div>
+          <button class="primary" id="btnUploadUpdateBundle">📦 İndirilen Paketi Doğrula &amp; Kur</button>
+        </div>
+        <div class="specbox">
+          <h3>Güncelleme Kanalı URL Ayarları</h3>
+          <div style="margin-bottom:6px"><label class="muted">İmzalı Manifest URL (GitHub / Google Drive):</label><input type="text" id="updManifestUrlInput" placeholder="https://raw.githubusercontent.com/.../jev-update-manifest.json"></div>
+          <div style="margin-bottom:8px"><label class="muted">Google Drive Klasör Linki (<code>jev-spartacus</code>):</label><input type="text" id="updDriveUrlInput" placeholder="https://drive.google.com/drive/folders/..."></div>
+          <button id="btnSaveUpdateChannel">💾 Kanal URL'sini Kaydet</button>
+        </div>
+      </div>
+    </details>
+    <div class="msg" id="msgUpdate"></div>
+  </section>
+
   <section class="card">
     <h2>1. PC Sistem Gereksinimleri & Otomatik Hazırlık Kontrolü <span class="badge" id="badgeSys">KONTROL EDİLİYOR</span></h2>
     <div class="grid2">
@@ -261,6 +292,37 @@ function renderStatus(d) {
   if (d.spartacus) {
     $('#sizingAdviceBox').textContent = `Mevcut SPARTACUS Ayarı: Marj ${d.spartacus.marginQuote} $ • Kaldıraç ${d.spartacus.leverage}x • Max Poz ${d.spartacus.maxPositions} • Giriş ${d.spartacus.entryMode}`;
   }
+  if (d.update) renderUpdateStatus(d.update);
+}
+function renderUpdateStatus(u) {
+  if (!u || typeof u !== 'object') return;
+  const lat = u.latest;
+  const pcUpd = u.pcUpdateAvailable === true;
+  const apkUpd = u.apkUpdateAvailable === true;
+  if (pcUpd || apkUpd) {
+    badge('#badgeUpdate', 'warn', [pcUpd ? ('PC ' + lat?.pcRelease) : null, apkUpd ? ('APK ' + lat?.apkVersion) : null].filter(Boolean).join(' + ') + ' HAZIR');
+  } else if (u.lastError) {
+    badge('#badgeUpdate', 'warn', 'SON KONTROL HATALI');
+  } else {
+    badge('#badgeUpdate', 'ok', 'GÜNCEL');
+  }
+  $('#updateSummaryLine').innerHTML =
+    `Mevcut PC: <b>${u.currentPcRelease || 'R2544.260'}</b>` +
+    (lat?.pcRelease ? ` → Kanaldaki: <b>${lat.pcRelease}</b>` : '') +
+    ` • APK: <b>${u.currentApkVersion || '9.5.150'}</b>` +
+    (lat?.apkVersion ? ` → Kanaldaki: <b>${lat.apkVersion}</b>` : '') +
+    (u.lastCheckedAt ? ` • Son denetim: ${new Date(u.lastCheckedAt).toLocaleString('tr-TR')}` : '') +
+    (u.blockReason ? ` • <span class="st-FAIL">Engel: ${u.blockReason}</span>` : '');
+  const notesBox = $('#updateNotesBox');
+  if (lat?.notesTr) { notesBox.style.display = 'block'; notesBox.textContent = 'Sürüm Notu: ' + lat.notesTr; }
+  else { notesBox.style.display = 'none'; }
+  $('#btnApplyPcUpdate').disabled = !(pcUpd && u.safeToApply && lat?.pcUpdateUrl);
+  const apkBtn = $('#btnDownloadApk');
+  if (u.apkDownloadUrl) { apkBtn.href = u.apkDownloadUrl; apkBtn.style.display = 'inline-flex'; } else { apkBtn.style.display = 'none'; }
+  const drvBtn = $('#btnOpenDriveFolder');
+  if (u.driveFolderUrl) { drvBtn.href = u.driveFolderUrl; drvBtn.style.display = 'inline-flex'; } else { drvBtn.style.display = 'none'; }
+  if (u.channel?.manifestUrl && document.activeElement !== $('#updManifestUrlInput')) $('#updManifestUrlInput').value = u.channel.manifestUrl;
+  if (u.channel?.driveFolderUrl && document.activeElement !== $('#updDriveUrlInput')) $('#updDriveUrlInput').value = u.channel.driveFolderUrl;
 }
 async function refreshAll() {
   const [st, sys] = await Promise.all([apiGet('/api/setup/status'), apiGet('/api/setup/system-check')]);
@@ -331,6 +393,50 @@ $('#btnSaveRouter').onclick = async () => {
   const r = await apiPost('/api/control/setup/router-key', { routerKey: $('#routerKey').value.trim() });
   if (r.data?.ok) { setMsg('#msgRouter', true, '9Router anahtarı DPAPI ile kaydedildi.'); $('#routerKey').value = ''; refreshAll(); }
   else setMsg('#msgRouter', false, '9Router hatası: ' + (r.data?.error || '9Router 20128 portunda çalışmıyor olabilir.'));
+};
+$('#btnCheckUpdates').onclick = async () => {
+  setMsg('#msgUpdate', true, 'İmzalı güncelleme manifestosu kontrol ediliyor…');
+  const r = await apiPost('/api/control/setup/update-check', {});
+  if (r.data?.ok) {
+    renderUpdateStatus(r.data);
+    setMsg('#msgUpdate', true, r.data.pcUpdateAvailable || r.data.apkUpdateAvailable
+      ? 'Yeni güncelleme doğrulandı ve kuruluma hazır!'
+      : 'Sisteminiz şu an en güncel sürümde.');
+  } else {
+    setMsg('#msgUpdate', false, 'Kontrol hatası: ' + (r.data?.error || r.data?.detail || 'Manifesto okunamadı.'));
+  }
+};
+$('#btnApplyPcUpdate').onclick = async () => {
+  setMsg('#msgUpdate', true, 'Güncelleme indiriliyor, RSA-2048 + SHA-256 doğrulanıyor…');
+  const r = await apiPost('/api/control/setup/update-apply', {});
+  if (r.data?.ok) {
+    setMsg('#msgUpdate', true, r.data.stagedOnly ? r.data.message : 'Güncelleme doğrulandı ve arka planda uygulanıyor; 10-15 sn içinde sayfa yenilenecek.');
+  } else {
+    setMsg('#msgUpdate', false, 'Güncelleme engellendi: ' + (r.data?.error || 'Uygulanamadı.'));
+  }
+};
+$('#btnSaveUpdateChannel').onclick = async () => {
+  const r = await apiPost('/api/control/setup/update-channel', {
+    manifestUrl: $('#updManifestUrlInput').value.trim(),
+    driveFolderUrl: $('#updDriveUrlInput').value.trim()
+  });
+  if (r.data?.ok) { setMsg('#msgUpdate', true, 'Güncelleme kanalı kaydedildi.'); renderUpdateStatus(r.data.status); }
+  else setMsg('#msgUpdate', false, 'Kanal hatası: ' + (r.data?.error || 'Geçersiz URL'));
+};
+$('#btnUploadUpdateBundle').onclick = async () => {
+  const mf = $('#updManifestFile').files?.[0];
+  const zf = $('#updZipFile').files?.[0];
+  if (!mf || !zf) { setMsg('#msgUpdate', false, 'Lütfen hem jev-update-manifest.json hem .zip dosyasını seçin.'); return; }
+  setMsg('#msgUpdate', true, 'Seçilen paket okunuyor ve RSA imzası doğrulanıyor…');
+  try {
+    const manifest = JSON.parse(await mf.text());
+    const buf = new Uint8Array(await zf.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i += 8192) bin += String.fromCharCode(...buf.subarray(i, i + 8192));
+    const r = await apiPost('/api/control/setup/update-upload', { manifest, zipBase64: btoa(bin) });
+    if (r.data?.ok) setMsg('#msgUpdate', true, r.data.stagedOnly ? r.data.message : `Paket doğrulandı (${r.data.targetRelease}); kurulum başlatıldı!`);
+    else setMsg('#msgUpdate', false, 'Paket reddedildi: ' + (r.data?.error || 'Doğrulama başarısız.'));
+  } catch (e) { setMsg('#msgUpdate', false, 'Dosya okuma hatası: ' + (e?.message || e)); }
 };
 refreshAll();
 </script>

@@ -38,6 +38,7 @@ const v110=require('./v110');
 const claudeV111=require('./claude-v111');
 const claudeV112=require('./claude-v112');
 const {createLicenseGuard}=require('./license-guard');
+const {createClientUpdater}=require('./client-updater');
 
 const ROOT=process.env.BRAINHUB_ROOT||path.resolve(__dirname,'..');
 const CFG=path.join(ROOT,'config','models.json');
@@ -2127,6 +2128,20 @@ const spartacus=createSpartacus({
   jevCommander:jev.sovereignSpartacusCommander,jevManage:jev.sovereignSpartacusManage,jevStatus:spartacusJevStatus,licenseGuard,log
 });
 live.registerSpartacus(spartacus);
+const clientUpdater=createClientUpdater({
+  root:ROOT,
+  currentRelease:'R2544.260',
+  currentOfficeVersion:'2.5.210-R2544.260-JEV-Brain',
+  currentApkVersion:'9.5.150',
+  licenseGuard,
+  getSafetyState:()=>{
+    const ls=live.status(),sp=spartacus?.status?spartacus.status():{};
+    const spLiveOpen=(sp.open||[]).filter(x=>x.mode==='LIVE').length;
+    const bnOpen=Number(ls.account?.openPositions||0);
+    return {liveArmed:ls.armed===true,openLivePositions:Math.max(spLiveOpen,ls.armed?bnOpen:0),spartacusLiveOpen:spLiveOpen};
+  },
+  log
+});
 
 const server=http.createServer(async(req,res)=>{
   try{
@@ -2166,7 +2181,7 @@ const server=http.createServer(async(req,res)=>{
       return send(res,out?.ok?200:409,out);
     }
     if(req.method==='GET'&&u.pathname==='/live/status'){
-      const report={...live.status(),license:licenseGuard.status(),jevSovereign:{packageVersion:'9.5.114-R2.5.3.2-JEV-SOVEREIGN-5M15M',releaseVersion:'R2542-JEV-TRADER-OFFICE',enabled:true,decisionOwner:'JEV',primaryLanes:['5m','15m'],passLimit:2,workerMode:'JEV_DIRECTED_EVIDENCE_ONLY',experienceMemory:'LIFETIME_AGGREGATE_PLUS_RECENT24_PLUS_JEV_LESSONS_PLUS_CASE_MEMORY',traderCortex:{version:'R2.5.3.4',mode:'LIVE_REASONING_REFERENCE_READ_ONLY'},dynamicKnowledge:{version:'R2.5.3.6',mode:'JEV_VERIFIED_RESILIENT_FREE_RESEARCH_OSS_REFERENCE'},marketContext:{version:'R2.5.3.7',mode:'COMPLETE_CORE_5M15M_PLUS_CONTEXT',entryTiming:'JEV_EXPLICIT',learningTaxonomy:'SETUP_FAMILY_TIMING_EDGE'},liveMirror:{version:'R2.5.4.0',mode:'READ_ONLY_FULL_OVERLAY_PACKET_PARITY'},positionManagement:{exitNow:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',partial:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',reduceRisk:'BINDING_REDUCE_ONLY_WHEN_ADVERSE_AND_LIVE_ARMED',protectProfit:'RUNNER_MANAGED',jevProfiles:'PARTIAL_BREAKEVEN_TRAIL_EXECUTABLE',externalPositions:'ADVISORY_ONLY'}},runtimeRelease:RUNTIME_RELEASE,runtimePatch:'R2544.200_ANLIK_OFFICE_CARD',runtimeBuiltBy:RUNTIME_BUILT_BY,binanceRateLimit:binanceRate.status(),featureVersion:claudeV112.featureVersion,builtBy:claudeV112.builtBy,claudeV112Marker:claudeV112.marker,claudeV111Marker:claudeV111.marker,claudeV111Config:claudeV111.readConfig(),claudeRunner:live.runnerStatus(),claudeFastLane:live.fastLaneStatus(),v110FeatureVersion:v110.featureVersion,v110Marker:v110.marker,tradeLanePolicy:v110.tradeLanePolicy,visionProfile:v110.visionProfile,claudeMarker:claudeV109.marker,claudeV109Config:claudeV109.readConfig(),sizingAuthority:'USER_PANEL_EXACT',userSizing:live.userSizingStatus(),visionAvailability:visionAvailability(),visionProgress:{...localVisionProgress,queueDepth:localVisionQueueDepth,pipelineActive:decisionPipelineActive},jev:jev.localStatus(),openRouterFreeWorker:freeWorker.status(),knowledgeResearch:knowledgeResearch.status(),openRouterBilling:jev.billingSnapshot()};
+      const report={...live.status(),license:licenseGuard.status(),appUpdate:clientUpdater.compactAppUpdate(),jevSovereign:{packageVersion:'9.5.114-R2.5.3.2-JEV-SOVEREIGN-5M15M',releaseVersion:'R2542-JEV-TRADER-OFFICE',enabled:true,decisionOwner:'JEV',primaryLanes:['5m','15m'],passLimit:2,workerMode:'JEV_DIRECTED_EVIDENCE_ONLY',experienceMemory:'LIFETIME_AGGREGATE_PLUS_RECENT24_PLUS_JEV_LESSONS_PLUS_CASE_MEMORY',traderCortex:{version:'R2.5.3.4',mode:'LIVE_REASONING_REFERENCE_READ_ONLY'},dynamicKnowledge:{version:'R2.5.3.6',mode:'JEV_VERIFIED_RESILIENT_FREE_RESEARCH_OSS_REFERENCE'},marketContext:{version:'R2.5.3.7',mode:'COMPLETE_CORE_5M15M_PLUS_CONTEXT',entryTiming:'JEV_EXPLICIT',learningTaxonomy:'SETUP_FAMILY_TIMING_EDGE'},liveMirror:{version:'R2.5.4.0',mode:'READ_ONLY_FULL_OVERLAY_PACKET_PARITY'},positionManagement:{exitNow:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',partial:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',reduceRisk:'BINDING_REDUCE_ONLY_WHEN_ADVERSE_AND_LIVE_ARMED',protectProfit:'RUNNER_MANAGED',jevProfiles:'PARTIAL_BREAKEVEN_TRAIL_EXECUTABLE',externalPositions:'ADVISORY_ONLY'}},runtimeRelease:RUNTIME_RELEASE,runtimePatch:'R2544.200_ANLIK_OFFICE_CARD',runtimeBuiltBy:RUNTIME_BUILT_BY,binanceRateLimit:binanceRate.status(),featureVersion:claudeV112.featureVersion,builtBy:claudeV112.builtBy,claudeV112Marker:claudeV112.marker,claudeV111Marker:claudeV111.marker,claudeV111Config:claudeV111.readConfig(),claudeRunner:live.runnerStatus(),claudeFastLane:live.fastLaneStatus(),v110FeatureVersion:v110.featureVersion,v110Marker:v110.marker,tradeLanePolicy:v110.tradeLanePolicy,visionProfile:v110.visionProfile,claudeMarker:claudeV109.marker,claudeV109Config:claudeV109.readConfig(),sizingAuthority:'USER_PANEL_EXACT',userSizing:live.userSizingStatus(),visionAvailability:visionAvailability(),visionProgress:{...localVisionProgress,queueDepth:localVisionQueueDepth,pipelineActive:decisionPipelineActive},jev:jev.localStatus(),openRouterFreeWorker:freeWorker.status(),knowledgeResearch:knowledgeResearch.status(),openRouterBilling:jev.billingSnapshot()};
       // R2544.57: the APK also gets the lanes (in tradingMode.run) and a compact İlk 3 summary
       // R2544.78: the phone also gets the balance (15 s cache: the phone's polling adds at most one account read per 15 s)
       if(u.searchParams.get('compact')==='1'){let account=null;try{account=await live.accountSummary({maxAgeMs:15000});}catch(e){account={ok:false,reasons:[String(e?.message||e)]};}
@@ -3023,6 +3038,7 @@ const server=http.createServer(async(req,res)=>{
         openRouter:{...jev.localStatus(),keyFileExists:fs.existsSync(path.join(ROOT,'config','openrouter-api-key.dpapi'))},
         router:{loaded:!ROUTER_DISABLED,keyFileExists:fs.existsSync(path.join(ROOT,'config','router-key.dpapi'))},
         tailscaleInstalled:fs.existsSync('C:\\Program Files\\Tailscale\\tailscale.exe'),
+        update:clientUpdater.status(),
         spartacus:{marginQuote:spCfg.marginQuote,leverage:spCfg.leverage,maxPositions:spCfg.maxPositions,entryMode:spCfg.entryMode,jevEnabled:spCfg.jevEnabled}
       });
     }
@@ -3131,6 +3147,33 @@ const server=http.createServer(async(req,res)=>{
       }catch(e){return send(res,500,{ok:false,error:String(e?.message||e)});}
       return send(res,200,{ok:true,saved:true,restartRecommended:true});
     }
+    if(req.method==='GET'&&u.pathname==='/setup/update-status'){
+      return send(res,200,clientUpdater.status());
+    }
+    if(req.method==='POST'&&u.pathname==='/setup/update-channel'){
+      let body;try{body=JSON.parse(await readBody(req,8192));}catch{return send(res,400,{ok:false,error:'invalid json'});}
+      const out=clientUpdater.saveChannel(body||{});
+      return send(res,out.ok?200:400,out);
+    }
+    if(req.method==='POST'&&u.pathname==='/setup/update-check'){
+      let body={};try{const raw=await readBody(req,262144);body=raw?JSON.parse(raw):{};}catch{return send(res,400,{ok:false,error:'invalid json'});}
+      const out=await clientUpdater.checkForUpdates({manifestOverride:body?.manifest||null});
+      return send(res,out.ok?200:400,out);
+    }
+    if(req.method==='POST'&&u.pathname==='/setup/update-apply'){
+      const out=await clientUpdater.downloadAndApply();
+      if(out.ok)try{store.journal('CLIENT_UPDATE_APPLIED',null,{release:out.targetRelease||null});}catch{}
+      return send(res,out.ok?200:409,out);
+    }
+    if(req.method==='POST'&&u.pathname==='/setup/update-upload'){
+      let body;try{body=JSON.parse(await readBody(req,24*1024*1024));}catch{return send(res,400,{ok:false,error:'invalid json'});}
+      const b64=String(body?.zipBase64||'').trim();
+      if(!b64)return send(res,400,{ok:false,error:'UPDATE_ZIP_REQUIRED'});
+      const zipBuffer=Buffer.from(b64,'base64');
+      const out=await clientUpdater.stageVerifiedBundle({manifest:body?.manifest,zipBuffer});
+      if(out.ok)try{store.journal('CLIENT_UPDATE_UPLOADED',null,{release:out.targetRelease||null});}catch{}
+      return send(res,out.ok?200:400,out);
+    }
     return send(res,404,{ok:false,error:'not found'});
   }catch(e){
     log('SERVER '+String(e.stack||e));
@@ -3209,7 +3252,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.259';
+const RUNTIME_RELEASE='R2544.260';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

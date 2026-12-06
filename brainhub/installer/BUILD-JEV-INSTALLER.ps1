@@ -1,19 +1,34 @@
 ﻿param(
     [string]$SourceRoot = 'C:\JEV-Brain\source',
     [string]$OutRoot = 'C:\JEV-Brain\dist-installer',
-    [string]$ReleaseTag = 'R2544.259'
+    [string]$ReleaseTag = 'R2544.260',
+    [string]$OfficeVersion = '2.5.210-R2544.260-JEV-Brain',
+    [string]$ApkVersion = '9.5.150',
+    [string]$ApkSourceRoot = 'C:\JEV-Brain\apk-source'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $bh = Join-Path $SourceRoot 'brainhub'
 $instDir = Join-Path $bh 'installer'
-$gdRoot = Join-Path $OutRoot 'GoogleDrive-Hazir-Paket'
-$clientOutDir = Join-Path $gdRoot '1-MUSTERIYE-GONDERILECEK-KURULUM'
-$adminOutDir = Join-Path $gdRoot '2-SADECE-BENIM-ADMIN-KONTROL-GIZLI'
+$gdRoot = Join-Path $OutRoot 'jev-spartacus'
+$clientOutDir = Join-Path $gdRoot '1-Musteri-PC-Kurulum-EXE'
+$updateOutDir = Join-Path $gdRoot '2-Otomatik-Guncelleme-Merkezi-PC-ve-APK'
+$adminOutDir = Join-Path $gdRoot '3-SADECE-BENIM-GIZLI-ADMIN-KASA-PAYLASMAYIN'
+$legacyAdminVault = Join-Path $OutRoot 'GoogleDrive-Hazir-Paket\2-SADECE-BENIM-ADMIN-KONTROL-GIZLI\JEV-Admin-Kasa.jevvault'
+$legacyAdminPub = Join-Path $OutRoot 'GoogleDrive-Hazir-Paket\2-SADECE-BENIM-ADMIN-KONTROL-GIZLI\license-public-key.json'
 $staging = Join-Path $OutRoot '_s'
+$zipStaging = Join-Path $OutRoot '_zip'
 
-New-Item -ItemType Directory -Force -Path $clientOutDir, $adminOutDir | Out-Null
+New-Item -ItemType Directory -Force -Path $clientOutDir, $updateOutDir, $adminOutDir | Out-Null
+
+# Migrate existing RSA vault from earlier GoogleDrive-Hazir-Paket so owner keys remain 100% identical
+$vaultFile = Join-Path $adminOutDir 'JEV-Admin-Kasa.jevvault'
+$adminPubFile = Join-Path $adminOutDir 'license-public-key.json'
+if (-not (Test-Path -LiteralPath $vaultFile) -and (Test-Path -LiteralPath $legacyAdminVault)) {
+    Copy-Item -LiteralPath $legacyAdminVault -Destination $vaultFile -Force
+    if (Test-Path -LiteralPath $legacyAdminPub) { Copy-Item -LiteralPath $legacyAdminPub -Destination $adminPubFile -Force }
+}
 
 # 1) Compile JEV-Lisans-Yonetici.exe (standalone .NET WinForms Admin Vault & License Controller)
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -37,8 +52,6 @@ try {
 }
 
 # 2) Preserve existing JEV-Admin-Kasa.jevvault if already initialized; otherwise bootstrap clean setup-pending vault
-$vaultFile = Join-Path $adminOutDir 'JEV-Admin-Kasa.jevvault'
-$adminPubFile = Join-Path $adminOutDir 'license-public-key.json'
 $srcPubFile = Join-Path $bh 'license-public-key.json'
 if (-not (Test-Path -LiteralPath $vaultFile)) {
     $pBoot = Start-Process -FilePath $adminExe -ArgumentList @('--bootstrap-vault', $vaultFile, $adminPubFile) -Wait -PassThru -WindowStyle Hidden
@@ -136,6 +149,7 @@ foreach ($cfgPair in @(@('models.example.json','models.json'), @('committee.exam
 # Runtime root manage.ps1 + portable launchers (%~dp0 so install drive is flexible)
 Copy-Item -LiteralPath (Join-Path $bh 'manage.ps1') -Destination (Join-Path $rt 'manage.ps1') -Force
 Copy-Item -LiteralPath (Join-Path $bh 'jev-brain\JEV-OTOMATIK-BASLAT.ps1') -Destination (Join-Path $staging 'JEV-OTOMATIK-BASLAT.ps1') -Force
+Copy-Item -LiteralPath (Join-Path $bh 'jev-brain\JEV-CLIENT-UPDATE.ps1') -Destination (Join-Path $staging 'JEV-CLIENT-UPDATE.ps1') -Force
 Copy-Item -LiteralPath $instDir\MUSTERI-KURULUM-VE-PC-GEREKSINIMLERI.html -Destination (Join-Path $staging 'KURULUM-REHBERI.html') -Force
 Copy-Item -LiteralPath $instDir\MUSTERI-KURULUM-VE-PC-GEREKSINIMLERI.html -Destination (Join-Path $clientOutDir 'JEV-Brain-PC-Gereksinimleri-ve-Kurulum-Rehberi.html') -Force
 
@@ -195,5 +209,66 @@ if ($LASTEXITCODE -ne 0) { throw "ISCC.exe derleme hatasi (exit $LASTEXITCODE)" 
 Remove-Item -LiteralPath (Join-Path $instDir 'stage-license-bom.txt'), (Join-Path $instDir 'stage-sysreq-bom.txt') -Force -ErrorAction SilentlyContinue
 $setupExe = Join-Path $clientOutDir "JEV-Brain-Kurulum-$ReleaseTag.exe"
 if (-not (Test-Path -LiteralPath $setupExe)) { throw "Kurulum EXE olusmadi: $setupExe" }
+
+# 7) Build lightweight code-only update archive (JEV-Brain-Guncelleme-<tag>.zip) + signed jev-update-manifest.json
+if (Test-Path -LiteralPath $zipStaging) { Remove-Item -LiteralPath $zipStaging -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $zipStaging | Out-Null
+foreach ($sub in @('server', 'office-dashboard', 'docs')) {
+    Copy-Item -LiteralPath (Join-Path $rt $sub) -Destination (Join-Path $zipStaging $sub) -Recurse -Force
+}
+Copy-Item -LiteralPath (Join-Path $rt 'manage.ps1') -Destination (Join-Path $zipStaging 'manage.ps1') -Force
+Copy-Item -LiteralPath (Join-Path $staging 'JEV-CLIENT-UPDATE.ps1') -Destination (Join-Path $zipStaging 'JEV-CLIENT-UPDATE.ps1') -Force
+Copy-Item -LiteralPath (Join-Path $staging 'KURULUM-REHBERI.html') -Destination (Join-Path $zipStaging 'KURULUM-REHBERI.html') -Force
+
+$zipForbidden = @(Get-ChildItem -LiteralPath $zipStaging -Recurse -Force -File | Where-Object {
+    $_.Extension -in '.dpapi', '.jevvault', '.sqlite', '.sqlite3', '.jsonl' -or
+    $_.Name -in 'office-key.txt' -or
+    $_.FullName -match '\\(config|data|logs)\\'
+})
+if ($zipForbidden.Count -gt 0) { throw 'GUNCELLEME ZIP ICINDE YASAKLI DOSYA TESPIT EDILDI' }
+
+$updateZip = Join-Path $updateOutDir "JEV-Brain-Guncelleme-$ReleaseTag.zip"
+if (Test-Path -LiteralPath $updateZip) { Remove-Item -LiteralPath $updateZip -Force }
+Compress-Archive -Path (Join-Path $zipStaging '*') -DestinationPath $updateZip -CompressionLevel Optimal -Force
+if (-not (Test-Path -LiteralPath $updateZip)) { throw "Guncelleme zip olusmadi: $updateZip" }
+
+$manifestOut = Join-Path $updateOutDir 'jev-update-manifest.json'
+$defaultPcUrl = "https://github.com/goxel1907/antik-harita-turkiye/releases/latest/download/JEV-Brain-Guncelleme-$ReleaseTag.zip"
+$defaultApkUrl = 'https://github.com/goxel1907/antik-harita-turkiye/releases/latest'
+$notesTr = "SPARTACUS $ReleaseTag + APK ${ApkVersion}: RSA-2048 imzali tek tikla PC/APK guncelleme sistemi ve canli giris kalkanlari."
+$pSign = Start-Process -FilePath $adminExe -ArgumentList @(
+    '--sign-update-manifest', $vaultFile, $manifestOut, $ReleaseTag, $OfficeVersion, $updateZip, $ApkVersion,
+    $defaultPcUrl, $defaultApkUrl, '-', "`"$notesTr`""
+) -Wait -PassThru -WindowStyle Hidden
+if ($pSign.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $manifestOut)) {
+    Write-Warning "jev-update-manifest.json otomatik imzalanamadi (kasa sifreliyse JEV-Lisans-Yonetici.exe -> Sekme 4 ile imzalayin)."
+} elseif ($ApkSourceRoot -and (Test-Path -LiteralPath $ApkSourceRoot)) {
+    Copy-Item -LiteralPath $manifestOut -Destination (Join-Path $ApkSourceRoot 'jev-update-manifest.json') -Force
+}
+
+$updGuide = @"
+JEV-BRAIN OTOMATIK GUNCELLEME SISTEMI (PC + ANDROID APK)
+=========================================================
+Bu klasor ("2-Otomatik-Guncelleme-Merkezi-PC-ve-APK") sonraki tum guncellemeler icindir:
+
+1. PC GUNCELLEME (.zip):
+   - JEV-Brain-Guncelleme-$ReleaseTag.zip yalnizca kod dosyalarini icerir.
+   - Musterinin API anahtarlari (DPAPI), lisansi, yasal onayi ve SQLite gecmisi ASLA silinmez.
+   - Musteri /kurulum ekranindan tek tikla indirip kurabilir veya .zip + jev-update-manifest.json
+     dosyalarini secip cevrimdisi yukleyebilir.
+
+2. ANDROID APK ($ApkVersion):
+   - Telefon uygulamasi hem bagli oldugu PC'den hem genel yayin kanalindan (jev-update-manifest.json)
+     yeni APK ciktigini otomatik gorur ve ust kartta "YENi GUNCELLEME HAZIR" butonu gosterir.
+
+3. GOOGLE DRIVE LINKI ILE MANIFEST GUNCELLEME:
+   - Bu dosyayi Google Drive jev-spartacus klasorune yukledikten sonra yeni bir surum cikardiginizda
+     "3-SADECE-BENIM-GIZLI-ADMIN-KASA-PAYLASMAYIN\JEV-Lisans-Yonetici.exe" -> "4. Guncelleme Yayinla"
+     sekmesinden Google Drive indirme linklerini yazip jev-update-manifest.json dosyasini yenileyebilirsiniz.
+"@
+[IO.File]::WriteAllText((Join-Path $updateOutDir 'GUNCELLEME-SISTEMI-NASIL-CALISIR.txt'), ($updGuide -replace "`r?`n", "`r`n"), [Text.UTF8Encoding]::new($true))
+
+Remove-Item -LiteralPath $staging, $zipStaging -Recurse -Force -ErrorAction SilentlyContinue
 $mb = [math]::Round((Get-Item -LiteralPath $setupExe).Length / 1MB, 1)
-Write-Host "BUILD_COMPLETE setup=$setupExe (${mb} MB) admin=$adminExe"
+$zipKb = [math]::Round((Get-Item -LiteralPath $updateZip).Length / 1KB, 1)
+Write-Host "BUILD_COMPLETE setup=$setupExe (${mb} MB) updateZip=$updateZip (${zipKb} KB) admin=$adminExe"
