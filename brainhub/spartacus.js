@@ -13,7 +13,7 @@ const top3Lib = require('./top3-hunter');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 
-const SPARTACUS_VERSION = 'R2544.263-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.264-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -943,6 +943,24 @@ function evaluateTop3ArenaSignal({ sym, uRow = null, snap = null, deriv = null, 
       const bonus = ((buyRatio30s - 0.57) * 60) + (bidAbsorb ? 6 : 0);
       candidates.push({ side: 'LONG', agent: 'TOP3_PULLBACK_CONTINUATION', trigger: 'PULLBACK_LONG', priority: 1, score: Math.min(94, Math.round(70 + bonus)), summaryTr: `Top-#${rank} yapısal talep bölgesinden devam ateşlemesi` });
     }
+  } else {
+    const k5Closed = (normCandles(frames?.['5m']) || []).filter(c => c && Number.isFinite(c.closeTime) && c.closeTime < now);
+    const k15Closed = (normCandles(frames?.['15m']) || []).filter(c => c && Number.isFinite(c.closeTime) && c.closeTime < now);
+    const avg5Close8 = k5Closed.length >= 8 ? (k5Closed.slice(-8).reduce((s, c) => s + c.close, 0) / 8) : null;
+    const staircaseBullContinuation = !nearBullZone
+      && !nearBearZone
+      && !dist.postBlowoffDistribution
+      && !dist.bearStructure
+      && m15UpWick < 42
+      && k5Closed.length >= 6 && k15Closed.length >= 4
+      && k15Closed.at(-1).close > k15Closed.at(-3).close * 1.004
+      && Math.min(...k5Closed.slice(-2).map(c => c.low)) > Math.min(...k5Closed.slice(-5, -2).map(c => c.low)) * 1.001
+      && liveMid > 0 && avg5Close8 !== null && liveMid >= avg5Close8 * 0.996
+      && (dist.high24 === null || !(dist.high24 > 0) || liveMid <= dist.high24 * 0.9965);
+    if (staircaseBullContinuation && (buyRatio30s ?? 0) >= 0.57 && (micropriceBps === null || micropriceBps >= 0) && !(sellRatioFast !== null && sellRatioFast >= 0.62)) {
+      const bonus = ((buyRatio30s - 0.57) * 60) + (bidAbsorb ? 6 : 0);
+      candidates.push({ side: 'LONG', agent: 'TOP3_PULLBACK_CONTINUATION', trigger: 'STAIRCASE_PULLBACK_LONG', priority: 1, score: Math.min(94, Math.round(71 + bonus)), summaryTr: `Top-#${rank} 5dk yükselen dip (merdiven) devam teyidi` });
+    }
   }
   const allowPullbackShort = dist.postBlowoffDistribution && dist.bearStructure;
   if (allowPullbackShort && !r5Top.bullRaid && (nearBearZone || (dist.postBlowoffDistribution && ((priceMove30sBps ?? 0) <= -10 || (queueImb ?? 0) <= -0.15 || askAbsorb))) && (sellRatio30s ?? 0) >= 0.56 && (micropriceBps === null || micropriceBps <= 0)) {
@@ -1200,6 +1218,41 @@ function computePositioningTrapMatrix({ chartNow = null, deriv = null, takerFlow
   return { regime, favorableSide, oiDelta5mPct: oiDelta, cvd30sUsd: cvd30, fundPct, note };
 }
 
+function evaluateSettlementAndRolloverRegime({ now = Date.now(), side = null, deriv = null, slPct = 0.015, reversalBacked = false } = {}) {
+  const realClock = Number.isFinite(now) && now >= 1_577_836_800_000;
+  const utcDayMs = realClock ? (((now % 86_400_000) + 86_400_000) % 86_400_000) : null;
+  const inDailyCloseTransition = realClock && (utcDayMs >= 86_400_000 - 90_000 || utcDayMs < 90_000);
+  const postDailyOpenStabilizing = realClock && utcDayMs >= 90_000 && utcDayMs < 300_000;
+  const fundPct = finite(deriv?.funding?.ratePct);
+  const rawFundTime = finite(deriv?.funding?.time);
+  const nextFundAt = (rawFundTime !== null && rawFundTime > now && rawFundTime - now <= 28_800_000)
+    ? rawFundTime
+    : (realClock ? Math.ceil(now / 28_800_000) * 28_800_000 : null);
+  const msToFunding = (nextFundAt !== null && nextFundAt > now) ? (nextFundAt - now) : null;
+  const s = String(side || '').toUpperCase();
+  const paysFunding = (s === 'LONG' && fundPct !== null && fundPct > 0) || (s === 'SHORT' && fundPct !== null && fundPct < 0);
+  const adverseFundingPct = paysFunding ? Math.abs(fundPct) : 0;
+  const safeSl = finite(slPct) > 0 ? finite(slPct) : 0.015;
+  const fundingCostR = r4((adverseFundingPct / 100) / safeSl);
+
+  let blockEntry = false, reason = null;
+  if (inDailyCloseTransition) {
+    blockEntry = true;
+    reason = 'GUN_KAPANISI_GECIS_KALKANI';
+  } else if (paysFunding && !reversalBacked && adverseFundingPct >= 0.35) {
+    blockEntry = true;
+    reason = 'ASIRI_FONLAMA_SIKISMA_TUZAGI';
+  } else if (paysFunding && msToFunding !== null && ((msToFunding <= 15 * 60_000 && (adverseFundingPct >= 0.15 || fundingCostR >= 0.12)) || (msToFunding <= 5 * 60_000 && adverseFundingPct >= 0.08))) {
+    blockEntry = true;
+    reason = 'FONLAMA_KESINTI_KALKANI';
+  }
+  const forceSmartLimit = postDailyOpenStabilizing || (msToFunding !== null && msToFunding <= 10 * 60_000 && Math.abs(fundPct ?? 0) >= 0.05);
+  return {
+    inDailyCloseTransition, postDailyOpenStabilizing, msToFunding, fundPct, paysFunding,
+    adverseFundingPct: r4(adverseFundingPct), fundingCostR, blockEntry, reason, forceSmartLimit
+  };
+}
+
 function computeAdaptiveProfitGuard({ lot = null, runtime = null, snap = null, now = Date.now() } = {}) {
   const slPct = finite(lot?.slPct) || 0.01;
   const bestPct = finite(lot?.bestPct) || 0;
@@ -1249,7 +1302,10 @@ function computeAdaptiveProfitGuard({ lot = null, runtime = null, snap = null, n
   const sameQueueImb = rawQueueImb === null ? null : (isLong ? rawQueueImb : -rawQueueImb);
 
   let pullbackRegime = 'NORMAL_TREND';
-  const revSlow = (oppRatio30s ?? 0) >= 0.63 && trades30s >= 25 && (oppAbsorb || wallPulledAgainst || (sameQueueImb !== null && sameQueueImb <= -0.35));
+  const top3PostPartialRunner = lot?.top3Arena === true && lot?.partialDone === true && bestR < 3.0;
+  const revSlowReqOpp = top3PostPartialRunner ? 0.68 : 0.63;
+  const revSlowReqTrades = top3PostPartialRunner ? 35 : 25;
+  const revSlow = (oppRatio30s ?? 0) >= revSlowReqOpp && trades30s >= revSlowReqTrades && (oppAbsorb || wallPulledAgainst || (sameQueueImb !== null && sameQueueImb <= -0.35));
   const revFast = bestR >= 2.20 && (oppFastRatio ?? 0) >= 0.68 && adverseFastMoveBps >= 18;
   if (bestR >= 0.90 && (revSlow || revFast)) {
     pullbackRegime = 'GENUINE_REVERSAL';
@@ -2711,7 +2767,7 @@ function createSpartacus({
         const positions = await signedOrderQuery('/fapi/v3/positionRisk', { symbol: cand.sym }, creds);
         if (!Array.isArray(positions) || positions.some(r => r?.symbol !== cand.sym || r.positionAmt == null
           || r.positionAmt === '' || Number(r.positionAmt) !== 0)) return block('SPARTACUS_COMMANDER_POSITION_UNCONFIRMED', cand.sym);
-        const trySteps = [...new Set([wantLev, 50, 35, 25, 20, 16, 15, 13, 12, 10, 8, 5])].filter(x => x <= wantLev && x >= 5);
+        const trySteps = [...new Set([wantLev, 50, 35, 25, 20, 16, 15, 13, 12, 10, 8, 7, 6, 5, 4, 3])].filter(x => x <= wantLev && x >= 3);
         for (const tryLev of trySteps) {
           const beforeLeverage = dispatchBlock();
           if (beforeLeverage) return block(beforeLeverage, cand.sym);
@@ -2719,7 +2775,7 @@ function createSpartacus({
           const afterLeverage = dispatchBlock();
           if (afterLeverage) return block(afterLeverage, cand.sym);
           const ackLev = finite(ack?.leverage);
-          if (ackLev !== null && ackLev >= 5 && ackLev <= wantLev) { lev = ackLev; break; }
+          if (ackLev !== null && ackLev >= 3 && ackLev <= wantLev) { lev = ackLev; break; }
         }
       } else if (commanderPermit) {
         const positions = await signedOrderQuery('/fapi/v3/positionRisk', { symbol: cand.sym }, creds);
@@ -3024,7 +3080,7 @@ function createSpartacus({
     let lvlPct = null, phase = null;
     const autoPartialR = l.top3Arena ? TOP3_TRAIL.autoPartialAtR : TRAIL.autoPartialAtR;
     const prePartialWindow = !l.partialDone && bestR < autoPartialR && pg.pullbackRegime !== 'GENUINE_REVERSAL';
-    const postPartialRunnerBand = Boolean(l.partialDone) && bestR < (l.top3Arena ? 2.50 : 2.00) && pg.pullbackRegime !== 'GENUINE_REVERSAL';
+    const postPartialRunnerBand = Boolean(l.partialDone) && bestR < (l.top3Arena ? 3.00 : 2.20) && pg.pullbackRegime !== 'GENUINE_REVERSAL';
     const roiTrailActive = lev > 1 && bestRoi >= 0.24 && bestPct >= Math.max(0.0125, beBuf + 0.0040);
     const midRatchetActive = lev > 1 && bestR >= 1.05 && bestPct >= beBuf + 0.0025;
     const roiBeActive = lev > 1 && l.slPct >= 0.018 && bestRoi >= 0.145 && bestPct >= 0.0110;
@@ -3049,8 +3105,11 @@ function createSpartacus({
           const gapMult = bestR >= TRAIL.tightAtR ? TRAIL.tightGapR : (postPartialRunnerBand ? 0.65 : TRAIL.trailGapR);
           structGapPct = gapMult * l.slPct;
         }
+        const revRunnerFloor = (l.partialDone && bestR < (l.top3Arena ? 3.00 : 2.20))
+          ? (l.top3Arena ? Math.max(0.45 * l.slPct, 0.0075) : Math.max(0.40 * l.slPct, 0.0045))
+          : 0;
         const gapPct = pg.effectiveGapPct !== null
-          ? (pg.pullbackRegime === 'GENUINE_REVERSAL' ? pg.effectiveGapPct : Math.max(pg.effectiveGapPct, structGapPct))
+          ? (pg.pullbackRegime === 'GENUINE_REVERSAL' ? Math.max(pg.effectiveGapPct, revRunnerFloor) : Math.max(pg.effectiveGapPct, structGapPct))
           : structGapPct;
         const rawRetain = Math.max(
           pg.minRetainFrac,
@@ -3144,7 +3203,10 @@ function createSpartacus({
           return { ok: true, action: 'HOLD', skippedWeakTighten: true, reason: 'WEAK_JEV_TIGHTEN_HELD_FOR_PARTIAL' };
         }
       }
-      const gap = Math.max(TRAIL.jevTightMinPct, TRAIL.jevTightGapR * slPct);
+      const runnerMinGap = (l.partialDone && bestR < (l.top3Arena ? 3.00 : 2.20))
+        ? (l.top3Arena ? Math.max(0.48 * slPct, 0.0090) : Math.max(0.42 * slPct, 0.0050))
+        : 0;
+      const gap = Math.max(TRAIL.jevTightMinPct, TRAIL.jevTightGapR * slPct, runnerMinGap);
       const beBuf = Math.max(TRAIL.beFeeBuf, slPct * TRAIL.beSlFrac);
       const lvlPct = curPct > beBuf ? Math.max(beBuf, curPct - gap) : (curPct - gap);
       return moveStop(l, L ? l.entryPrice * (1 + lvlPct) : l.entryPrice * (1 - lvlPct), lvlPct >= beBuf ? 'IZ_SUREN' : 'JEV_SIKI', 'JEV_TIGHTEN');
@@ -3201,6 +3263,18 @@ function createSpartacus({
           await partialTakeProfit(l, 'OTO_KISMI_KAR').catch(() => null);
         }
         if (now - (l.lastMoveAt || 0) >= TRAIL.moveCoolMs) { const d = desiredTrail(l); if (d) await moveStop(l, d.wantPx, d.phase, 'KAR_TAKIP'); }
+        const lotFundSettle = evaluateSettlementAndRolloverRegime({
+          now: clock(), side: l.side,
+          deriv: derivCache.get(l.sym)?.val || (l.fundingPct != null ? { funding: { ratePct: l.fundingPct } } : null),
+          slPct: l.slPct
+        });
+        const curRLotLoop = (l.slPct > 0) ? ((l.curPct || 0) / l.slPct) : 0;
+        if (lotFundSettle.paysFunding && lotFundSettle.msToFunding !== null && lotFundSettle.msToFunding <= 120_000
+          && lotFundSettle.adverseFundingPct >= 0.30 && lotFundSettle.fundingCostR >= 0.25
+          && curRLotLoop >= 0.55 && !l.fundingTightenedAt) {
+          l.fundingTightenedAt = clock();
+          await applyJevManageAction(l.id, 'TIGHTEN', { now: clock(), reason: 'PRE_FUNDING_TAX_PROFIT_LOCK' }).catch(() => null);
+        }
       }
       if (lots.size && transport && now - lastPosCheck >= 3000) {
         lastPosCheck = now;
@@ -3331,21 +3405,40 @@ function createSpartacus({
                   && curRLot >= 0.30
                   && (finite(act.decision?.confidence) ?? 0) < 0.75
                   && !posRow?.thesisGuard?.executionEmergency;
-                const runnerProtectedCarry = act.action === 'EXIT_NOW'
-                  && lot?.top3Arena === true
+                const lotRollover = lot ? evaluateSettlementAndRolloverRegime({
+                  now: clock(), side: lot.side,
+                  deriv: derivCache.get(lot.sym)?.val || (lot.fundingPct != null ? { funding: { ratePct: lot.fundingPct } } : null),
+                  slPct: slPctLot
+                }) : null;
+                const dailyCloseWickShield = act.action === 'EXIT_NOW'
+                  && lot
                   && !allowExecExitBypass
-                  && (lot.stopPhase === 'BASABAS' || lot.stopPhase === 'IZ_SUREN')
-                  && curRLot >= 0.60
-                  && (finite(act.decision?.confidence) ?? 0) < 0.68
+                  && !realExecutionEmergency
+                  && lotRollover?.inDailyCloseTransition === true
+                  && (finite(act.decision?.confidence) ?? 0) < 0.72;
+                const runnerProtectedCarry = act.action === 'EXIT_NOW'
+                  && lot
+                  && !allowExecExitBypass
+                  && (lot.top3Arena === true
+                    ? ((lot.stopPhase === 'BASABAS' || lot.stopPhase === 'IZ_SUREN') && curRLot >= 0.60 && (finite(act.decision?.confidence) ?? 0) < 0.68)
+                    : ((lot.stopPhase === 'IZ_SUREN' || lot.partialDone === true) && curRLot >= 0.55 && (finite(act.decision?.confidence) ?? 0) < 0.58))
                   && !posRow?.thesisGuard?.executionEmergency;
                 const prematurePartial = act.action === 'PARTIAL_TP' && lot && !lot.partialDone && curRLot < 0.85 && bestRLot < 0.95;
-                if ((lockHold || fakeShakeoutShield || runnerProtectedCarry) && act.decision?.choice === 'EXIT_EXECUTION') {
+                if ((lockHold || fakeShakeoutShield || runnerProtectedCarry || dailyCloseWickShield) && act.decision?.choice === 'EXIT_EXECUTION') {
                   telemetry.unbackedExecExitBlocks = (telemetry.unbackedExecExitBlocks || 0) + 1;
                 }
                 if (lockHold) {
                   telemetry.barrierLocks++;
                   await applyJevManage(act.id, 'HOLD', {
                     now: clock(), reason: 'BARRIER_THESIS_LOCK_NO_15M_CLOSE',
+                    evidenceRef: act.evidenceRef ?? null, managementTrace: act.managementTrace || res.managementTrace || null,
+                    decision: act.decision ?? null
+                  });
+                } else if (dailyCloseWickShield) {
+                  telemetry.dailyCloseWickShields = (telemetry.dailyCloseWickShields || 0) + 1;
+                  const rolloverAct = curRLot >= TRAIL.jevTightMinR ? 'TIGHTEN' : 'HOLD';
+                  await applyJevManage(act.id, rolloverAct, {
+                    now: clock(), reason: 'DAILY_CLOSE_ROLLOVER_WICK_SHIELD',
                     evidenceRef: act.evidenceRef ?? null, managementTrace: act.managementTrace || res.managementTrace || null,
                     decision: act.decision ?? null
                   });
@@ -3601,6 +3694,13 @@ function createSpartacus({
     const positioningMatrix = computePositioningTrapMatrix({ chartNow, deriv, takerFlow, longFlow, shortFlow });
     const institutionalFootprint = computeInstitutionalFootprint({ chartNow, humanChart: ev.humanChart, deriv, takerFlow, longFlow, shortFlow, latestLiq, book: liveBook, frames, now: packedAt });
     const predatorTrap = detectPredatorCounterTrap({ frames, humanChart: ev.humanChart, chartNow, takerFlow, longFlow, shortFlow, latestLiq, deriv, book: liveBook, px: (liveBook.bid + liveBook.ask) / 2, now: packedAt });
+    const preRollover = evaluateSettlementAndRolloverRegime({ now: packedAt });
+    if (preRollover.inDailyCloseTransition && !predatorTrap.triggered) {
+      uRow.skipReason = 'GUN_KAPANISI_GECIS_KALKANI';
+      telemetry.dailyCloseBlocks = (telemetry.dailyCloseBlocks || 0) + 1;
+      block('SPARTACUS_DAILY_CLOSE_ROLLOVER_SHIELD', null, { packedAt });
+      return false;
+    }
     const msLeft15m = (closedAt + 900000) - packedAt;
     if (msLeft15m > 0 && msLeft15m < 75000 && !institutionalFootprint.reversalConfirmed && !predatorTrap.triggered && !realTimeTop3Override) {
       uRow.skipReason = '15M_KAPANIS_BEKLENIYOR';
@@ -3723,13 +3823,29 @@ function createSpartacus({
     const commInfo = committeeSupportForSide(committee, cand.side);
     const commApprove = commInfo.forSide;
     const commVoters = commInfo.voters;
-    const longIntoBlowoffCeiling = cand.side === 'LONG' && !sameSideReversal
+    const markGateBlock = why => { if (lastJevVerdict && lastJevVerdict.sym === sym) Object.assign(lastJevVerdict, { gateBlocked: true, gateReason: why }); };
+    const settlementRegime = evaluateSettlementAndRolloverRegime({
+      now: packedAt, side: cand.side, deriv, slPct: cand.stopPct,
+      reversalBacked: Boolean((sameSideReversal || (predatorTrap?.triggered && predatorTrap.side === cand.side)) && confVal >= 0.62)
+    });
+    if (settlementRegime.blockEntry) {
+      telemetry.fundingSettlementBlocks = (telemetry.fundingSettlementBlocks || 0) + 1;
+      uRow.skipReason = settlementRegime.reason;
+      markGateBlock(uRow.skipReason);
+      block('SPARTACUS_SETTLEMENT_OR_FUNDING_SHIELD', sym, { side: cand.side, ...settlementRegime });
+      return true;
+    }
+    const realBlowoffCeilingLevel = !/^(?:[0-9a-z]+:(?:LIQ_SHORTS|OTE_LONG|OB_BULL|FVG_BULL)\+?)+$/i.test(aboveKind);
+    const pullbackResumptionBacked = top3Arena && arenaSignal?.agent === 'TOP3_PULLBACK_CONTINUATION'
+      && commApprove > 0 && meaningful30 && flow30BuyPct >= 58 && trNow['15m'] === 'UP' && trNow['1h'] === 'UP';
+    const longIntoBlowoffCeiling = cand.side === 'LONG' && !sameSideReversal && !pullbackResumptionBacked && realBlowoffCeilingLevel
       && (finite(uRow?.chg24) ?? 0) >= 65
       && aboveBps !== null && aboveBps > 0 && (aboveBps / 10000) < cand.stopPct * 1.10
       && ((flow120Trades >= 80 && flow120BuyPct !== null && flow120BuyPct < 53.5) || (commVoters >= 3 && commApprove === 0 && (flow30BuyPct ?? 50) < 66));
     if (againstWhaleTrain || intoMmTrap || againstConfirmedReversal || shortIntoRocket || longIntoWaterfall || longIntoBlowoffCeiling) {
       telemetry.institutionalBlocks++;
       uRow.skipReason = intoMmTrap ? 'MM_DAGITIM_TUZAGI' : (againstConfirmedReversal ? 'KURUMSAL_TERS_DONUS' : (longIntoBlowoffCeiling ? 'ZIRVE_YORULMA_TUZAGI' : 'BALINA_AKISINA_KARSI'));
+      markGateBlock(uRow.skipReason);
       block('SPARTACUS_INSTITUTIONAL_FLOW_CONFLICT', sym, {
         side: cand.side, regime: institutionalFootprint.regime, buyPct30: flow30BuyPct ?? institutionalFootprint.buyPct30,
         buyPct120: institutionalFootprint.buyPct120, oiDelta5mPct: institutionalFootprint.oiDelta5mPct, upTfs, downTfs,
@@ -3773,17 +3889,24 @@ function createSpartacus({
     const distShortConfirmedEarly = cand.side === 'SHORT' && ((arenaDist?.postBlowoffDistribution === true && (downTfs >= 1 || freshShortFlow)) || (trNow['5m'] === 'DOWN' && trNow['15m'] === 'DOWN'));
     const liveFlowAligned = meaningful30 && (cand.side === 'LONG' ? flow30BuyPct >= 55 : flow30BuyPct <= 45);
     const trendBackedEntry = alignedTfsEarly >= 2 && oppTfsEarly <= 1 && !takerFlow?.conflictingWindows;
+    const bench15Pp = finite(benchmark?.frames?.['15m']?.excessReturnPp);
+    const top3LeaderTrendBacked = top3Arena === true
+      && alignedTfsEarly >= 2 && oppTfsEarly === 0
+      && (bench15Pp === null || bench15Pp >= -0.15)
+      && (hasContinuationMicro || (meaningful30 && (cand.side === 'LONG' ? flow30BuyPct >= 57 : flow30BuyPct <= 43)))
+      && (commVoters === 0 || commApprove > 0)
+      && !(cand.side === 'LONG' && arenaDist?.postBlowoffDistribution)
+      && (finite(jev.p1R) ?? 0) >= 0.52 && confVal >= 0.32;
     const goxelConflict = confVal < 0.72 && !sameSideReversal && !predatorAligned && (
       gxAgainst >= 4
-      || (gxAgainst === 3 && !((trendBackedEntry || gxProClear || distShortConfirmedEarly) && (top3Arena || hasContinuationMicro || liveFlowAligned) && (confVal >= 0.46 || (confVal >= 0.33 && (finite(jev.p1R) ?? 0) >= 0.56))))
-      || (gxAgainst === 2 && (
+      || (gxAgainst === 3 && !top3LeaderTrendBacked && !((trendBackedEntry || gxProClear || distShortConfirmedEarly) && (top3Arena || hasContinuationMicro || liveFlowAligned) && (confVal >= 0.46 || (confVal >= 0.33 && (finite(jev.p1R) ?? 0) >= 0.56))))
+      || (gxAgainst === 2 && !top3LeaderTrendBacked && (
         (!hasContinuationMicro && confVal < (alignedTfsEarly >= 2 ? (gxProClear ? 0.42 : 0.48) : 0.65))
         || (takerFlow?.conflictingWindows === true && !strongContinuationMicro && !trendBackedEntry)
       ))
     );
     const committeeOpposed = commVoters >= 2 && commInfo.majority === oppTrain && commApprove === 0
       && !strongContinuationMicro && (finite(jev.confidence) ?? 0) < 0.65;
-    const bench15Pp = finite(benchmark?.frames?.['15m']?.excessReturnPp);
     const hasOpposing15mFormation = Array.isArray(ev?.humanChart?.formations)
       && ev.humanChart.formations.some(f => f?.tf === '15m' && f?.side === oppTrain);
     const unsweptSameSideLiqMagnet = (cand.side === 'LONG' && belowBps !== null && belowBps < 0 && (Math.abs(belowBps) / 10000) < cand.stopPct * 0.85 && /LIQ_LONGS/i.test(belowKind))
@@ -3801,6 +3924,7 @@ function createSpartacus({
     if (noseToOppositeWall || goxelConflict || committeeOpposed || structurelessNeutralChop || unsweptLiqBait || confirmedOppositeSweep) {
       telemetry.entryShieldBlocks++;
       uRow.skipReason = noseToOppositeWall ? 'TERS_DUVAR_YAKIN' : (goxelConflict ? 'GOXEL_KARSI' : (committeeOpposed ? 'KURUL_KARSI' : (structurelessNeutralChop ? 'YAPISIZ_YATAY_TUZAK' : (confirmedOppositeSweep ? 'TERS_SWEEP_DONUS_ENGELI' : 'LIKIDITE_YEMI_TUZAGI'))));
+      markGateBlock(uRow.skipReason);
       block('SPARTACUS_ENTRY_SHIELD_BLOCKED', sym, {
         side: cand.side, noseToOppositeWall, goxelConflict, committeeOpposed, structurelessNeutralChop, unsweptLiqBait, confirmedOppositeSweep,
         aboveBps, belowBps, gxAgainst, bench15Pp
@@ -3812,6 +3936,7 @@ function createSpartacus({
     if (hardMicroTrap && !sameSideReversal) {
       telemetry.institutionalBlocks++;
       uRow.skipReason = 'MIKRO_TUZAK_RISKI';
+      markGateBlock(uRow.skipReason);
       block('SPARTACUS_MICRO_TRAP_RISK', sym, { side: cand.side, microState: sideMicro.state, trapReason: sideMicro.trapReason || null });
       return true;
     }
@@ -3844,6 +3969,7 @@ function createSpartacus({
       || (finite(sideDepth) !== null && sideDepth < 6000)
       || (mpSide.queueSupport !== null && mpSide.queueSupport <= -0.45);
     const preferSmartLimit = top3Arena
+      || settlementRegime.forceSmartLimit
       || cand.stopBasis === '15M_ZONE_STRUCTURE'
       || cand.stopPct < (hasRichLiveStreams ? 0.015 : 0.013)
       || takerFlow?.conflictingWindows === true
@@ -3853,30 +3979,34 @@ function createSpartacus({
     const feeR = effectiveFeeRt / cand.stopPct;
     const evR = r4(spartacusBarrierEdge(p1R, cand.stopPct, effectiveFeeRt));
     const evInfo = { p1R:r4(p1R), rawP1R:r4(rawP1R), calibrationDelta:cal.delta, calibrationReason:cal.reason, confidence:r4(confidence), feeR:r4(feeR), evR };
-    Object.assign(lastJevVerdict,{setup:cand.setup,...evInfo});
+    Object.assign(lastJevVerdict,{setup:cand.setup,entryStyle,...evInfo});
     const strictShortGate = cand.side === 'SHORT' && !distShortConfirmed && ((top3Arena && (finite(uRow?.chg24) ?? 0) >= 25) || trNow['15m'] === 'UP' || trNow['1h'] === 'UP');
     const effectiveEvMinR = strictShortGate ? Math.max(policy.evMinR, 0.12) : policy.evMinR;
     const alignedTfs = cand.side === 'LONG' ? upTfs : downTfs;
     const oppTfs = cand.side === 'LONG' ? downTfs : upTfs;
     const aPlusEdgeVerified = !strictShortGate
       && (alignedTfs >= 1 || sameSideReversal || predatorAligned || distShortConfirmed)
-      && p1R >= 0.55 && evR >= 0.13
-      && (sideOppScore >= 85 || top3Arena || predatorAligned || distShortConfirmed)
+      && p1R >= 0.52 && evR >= 0.10
+      && (sideOppScore >= 82 || top3Arena || predatorAligned || distShortConfirmed)
       && (commVoters === 0 || commApprove > 0);
     const liveConfFloor = (alignedTfs === 0 && oppTfs >= 1 && !sameSideReversal && !predatorAligned && !distShortConfirmed)
       ? 0.45
-      : (hasRichLiveStreams ? (modeNow() === 'LIVE' ? (strictShortGate ? 0.46 : (aPlusEdgeVerified ? 0.33 : 0.42)) : (strictShortGate ? 0.38 : 0.32)) : 0.04);
+      : (hasRichLiveStreams ? (modeNow() === 'LIVE' ? (strictShortGate ? 0.46 : (aPlusEdgeVerified ? 0.30 : 0.42)) : (strictShortGate ? 0.38 : 0.30)) : 0.04);
     const effectiveConfMin = Math.max(policy.jevConfMin, liveConfFloor);
     const evFail = evR < effectiveEvMinR, confFail = confidence < effectiveConfMin;
     if (evFail || confFail) {
       telemetry.evGate[evFail && confFail ? 'both' : evFail ? 'evOnly' : 'confidenceOnly']++;
       uRow.skipReason = 'NEGATIF_EV';
+      if (lastJevVerdict && lastJevVerdict.sym === sym) {
+        Object.assign(lastJevVerdict, { evFail, confFail, gateBlocked: true, gateReason: 'NEGATIF_EV' });
+      }
       block('SPARTACUS_NEGATIVE_EV',sym,{side:cand.side,...evInfo,evFail,confFail});
       return true;
     }
     telemetry.evGate.passed++;
     if (!hasCommanderPermission(commanderPermit)) {
       uRow.skipReason = 'JEV_AYAR_DEGISTI';
+      markGateBlock(uRow.skipReason);
       block('SPARTACUS_COMMANDER_POLICY_CHANGED',sym);
       return true;
     }
@@ -3978,7 +4108,11 @@ function createSpartacus({
             continue;
           }
         }
-        const frames = await fetchFrames(sym).catch(() => null);
+        const needEarlyDeriv = cfg.commanderScan || idx < 6;
+        const [frames, derivEarly] = await Promise.all([
+          fetchFrames(sym).catch(() => null),
+          needEarlyDeriv ? getDerivCached(sym) : Promise.resolve(derivCache.get(sym)?.val || null)
+        ]);
         if (frames) alphaStore.resolveWithBars(sym, normCandles(frames['5m']));
         const livePx = book?.bid > 0 && book?.ask >= book.bid ? (book.bid + book.ask) / 2 : item?.lastPrice;
         const candidateAt = clock();
@@ -3987,12 +4121,12 @@ function createSpartacus({
         const liq0 = typeof liquidationsOf === 'function' ? await Promise.resolve().then(() => liquidationsOf(sym, pxNow)).catch(() => null) : null;
         // R2544.222 FIX: ilk 6 coin + kurulum çıkan her coin için 60sn önbellekli Binance Türev (OI/Funding/Taker/TopL/S)
         // + anlık in-memory L2 & 24s Likidasyon her taramada canlı beslenir; lastChart asla türevsiz ezilmez!
-        const deriv0 = (cfg.commanderScan || ev.ok || idx < 6) ? await getDerivCached(sym) : (derivCache.get(sym)?.val || null);
+        const deriv0 = (derivEarly || ev.ok) ? (derivEarly || await getDerivCached(sym)) : null;
         const micro0 = ev.ok ? null : snapMicro0;
         if (ev?.humanChart) {
           uRow.formations = (ev.humanChart.formations || []).length;
           const chartRec = {
-            sym, at: clock(), tier: uRow.tier, rank: uRow.rank,
+            sym, at: clock(), closed5mAt: expectedFrameClose('5m', clock()), tier: uRow.tier, rank: uRow.rank,
             side: ev.ok ? ev.best.side : null, setup: ev.ok ? ev.best.setup : null,
             skipReason: ev.ok ? null : (ev.skipReason || 'KURULUM_BEKLENIYOR'),
             humanChart: ev.humanChart, frames, derivatives: deriv0, micro: micro0, liq: liq0
@@ -4296,8 +4430,9 @@ function createSpartacus({
       for (const uRow of top3Rows) {
         const sym = uRow.sym;
         const snap = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(sym) : null;
+        const close5mNow = expectedFrameClose('5m', now);
         let cachedChart = chartsBySym.get(sym);
-        if ((!cachedChart || !cachedChart.frames || now - (cachedChart.at || 0) > 60000)
+        if ((!cachedChart || !cachedChart.frames || now - (cachedChart.at || 0) > 25000 || cachedChart.closed5mAt !== close5mNow)
           && canDispatch && !dispatched && snap && snap.available !== false && typeof fetchFrames === 'function') {
           const warmFrames = await fetchFrames(sym).catch(() => null);
           if (warmFrames) {
@@ -4305,7 +4440,7 @@ function createSpartacus({
             const warmEv = evaluateCandidate({ sym, frames: warmFrames, ticker: { symbol: sym, priceChangePercent: uRow.chg24, lastPrice: warmMid }, cfg, now });
             if (warmEv?.humanChart) {
               cachedChart = {
-                sym, at: now, tier: uRow.tier, rank: uRow.rank, side: null, setup: null, skipReason: null,
+                sym, at: now, closed5mAt: close5mNow, tier: uRow.tier, rank: uRow.rank, side: null, setup: null, skipReason: null,
                 humanChart: warmEv.humanChart, frames: warmFrames, derivatives: derivCache.get(sym)?.val || null, micro: null, liq: null
               };
               chartsBySym.set(sym, cachedChart);
@@ -4404,8 +4539,9 @@ function createSpartacus({
     ];
     const jevQuote = !cfg.jevEnabled ? 'JEV kapalı • yeni işlem izni yok.'
       : lots.size > 0 ? `Savaş alanında ${lots.size} açık pozisyon var — her 60 sn izliyorum, kârı koruyorum, bozulanı keserim.`
-      : lastJevVerdict?.evFail || lastJevVerdict?.confFail ? `Son hüküm: ${lastJevVerdict.sym} ${lastJevVerdict.side} JEV onayından sonra giriş kapısında elendi.`
-      : lastJevVerdict?.decision === 'APPROVE' ? `Son hüküm: ${lastJevVerdict.sym} ${lastJevVerdict.side} JEV onayı giriş kapısını geçti (${lastJevVerdict.entryStyle}).`
+      : (lastJevVerdict?.gateBlocked || lastJevVerdict?.evFail || lastJevVerdict?.confFail) ? `Son hüküm: ${lastJevVerdict.sym} ${lastJevVerdict.side} JEV onayından sonra kalkan kapısında elendi (${lastJevVerdict.gateReason || 'NEGATIF_EV'}).`
+      : lastJevVerdict?.decision === 'APPROVE' ? `Son hüküm: ${lastJevVerdict.sym} ${lastJevVerdict.side} JEV onayı giriş kapısını geçti (${lastJevVerdict.entryStyle || cfg.entryMode}).`
+      : lastJevVerdict?.decision === 'WAIT' ? `Son hüküm: ${lastJevVerdict.sym} JEV BEKLE dedi (${lastJevVerdict.reason || 'teyit bekleniyor'}).`
       : lastJevVerdict?.decision === 'REJECT' ? `Son hüküm: ${lastJevVerdict.sym} ${lastJevVerdict.side} REDDEDİLDİ — sermayeyi korudum.`
       : lastJevVerdict?.preflightBlocked ? `Karar paketi gönderim öncesi engellendi (${lastJevVerdict.reason}, ${lastJevVerdict.requestBytes} bayt).`
       : lastJevVerdict?.decision === 'UNAVAILABLE' ? `JEV bağlantısı kesintide (${lastJevVerdict.reason}) • yeni işlem izni yok.`
@@ -4490,7 +4626,7 @@ function createSpartacus({
 module.exports = { spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
   parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext,
   commanderChartNow, buildCommanderPlans, buildTop3ArenaPlans, computeTop3MaxSafeLeverage, detectTop3DistributionRegime, evaluateTop3ArenaSignal, scoreCommanderOpportunity, enrichCommanderGoxel,
-  scoreEarlyTop3Ignition, detectPredatorCounterTrap, computeMicropriceSignal, computePositioningTrapMatrix, computeInstitutionalFootprint, computeThesisGuard, computeAdaptiveProfitGuard, createLiveTop3Feed, createShadowAndRegretStore,
+  scoreEarlyTop3Ignition, detectPredatorCounterTrap, computeMicropriceSignal, computePositioningTrapMatrix, computeInstitutionalFootprint, computeThesisGuard, computeAdaptiveProfitGuard, evaluateSettlementAndRolloverRegime, createLiveTop3Feed, createShadowAndRegretStore,
   commanderEntryContext, managementMicroContext, spartacusBarrierEdge, committeeSupportForSide, createSpartacus, createSpartacusBrain, evaluateCandidate, extractHumanChart, liquidityCheck, loadCleanKnowledge,
   readConfig, writeConfig, normalizeConfig, DEFAULT_CFG, TRAIL, TOP3_TRAIL, SETUP_TYPES, SPARTACUS_VERSION
 };

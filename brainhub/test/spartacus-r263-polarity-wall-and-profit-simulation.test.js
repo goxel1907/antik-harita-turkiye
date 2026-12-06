@@ -61,8 +61,8 @@ function makeMixedCandles(now, tfMs, count, base, amp = 0.004) {
   return out;
 }
 
-test('R2544.263 (1) ESPORTSUSDT profit flip: unlocks 22:20 distribution SHORT, blocks 23:08 bottom SHORT, and allows V-bounce sweep LONG', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.263-SPARTACUS');
+test('R2544.264 (1) ESPORTSUSDT profit flip: unlocks 22:20 distribution SHORT, blocks 23:08 bottom SHORT, and allows V-bounce sweep LONG', async () => {
+  assert.equal(SPARTACUS_VERSION, 'R2544.264-SPARTACUS');
 
   // Leg A: 22:20 Early Distribution Top @ 0.010185 (WHALE_ALGO_TWAP_DISTRIBUTION_SHORT, gxAgainst=3 pro-clear, p1R=0.63, conf=0.36) -> OPENS SHORT!
   const nowA = Date.parse('2026-12-06T19:20:17Z');
@@ -231,7 +231,7 @@ test('R2544.263 (1) ESPORTSUSDT profit flip: unlocks 22:20 distribution SHORT, b
   assert.equal(plansV[0].side, 'LONG');
 });
 
-test('R2544.263 (2) 1000XECUSDT profit flip: captures 21:52 bottom @ 0.005043 and hard-blocks 22:53 ceiling @ 0.005084 even with bidAbsorb', async () => {
+test('R2544.264 (2) 1000XECUSDT profit flip: captures 21:52 bottom @ 0.005043 and hard-blocks 22:53 ceiling @ 0.005084 even with bidAbsorb', async () => {
   const nowA = Date.parse('2026-12-06T18:52:34Z');
   const k15Up = makeCandles(nowA, 900000, 64, 0.00465, 0.000006, () => ({ hi: 0.00005, lo: 0.00005 }));
   k15Up[k15Up.length - 5].high = 0.00520;
@@ -339,7 +339,7 @@ test('R2544.263 (2) 1000XECUSDT profit flip: captures 21:52 bottom @ 0.005043 an
   }
 });
 
-test('R2544.263 (3) { candles } frame normalization ignores stale sweeps and MSTU waterfall guard suppresses blind counter-raid', () => {
+test('R2544.264 (3) { candles } frame normalization ignores stale sweeps and MSTU waterfall guard suppresses blind counter-raid', () => {
   const now = Date.parse('2026-12-06T19:36:44Z');
   const k5Flat = makeCandles(now, 300000, 12, 5.30, 0, () => ({ hi: 0.005, lo: 0.005 }));
   const k15Flat = makeCandles(now, 900000, 12, 5.30, 0, () => ({ hi: 0.008, lo: 0.008 }));
@@ -388,7 +388,7 @@ test('R2544.263 (3) { candles } frame normalization ignores stale sweeps and MST
   assert.equal(validReclaim.kind, 'STOP_RAID_RECLAIM');
 });
 
-test('R2544.263 (4) Top-3 dryPlanSkips anti-choke builds bounded 1m/15m plans while rejecting >4.4% unanchored swings', () => {
+test('R2544.264 (4) Top-3 dryPlanSkips anti-choke builds bounded 1m/15m plans while rejecting >4.4% unanchored swings', () => {
   const now = Date.parse('2026-12-06T19:15:00Z');
   const k15Wide5m = makeCandles(now, 900000, 64, 0.10, 0.00002, () => ({ hi: 0.0022, lo: 0.0022 })); // ~4.4% ATR
   const k5Wide = makeCandles(now, 300000, 64, 0.10, 0.00002, () => ({ hi: 0.0023, lo: 0.0023 }));    // ~4.6% ATR
@@ -426,7 +426,7 @@ test('R2544.263 (4) Top-3 dryPlanSkips anti-choke builds bounded 1m/15m plans wh
   assert.equal(blocked.LONG, 'STOP_OUT_OF_LIMITS');
 });
 
-test('R2544.263 (5) MSTUUSDT profit-flicker shield holds +0.16R lot on healthy L2 ($40k), then exits on real L2 collapse (<$4k)', async () => {
+test('R2544.264 (5) MSTUUSDT profit-flicker shield holds +0.16R lot on healthy L2 ($40k), then exits on real L2 collapse (<$4k)', async () => {
   let now = Date.parse('2026-12-06T19:37:00Z');
   const entryClosed15 = Math.floor(now / 900000) * 900000 - 1;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r263-mstu-'));

@@ -7,7 +7,7 @@ const { spawn } = require('node:child_process');
 
 const DEFAULT_MANIFEST_URL = 'https://raw.githubusercontent.com/goxel1907/antik-harita-turkiye/futures15m-alarm-public-build/jev-update-manifest.json';
 const DEFAULT_DRIVE_FOLDER_NAME = 'jev-spartacus';
-const CURRENT_APK_BASELINE = '9.5.150';
+const CURRENT_APK_BASELINE = '9.5.151';
 const MAX_MANIFEST_BYTES = 256 * 1024;
 const MAX_BUNDLE_BYTES = 25 * 1024 * 1024;
 
@@ -207,8 +207,8 @@ function inspectZipEntries(zipBuf) {
 
 function createClientUpdater({
   root,
-  currentRelease = 'R2544.263',
-  currentOfficeVersion = '2.5.213-R2544.263-JEV-Brain',
+  currentRelease = 'R2544.264',
+  currentOfficeVersion = '2.5.214-R2544.264-JEV-Brain',
   currentApkVersion = CURRENT_APK_BASELINE,
   licenseGuard = null,
   getSafetyState = null,
