@@ -280,6 +280,7 @@ new_theater = r'''    // =======================================================
             case "MIKRO_TUZAK_RISKI": return "Mikro tuzak kalkanı";
             case "BALINA_AKISINA_KARSI": return "Balina / 5m+15m akış kilidi";
             case "MM_DAGITIM_TUZAGI": return "Dağıtım tuzağı engeli";
+            case "ZIRVE_YORULMA_TUZAGI": return "24s zirve yorulma / tavan engeli";
             case "NEGATIF_EV": return "EV < +0.05R engeli";
             case "JEV_BEKLE": return "JEV bekle dedi";
             case "JEV_YOK": return "JEV yanıtı yok";
@@ -434,17 +435,18 @@ new_theater = r'''    // =======================================================
     private void v95155ManualRefresh(final android.content.SharedPreferences sp) {
         Toast.makeText(this, "🔄 PC'den SPARTACUS & cüzdan verisi çekiliyor...", Toast.LENGTH_SHORT).show();
         v95132Io.execute(() -> {
-            String msg;
+            String tmpMsg;
             try {
                 BrainHubClient.spartacusFull(this);
                 try { BrainHubClient.realWallet(this); } catch (Throwable ignored) {}
                 BrainHubClient.liveStatus(this);
-                msg = "✓ PC canlı verisi yenilendi.";
+                tmpMsg = "✓ PC canlı verisi yenilendi.";
             } catch (Throwable e) {
-                msg = "Yenileme hatası: " + V95113PcTruth.err(e);
+                tmpMsg = "Yenileme hatası: " + V95113PcTruth.err(e);
             }
+            final String toastMsg = tmpMsg;
             runOnUiThread(() -> {
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, toastMsg, Toast.LENGTH_SHORT).show();
                 try { v95153InstallSpartacusCard(); } catch (Throwable ignored) {}
             });
         });
@@ -639,9 +641,9 @@ new_theater = r'''    // =======================================================
         String mode = st.optString("mode", "?");
         boolean armed = st.optBoolean("armed", false);
         boolean activeNow = st.optBoolean("active", armed);
-        boolean liveOn = cfg.optBoolean("live", false), testOn = cfg.optBoolean("test", false);
-        boolean longOn = cfg.optBoolean("longEnabled", true), shortOn = cfg.optBoolean("shortEnabled", true);
-        boolean cmdOn = cfg.optBoolean("commanderScan", true);
+        final boolean liveOn = cfg.optBoolean("live", false), testOn = cfg.optBoolean("test", false);
+        final boolean longOn = cfg.optBoolean("longEnabled", true), shortOn = cfg.optBoolean("shortEnabled", true);
+        final boolean cmdOn = cfg.optBoolean("commanderScan", true);
         int openCount = open == null ? 0 : open.length();
         v95155EnsureTheaterAnim(activeNow || openCount > 0);
 
@@ -978,7 +980,9 @@ new_theater = r'''    // =======================================================
                   .append("\nTarama: ").append(tel.optInt("scans", 0)).append(" • Kurulum: ").append(tel.optInt("setupsFound", 0))
                   .append(" • Top-3 Tetik: ").append(tel.optInt("top3Triggers", 0)).append(" • Top-3 Giriş: ").append(tel.optInt("top3Entries", 0))
                   .append("\nFeyk Kalkanı: ").append(tel.optInt("fakeMoveShields", 0))
+                  .append(" • Mark-Lag Kalkanı: ").append(tel.optInt("markLagShields", 0))
                   .append(" • Kurumsal/Tuzak Ret: ").append(tel.optInt("institutionalBlocks", 0))
+                  .append(top3Arena != null ? (" • Top-3 Kuru-Dönüş Koruması: " + top3Arena.optInt("dryPlanSkips", 0)) : "")
                   .append("\nStop Taşıma: ").append(tel.optInt("stopMoves", 0))
                   .append(" • Kısmi Kâr: ").append(tel.optInt("partialTps", 0))
                   .append(" • Maker/Taker: ").append(tel.optInt("makerFills", 0)).append("/").append(tel.optInt("marketFills", 0));
@@ -1109,6 +1113,6 @@ MAIN.write_text(main, encoding='utf-8')
 CLIENT.write_text(client, encoding='utf-8')
 
 build = re.sub(r'versionCode\s+(\d+)', lambda x: 'versionCode ' + str(int(x.group(1)) + 1), build, count=1)
-build = re.sub(r"versionName\s+'[^']+'", "versionName '9.5.148-r2544.255-spartacus-theater'", build, count=1)
+build = re.sub(r"versionName\s+'[^']+'", "versionName '9.5.149-r2544.256-spartacus-theater'", build, count=1)
 BUILD.write_text(build, encoding='utf-8')
 print(MARKER + '_SOURCE_OK')

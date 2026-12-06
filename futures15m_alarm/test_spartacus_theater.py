@@ -102,7 +102,160 @@ class SpartacusTheaterApkTests(unittest.TestCase):
     def test_java_delimiters_and_version_bumped(self):
         check_balanced_delimiters(self.c, 'BrainHubClient.java')
         check_balanced_delimiters(self.m, 'MainActivity.java')
-        self.assertIn("versionName '9.5.148-r2544.255-spartacus-theater'", self.g)
+        self.assertIn("versionName '9.5.149-r2544.256-spartacus-theater'", self.g)
+        self.assertIn('ZIRVE_YORULMA_TUZAGI', self.m)
+        self.assertIn('markLagShields', self.m)
+        self.assertIn('final String toastMsg = tmpMsg;', self.m)
+        self.assertNotIn('String msg;\n                try {\n                    org.json.JSONObject off', self.m)
+
+    def test_no_lambda_variable_shadowing_in_main_or_client(self):
+        import re
+        kw = {
+            'if', 'for', 'while', 'switch', 'catch', 'try', 'return', 'throw', 'new', 'else',
+            'case', 'default', 'synchronized', 'super', 'this', 'boolean', 'int', 'long',
+            'double', 'float', 'byte', 'short', 'char', 'void', 'final', 'static', 'private',
+            'public', 'protected', 'instanceof', 'class', 'extends', 'implements'
+        }
+
+        def strip_literals_comments(src):
+            out = []
+            i, n = 0, len(src)
+            lc = bc = ins = inc = esc = False
+            while i < n:
+                c = src[i]
+                nxt = src[i + 1] if i + 1 < n else ''
+                if lc:
+                    if c == '\n':
+                        lc = False
+                        out.append('\n')
+                    else:
+                        out.append(' ')
+                elif bc:
+                    if c == '*' and nxt == '/':
+                        bc = False
+                        out.append('  ')
+                        i += 1
+                    else:
+                        out.append('\n' if c == '\n' else ' ')
+                elif ins:
+                    if esc:
+                        esc = False
+                        out.append(' ')
+                    elif c == '\\':
+                        esc = True
+                        out.append(' ')
+                    elif c == '"':
+                        ins = False
+                        out.append('"')
+                    else:
+                        out.append('\n' if c == '\n' else ' ')
+                elif inc:
+                    if esc:
+                        esc = False
+                        out.append(' ')
+                    elif c == '\\':
+                        esc = True
+                        out.append(' ')
+                    elif c == "'":
+                        inc = False
+                        out.append("'")
+                    else:
+                        out.append(' ')
+                else:
+                    if c == '/' and nxt == '/':
+                        lc = True
+                        out.append('  ')
+                        i += 1
+                    elif c == '/' and nxt == '*':
+                        bc = True
+                        out.append('  ')
+                        i += 1
+                    elif c == '"':
+                        ins = True
+                        out.append('"')
+                    elif c == "'":
+                        inc = True
+                        out.append("'")
+                    else:
+                        out.append(c)
+                i += 1
+            return ''.join(out)
+
+        decl_re = re.compile(
+            r'\b(?:final\s+)?(?:(?:android|org|java|javax|com)(?:\.[A-Za-z_]\w*)+|[A-Z]\w*(?:<[^;{}()]*>)?|(?:int|long|double|float|boolean|byte|short|char))(?:\[\])*\s+([a-zA-Z_]\w*)\s*(?:=|[;,:\)])'
+        )
+        lam_re = re.compile(r'(?:\(([^()]*)\)|(\b[A-Za-z_]\w*))\s*->')
+        meth_re = re.compile(r'\b[A-Za-z_]\w*\s*\(([^()]*)\)\s*(?:throws\s+[\w.,\s]+)?\{')
+        anon_re = re.compile(r'\bnew\s+[\w.]+\s*\([^;{}]*\)\s*$')
+
+        for fname, src in [('MainActivity.java', self.m), ('BrainHubClient.java', self.c)]:
+            clean = strip_literals_comments(src)
+            depth = 0
+            scopes = [{}]
+            anon_depths = set()
+            for ln_idx, line in enumerate(clean.splitlines(), start=1):
+                base_depth = (max(anon_depths) + 1) if anon_depths else 2
+                if depth == base_depth - 1 and not re.search(r'\b(if|for|while|switch|catch|new)\s*\(', line):
+                    mm = meth_re.search(line)
+                    if mm and mm.group(1).strip():
+                        while len(scopes) <= depth + 1:
+                            scopes.append({})
+                        for part in mm.group(1).split(','):
+                            pname = part.strip().split()[-1] if part.strip() else ''
+                            if pname and pname not in kw:
+                                scopes[depth + 1][pname] = ln_idx
+                for lm in lam_re.finditer(line):
+                    d_here = depth
+                    for ch in line[:lm.start()]:
+                        if ch == '{':
+                            d_here += 1
+                        elif ch == '}':
+                            d_here = max(0, d_here - 1)
+                    if d_here >= base_depth:
+                        params = (
+                            [s.strip().split()[-1] for s in lm.group(1).split(',') if s.strip()]
+                            if lm.group(1) is not None else [lm.group(2)]
+                        )
+                        for p in params:
+                            if p and p not in kw:
+                                for d in range(base_depth, d_here + 1):
+                                    if d < len(scopes) and p in scopes[d]:
+                                        self.fail(f'{fname}:{ln_idx} lambda param {p} shadows line {scopes[d][p]}')
+                for dm in decl_re.finditer(line):
+                    vname = dm.group(1)
+                    if vname in kw:
+                        continue
+                    d_here = depth
+                    for ch in line[:dm.start()]:
+                        if ch == '{':
+                            d_here += 1
+                        elif ch == '}':
+                            d_here = max(0, d_here - 1)
+                    if d_here >= base_depth:
+                        for d in range(base_depth, d_here + 1):
+                            if d < len(scopes) and vname in scopes[d]:
+                                self.fail(f'{fname}:{ln_idx} local var {vname} shadows line {scopes[d][vname]}')
+                        before = line[:dm.start()]
+                        in_hdr = bool(re.search(r'\b(for|catch|try)\s*\([^)]*$', before))
+                        has_brace = '{' in line[dm.start():]
+                        if not (in_hdr and not has_brace):
+                            target_d = d_here + 1 if in_hdr else d_here
+                            while len(scopes) <= target_d:
+                                scopes.append({})
+                            scopes[target_d][vname] = ln_idx
+                for idx_c, ch in enumerate(line):
+                    if ch == '{':
+                        is_anon = bool(anon_re.search(line[:idx_c]))
+                        depth += 1
+                        if is_anon:
+                            anon_depths.add(depth)
+                        while len(scopes) <= depth:
+                            scopes.append({})
+                    elif ch == '}':
+                        if depth < len(scopes):
+                            scopes[depth].clear()
+                        anon_depths.discard(depth)
+                        depth = max(0, depth - 1)
 
 
 if __name__ == '__main__':
