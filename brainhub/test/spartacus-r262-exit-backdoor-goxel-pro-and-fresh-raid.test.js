@@ -58,7 +58,7 @@ function makeMixedCandles(now, tfMs, count, base, amp = 0.004) {
 }
 
 test('R2544.262 (1) Replay METUSDT -0.07R: blocks unbacked EXIT_EXECUTION backdoor until real spread blowout', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.262-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.263-SPARTACUS');
   let now = Date.parse('2026-12-06T17:44:00Z');
   const entryClosed15 = Math.floor(now / 900000) * 900000 - 1;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r262-met-'));

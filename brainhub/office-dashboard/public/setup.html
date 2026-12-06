@@ -67,7 +67,7 @@ textarea{min-height:76px;font-family:Consolas,monospace;font-size:12px}
 
   <section class="card" id="updateCenterCard">
     <h2>🔄 Otomatik Güncelleme Merkezi (PC Sistemi &amp; Mobil APK) <span class="badge" id="badgeUpdate">GÜNCEL</span></h2>
-    <div id="updateSummaryLine" class="muted">PC Sürümü: <b>R2544.262</b> • Hedef APK: <b>9.5.150</b> • İmza doğrulaması (RSA-2048) aktif.</div>
+    <div id="updateSummaryLine" class="muted">PC Sürümü: <b>R2544.263</b> • Hedef APK: <b>9.5.150</b> • İmza doğrulaması (RSA-2048) aktif.</div>
     <div id="updateNotesBox" class="steps" style="display:none;margin-top:8px"></div>
     <div class="row">
       <button class="primary" id="btnCheckUpdates">🔍 Güncellemeleri Denetle</button>
@@ -307,7 +307,7 @@ function renderUpdateStatus(u) {
     badge('#badgeUpdate', 'ok', 'GÜNCEL');
   }
   $('#updateSummaryLine').innerHTML =
-    `Mevcut PC: <b>${u.currentPcRelease || 'R2544.262'}</b>` +
+    `Mevcut PC: <b>${u.currentPcRelease || 'R2544.263'}</b>` +
     (lat?.pcRelease ? ` → Kanaldaki: <b>${lat.pcRelease}</b>` : '') +
     ` • APK: <b>${u.currentApkVersion || '9.5.150'}</b>` +
     (lat?.apkVersion ? ` → Kanaldaki: <b>${lat.apkVersion}</b>` : '') +

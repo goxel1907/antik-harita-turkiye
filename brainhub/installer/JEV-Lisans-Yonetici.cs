@@ -772,8 +772,8 @@ namespace JevAdminLicenseManager
             var txtZip = addField("PC Guncelleme Arsivi (.zip):", "", 490);
             var btnPickZip = new Button { Left = 778, Top = 13, Width = 140, Height = 26, Text = "Zip Dosyasi Sec..." };
             p.Controls.Add(btnPickZip);
-            var txtPcRel = addField("PC Surum Etiketi:", "R2544.262", 220);
-            var txtOffVer = addField("Office Surum Etiketi:", "2.5.212-R2544.262-JEV-Brain", 320);
+            var txtPcRel = addField("PC Surum Etiketi:", "R2544.263", 220);
+            var txtOffVer = addField("Office Surum Etiketi:", "2.5.213-R2544.263-JEV-Brain", 320);
             var txtPcUrl = addField("PC Zip Indirme Linki (Drive / HTTPS):", "", 640);
             var txtExeUrl = addField("Tam Kurulum EXE Linki (Opsiyonel):", "", 640);
             var txtApkVer = addField("Android APK Surumu:", "9.5.150", 220);
