@@ -76,8 +76,8 @@ test('R2544.254 live server.js schema alignment: absorption.type & ws15m.longQuo
 test('R2544.254 Replay 1 & 2 (CKBUSDT & STRKUSDT): UP trend is never locked out of LONG by 24h spike & counter-rocket SHORT is blocked', async () => {
   const now = Date.parse('2026-12-05T21:00:00Z');
   const framesUp = {
-    '1m': makeTrendCandles(now, 60000, 30, 0.049, 0.00005, 0.0001),
-    '5m': makeTrendCandles(now, 300000, 64, 0.045, 0.0001, 0.0002),
+    '1m': makeTrendCandles(now, 60000, 30, 0.0512, 0.00005, 0.0001),
+    '5m': makeTrendCandles(now, 300000, 64, 0.0462, 0.0001, 0.0002),
     '15m': makeTrendCandles(now, 900000, 64, 0.040, 0.0002, 0.0003),
     '1h': makeTrendCandles(now, 3600000, 64, 0.032, 0.0003, 0.0004),
     '4h': makeTrendCandles(now, 14400000, 64, 0.025, 0.0004, 0.0005)
@@ -146,10 +146,10 @@ test('R2544.254 Replay 3, 4 & 5: low-conf gate, Standard 1R cap (UAI), 15m same-
   const k5 = makeTrendCandles(now, 300000, 64, 100, 0.05, 0.35);
   const k15Wide = makeTrendCandles(now, 900000, 64, 100, 0.05, 0.35);
   k15Wide[k15Wide.length - 1] = { ...k15Wide.at(-1), low: 96.4, high: 103.6, close: 100.1 }; // 3.7% wide last 15m bar
-  const k5Wide = makeTrendCandles(now, 300000, 64, 100, 0.05, 3.6); // wide 5m swing too
+  const k5Wide = makeTrendCandles(now, 300000, 64, 100, 0.05, 3.6); // ends ~103.2 with +-3.6% wide swing too
   const stdBlocked = {};
   const stdPlans = buildCommanderPlans({
-    sym: 'UAIUSDT', frames: { '5m': k5Wide, '15m': k15Wide }, book: { bid: 100, ask: 100.02, bq: 500, aq: 500 },
+    sym: 'UAIUSDT', frames: { '5m': k5Wide, '15m': k15Wide }, book: { bid: 103.2, ask: 103.22, bq: 500, aq: 500 },
     cfg: normalizeConfig({ ...DEFAULT_CFG, leverage: 13, maxStopPct: 0.035 }), now, blocked: stdBlocked
   });
   assert.equal(stdPlans.length, 0);

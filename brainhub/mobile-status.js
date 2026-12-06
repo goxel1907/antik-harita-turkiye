@@ -105,7 +105,7 @@ function mobileStatus(status={}){
       chart:lc&&hc?{sym:String(lc.sym||'').replace(/USDT$/,''),tier:lc.tier||null,setup:lc.setup||null,side:lc.side||null,
         formations:(hc.formations||[]).slice(0,4).map(f=>f.name),ob:(hc.orderBlocks||[]).length,fvg:(hc.fvg||[]).length,tl:(hc.trendLines||[]).length,
         ote:hc.fiboOte?.inOte===true,zone:hc.fiboOte?.zone||null,bos:hc.bos?.m15||hc.bos?.m5||null,sq:hc.squeeze||null,sweep:hc.liquidity?.lastSweep||null}:null,
-      open:(sp.open||[]).slice(0,10).map(l=>pick(l,['id','mode','sym','side','setup','fillType','entry','curPx','stop','target','leverage','marginQuote','sec','pnlPct','pnlR','mfeR','slippageBps','stopPhase','partialDone'])),
+      open:(sp.open||[]).slice(0,10).map(l=>pick(l,['id','mode','sym','side','lane','top3Arena','setup','fillType','entry','curPx','stop','target','leverage','marginQuote','sec','pnlPct','pnlR','mfeR','slippageBps','stopPhase','partialDone'])),
       stats:{test:stOf(sp.stats?.TEST),live:stOf(sp.stats?.LIVE),all:stOf(sp.stats?.ALL)},
       bySide:{LONG:stOf(sp.bySide?.LONG),SHORT:stOf(sp.bySide?.SHORT)},
       bySetup:Object.fromEntries(Object.entries(sp.bySetup||{}).slice(0,6).map(([k,v])=>[k,stOf(v)])),
@@ -115,6 +115,6 @@ function mobileStatus(status={}){
       err:sp.lastError||null
     };
   }
-  out.compact=true;out.mobileContract='R2544.78_PC_STATUS';out.mobileFeatures='R2544.254';return out;
+  out.compact=true;out.mobileContract='R2544.78_PC_STATUS';out.mobileFeatures='R2544.255';return out;
 }
 module.exports={mobileStatus};

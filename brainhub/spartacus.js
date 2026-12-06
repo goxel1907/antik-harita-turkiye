@@ -13,7 +13,7 @@ const top3Lib = require('./top3-hunter');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 
-const SPARTACUS_VERSION = 'R2544.254-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.255-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -660,7 +660,7 @@ function evaluateCandidate({ sym, frames, ticker = null, cfg = DEFAULT_CFG, now 
   return { ok: true, best: candidates[0], all: candidates, humanChart };
 }
 
-function buildCommanderPlans({ sym, frames, book, cfg, now, blocked = {}, humanChart = null }) {
+function buildCommanderPlans({ sym, frames, book, cfg, uRow = null, now, blocked = {}, humanChart = null }) {
   const bars = (normCandles(frames?.['15m']) || []).filter(c => c.closeTime < now);
   const last = bars.at(-1);
   if (bars.length < 25 || last?.closeTime !== expectedFrameClose('15m', now)) return [];
@@ -708,14 +708,17 @@ function buildCommanderPlans({ sym, frames, book, cfg, now, blocked = {}, humanC
   for (const side of ['LONG', 'SHORT']) {
     const long = side === 'LONG';
     if (long ? !cfg.longEnabled : !cfg.shortEnabled) { blocked[side] = 'OFFICE_DIRECTION_DISABLED'; continue; }
+    if (!long && (uRow?.approach === 'ERKEN_TOP3_ATESLEME' || uRow?.approach === 'SIKISMA_PATLAMA_ADAYI')) {
+      blocked.SHORT = 'EARLY_IGNITION_LONG_ONLY';
+      continue;
+    }
     const px = long ? book?.ask : book?.bid;
     const primaryBoundary = long ? last.low * 0.9985 : last.high * 1.0015;
     const primaryAtrFloor = atr > 0 && px > 0 ? atr * 1.1 / px : 0;
     const primary = evaluateAnchor(side, px, '15M_CANDLE', primaryBoundary, primaryAtrFloor);
-    if (primary.ok) { plans.push(primary.plan); continue; }
     if (primary.reason === 'PANEL_LEVERAGE_UNSAFE_FOR_STOP') { blocked[side] = primary.reason; continue; }
 
-    let selected = null;
+    let selected = null, lastReason = primary.reason || null;
     const atr5Floor = atr5 > 0 && px > 0 ? (atr5 * 1.15) / px : cfg.minStopPct;
     const hc = getHumanChart();
     if (hc && px > 0) {
@@ -734,6 +737,7 @@ function buildCommanderPlans({ sym, frames, book, cfg, now, blocked = {}, humanC
       for (const edge of zoneEdges) {
         const res = evaluateAnchor(side, px, '15M_ZONE_STRUCTURE', edge, atr5Floor);
         if (res.ok) { selected = res.plan; break; }
+        lastReason = res.reason;
       }
     }
     if (!selected && k5Fresh && px > 0) {
@@ -741,9 +745,11 @@ function buildCommanderPlans({ sym, frames, book, cfg, now, blocked = {}, humanC
       const swingBoundary = long ? Math.min(...tail3.map(c => c.low)) * 0.9985 : Math.max(...tail3.map(c => c.high)) * 1.0015;
       const swingRes = evaluateAnchor(side, px, '5M_SWING_3BAR', swingBoundary, atr5 > 0 ? (atr5 * 1.20) / px : cfg.minStopPct);
       if (swingRes.ok) selected = swingRes.plan;
+      else lastReason = swingRes.reason;
     }
+    if (!selected && !k5Fresh && primary.ok) selected = primary.plan;
     if (selected) plans.push(selected);
-    else blocked[side] = primary.reason;
+    else blocked[side] = (lastReason === 'PANEL_LEVERAGE_UNSAFE_FOR_STOP' ? lastReason : (lastReason || primary.reason));
   }
   return plans;
 }
@@ -997,7 +1003,7 @@ function buildTop3ArenaPlans({ sym, frames, timing1m = null, book, cfg, uRow = n
       const microBars = k1.length >= 6 ? k1.slice(-5) : k5.slice(-2);
       const b1 = long ? Math.min(...microBars.map(c => c.low)) * 0.9988 : Math.max(...microBars.map(c => c.high)) * 1.0012;
       const atr1Floor = atr1 > 0 && px > 0 ? (atr1 * 1.35) / px : 0.0045;
-      const res1m = evaluateTop3Anchor(side, px, '1M_VURKAC_SWING', b1, atr1Floor, 0.0045, 0.016);
+      const res1m = evaluateTop3Anchor(side, px, '1M_VURKAC_SWING', b1, atr1Floor, 0.0045, 0.019);
       if (res1m.ok) selected = res1m.plan;
       else lastErr = res1m.reason;
     }
@@ -1032,13 +1038,6 @@ function buildTop3ArenaPlans({ sym, frames, timing1m = null, book, cfg, uRow = n
         }
       }
     }
-    if (!selected) {
-      const b15 = long ? last.low * 0.9985 : last.high * 1.0015;
-      const atr15Floor = atr15 > 0 && px > 0 ? Math.min(top3MaxStopPct * 0.92, (atr15 * 1.05) / px) : top3MinStopPct;
-      const res15 = evaluateTop3Anchor(side, px, '15M_CANDLE', b15, atr15Floor, top3MinStopPct, top3MaxStopPct);
-      if (res15.ok) selected = res15.plan;
-      else lastErr = res15.reason;
-    }
     if (selected) plans.push(selected);
     else blocked[side] = lastErr;
   }
@@ -1052,7 +1051,7 @@ function scoreEarlyTop3Ignition({ ticker, histRows = [], scanData = null, preMov
   const high = finite(ticker?.highPrice);
   const low = finite(ticker?.lowPrice);
   if (!sym || chg24 === null || !(lastPx > 0)) return { eligible: false, score: 0, approach: null, shortGainPct: null, rankJump: 0 };
-  if (chg24 < 1.5 || chg24 > 12.5) return { eligible: false, score: 0, approach: null, shortGainPct: null, rankJump: 0 };
+  if (chg24 < 3.2 || chg24 > 14.5) return { eligible: false, score: 0, approach: null, shortGainPct: null, rankJump: 0 };
   let score = 0, preMoveHits = 0;
   const hasSym = arr => Array.isArray(arr) && arr.some(x => String(x?.symbol || '').toUpperCase() === sym);
   if (hasSym(scanData?.top3Approach)) score += 35;
@@ -1081,6 +1080,10 @@ function scoreEarlyTop3Ignition({ ticker, histRows = [], scanData = null, preMov
       if (rankJump >= 12) score += 24;
       else if (rankJump >= 6) score += 14;
       else if (rankJump >= 3) score += 8;
+    }
+    const latestRank = finite(newest?.rank);
+    if (latestRank !== null && latestRank > 38 && rankJump < 8) {
+      return { eligible: false, score: 0, approach: null, shortGainPct, rankJump };
     }
     if (finite(newest?.qv) && finite(oldest?.qv) && newest.qv > oldest.qv && high > low && (high - lastPx) / lastPx <= 0.018 && chg24 >= 1.0) {
       score += 16;
@@ -1206,6 +1209,7 @@ function computeAdaptiveProfitGuard({ lot = null, runtime = null, snap = null, n
   if (lev > 1) {
     if (bestRoi >= 0.35 && bestPct >= 0.0065) minRetainFrac = Math.max(minRetainFrac, 0.55);
     else if (bestRoi >= 0.22 && bestPct >= 0.0055) minRetainFrac = Math.max(minRetainFrac, 0.45);
+    if (minRetainFrac === 0 && bestR >= 1.05) minRetainFrac = 0.32;
   }
 
   const effectiveGapPct = volUnitPct === null ? null
@@ -1449,10 +1453,12 @@ function computeInstitutionalFootprint({ chartNow = null, humanChart = null, der
   const downTfCount = ['5m', '15m', '1h', '4h'].filter(tf => tr[tf] === 'DOWN').length;
 
   let regime = 'NEUTRAL_FOOTPRINT', favorableSide = null, activeTrainSide = null, trapAgainstSide = null, reversalConfirmed = false;
-  const allowBullRev = downTfCount >= 3
+  const upBias = upTfCount >= 3 || (tr['5m'] === 'UP' && tr['15m'] === 'UP');
+  const downBias = downTfCount >= 3 || (tr['5m'] === 'DOWN' && tr['15m'] === 'DOWN');
+  const allowBullRev = downBias
     ? ((bidAbsorb || resistPulled) && buyPct30 !== null && buyPct30 >= 57)
     : (bidAbsorb || resistPulled || (buyPct30 !== null && buyPct30 >= 56) || (queueImb !== null && queueImb >= 0.25));
-  const allowBearRev = upTfCount >= 3
+  const allowBearRev = upBias
     ? ((askAbsorb || supportPulled) && buyPct30 !== null && buyPct30 <= 43 && (oiDelta === null || oiDelta <= -0.15))
     : (askAbsorb || supportPulled || (buyPct30 !== null && buyPct30 <= 44) || (oiDelta !== null && oiDelta <= -0.18));
 
@@ -1669,6 +1675,8 @@ function scoreCommanderOpportunity({ plans = [], ev = null, uRow = null, micro =
     if (!plan) return { score: 0, signals: [] };
     const long = side === 'LONG', signals = [plan.stopBasis || '15M_CANDLE'];
     let sc = 25;
+    if (plan.stopBasis === '15M_ZONE_STRUCTURE') sc += 8;
+    else if (plan.stopBasis === '1M_VURKAC_SWING') sc += 6;
     if (plan.nextLiqR === null || plan.nextLiqR >= 2.5) { sc += 8; signals.push('WIDE_ROOM'); }
     else if (plan.nextLiqR >= 1.8) { sc += 4; }
     const feeR = finite(plan.feeR) ?? (plan.stopPct > 0 ? 0.0012 / plan.stopPct : 0.2);
@@ -2780,8 +2788,9 @@ function createSpartacus({
     const pg = computeAdaptiveProfitGuard({ lot: l, runtime: lotRuntime.get(l.id) || null, snap, now: clock() });
     let lvlPct = null, phase = null;
     const roiTrailActive = lev > 1 && bestRoi >= 0.24 && bestPct >= Math.max(0.0125, beBuf + 0.0040);
+    const midRatchetActive = lev > 1 && bestR >= 1.05 && bestPct >= beBuf + 0.0025;
     const roiBeActive = lev > 1 && l.slPct >= 0.018 && bestRoi >= 0.145 && bestPct >= 0.0110;
-    const useAdaptiveTrail = roiTrailActive || (l.top3Arena
+    const useAdaptiveTrail = roiTrailActive || midRatchetActive || (l.top3Arena
       ? (bestR >= TOP3_TRAIL.trailStartR || (pg.minRetainFrac > 0 && bestR >= 1.25))
       : (bestR >= TRAIL.trailStartR || (pg.minRetainFrac > 0 && bestR >= 1.25 && (l.partialDone || pg.pullbackRegime === 'GENUINE_REVERSAL' || pg.volUnitPct !== null))));
     if (useAdaptiveTrail) {
@@ -2796,9 +2805,11 @@ function createSpartacus({
         const gap = bestR >= TRAIL.tightAtR ? TRAIL.tightGapR : TRAIL.trailGapR;
         gapPct = gap * l.slPct;
       }
-      const retainFrac = roiTrailActive
-        ? Math.max(pg.minRetainFrac, bestRoi >= 0.35 && bestPct >= 0.0065 ? 0.55 : 0.45)
-        : pg.minRetainFrac;
+      const retainFrac = Math.max(
+        pg.minRetainFrac,
+        roiTrailActive ? (bestRoi >= 0.35 && bestPct >= 0.0065 ? 0.55 : 0.45) : 0,
+        midRatchetActive ? 0.32 : 0
+      );
       lvlPct = Math.max(beBuf, bestPct * retainFrac, bestPct - gapPct);
       phase = 'IZ_SUREN';
     } else if (bestR >= (l.top3Arena ? TOP3_TRAIL.beAtR : TRAIL.beAtR) || roiBeActive) {
@@ -3172,8 +3183,12 @@ function createSpartacus({
     commanderBusy = true;
     try {
     const provisional = top3Arena
-      ? buildTop3ArenaPlans({ sym, frames, book, cfg: policy, uRow, humanChart: ev?.humanChart, arenaSignal, now: clock() })
-      : buildCommanderPlans({ sym, frames, book, cfg: policy, now: clock(), humanChart: ev?.humanChart });
+      ? buildTop3ArenaPlans({ sym, frames, timing1m: frames?.['1m'] || null, book, cfg: policy, uRow, humanChart: ev?.humanChart, arenaSignal, now: clock() })
+      : buildCommanderPlans({ sym, frames, book, cfg: policy, uRow, now: clock(), humanChart: ev?.humanChart });
+    if (top3Arena && provisional.length === 0) {
+      uRow.skipReason = 'STOP_OUT_OF_LIMITS';
+      return false;
+    }
     const available = async (fn, ...args) => typeof fn === 'function'
       ? Promise.resolve().then(() => fn(...args)).catch(() => null)
       : null;
@@ -3191,7 +3206,7 @@ function createSpartacus({
     const derivativeFallback=deriv;
     deriv=commanderDerivatives(context,derivativeFallback,clock());
     let committee = null;
-    if (policy.committeeEnabled && typeof committeeVote === 'function') {
+    if (policy.committeeEnabled && (!top3Arena || provisional.length > 0) && typeof committeeVote === 'function') {
       telemetry.committeeCalls++;
       committee = await available(committeeVote, {
         sym, cand: { side:'BOTH', setup:'JEV_COMMANDER_15M', humanChart:ev.humanChart },
@@ -3250,7 +3265,11 @@ function createSpartacus({
     const unavailableSides = {};
     const plans = top3Arena
       ? buildTop3ArenaPlans({ sym, frames, timing1m: context?.timingFrames?.['1m']?.candles || frames?.['1m'] || null, book: liveBook, cfg: policy, uRow, now: packedAt, blocked: unavailableSides, humanChart: ev?.humanChart, arenaSignal })
-      : buildCommanderPlans({ sym, frames, book:liveBook, cfg:policy, now:packedAt, blocked:unavailableSides, humanChart: ev?.humanChart });
+      : buildCommanderPlans({ sym, frames, book:liveBook, cfg:policy, uRow, now:packedAt, blocked:unavailableSides, humanChart: ev?.humanChart });
+    if (top3Arena && plans.length === 0) {
+      uRow.skipReason = unavailableSides[arenaSignal?.side] || Object.values(unavailableSides)[0] || 'STOP_OUT_OF_LIMITS';
+      return false;
+    }
     const sameModeCases = Object.fromEntries(['LONG','SHORT'].map(side => [
       side, commanderCaseDigest(brain.jevContext(sym, side, 'JEV_COMMANDER_15M', mode))
     ]));
@@ -3367,10 +3386,10 @@ function createSpartacus({
     const againstWhaleTrain = institutionalFootprint.activeTrainSide === oppTrain && !institutionalFootprint.reversalConfirmed;
     const intoMmTrap = institutionalFootprint.trapAgainstSide === cand.side;
     const shortIntoRocket = cand.side === 'SHORT' && !institutionalFootprint.reversalConfirmed && (
-      upTfs >= 3 || (trNow['15m'] === 'UP' && trNow['1h'] === 'UP') || (meaningful30 && flow30BuyPct >= 53)
+      upTfs >= 3 || (trNow['5m'] === 'UP' && trNow['15m'] === 'UP') || (trNow['15m'] === 'UP' && trNow['1h'] === 'UP') || (meaningful30 && flow30BuyPct >= 53)
     );
     const longIntoWaterfall = cand.side === 'LONG' && !institutionalFootprint.reversalConfirmed && (
-      downTfs >= 3 || (trNow['15m'] === 'DOWN' && trNow['1h'] === 'DOWN') || (meaningful30 && flow30BuyPct <= 45 && (trNow['5m'] === 'DOWN' || trNow['15m'] === 'DOWN'))
+      downTfs >= 3 || (trNow['5m'] === 'DOWN' && trNow['15m'] === 'DOWN') || (trNow['15m'] === 'DOWN' && trNow['1h'] === 'DOWN') || (meaningful30 && flow30BuyPct <= 45 && (trNow['5m'] === 'DOWN' || trNow['15m'] === 'DOWN'))
     );
     if (againstWhaleTrain || intoMmTrap || shortIntoRocket || longIntoWaterfall) {
       telemetry.institutionalBlocks++;
@@ -3379,6 +3398,13 @@ function createSpartacus({
         side: cand.side, regime: institutionalFootprint.regime, buyPct30: flow30BuyPct ?? institutionalFootprint.buyPct30,
         buyPct120: institutionalFootprint.buyPct120, oiDelta5mPct: institutionalFootprint.oiDelta5mPct, upTfs, downTfs
       });
+      return true;
+    }
+    const sideMicro = cand.side === 'LONG' ? longFlow : shortFlow;
+    if ((sideMicro?.state === 'TRAP_RISK_HIGH' || sideMicro?.state === 'TRAP_RISK_ELEVATED') && !institutionalFootprint.reversalConfirmed) {
+      telemetry.institutionalBlocks++;
+      uRow.skipReason = 'MIKRO_TUZAK_RISKI';
+      block('SPARTACUS_MICRO_TRAP_RISK', sym, { side: cand.side, microState: sideMicro.state, trapReason: sideMicro.trapReason || null });
       return true;
     }
     uRow.setup = cand.setup;
@@ -3406,7 +3432,8 @@ function createSpartacus({
     const slippageRiskBook = (marketGate.spreadBps ?? 0) >= 4.5
       || (finite(sideDepth) !== null && sideDepth < 6000)
       || (mpSide.queueSupport !== null && mpSide.queueSupport <= -0.45);
-    const entryStyle = (policy.entryMode === 'MARKET' && !slippageRiskBook) ? 'MARKET_NOW' : 'SMART_LIMIT';
+    const preferMakerPullback = top3Arena && (cand.top3Agent === 'TOP3_PULLBACK_CONTINUATION' || cand.stopBasis === '15M_ZONE_STRUCTURE');
+    const entryStyle = (policy.entryMode === 'MARKET' && !slippageRiskBook && !preferMakerPullback) ? 'MARKET_NOW' : 'SMART_LIMIT';
     // Marketable IOC can take liquidity. Use the existing MARKET round-trip cost estimate for both modes.
     const feeR = 0.0012 / cand.stopPct;
     const evR = r4(spartacusBarrierEdge(p1R,cand.stopPct));
@@ -3535,7 +3562,7 @@ function createSpartacus({
             sym, at: clock(), tier: uRow.tier, rank: uRow.rank,
             side: ev.ok ? ev.best.side : null, setup: ev.ok ? ev.best.setup : null,
             skipReason: ev.ok ? null : (ev.skipReason || 'KURULUM_BEKLENIYOR'),
-            humanChart: ev.humanChart, derivatives: deriv0, micro: micro0, liq: liq0
+            humanChart: ev.humanChart, frames, derivatives: deriv0, micro: micro0, liq: liq0
           };
           chartsBySym.set(sym, chartRec);
           if (!lastChart || ev.ok || (idx === 0 && !lastChart.setup)) lastChart = chartRec;
@@ -3545,13 +3572,26 @@ function createSpartacus({
           uRow.skipReason = ev.skipReason || ev.reason || null;
           if (ev?.humanChart) {
             const top3Cand = isTop3Row(uRow);
+            let arenaSigForCand = null;
+            if (top3Cand && top3ArenaState.lastTickAt !== null) {
+              const liveSnap = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(sym) : null;
+              arenaSigForCand = evaluateTop3ArenaSignal({ sym, uRow, snap: liveSnap, deriv: deriv0, humanChart: ev.humanChart, frames, now: candidateAt });
+              if (!arenaSigForCand.triggered) {
+                uRow.skipReason = 'TOP3_AJAN_BEKLENIYOR';
+                continue;
+              }
+            }
             const candidatePlans = top3Cand
-              ? buildTop3ArenaPlans({ sym, frames, timing1m: frames?.['1m'] || null, book, cfg, uRow, now: candidateAt, humanChart: ev.humanChart })
-              : buildCommanderPlans({ sym, frames, book, cfg, now: candidateAt, humanChart: ev.humanChart });
+              ? buildTop3ArenaPlans({ sym, frames, timing1m: frames?.['1m'] || null, book, cfg, uRow, now: candidateAt, humanChart: ev.humanChart, arenaSignal: arenaSigForCand })
+              : buildCommanderPlans({ sym, frames, book, cfg, uRow, now: candidateAt, humanChart: ev.humanChart });
+            if (top3Cand && !candidatePlans.length) {
+              uRow.skipReason = 'STOP_OUT_OF_LIMITS';
+              continue;
+            }
             const hasExecutablePlan = candidatePlans.length > 0;
             const scanPosMatrix = deriv0 ? computePositioningTrapMatrix({ deriv: deriv0, longFlow: snapMicro0, shortFlow: snapMicro0 }) : null;
             const opportunity = scoreCommanderOpportunity({ plans: candidatePlans, ev, uRow, micro: snapMicro0, deriv: deriv0, positioningMatrix: scanPosMatrix, book });
-            commanderCandidates.push({ idx, sym, uRow, ev, frames, book, candidateAt, deriv0, liq0, hasExecutablePlan, top3Arena: top3Cand, opportunity });
+            commanderCandidates.push({ idx, sym, uRow, ev, frames, book, candidateAt, deriv0, liq0, hasExecutablePlan, top3Arena: top3Cand, arenaSignal: arenaSigForCand, opportunity });
           }
           continue;
         }
@@ -3699,7 +3739,7 @@ function createSpartacus({
           reviewedThisScan = await reviewWithCommander({
             sym: c.sym, uRow: c.uRow, ev: c.ev, frames: c.frames,
             book: c.book, candidateAt: c.candidateAt, deriv, liq: c.liq0,
-            top3Arena: c.top3Arena
+            top3Arena: c.top3Arena, arenaSignal: c.arenaSignal || null
           });
           if (reviewedThisScan) {
             commanderCursor = (c.idx + 1) % list.length;
@@ -3816,9 +3856,24 @@ function createSpartacus({
       for (const uRow of top3Rows) {
         const sym = uRow.sym;
         const snap = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(sym) : null;
-        const cachedChart = chartsBySym.get(sym);
+        let cachedChart = chartsBySym.get(sym);
+        if ((!cachedChart || !cachedChart.frames || now - (cachedChart.at || 0) > 60000)
+          && canDispatch && !dispatched && snap && snap.available !== false && typeof fetchFrames === 'function') {
+          const warmFrames = await fetchFrames(sym).catch(() => null);
+          if (warmFrames) {
+            const warmMid = snap.bid > 0 && snap.ask >= snap.bid ? (snap.bid + snap.ask) / 2 : finite(snap.bid ?? snap.lastPrice);
+            const warmEv = evaluateCandidate({ sym, frames: warmFrames, ticker: { symbol: sym, priceChangePercent: uRow.chg24, lastPrice: warmMid }, cfg, now });
+            if (warmEv?.humanChart) {
+              cachedChart = {
+                sym, at: now, tier: uRow.tier, rank: uRow.rank, side: null, setup: null, skipReason: null,
+                humanChart: warmEv.humanChart, frames: warmFrames, derivatives: derivCache.get(sym)?.val || null, micro: null, liq: null
+              };
+              chartsBySym.set(sym, cachedChart);
+            }
+          }
+        }
         const deriv = derivCache.get(sym)?.val || null;
-        const sig = evaluateTop3ArenaSignal({ sym, uRow, snap, deriv, humanChart: cachedChart?.humanChart || null, now });
+        const sig = evaluateTop3ArenaSignal({ sym, uRow, snap, deriv, humanChart: cachedChart?.humanChart || null, frames: cachedChart?.frames || null, now });
         arenaSummaries.push({
           sym, rank: uRow.rank, chg24: uRow.chg24, triggered: sig.triggered, score: sig.score,
           side: sig.side, agent: sig.agent, trigger: sig.trigger, summaryTr: sig.summaryTr
@@ -3836,7 +3891,9 @@ function createSpartacus({
           && curMid && prevTrig.px > 0 && Math.abs((curMid - prevTrig.px) / prevTrig.px) < 0.008) continue;
 
         const book = typeof fetchBook === 'function' ? await fetchBook(sym, { fresh: true }).catch(() => null) : (curMid ? { bid: snap.bid, ask: snap.ask, receivedAt: now, exchangeAt: snap.asOf ?? now } : null);
-        const frames = typeof fetchFrames === 'function' ? await fetchFrames(sym).catch(() => null) : null;
+        const frames = (cachedChart?.frames && now - (cachedChart.at || 0) <= 5000)
+          ? cachedChart.frames
+          : (typeof fetchFrames === 'function' ? await fetchFrames(sym).catch(() => null) : null);
         if (!book || !frames) continue;
         const livePx = book.bid > 0 && book.ask >= book.bid ? (book.bid + book.ask) / 2 : curMid;
         const ev = evaluateCandidate({ sym, frames, ticker: { symbol: sym, priceChangePercent: uRow.chg24, lastPrice: livePx }, cfg, now });
