@@ -779,6 +779,15 @@ workflows:
             exit 1
           fi
           echo V95155_R2544_255_SPARTACUS_THEATER_OK
+          python3 "$CM_BUILD_DIR/futures15m_alarm/v95156_r2544_260_auto_update.py"
+          python3 "$CM_BUILD_DIR/futures15m_alarm/test_auto_update_apk.py"
+          grep -q 'V95156_R2544_260_AUTO_UPDATE' /tmp/futures15m-build/Futures15mAlarm/app/src/main/java/com/futuresalarm/app/MainActivity.java
+          grep -q "versionName '9.5.150-r2544.260-auto-update'" /tmp/futures15m-build/Futures15mAlarm/app/build.gradle
+          if grep -q 'post(c, "/live/execute", intent, true)\|post(c, "/live/burst"' /tmp/futures15m-build/Futures15mAlarm/app/src/main/java/com/futuresalarm/app/BrainHubClient.java; then
+            echo 'R2544_260_AUTO_UPDATE_ANDROID_ORDER_INITIATION_FORBIDDEN'
+            exit 1
+          fi
+          echo V95156_R2544_260_AUTO_UPDATE_OK
           echo 'CLAUDE_V113_PC_OK'
           echo 'V95113_CLAUDE_ANDROID_IDENTITY_OK'
           echo 'V95110_MULTILANE_BASE_OK'
