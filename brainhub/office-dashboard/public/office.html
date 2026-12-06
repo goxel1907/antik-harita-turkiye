@@ -2181,7 +2181,7 @@ async function anToggle(a){
 // R2544.221 SPARTACUS V2 STUDIO — en üst tek ana komuta merkezi (Kanıtlı Kırılım-Test + Gerçek SFP + L2 Tuzak + JEV EV Kapısı + Ayrıntılı Giriş/Çıkış Defteri)
 const SP_SETUP_TR={BREAK_RETEST_15M:'15m Kırılım + Geri Test',BREAK_RETEST_5M:'5m Kırılım + Geri Test (15m Hizalı)',SWEEP_RECLAIM:'Gerçek Fraktal SFP Süpürme',FIBO_OB_SFP_CONFLUENCE:'OB / FVG / Fibo + Red Fitili',FIBO_OTE_PULLBACK:'Fibo OTE (Eski)',OB_FVG_FORMATION:'OB/FVG (Eski)',SQUEEZE_EXPANSION:'Sıkışma (Eski)'};
 const SP_WHY_TR={EXTERNAL_UNKNOWN:'dış kapanış · nedeni doğrulanmadı',STOP:'stop',KAR_STOPU:'kâr stopu',BORSA:'borsa kapanışı',JEV_CIK:'JEV çıkışı',NO_STOP_CLOSE:'stop kurulamadı',BASABAS:'başabaş',IZ_SUREN:'iz süren',JEV_SIKI:'JEV sıkı stop',OTO_KISMI_KAR:'oto kısmi kâr'};
-const SP_SKIP_TR={SPARTACUS_SPREAD_TOO_WIDE:'spread geniş',SPARTACUS_THIN_BOOK:'ince defter',SPARTACUS_LOW_VOLUME:'düşük hacim',TREND_YATAY:'trend yatay',KURULUM_BEKLENIYOR:'15 dk kurulum bekleniyor',JEV_RET:'JEV ret',JEV_YOK:'JEV yanıtı yok',NEGATIF_EV:'EV / güven eşiği',FIYAT_KAYDI:'fiyat kaydı',FIYAT_YOK:'taze fiyat yok',YAPISAL_STOP_SINIR:'15 dk yapısal stop sınır dışında',ACIK_POZ:'açık poz',BEKLEME_SURESI:'soğuma',RET_SOGUMA:'aynı 15 dk kurulum JEV tarafından reddedildi',TOP3_AJAN_BEKLENIYOR:'Top-3 canlı ajan tetiği bekleniyor',MIKRO_TUZAK_RISKI:'L2 tuzak riski engellendi',BALINA_AKISINA_KARSI:'balina/trend akışına karşı engellendi',MM_DAGITIM_TUZAGI:'MM dağıtım tuzağı engellendi',ZIRVE_YORULMA_TUZAGI:'24s zirve yorulma / tavan direnci engellendi',EARLY_IGNITION_LONG_ONLY:'erken patlama adayı yalnız LONG',TOP3_ARENA_TRIGGER_OPPOSITE_SIDE:'Top-3 tetik yönüyle zıt',TOP3_POST_BLOWOFF_DISTRIBUTION_NO_KNIFE_LONG:'tepeden düşen bıçak LONG engellendi',STOP_OUT_OF_LIMITS:'stop mesafesi sınır dışı'};
+const SP_SKIP_TR={SPARTACUS_SPREAD_TOO_WIDE:'spread geniş',SPARTACUS_THIN_BOOK:'ince defter',SPARTACUS_LOW_VOLUME:'düşük hacim',TREND_YATAY:'trend yatay',KURULUM_BEKLENIYOR:'15 dk kurulum bekleniyor',JEV_RET:'JEV ret',JEV_YOK:'JEV yanıtı yok',NEGATIF_EV:'EV / güven eşiği',FIYAT_KAYDI:'fiyat kaydı',FIYAT_YOK:'taze fiyat yok',YAPISAL_STOP_SINIR:'15 dk yapısal stop sınır dışında',ACIK_POZ:'açık poz',BEKLEME_SURESI:'soğuma',RET_SOGUMA:'aynı 15 dk kurulum JEV tarafından reddedildi',TOP3_AJAN_BEKLENIYOR:'Top-3 canlı ajan tetiği bekleniyor',MIKRO_TUZAK_RISKI:'L2 tuzak riski engellendi',BALINA_AKISINA_KARSI:'balina/trend akışına karşı engellendi',MM_DAGITIM_TUZAGI:'MM dağıtım tuzağı engellendi',ZIRVE_YORULMA_TUZAGI:'24s zirve yorulma / tavan direnci engellendi',EARLY_IGNITION_LONG_ONLY:'erken patlama adayı yalnız LONG',TOP3_ARENA_TRIGGER_OPPOSITE_SIDE:'Top-3 tetik yönüyle zıt',TOP3_POST_BLOWOFF_DISTRIBUTION_NO_KNIFE_LONG:'tepeden düşen bıçak LONG engellendi',STOP_OUT_OF_LIMITS:'stop mesafesi sınır dışı',TESTERE_SOGUMA:'testere soğuma kilidi (çoklu stop)',SPARTACUS_CHOP_COOLDOWN:'testere soğuma kilidi (45-90 dk)',IGNITION_DEVRE_DISI:'tepe kovalaması kapalı'};
 function spSkipTr(s){if(!s)return '';const k=String(s);if(k.startsWith('DUVAR_YAKIN'))return k.replace('DUVAR_YAKIN','duvar yakın');return SP_SKIP_TR[k]||k;}
 function spDurTr(sec){const s=Math.max(0,Math.round(Number(sec)||0));if(s<60)return s+' sn';const m=Math.floor(s/60),r=s%60;if(m<60)return m+' dk'+(r?' '+r+' sn':'');return Math.floor(m/60)+' sa '+(m%60)+' dk';}
 function spFmtPx(v){const n=Number(v);if(!Number.isFinite(n)||n===0)return '—';const a=Math.abs(n);const d=a<0.01?6:a<1?5:a<10?4:a<1000?3:2;return Number(n.toFixed(d)).toString();}
@@ -2238,7 +2238,7 @@ function spBuildVisualTheater(sp,binWallet){
   const cfg=sp.config||{},tel=sp.telemetry||{},open=Array.isArray(sp.open)?sp.open:[],uni=Array.isArray(sp.universe)?sp.universe:[];
   const t3=sp.top3Arena||{},activeT3=Array.isArray(t3.activeTop3)?t3.activeTop3:[],evg=tel.evGate||{};
   const blk=tel.blocked||{},running=sp.armed===true&&(cfg.live===true||cfg.test===true);
-  const shieldSaved=(tel.institutionalBlocks||0)+(blk.SPARTACUS_MICRO_TRAP_RISK||0)+(blk.SPARTACUS_INSTITUTIONAL_FLOW_CONFLICT||0)+(blk.SPARTACUS_SPREAD_TOO_WIDE||0)+(blk.SPARTACUS_THIN_BOOK||0);
+  const shieldSaved=(tel.institutionalBlocks||0)+(blk.SPARTACUS_MICRO_TRAP_RISK||0)+(blk.SPARTACUS_INSTITUTIONAL_FLOW_CONFLICT||0)+(blk.SPARTACUS_SPREAD_TOO_WIDE||0)+(blk.SPARTACUS_THIN_BOOK||0)+(tel.chopCooldownSkips||0);
   const evBlocked=(evg.evOnly||0)+(evg.confidenceOnly||0)+(evg.both||0);
   const margin=Number(cfg.marginQuote)||15,lev=Number(cfg.leverage)||15;
   const top3Text=activeT3.length?activeT3.map(x=>`${String(x.sym||'').replace(/USDT$/,'')} (+${x.chg24??'?'}%)`).join(', '):'Top-3 hazırlanıyor';
@@ -2256,8 +2256,8 @@ function spBuildVisualTheater(sp,binWallet){
       plain:'Yüzlerce coini 1 saniyede tarar; yalnızca hacmi yüksek Top-3 yükseleni ve patlama adayını masaya getirir.',
       stat:`${t3.leaderboardSource==='BINANCE_WS_TICKER_ARR_1S'?'1sn Canlı WS':'REST Yedek'} • ${uni.length} coin • ${tel.top3Triggers??0} tetik`},
     {id:'shield',name:'2. Balina & Tuzak Süzgeci',role:'5m+15m Trend + L2 Defter',color:'#f5b942',spin:'sp-spin-ccw',cls:running?'active guard':'idle',
-      plain:'Yükselen coine kör SHORT atmaz, tepe tuzağı (L2) veya geniş makas görünce girişi emir gitmeden keser.',
-      stat:`${shieldSaved} riskli giriş engellendi • ${tel.institutionalBlocks??0} tuzak kalkanı`},
+      plain:'Tepe kovalaması kapalı; yükselen coine kör SHORT atmaz, çoklu stopta testere kilidi vurur ve L2 tuzağında emri keser.',
+      stat:`${shieldSaved} riskli giriş engellendi • ${tel.chopCooldownSkips??0} testere kilidi`},
     {id:'jev',name:'3. JEV Beyin & Matematik',role:'1m/5m/OB Yapı + EV Kapısı',color:'#a78bfa',spin:'sp-spin-cw',cls:running?'active':'idle',
       plain:'Gerçek 1dk/5dk/OB stopu kurar; JEV güveni ve komisyon sonrası kazanç ihtimali eşiği geçmezse asla girmez.',
       stat:`${evg.passed??0} onay • ${evBlocked} EV/güven reddi • ${tel.jevEntryCalls??0} inceleme`},
@@ -2281,7 +2281,7 @@ function spBuildVisualTheater(sp,binWallet){
     const explain=phaseNow==='IZ_SUREN'?'Stop şu an girişin üzerinde adım adım kâr kilitliyor; fiyat dönse bile artı kapanış hedeflenir.'
       :phaseNow==='BASABAS'?'Stop giriş maliyetinin üstüne (Başabaş) çekildi; pozisyon artık ana para riskini kapattı.'
       :phaseNow==='YARI_KORUMA'?'Fiyat lehimize aktığı için ilk stop %60 yaklaştırıldı; olası zarar küçültüldü.'
-      :'Pozisyon yeni açıldı ve ilk yapısal stop sigortasında; +0.50R/+0.75R eşiğiyle koruma kademeli daralacak.';
+      :'Pozisyon yeni açıldı ve ilk yapısal stop sigortasında; +0.50R/+0.66R eşiğiyle koruma kademeli daralacak.';
     return `<div class="sp-cockpit-card"><div class="sp-cockpit-top">`+
       `<span class="sp-cockpit-sym">${esc(sym)}/USDT</span>`+
       `<span class="pill ${esc(o.side)}">${esc(o.side)}</span>`+

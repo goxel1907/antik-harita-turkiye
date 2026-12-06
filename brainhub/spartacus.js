@@ -13,7 +13,7 @@ const top3Lib = require('./top3-hunter');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 
-const SPARTACUS_VERSION = 'R2544.256-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.257-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -55,6 +55,7 @@ const DEFAULT_CFG = {
   shortEnabled: true,
   jevEnabled: true,
   commanderScan: false,
+  top3IgnitionEnabled: false,
   committeeEnabled: true,
   marginQuote: 15,
   leverage: 10,
@@ -75,7 +76,7 @@ const DEFAULT_CFG = {
   cooldownMin: 15
 };
 const TRAIL = { beAtR: 0.78, beFeeBuf: 0.0022, beSlFrac: 0.12, autoPartialAtR: 1.20, trailStartR: 1.50, trailGapR: 0.50, tightAtR: 2.20, tightGapR: 0.35, jevTightGapR: 0.50, jevTightMinR: 0.55, jevTightMinPct: 0.0035, minStepR: 0.15, curRoomPct: 0.0006, moveCoolMs: 3000, partialFrac: 0.40 };
-const TOP3_TRAIL = { beAtR: 0.75, beFeeBuf: 0.0022, beSlFrac: 0.12, autoPartialAtR: 1.35, partialFrac: 0.35, yariKorumaBestR: 0.55, yariKorumaCurR: 0.25, yariKorumaLvlFrac: -0.30, trailStartR: 1.60, midAtR: 3.00, climaxAtR: 6.00 };
+const TOP3_TRAIL = { beAtR: 0.66, beFeeBuf: 0.0022, beSlFrac: 0.12, autoPartialAtR: 1.35, partialFrac: 0.35, yariKorumaBestR: 0.55, yariKorumaTightBestR: 0.60, yariKorumaCurR: 0.25, yariKorumaLvlFrac: -0.30, yariKorumaTightLvlFrac: -0.14, trailStartR: 1.60, midAtR: 3.00, climaxAtR: 6.00 };
 const SETUP_TYPES = ['BREAK_RETEST_15M', 'SWEEP_RECLAIM', 'FIBO_OB_SFP_CONFLUENCE'];
 const STUB_RE = STUB_KNOWLEDGE_RE;
 
@@ -132,6 +133,7 @@ function normalizeConfig(raw = {}) {
     shortEnabled: c.shortEnabled !== false,
     jevEnabled: c.jevEnabled !== false,
     commanderScan: c.commanderScan === true,
+    top3IgnitionEnabled: c.top3IgnitionEnabled === true,
     committeeEnabled: c.committeeEnabled !== false,
     marginQuote: clamp(finite(c.marginQuote) ?? DEFAULT_CFG.marginQuote, 1, 100000),
     leverage: Math.round(clamp(finite(c.leverage) ?? DEFAULT_CFG.leverage, 1, 50)),
@@ -807,7 +809,7 @@ function detectTop3DistributionRegime({ uRow = null, px = null, humanChart = nul
   };
 }
 
-function evaluateTop3ArenaSignal({ sym, uRow = null, snap = null, deriv = null, humanChart = null, frames = null, now = Date.now() } = {}) {
+function evaluateTop3ArenaSignal({ sym, uRow = null, snap = null, deriv = null, humanChart = null, frames = null, cfg = null, now = Date.now() } = {}) {
   const rank = finite(uRow?.rank), chg24 = finite(uRow?.chg24 ?? uRow?.priceChangePercent);
   const empty = why => ({ triggered: false, score: 0, side: null, agent: null, trigger: null, metrics: { rank, chg24 }, summaryTr: why });
   if (!sym || !(rank !== null && rank <= 3 && chg24 !== null && chg24 > 0)) return empty('Top-3 yükselen listesi dışında');
@@ -853,11 +855,15 @@ function evaluateTop3ArenaSignal({ sym, uRow = null, snap = null, deriv = null, 
   const liveMid = snap?.bid > 0 && snap?.ask >= snap.bid ? (snap.bid + snap.ask) / 2 : finite(snap?.bid ?? snap?.lastPrice);
   const dist = detectTop3DistributionRegime({ uRow, px: liveMid, humanChart, frames, now });
   const distShortBonus = dist.postBlowoffDistribution ? 6 : 0;
+  const allowIgnition = cfg ? cfg.top3IgnitionEnabled === true : true;
   let suppressedLongInDistribution = false;
+  let suppressedIgnitionChase = false;
 
   const candidates = [];
   if ((buyRatio30s ?? 0) >= 0.59 && (buyRatioFast ?? buyRatio30s ?? 0) >= 0.57 && ((priceMove30sBps ?? 0) >= 16 || (zFast ?? 0) >= 1.5) && ((intensity ?? 0) >= 1.25 || trades30s >= 25)) {
-    if (dist.postBlowoffDistribution && (dist.bearStructure || (oiDelta ?? 0) < 0.30 || (buyRatio30s ?? 0) < 0.66 || (priceMove30sBps ?? 0) < 28)) {
+    if (!allowIgnition) {
+      suppressedIgnitionChase = true;
+    } else if (dist.postBlowoffDistribution && (dist.bearStructure || (oiDelta ?? 0) < 0.30 || (buyRatio30s ?? 0) < 0.66 || (priceMove30sBps ?? 0) < 28)) {
       suppressedLongInDistribution = true;
     } else {
       const bonus = ((buyRatio30s - 0.59) * 80) + Math.min(12, Math.max(0, ((priceMove30sBps ?? 16) - 16) * 0.4)) + ((oiDelta ?? 0) >= 0.2 ? 6 : 0) + (bidAbsorb ? 5 : 0);
@@ -865,8 +871,12 @@ function evaluateTop3ArenaSignal({ sym, uRow = null, snap = null, deriv = null, 
     }
   }
   if ((sellRatio30s ?? 0) >= 0.59 && (sellRatioFast ?? sellRatio30s ?? 0) >= 0.57 && ((priceMove30sBps ?? 0) <= -16 || (zFast ?? 0) <= -1.5) && ((intensity ?? 0) >= 1.25 || trades30s >= 25)) {
-    const bonus = ((sellRatio30s - 0.59) * 80) + Math.min(12, Math.max(0, (Math.abs(priceMove30sBps ?? -16) - 16) * 0.4)) + (askAbsorb ? 5 : 0) + distShortBonus;
-    candidates.push({ side: 'SHORT', agent: 'TOP3_IGNITION_BREAKOUT', trigger: 'IGNITION_SHORT', priority: 2, score: Math.min(98, Math.round(70 + bonus)), summaryTr: `Top-#${rank} canlı satıcı kırılımı (%${Math.round(sellRatio30s * 100)} satış, ${priceMove30sBps ?? 0} bps)` });
+    if (!allowIgnition) {
+      suppressedIgnitionChase = true;
+    } else {
+      const bonus = ((sellRatio30s - 0.59) * 80) + Math.min(12, Math.max(0, (Math.abs(priceMove30sBps ?? -16) - 16) * 0.4)) + (askAbsorb ? 5 : 0) + distShortBonus;
+      candidates.push({ side: 'SHORT', agent: 'TOP3_IGNITION_BREAKOUT', trigger: 'IGNITION_SHORT', priority: 2, score: Math.min(98, Math.round(70 + bonus)), summaryTr: `Top-#${rank} canlı satıcı kırılımı (%${Math.round(sellRatio30s * 100)} satış, ${priceMove30sBps ?? 0} bps)` });
+    }
   }
   if ((wsLongLiq >= 4000 || bullSweep) && (buyRatio30s ?? 0) >= 0.56 && (priceMove30sBps === null || priceMove30sBps >= 4) && (bidAbsorb || (queueImb ?? 0) >= 0.24)) {
     if (dist.postBlowoffDistribution) {
@@ -905,7 +915,9 @@ function evaluateTop3ArenaSignal({ sym, uRow = null, snap = null, deriv = null, 
   if (!best || best.score < 68) {
     const watchSummary = suppressedLongInDistribution
       ? `Top-#${rank} zirveden -%${Math.round(dist.drawdownFromHigh24 * 100)} dağıtım trendinde (bıçak-tutma LONG engellendi, SHORT izleniyor)`
-      : `Top-#${rank} izleniyor (anlık eşik bekleniyor)`;
+      : (suppressedIgnitionChase
+        ? `Top-#${rank} tepe/dip kırılım kovalaması kapalı — geri çekilme (Pullback) veya likidite süpürmesi bekleniyor`
+        : `Top-#${rank} izleniyor (anlık eşik bekleniyor)`);
     return { triggered: false, score: best?.score ?? 0, side: best?.side ?? null, agent: best?.agent ?? null, trigger: null, metrics, summaryTr: watchSummary };
   }
   return { triggered: true, score: best.score, side: best.side, agent: best.agent, trigger: best.trigger, metrics, summaryTr: best.summaryTr };
@@ -921,7 +933,7 @@ function buildTop3ArenaPlans({ sym, frames, timing1m = null, book, cfg, uRow = n
   const k1 = (normCandles(timing1m ?? frames?.['1m']) || []).filter(c => c.closeTime < now);
   const atr1 = k1.length >= 14 ? fiboLib.atrSeries(k1, 14).at(-1) : null;
   const top3MaxStopPct = Math.min(0.034, Math.max(finite(cfg?.maxStopPct) ?? 0.026, 0.032));
-  const top3MinStopPct = Math.min(finite(cfg?.minStopPct) ?? 0.0055, 0.0045);
+  const top3MinStopPct = Math.max(0.0068, Math.min(finite(cfg?.minStopPct) ?? 0.0068, 0.0085));
   const high24 = finite(uRow?.highPrice) ?? finite(uRow?.high24);
   const low24 = finite(uRow?.lowPrice) ?? finite(uRow?.low24);
   const chg24 = finite(uRow?.chg24 ?? uRow?.priceChangePercent);
@@ -1002,8 +1014,8 @@ function buildTop3ArenaPlans({ sym, frames, timing1m = null, book, cfg, uRow = n
     if (k1.length >= 6 || (k5.length >= 2 && arenaSignal?.triggered && arenaSignal.side === side)) {
       const microBars = k1.length >= 6 ? k1.slice(-5) : k5.slice(-2);
       const b1 = long ? Math.min(...microBars.map(c => c.low)) * 0.9988 : Math.max(...microBars.map(c => c.high)) * 1.0012;
-      const atr1Floor = atr1 > 0 && px > 0 ? (atr1 * 1.35) / px : 0.0045;
-      const res1m = evaluateTop3Anchor(side, px, '1M_VURKAC_SWING', b1, atr1Floor, 0.0045, 0.024);
+      const atr1Floor = atr1 > 0 && px > 0 ? (atr1 * 1.35) / px : 0.0068;
+      const res1m = evaluateTop3Anchor(side, px, '1M_VURKAC_SWING', b1, atr1Floor, 0.0068, 0.024);
       if (res1m.ok) selected = res1m.plan;
       else lastErr = res1m.reason;
     }
@@ -2064,7 +2076,7 @@ function createSpartacus({
   let cfg = readConfig(root);
   const brain = createSpartacusBrain({ dataDir, clock });
   const alphaStore = createShadowAndRegretStore({ dataDir, clock });
-  const lots = new Map(), inflight = new Set(), inflightNonTop3 = new Set(), cooldown = new Map(), lastCloseOutcome = new Map(), rejectedSignals = new Map(), recentDecisions = [];
+  const lots = new Map(), inflight = new Set(), inflightNonTop3 = new Set(), cooldown = new Map(), lastCloseOutcome = new Map(), stopHistoryBySym = new Map(), rejectedSignals = new Map(), recentDecisions = [];
   let filters = { at: 0, map: null }, hedge = { at: 0, mode: null, v: false };
   let timers = [], scanning = false, managing = false, arenaTicking = false, commanderBusy = false, lastPosCheck = 0, lastTop3UniAt = -Infinity, lastError = null;
   let lastUniverse = [], lastChart = null, lastCommittee = null, lastJevVerdict = null, lastBrain = null;
@@ -2082,7 +2094,8 @@ function createSpartacus({
     stopMoves: 0, partialTps: 0, entriesOpened: 0, makerFills: 0, marketFills: 0,
     evGate: { evOnly: 0, confidenceOnly: 0, both: 0, passed: 0 },
     jevEntryCalls: 0, jevManageCalls: 0, commanderPreflightBlocks: 0, noSetup15m: 0, barrierLocks: 0, candleEndSkips: 0, institutionalBlocks: 0,
-    top3Triggers: 0, top3Entries: 0, top3SlotReserves: 0, runnerCarries: 0, fakeMoveShields: 0, markLagShields: 0
+    top3Triggers: 0, top3Entries: 0, top3SlotReserves: 0, runnerCarries: 0, fakeMoveShields: 0, markLagShields: 0,
+    chopCooldownSkips: 0, stopMoveMarkClamps: 0, stopImmediateCloses: 0
   };
   // Each awaited dependency owns its correlation id. Parallel symbols cannot overwrite a shared stage.
   const operationActive=new Map(),operationFailures=new Map(),tracedErrors=new WeakMap();
@@ -2142,6 +2155,38 @@ function createSpartacus({
   }
   const modeNow = () => (testMode() ? 'TEST' : 'LIVE');
   const enabledNow = c => (modeNow() === 'TEST' ? c.test : c.live);
+  function recordStopHistory(sym, mode, side, at) {
+    if (!sym || !(at > 0)) return;
+    const arr = (stopHistoryBySym.get(sym) || []).filter(x => at - x.at <= 7200e3);
+    arr.push({ at, mode, side });
+    stopHistoryBySym.set(sym, arr.slice(-12));
+  }
+  for (const rec of brain.all()) {
+    if (!rec?.sym || rec.why !== 'STOP') continue;
+    const t = Date.parse(rec.exitAt || '') || 0;
+    if (t > 0 && clock() - t <= 7200e3) {
+      recordStopHistory(rec.sym, rec.mode || null, rec.side || null, t);
+      if (t > (cooldown.get(rec.sym) || 0)) {
+        cooldown.set(rec.sym, t);
+        lastCloseOutcome.set(rec.sym, { at: t, why: 'STOP', rMult: rec.rMultiple ?? null, side: rec.side || null, mode: rec.mode || null });
+      }
+    }
+  }
+  function symbolCooldownInfo(sym, wantSide = null, isTop3Cand = false, nowMs = clock()) {
+    const mode = modeNow();
+    const recentStops = (stopHistoryBySym.get(sym) || []).filter(x => (!x.mode || x.mode === mode) && nowMs >= x.at && nowMs - x.at <= 7200e3);
+    const stops120m = recentStops.length;
+    const stops90m = recentStops.filter(x => nowMs - x.at <= 5400e3).length;
+    const latestStopAt = recentStops.length ? recentStops[recentStops.length - 1].at : 0;
+    const lastAt = Math.max(cooldown.get(sym) || 0, latestStopAt);
+    if (stops120m >= 3) return { lastAt, cdMs: 5400e3, chop: true, stops: stops120m };
+    if (stops90m >= 2) return { lastAt, cdMs: 2700e3, chop: true, stops: stops90m };
+    const prevOut = lastCloseOutcome.get(sym);
+    const sameModePrev = !prevOut?.mode || prevOut.mode === mode;
+    const sameSideStop = sameModePrev && prevOut?.why === 'STOP' && (!wantSide || !prevOut?.side || prevOut.side === wantSide);
+    const cdMs = sameSideStop ? 900e3 : (isTop3Cand ? 180e3 : (cfg.cooldownMin * 60e3));
+    return { lastAt, cdMs, chop: false, stops: stops90m };
+  }
   const block = (reason, sym = null, detail = null) => {
     telemetry.blocked[reason] = (telemetry.blocked[reason] || 0) + 1;
     if (sym) pushDecision({ at: clock(), sym, action: 'SKIP', reason, detail });
@@ -2502,11 +2547,11 @@ function createSpartacus({
       return block(slotGate.reason, cand.sym);
     }
     if (inflight.has(cand.sym) || [...lots.values()].some(l => l.sym === cand.sym) || symbolBusy(cand.sym)) return block('SPARTACUS_SYMBOL_BUSY', cand.sym);
-    const lastCd = cooldown.get(cand.sym) || 0;
-    const prevOut = lastCloseOutcome.get(cand.sym);
-    const sameSideStop = prevOut?.why === 'STOP' && (!prevOut?.side || prevOut.side === cand.side);
-    const cdMs = sameSideStop ? 900e3 : (isTop3Cand ? 180e3 : (cfg.cooldownMin * 60e3));
-    if (clock() - lastCd < cdMs) return block('SPARTACUS_COOLDOWN', cand.sym);
+    const cdInfo = symbolCooldownInfo(cand.sym, cand.side, isTop3Cand, clock());
+    if (cdInfo.lastAt > 0 && clock() - cdInfo.lastAt < cdInfo.cdMs) {
+      if (cdInfo.chop) telemetry.chopCooldownSkips++;
+      return block(cdInfo.chop ? 'SPARTACUS_CHOP_COOLDOWN' : 'SPARTACUS_COOLDOWN', cand.sym, cdInfo.chop ? { stops: cdInfo.stops, cooldownMin: Math.round(cdInfo.cdMs / 60000) } : null);
+    }
 
     inflight.add(cand.sym);
     if (!isTop3Cand) inflightNonTop3.add(cand.sym);
@@ -2620,15 +2665,51 @@ function createSpartacus({
   async function moveStop(l, wantPx, phase, reason) {
     if (!l || l.status !== 'OPEN' || !(wantPx > 0)) return { ok: false, reason: 'STOP_MOVE_INVALID' };
     const L = l.side === 'LONG', tick = finite(l.tickSize) || (await symInfo(l.sym))?.tickSize;
-    const px = tick > 0 ? tickPx(wantPx, tick, L ? 'down' : 'up') : r4(wantPx);
+    let px = tick > 0 ? tickPx(wantPx, tick, L ? 'down' : 'up') : r4(wantPx);
     if (!(px > 0)) return { ok: false, reason: 'STOP_MOVE_TICK_INVALID' };
     if (L ? px <= l.stopPx : px >= l.stopPx) return { ok: false, reason: 'STOP_NOT_TIGHTER' };
     const refPx = finite(l.curPx) > 0 ? finite(l.curPx) : l.entryPrice;
     if (L ? px >= refPx * (1 - TRAIL.curRoomPct) : px <= refPx * (1 + TRAIL.curRoomPct)) return { ok: false, reason: 'STOP_TOO_CLOSE_TO_PRICE' };
+    const nowMs = clock();
+    const obsMarkPx = (l.liquidation?.available === true && finite(l.liquidation?.markPrice) > 0
+      && finite(l.liquidation?.observedAt) > 0 && nowMs >= l.liquidation.observedAt && nowMs - l.liquidation.observedAt <= 15000)
+      ? finite(l.liquidation.markPrice) : null;
+    if (obsMarkPx !== null) {
+      const markBound = L ? obsMarkPx * (1 - TRAIL.curRoomPct * 1.2) : obsMarkPx * (1 + TRAIL.curRoomPct * 1.2);
+      if (L ? px >= markBound : px <= markBound) {
+        const clamped = tick > 0 ? tickPx(markBound, tick, L ? 'down' : 'up') : r4(markBound);
+        const beFloor = Math.max(TRAIL.beFeeBuf, (l.slPct || 0.01) * TRAIL.beSlFrac);
+        const minPhasePx = (phase === 'BASABAS' || phase === 'IZ_SUREN')
+          ? (L ? l.entryPrice * (1 + beFloor) : l.entryPrice * (1 - beFloor))
+          : null;
+        if (!(clamped > 0) || (L ? clamped <= l.stopPx : clamped >= l.stopPx) || (minPhasePx !== null && (L ? clamped < minPhasePx : clamped > minPhasePx))) {
+          return { ok: false, reason: 'STOP_WAIT_MARK_SYNC' };
+        }
+        px = clamped;
+        telemetry.stopMoveMarkClamps++;
+      }
+    }
     const creds = credentials(); if (!credentialsReady(creds)) return { ok: false, reason: 'BINANCE_CREDENTIALS_REQUIRED' };
     const nextIdx = (l.stopMoves || 0) + 1, oldAlgo = l.stopAlgoId;
     const ns = await transport.placeRunnerStop({ symbol: l.sym, side: l.side, hedgeMode: l.hedge, quantity: l.qty, triggerPrice: px, clientAlgoId: 'SPS' + l.id + 'm' + nextIdx, credentials: creds });
-    if (!ns || !ns.ok) { lastError = 'spStopMove: ' + String(ns?.reason || 'FAILED').slice(0, 80); return { ok: false, reason: ns?.reason || 'STOP_MOVE_FAILED' }; }
+    if (!ns || !ns.ok) {
+      const exCode = Number(ns?.exchangeError?.code);
+      if (exCode === -2021) {
+        const inProfitStop = L ? px >= l.entryPrice * (1 + TRAIL.beFeeBuf * 0.5) : px <= l.entryPrice * (1 - TRAIL.beFeeBuf * 0.5);
+        if (inProfitStop && typeof transport?._fetchJson === 'function') {
+          const closed = await closeLot(l, 'KAR_STOPU').catch(() => null);
+          if (closed?.ok) {
+            telemetry.stopImmediateCloses++;
+            return { ok: true, closedImmediate: true, phase: 'KAR_STOPU' };
+          }
+        }
+        if (l.stopAlgoId !== null && l.stopAlgoId !== undefined) {
+          return { ok: false, reason: 'STOP_IMMEDIATE_TRIGGER_SKIPPED', exchangeCode: -2021 };
+        }
+      }
+      lastError = 'spStopMove: ' + String(ns?.reason || 'FAILED').slice(0, 80);
+      return { ok: false, reason: ns?.reason || 'STOP_MOVE_FAILED' };
+    }
     if (oldAlgo !== null && oldAlgo !== undefined && oldAlgo !== ns.algoId) await transport.cancelAlgoOrder({ algoId: oldAlgo, credentials: creds }).catch(() => null);
     const oldPx = l.stopPx; l.stopPx = px; l.stopAlgoId = ns.algoId; l.stopPhase = phase || l.stopPhase; l.stopMoves = nextIdx; l.lastMoveAt = clock(); telemetry.stopMoves++;
     if (!Array.isArray(l.stopHistory)) l.stopHistory = [];
@@ -2740,7 +2821,7 @@ function createSpartacus({
       why, fillsVerified,fillHistoryComplete,exitQuantityComplete,grossUsd:fillsVerified?r4(gross):null,feeUsd:fillsVerified?r4(fee):null,netUsd:fillsVerified?r4(net):null,rMultiple:fillsVerified?rMult:null,
       observedPartialResult:fillsVerified?null:{grossUsd:r4(gross),feeUsd:r4(fee),netUsd:r4(net),exitQty,exitPx:rPx(exit)}
     };
-    lots.delete(l.id); lotRuntime.delete(l.id); cooldown.set(l.sym, now); lastCloseOutcome.set(l.sym, { at: now, why, rMult, side: l.side }); saveOpen();
+    lots.delete(l.id); lotRuntime.delete(l.id); cooldown.set(l.sym, now); lastCloseOutcome.set(l.sym, { at: now, why, rMult, side: l.side, mode: l.mode }); if (why === 'STOP') recordStopHistory(l.sym, l.mode, l.side, now); saveOpen();
     if (dir) try { fs.appendFileSync(path.join(dir, 'spartacus-' + new Date(now).toISOString().slice(0, 10) + '.jsonl'), JSON.stringify(rec) + '\n'); } catch {}
     const lesson = brain.record(rec);
     alphaStore.recordEarlyExit(rec);
@@ -2833,6 +2914,8 @@ function createSpartacus({
       phase = 'IZ_SUREN';
     } else if (bestR >= (l.top3Arena ? TOP3_TRAIL.beAtR : TRAIL.beAtR) || roiBeActive) {
       lvlPct = beBuf; phase = 'BASABAS';
+    } else if ((l.stopPhase === 'KORUMA' || l.stopPhase === 'YARI_KORUMA') && bestR >= TOP3_TRAIL.yariKorumaTightBestR && curR >= 0.15) {
+      lvlPct = TOP3_TRAIL.yariKorumaTightLvlFrac * l.slPct; phase = 'YARI_KORUMA';
     } else if (l.stopPhase === 'KORUMA' && bestR >= (l.top3Arena ? TOP3_TRAIL.yariKorumaBestR : 0.50) && curR >= (l.top3Arena ? TOP3_TRAIL.yariKorumaCurR : 0.25)) {
       lvlPct = (l.top3Arena ? TOP3_TRAIL.yariKorumaLvlFrac : -0.38) * l.slPct; phase = 'YARI_KORUMA';
     }
@@ -2842,8 +2925,9 @@ function createSpartacus({
     if (lvlPct > maxSafeLvl) {
       if (phase === 'BASABAS' || phase === 'IZ_SUREN') {
         if (maxSafeLvl < beBuf) {
-          if (l.stopPhase === 'KORUMA' && bestR >= (l.top3Arena ? TOP3_TRAIL.yariKorumaBestR : 0.50) && curR >= 0.10) {
-            lvlPct = (l.top3Arena ? TOP3_TRAIL.yariKorumaLvlFrac : -0.38) * l.slPct;
+          if ((l.stopPhase === 'KORUMA' || l.stopPhase === 'YARI_KORUMA') && bestR >= (l.top3Arena ? TOP3_TRAIL.yariKorumaBestR : 0.50) && curR >= 0.10) {
+            const ykFrac = bestR >= TOP3_TRAIL.yariKorumaTightBestR ? TOP3_TRAIL.yariKorumaTightLvlFrac : (l.top3Arena ? TOP3_TRAIL.yariKorumaLvlFrac : -0.38);
+            lvlPct = ykFrac * l.slPct;
             phase = 'YARI_KORUMA';
             if (lvlPct > maxSafeLvl) return null;
           } else {
@@ -3490,8 +3574,10 @@ function createSpartacus({
     const slippageRiskBook = (marketGate.spreadBps ?? 0) >= 4.5
       || (finite(sideDepth) !== null && sideDepth < 6000)
       || (mpSide.queueSupport !== null && mpSide.queueSupport <= -0.45);
-    const preferMakerPullback = top3Arena && (cand.top3Agent === 'TOP3_PULLBACK_CONTINUATION' || cand.stopBasis === '15M_ZONE_STRUCTURE');
-    const entryStyle = (policy.entryMode === 'MARKET' && !slippageRiskBook && !preferMakerPullback && !softMicroCaution) ? 'MARKET_NOW' : 'SMART_LIMIT';
+    const preferSmartLimit = top3Arena
+      || cand.stopBasis === '15M_ZONE_STRUCTURE'
+      || cand.stopPct < 0.011;
+    const entryStyle = (policy.entryMode === 'MARKET' && !slippageRiskBook && !preferSmartLimit && !softMicroCaution) ? 'MARKET_NOW' : 'SMART_LIMIT';
     // Marketable IOC can take liquidity. Use the existing MARKET round-trip cost estimate for both modes.
     const feeR = 0.0012 / cand.stopPct;
     const evR = r4(spartacusBarrierEdge(p1R,cand.stopPct));
@@ -3584,8 +3670,11 @@ function createSpartacus({
         const sym = uRow.sym;
         if (!/^[A-Z0-9]{1,28}USDT$/.test(sym)) continue;
         if (lots.size + inflight.size >= cfg.maxPositions) break;
-        if (hasOpen(sym) || symbolBusy(sym) || (clock() - (cooldown.get(sym) || 0) < cfg.cooldownMin * 60e3)) {
-          uRow.skipReason = hasOpen(sym) ? 'ACIK_POZ' : 'BEKLEME_SURESI';
+        const cdScan = symbolCooldownInfo(sym, null, isTop3Row(uRow), clock());
+        const scanCdMs = cdScan.chop ? cdScan.cdMs : (cfg.cooldownMin * 60e3);
+        if (hasOpen(sym) || symbolBusy(sym) || (cdScan.lastAt > 0 && clock() - cdScan.lastAt < scanCdMs)) {
+          if (!hasOpen(sym) && !symbolBusy(sym) && cdScan.chop) telemetry.chopCooldownSkips++;
+          uRow.skipReason = hasOpen(sym) ? 'ACIK_POZ' : (cdScan.chop ? 'TESTERE_SOGUMA' : 'BEKLEME_SURESI');
           continue;
         }
 
@@ -3633,7 +3722,7 @@ function createSpartacus({
             let arenaSigForCand = null;
             if (top3Cand && top3ArenaState.lastTickAt !== null) {
               const liveSnap = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(sym) : null;
-              arenaSigForCand = evaluateTop3ArenaSignal({ sym, uRow, snap: liveSnap, deriv: deriv0, humanChart: ev.humanChart, frames, now: candidateAt });
+              arenaSigForCand = evaluateTop3ArenaSignal({ sym, uRow, snap: liveSnap, deriv: deriv0, humanChart: ev.humanChart, frames, cfg, now: candidateAt });
               if (!arenaSigForCand.triggered) {
                 uRow.skipReason = 'TOP3_AJAN_BEKLENIYOR';
                 continue;
@@ -3936,17 +4025,18 @@ function createSpartacus({
           }
         }
         const deriv = derivCache.get(sym)?.val || null;
-        const sig = evaluateTop3ArenaSignal({ sym, uRow, snap, deriv, humanChart: cachedChart?.humanChart || null, frames: cachedChart?.frames || null, now });
+        const sig = evaluateTop3ArenaSignal({ sym, uRow, snap, deriv, humanChart: cachedChart?.humanChart || null, frames: cachedChart?.frames || null, cfg, now });
         arenaSummaries.push({
           sym, rank: uRow.rank, chg24: uRow.chg24, triggered: sig.triggered, score: sig.score,
           side: sig.side, agent: sig.agent, trigger: sig.trigger, summaryTr: sig.summaryTr
         });
         if (!canDispatch || dispatched || !sig.triggered) continue;
         if (hasOpen(sym) || symbolBusy(sym)) continue;
-        const lastCd = cooldown.get(sym) || 0;
-        const prevOut = lastCloseOutcome.get(sym);
-        const cdMs = (prevOut?.why === 'STOP' && (!prevOut?.side || prevOut.side === sig.side)) ? 900e3 : 180e3;
-        if (now - lastCd < cdMs) continue;
+        const cdArena = symbolCooldownInfo(sym, sig.side, true, now);
+        if (cdArena.lastAt > 0 && now - cdArena.lastAt < cdArena.cdMs) {
+          if (cdArena.chop) { uRow.skipReason = 'TESTERE_SOGUMA'; telemetry.chopCooldownSkips++; }
+          continue;
+        }
         const prevTrig = top3ArenaState.lastTriggerBySym.get(sym);
         const curMid = snap?.bid > 0 && snap?.ask >= snap.bid ? (snap.bid + snap.ask) / 2 : null;
         if (prevTrig?.noPlan) {
@@ -3967,7 +4057,7 @@ function createSpartacus({
         const ev = evaluateCandidate({ sym, frames, ticker: { symbol: sym, priceChangePercent: uRow.chg24, lastPrice: livePx }, cfg, now });
         if (!ev?.humanChart) continue;
         const freshDeriv = deriv || (typeof derivativesOf === 'function' ? await derivativesOf(sym).catch(() => null) : null);
-        const confirmedSig = evaluateTop3ArenaSignal({ sym, uRow, snap, deriv: freshDeriv, humanChart: ev.humanChart, frames, now });
+        const confirmedSig = evaluateTop3ArenaSignal({ sym, uRow, snap, deriv: freshDeriv, humanChart: ev.humanChart, frames, cfg, now });
         arenaSummaries[arenaSummaries.length - 1] = {
           sym, rank: uRow.rank, chg24: uRow.chg24, triggered: confirmedSig.triggered, score: confirmedSig.score,
           side: confirmedSig.side, agent: confirmedSig.agent, trigger: confirmedSig.trigger, summaryTr: confirmedSig.summaryTr
@@ -4104,7 +4194,7 @@ function createSpartacus({
     hasCommanderPending,
     hasCommanderExposure: () => hasCommanderPending() || [...lots.values()].some(l=>l.setup==='JEV_COMMANDER_15M'),
     readConfig: () => readConfig(root), setConfig: patch => { cfg = writeConfig(root, patch); return cfg; },
-    _test: { waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
+    _test: { waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
   };
 }
 

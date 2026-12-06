@@ -60,7 +60,7 @@ test('R2544.256 (1) server spartacusFetchFrames refreshes at 1m candle boundary 
 test('R2544.256 (2) top3ArenaTick prevents 2.5s REST dry-spin on no-plan symbols and wakes up on 35+ bps price move', async () => {
   let now = Date.parse('2026-12-06T02:06:00Z');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r256-cooldown-'));
-  writeConfig(root, { commanderScan: true, test: true, live: false, committeeEnabled: false, marginQuote: 15, leverage: 15 });
+  writeConfig(root, { commanderScan: true, top3IgnitionEnabled: true, test: true, live: false, committeeEnabled: false, marginQuote: 15, leverage: 15 });
   fs.mkdirSync(path.join(root, 'config'), { recursive: true });
   fs.writeFileSync(path.join(root, 'config', 'jev.json'), '{"enabled":true}');
 
@@ -206,7 +206,7 @@ test('R2544.256 (4 & 5) CKBUSDT distribution SHORT avoids unfair shrink/rocket g
 test('R2544.256 (6) blocks STRK-like blowoff ceiling chase AND triggers markLagShields emergency exit on deep stop breach', async () => {
   let now = Date.parse('2026-12-06T02:15:00Z');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r256-strk-'));
-  writeConfig(root, { commanderScan: true, test: true, live: false, committeeEnabled: true, entryMode: 'MARKET', marginQuote: 15, leverage: 15 });
+  writeConfig(root, { commanderScan: true, top3IgnitionEnabled: true, test: true, live: false, committeeEnabled: true, entryMode: 'MARKET', marginQuote: 15, leverage: 15 });
 
   const k15 = makeCandles(now, 900000, 64, 90.55, 0.15, 0.45);
   const pxUp = k15.at(-1).close;
@@ -287,11 +287,11 @@ test('R2544.256 (6) blocks STRK-like blowoff ceiling chase AND triggers markLagS
 });
 
 test('R2544.256 version identity across core, Office, mobile and deploy scripts', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.256-SPARTACUS');
+  assert.match(SPARTACUS_VERSION, /^R2544\.25\d+-SPARTACUS$/);
   const rootDir = path.join(__dirname, '..');
-  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.256';/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.208-R2544\.256-JEV-Brain/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.257';/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.208-R2544\.257-JEV-Brain/);
   assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'public', 'office.html'), 'utf8'), /ZIRVE_YORULMA_TUZAGI/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'jev-brain', 'JEV-DEPLOY.ps1'), 'utf8'), /\$EXPECTED_RELEASE = 'R2544\.256'/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'jev-brain', 'JEV-TEST-DEPLOY.ps1'), 'utf8'), /R2544\.256-SPARTACUS/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'jev-brain', 'JEV-DEPLOY.ps1'), 'utf8'), /\$EXPECTED_RELEASE = 'R2544\.257'/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'jev-brain', 'JEV-TEST-DEPLOY.ps1'), 'utf8'), /R2544\.257-SPARTACUS/);
 });

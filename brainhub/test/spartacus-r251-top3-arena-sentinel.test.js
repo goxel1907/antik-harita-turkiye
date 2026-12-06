@@ -142,7 +142,7 @@ test('R2544.251 top3ArenaTick dispatches #1 CKBUSDT immediately at coin max safe
   };
   const analyses = Object.fromEntries(Object.entries(frames).map(([tf, b]) => [tf, engine.structure(b, tf)]));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r251-arena-'));
-  writeConfig(root, { commanderScan: true, test: false, live: true, committeeEnabled: false, marginQuote: 25, leverage: 13, maxPositions: 2, entryMode: 'MARKET' });
+  writeConfig(root, { commanderScan: true, top3IgnitionEnabled: true, test: false, live: true, committeeEnabled: false, marginQuote: 25, leverage: 13, maxPositions: 2, entryMode: 'MARKET' });
   fs.mkdirSync(path.join(root, 'config'), { recursive: true });
   fs.writeFileSync(path.join(root, 'config', 'jev.json'), '{"enabled":true}');
 

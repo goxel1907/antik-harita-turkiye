@@ -55,7 +55,7 @@ test('R2544.255 server spartacusFetchFrames pulls 1m klines, buildTop3ArenaPlans
 
   // top3ArenaTick with empty plans (wide >3.5% bars, no 1m) MUST NOT invoke jevCommander or committeeVote!
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r255-nojam-'));
-  writeConfig(root, { commanderScan: true, test: true, live: false, committeeEnabled: true, marginQuote: 15, leverage: 15 });
+  writeConfig(root, { commanderScan: true, top3IgnitionEnabled: true, test: true, live: false, committeeEnabled: true, marginQuote: 15, leverage: 15 });
   fs.mkdirSync(path.join(root, 'config'), { recursive: true });
   fs.writeFileSync(path.join(root, 'config', 'jev.json'), '{"enabled":true}');
   let jevCalled = 0, commCalled = 0, snapBuy = 0.72;
