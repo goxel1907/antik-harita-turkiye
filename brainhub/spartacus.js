@@ -13,7 +13,7 @@ const top3Lib = require('./top3-hunter');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 
-const SPARTACUS_VERSION = 'R2544.257-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.258-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -2095,7 +2095,7 @@ function createSpartacus({
     evGate: { evOnly: 0, confidenceOnly: 0, both: 0, passed: 0 },
     jevEntryCalls: 0, jevManageCalls: 0, commanderPreflightBlocks: 0, noSetup15m: 0, barrierLocks: 0, candleEndSkips: 0, institutionalBlocks: 0,
     top3Triggers: 0, top3Entries: 0, top3SlotReserves: 0, runnerCarries: 0, fakeMoveShields: 0, markLagShields: 0,
-    chopCooldownSkips: 0, stopMoveMarkClamps: 0, stopImmediateCloses: 0
+    chopCooldownSkips: 0, stopMoveMarkClamps: 0, stopImmediateCloses: 0, weakTightenSkips: 0
   };
   // Each awaited dependency owns its correlation id. Parallel symbols cannot overwrite a shared stage.
   const operationActive=new Map(),operationFailures=new Map(),tracedErrors=new WeakMap();
@@ -2887,6 +2887,9 @@ function createSpartacus({
     const snap = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(l.sym) : null;
     const pg = computeAdaptiveProfitGuard({ lot: l, runtime: lotRuntime.get(l.id) || null, snap, now: clock() });
     let lvlPct = null, phase = null;
+    const autoPartialR = l.top3Arena ? TOP3_TRAIL.autoPartialAtR : TRAIL.autoPartialAtR;
+    const prePartialWindow = !l.partialDone && bestR < autoPartialR && pg.pullbackRegime !== 'GENUINE_REVERSAL';
+    const postPartialRunnerBand = Boolean(l.partialDone) && bestR < (l.top3Arena ? 2.50 : 2.00) && pg.pullbackRegime !== 'GENUINE_REVERSAL';
     const roiTrailActive = lev > 1 && bestRoi >= 0.24 && bestPct >= Math.max(0.0125, beBuf + 0.0040);
     const midRatchetActive = lev > 1 && bestR >= 1.05 && bestPct >= beBuf + 0.0025;
     const roiBeActive = lev > 1 && l.slPct >= 0.018 && bestRoi >= 0.145 && bestPct >= 0.0110;
@@ -2894,24 +2897,35 @@ function createSpartacus({
       ? (bestR >= TOP3_TRAIL.trailStartR || (pg.minRetainFrac > 0 && bestR >= 1.25))
       : (bestR >= TRAIL.trailStartR || (pg.minRetainFrac > 0 && bestR >= 1.25 && (l.partialDone || pg.pullbackRegime === 'GENUINE_REVERSAL' || pg.volUnitPct !== null))));
     if (useAdaptiveTrail) {
-      let gapPct;
-      if (pg.effectiveGapPct !== null) {
-        gapPct = pg.effectiveGapPct;
-      } else if (l.top3Arena) {
-        if (bestR >= TOP3_TRAIL.climaxAtR) gapPct = Math.max(0.38 * l.slPct, 0.0038);
-        else if (bestR >= TOP3_TRAIL.midAtR) gapPct = Math.max(0.62 * l.slPct, 0.0055);
-        else gapPct = Math.max(0.55 * l.slPct, 0.0045);
+      if (prePartialWindow) {
+        // Pre-partial (+1.05R..+1.20R/+1.35R): honor ROI retention floor (45%/55% at >=24%/35% ROI) or 32% peak floor,
+        // without gluing stop 20-30 bps under peak via effectiveGapPct before partial TP is banked (fixes ZKUSDT & ALGOUSDT early choke).
+        const preRetain = roiTrailActive ? (bestRoi >= 0.35 && bestPct >= 0.0065 ? 0.55 : 0.45) : 0.32;
+        lvlPct = Math.max(beBuf, bestPct * preRetain);
+        phase = 'IZ_SUREN';
       } else {
-        const gap = bestR >= TRAIL.tightAtR ? TRAIL.tightGapR : TRAIL.trailGapR;
-        gapPct = gap * l.slPct;
+        let structGapPct;
+        if (l.top3Arena) {
+          if (bestR >= TOP3_TRAIL.climaxAtR) structGapPct = Math.max(0.38 * l.slPct, 0.0038);
+          else if (bestR >= TOP3_TRAIL.midAtR) structGapPct = Math.max(0.62 * l.slPct, 0.0055);
+          else if (postPartialRunnerBand) structGapPct = Math.max(0.92 * l.slPct, 0.0065);
+          else structGapPct = Math.max(0.65 * l.slPct, 0.0050);
+        } else {
+          const gapMult = bestR >= TRAIL.tightAtR ? TRAIL.tightGapR : (postPartialRunnerBand ? 0.65 : TRAIL.trailGapR);
+          structGapPct = gapMult * l.slPct;
+        }
+        const gapPct = pg.effectiveGapPct !== null
+          ? (pg.pullbackRegime === 'GENUINE_REVERSAL' ? pg.effectiveGapPct : Math.max(pg.effectiveGapPct, structGapPct))
+          : structGapPct;
+        const rawRetain = Math.max(
+          pg.minRetainFrac,
+          roiTrailActive ? (bestRoi >= 0.35 && bestPct >= 0.0065 ? 0.55 : 0.45) : 0,
+          midRatchetActive ? 0.32 : 0
+        );
+        const retainFrac = postPartialRunnerBand ? Math.min(rawRetain, l.top3Arena ? 0.25 : 0.34) : rawRetain;
+        lvlPct = Math.max(beBuf, bestPct * retainFrac, bestPct - gapPct);
+        phase = 'IZ_SUREN';
       }
-      const retainFrac = Math.max(
-        pg.minRetainFrac,
-        roiTrailActive ? (bestRoi >= 0.35 && bestPct >= 0.0065 ? 0.55 : 0.45) : 0,
-        midRatchetActive ? 0.32 : 0
-      );
-      lvlPct = Math.max(beBuf, bestPct * retainFrac, bestPct - gapPct);
-      phase = 'IZ_SUREN';
     } else if (bestR >= (l.top3Arena ? TOP3_TRAIL.beAtR : TRAIL.beAtR) || roiBeActive) {
       lvlPct = beBuf; phase = 'BASABAS';
     } else if ((l.stopPhase === 'KORUMA' || l.stopPhase === 'YARI_KORUMA') && bestR >= TOP3_TRAIL.yariKorumaTightBestR && curR >= 0.15) {
@@ -2983,6 +2997,17 @@ function createSpartacus({
       const curR = curPct / slPct, bestR = (l.bestPct || 0) / slPct;
       if (curR < TRAIL.jevTightMinR && bestR < 0.65) {
         return { ok: false, reason: 'TIGHTEN_TOO_EARLY' };
+      }
+      if (act === 'TIGHTEN' && reason !== 'TOP3_RUNNER_TRAIL_CARRY' && !l.partialDone) {
+        const autoPartR = l.top3Arena ? TOP3_TRAIL.autoPartialAtR : TRAIL.autoPartialAtR;
+        const probs = decision?.probabilities && typeof decision.probabilities === 'object' ? decision.probabilities : null;
+        const holdProbSum = probs ? (finite(probs.HOLD_THESIS) || 0) + (finite(probs.HOLD_UNCERTAIN) || 0) : null;
+        const tightProb = probs ? (finite(probs.TIGHTEN_PROFIT) || 0) : null;
+        const decConf = finite(decision?.confidence);
+        if (bestR < autoPartR && ((decConf !== null && decConf < 0.45) || (holdProbSum !== null && tightProb !== null && holdProbSum > tightProb + 0.03))) {
+          telemetry.weakTightenSkips = (telemetry.weakTightenSkips || 0) + 1;
+          return { ok: true, action: 'HOLD', skippedWeakTighten: true, reason: 'WEAK_JEV_TIGHTEN_HELD_FOR_PARTIAL' };
+        }
       }
       const gap = Math.max(TRAIL.jevTightMinPct, TRAIL.jevTightGapR * slPct);
       const beBuf = Math.max(TRAIL.beFeeBuf, slPct * TRAIL.beSlFrac);

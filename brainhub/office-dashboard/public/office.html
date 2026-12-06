@@ -2265,7 +2265,7 @@ function spBuildVisualTheater(sp,binWallet){
       plain:'Kaldıracı stop mesafesine göre otomatik hesaplar (dar stopta yüksek X, geniş stopta düşük X) — tek kayıp kasayı eritemez.',
       stat:open.length?`Aktif: ${open.map(x=>`${String(x.sym||'').replace(/USDT$/,'')} ${x.leverage??'—'}x`).join(' · ')}`:`Panel: ${margin}$×${lev}x = ${(margin*lev).toFixed(0)}$ • Tavan ≤%21`},
     {id:'trail',name:'5. Kâr Kilidi & İz Süren',role:'Yarı Koruma → +1R Kilit',color:'#2bd67b',spin:'sp-spin-cw',cls:open.some(o=>o.stopMoves>0||o.partialDone)?'active':'idle',
-      plain:'İşlem kâra geçtiğinde stopu adım adım ileri çeker (+1.05R sonrası en az %32 kâr kilitlenir), kârı geri vermez.',
+      plain:'İşlem kâra geçtiğinde önce Başabaş kilitler, +1.20R/+1.35R kısmi kârı cebine koyar ve kalan taşıyıcı lota 3R-4R dalgası için nefes alanı bırakır.',
       stat:`${tel.stopMoves??0} stop taşıma • ${tel.partialTps??0} kısmi kâr • Kasa ${binWallet!=null?Number(binWallet).toFixed(2)+'$':'—'}`}
   ];
   const stageHtml=stages.map(st=>`<div class="sp-stage-card ${st.cls}">`+
