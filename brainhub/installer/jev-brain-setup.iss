@@ -1,6 +1,6 @@
-; JEV-Brain (SPARTACUS R2544.260) Tek Tiklamali Windows 64-bit Kurulum Betigi
+; JEV-Brain (SPARTACUS R2544.261) Tek Tiklamali Windows 64-bit Kurulum Betigi
 #ifndef AppVersion
-  #define AppVersion "2.5.210.260"
+  #define AppVersion "2.5.211.261"
 #endif
 #ifndef StagingDir
   #define StagingDir "C:\JEV-Brain\dist-installer\_staging_client"
@@ -9,14 +9,14 @@
   #define OutputDir "C:\JEV-Brain\dist-installer\jev-spartacus\1-Musteri-PC-Kurulum-EXE"
 #endif
 #ifndef OutputExeName
-  #define OutputExeName "JEV-Brain-Kurulum-R2544.260"
+  #define OutputExeName "JEV-Brain-Kurulum-R2544.261"
 #endif
 
 [Setup]
 AppId={{8D6E4A21-7C12-4F5A-9D82-254425900001}
 AppName=JEV-Brain (SPARTACUS)
 AppVersion={#AppVersion}
-AppVerName=JEV-Brain SPARTACUS R2544.260
+AppVerName=JEV-Brain SPARTACUS R2544.261
 AppPublisher=JEV-Brain
 DefaultDirName=C:\JEV-Brain
 DisableProgramGroupPage=yes
