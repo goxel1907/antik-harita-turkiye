@@ -13,12 +13,23 @@ const top3Lib = require('./top3-hunter');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 
-const SPARTACUS_VERSION = 'R2544.258-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.259-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
   if(!Number.isFinite(p1R)||p1R<0||p1R>1||!Number.isFinite(stopPct)||stopPct<=0||!Number.isFinite(feeRt)||feeRt<0)return null;
   return p1R * EV_WIN_R - (1-p1R) - feeRt/stopPct;
+}
+function committeeSupportForSide(comm, side) {
+  if (!comm) return { voters: 0, forSide: null, againstSide: null, majority: null, summary: null };
+  const voters = Number.isFinite(Number(comm.voters)) ? Number(comm.voters) : 0;
+  const s = String(side || '').toUpperCase();
+  const opp = s === 'LONG' ? 'SHORT' : 'LONG';
+  const hasCounts = comm.counts && typeof comm.counts === 'object';
+  const forSide = hasCounts ? (Number.isFinite(Number(comm.counts[s])) ? Number(comm.counts[s]) : 0) : (Number.isFinite(Number(comm.approve)) ? Number(comm.approve) : 0);
+  const againstSide = hasCounts ? (Number.isFinite(Number(comm.counts[opp])) ? Number(comm.counts[opp]) : 0) : (Number.isFinite(Number(comm.reject)) ? Number(comm.reject) : 0);
+  const majority = comm.majority || '?';
+  return { voters, forSide, againstSide, majority, summary: `${majority} (${forSide}/${voters})` };
 }
 function commanderEntryContext({cand,jev,evidence}){
   const c=evidence?.chartNow||{};
@@ -901,7 +912,8 @@ function evaluateTop3ArenaSignal({ sym, uRow = null, snap = null, deriv = null, 
       candidates.push({ side: 'LONG', agent: 'TOP3_PULLBACK_CONTINUATION', trigger: 'PULLBACK_LONG', priority: 1, score: Math.min(94, Math.round(70 + bonus)), summaryTr: `Top-#${rank} yapısal talep bölgesinden devam ateşlemesi` });
     }
   }
-  if ((nearBearZone || (dist.postBlowoffDistribution && ((priceMove30sBps ?? 0) <= -10 || (queueImb ?? 0) <= -0.15 || askAbsorb))) && (sellRatio30s ?? 0) >= 0.56 && (micropriceBps === null || micropriceBps <= 0)) {
+  const allowPullbackShort = dist.postBlowoffDistribution || dist.bearStructure;
+  if (allowPullbackShort && (nearBearZone || (dist.postBlowoffDistribution && ((priceMove30sBps ?? 0) <= -10 || (queueImb ?? 0) <= -0.15 || askAbsorb))) && (sellRatio30s ?? 0) >= 0.56 && (micropriceBps === null || micropriceBps <= 0)) {
     const bonus = ((sellRatio30s - 0.56) * 60) + (askAbsorb ? 6 : 0) + distShortBonus;
     const msg = nearBearZone
       ? `Top-#${rank} arz bölgesinden satış devamı`
@@ -933,7 +945,7 @@ function buildTop3ArenaPlans({ sym, frames, timing1m = null, book, cfg, uRow = n
   const k1 = (normCandles(timing1m ?? frames?.['1m']) || []).filter(c => c.closeTime < now);
   const atr1 = k1.length >= 14 ? fiboLib.atrSeries(k1, 14).at(-1) : null;
   const top3MaxStopPct = Math.min(0.034, Math.max(finite(cfg?.maxStopPct) ?? 0.026, 0.032));
-  const top3MinStopPct = Math.max(0.0068, Math.min(finite(cfg?.minStopPct) ?? 0.0068, 0.0085));
+  const top3MinStopPct = 0.0120;
   const high24 = finite(uRow?.highPrice) ?? finite(uRow?.high24);
   const low24 = finite(uRow?.lowPrice) ?? finite(uRow?.low24);
   const chg24 = finite(uRow?.chg24 ?? uRow?.priceChangePercent);
@@ -1014,8 +1026,8 @@ function buildTop3ArenaPlans({ sym, frames, timing1m = null, book, cfg, uRow = n
     if (k1.length >= 6 || (k5.length >= 2 && arenaSignal?.triggered && arenaSignal.side === side)) {
       const microBars = k1.length >= 6 ? k1.slice(-5) : k5.slice(-2);
       const b1 = long ? Math.min(...microBars.map(c => c.low)) * 0.9988 : Math.max(...microBars.map(c => c.high)) * 1.0012;
-      const atr1Floor = atr1 > 0 && px > 0 ? (atr1 * 1.35) / px : 0.0068;
-      const res1m = evaluateTop3Anchor(side, px, '1M_VURKAC_SWING', b1, atr1Floor, 0.0068, 0.024);
+      const atr1Floor = atr1 > 0 && px > 0 ? Math.max(0.0120, (atr1 * 1.35) / px) : 0.0120;
+      const res1m = evaluateTop3Anchor(side, px, '1M_VURKAC_SWING', b1, atr1Floor, 0.0120, 0.024);
       if (res1m.ok) selected = res1m.plan;
       else lastErr = res1m.reason;
     }
@@ -2067,8 +2079,14 @@ function createSpartacus({
   jevEntry = null, jevCommander = null, commanderMarket = null, commanderResearch = null, commanderTradeFlow = null,
   commanderEntryAllowed = () => true,
   jevManage = null, jevStatus = null, balance = () => null,
+  licenseGuard = null,
   journal = () => {}, recordLearning = () => {}, log = () => {}, clock = () => Date.now(), autoTimers = true
 } = {}) {
+  function entryLicenseBlock() {
+    if (!licenseGuard || typeof licenseGuard.canOpenNewTrades !== 'function') return null;
+    const g = licenseGuard.canOpenNewTrades();
+    return g && g.ok === false ? (g.reason || 'SPARTACUS_LICENSE_REQUIRED') : null;
+  }
   const dir = dataDir ? path.join(dataDir, 'spartacus') : null;
   if (dir) try { fs.mkdirSync(dir, { recursive: true }); } catch {}
   const openFile = dir ? path.join(dir, 'spartacus-open.json') : null;
@@ -2095,7 +2113,7 @@ function createSpartacus({
     evGate: { evOnly: 0, confidenceOnly: 0, both: 0, passed: 0 },
     jevEntryCalls: 0, jevManageCalls: 0, commanderPreflightBlocks: 0, noSetup15m: 0, barrierLocks: 0, candleEndSkips: 0, institutionalBlocks: 0,
     top3Triggers: 0, top3Entries: 0, top3SlotReserves: 0, runnerCarries: 0, fakeMoveShields: 0, markLagShields: 0,
-    chopCooldownSkips: 0, stopMoveMarkClamps: 0, stopImmediateCloses: 0, weakTightenSkips: 0
+    chopCooldownSkips: 0, stopMoveMarkClamps: 0, stopImmediateCloses: 0, weakTightenSkips: 0, entryShieldBlocks: 0
   };
   // Each awaited dependency owns its correlation id. Parallel symbols cannot overwrite a shared stage.
   const operationActive=new Map(),operationFailures=new Map(),tracedErrors=new WeakMap();
@@ -2471,7 +2489,7 @@ function createSpartacus({
     }
     if (stop.flat) return { ok: true, closed: true, id };
     if (stop.pending) return block('SPARTACUS_COMMANDER_STOP_PENDING', cand.sym, { clientOrderId: pending.clientOrderId, stopClientAlgoId: stopArgs.clientAlgoId });
-    const commSum = committee ? `${committee.majority || '?'} (${committee.approve ?? 0}/${committee.voters ?? 0})` : null;
+    const commSum = committee ? committeeSupportForSide(committee, cand.side).summary : null;
     const lot = {
       id, sym: cand.sym, side: cand.side, setup: cand.setup, lane: cand.lane || 'STANDARD', top3Arena: cand.lane === 'TOP3_ARENA' || cand.top3Arena === true, mode, qty: executed, origQty: executed,
       stopBasis: cand.stopBasis || null, top3Agent: cand.top3Agent || null, top3Trigger: cand.top3Trigger || null,
@@ -2522,6 +2540,8 @@ function createSpartacus({
   async function openLot({ cand, book, l2DepthUsd = null, goxel = null, micro = null, liq = null, derivatives = null, committee = null, jev = null, evInfo = null, driftBps = null, entryStyle = null, leverageWant = null, signalClosedAt = null, commanderPermit = null } = {}) {
     cfg = readConfig(root);
     const mode = modeNow();
+    const licBlock = entryLicenseBlock();
+    if (licBlock) return block(licBlock, cand?.sym);
     if (!hasCommanderPermission(commanderPermit)) return block('SPARTACUS_COMMANDER_POLICY_CHANGED', cand?.sym);
     if (hasCommanderPending()) return block('SPARTACUS_COMMANDER_RECOVERY_REQUIRED', cand?.sym);
     if (!enabledNow(cfg)) return block(mode === 'TEST' ? 'SPARTACUS_TEST_OFF' : 'SPARTACUS_LIVE_OFF', cand?.sym);
@@ -3540,15 +3560,26 @@ function createSpartacus({
     const oppTrain = cand.side === 'LONG' ? 'SHORT' : 'LONG';
     const againstWhaleTrain = institutionalFootprint.activeTrainSide === oppTrain && !institutionalFootprint.reversalConfirmed;
     const intoMmTrap = institutionalFootprint.trapAgainstSide === cand.side;
-    const shortIntoRocket = cand.side === 'SHORT' && !institutionalFootprint.reversalConfirmed && (
-      upTfs >= 3 || (trNow['5m'] === 'UP' && trNow['15m'] === 'UP') || (trNow['15m'] === 'UP' && trNow['1h'] === 'UP') || (meaningful30 && flow30BuyPct >= 53)
+    const oi5mNow = finite(deriv?.oi?.delta5mPct);
+    const fundNow = finite(deriv?.funding?.ratePct);
+    const shortIntoRocket = cand.side === 'SHORT' && !institutionalFootprint.reversalConfirmed && !arenaDist?.postBlowoffDistribution && (
+      upTfs >= 3
+      || (trNow['5m'] === 'UP' && trNow['15m'] === 'UP')
+      || (trNow['15m'] === 'UP' && trNow['1h'] === 'UP')
+      || (trNow['1h'] === 'UP' && trNow['4h'] === 'UP' && downTfs === 0)
+      || (top3Arena && downTfs === 0 && ((oi5mNow !== null && oi5mNow >= 0.25) || (fundNow !== null && fundNow <= -0.015 && (trNow['1h'] === 'UP' || trNow['4h'] === 'UP'))))
+      || (meaningful30 && flow30BuyPct >= 53)
     );
     const longIntoWaterfall = cand.side === 'LONG' && !institutionalFootprint.reversalConfirmed && (
       downTfs >= 3 || (trNow['5m'] === 'DOWN' && trNow['15m'] === 'DOWN') || (trNow['15m'] === 'DOWN' && trNow['1h'] === 'DOWN') || (meaningful30 && flow30BuyPct <= 45 && (trNow['5m'] === 'DOWN' || trNow['15m'] === 'DOWN'))
     );
     const aboveBps = finite(chartNow?.above?.bps);
-    const commApprove = finite(committee?.approve);
-    const commVoters = finite(committee?.voters) ?? 0;
+    const belowBps = finite(chartNow?.below?.bps);
+    const aboveKind = String(chartNow?.above?.kind || '');
+    const belowKind = String(chartNow?.below?.kind || '');
+    const commInfo = committeeSupportForSide(committee, cand.side);
+    const commApprove = commInfo.forSide;
+    const commVoters = commInfo.voters;
     const longIntoBlowoffCeiling = cand.side === 'LONG' && !institutionalFootprint.reversalConfirmed
       && (finite(uRow?.chg24) ?? 0) >= 65
       && aboveBps !== null && aboveBps > 0 && (aboveBps / 10000) < cand.stopPct * 1.10
@@ -3564,6 +3595,41 @@ function createSpartacus({
       return true;
     }
     const sideMicro = cand.side === 'LONG' ? longFlow : shortFlow;
+    const hasContinuationMicro = String(sideMicro?.state || '').startsWith('CONTINUATION_SUPPORT');
+    const strongContinuationMicro = sideMicro?.state === 'CONTINUATION_SUPPORT_STRONG';
+    const noseToOppositeWall = !institutionalFootprint.reversalConfirmed && !strongContinuationMicro && (
+      (cand.side === 'LONG' && chartNow?.closed15m?.break !== 'UP' && aboveBps !== null && aboveBps >= 0
+        && (aboveBps / 10000) < cand.stopPct * 0.35
+        && /\b(?:5m|15m|30m|1h|4h):(?:OB_BEAR|FVG_BEAR|BREAKER_RES)/i.test(aboveKind))
+      || (cand.side === 'SHORT' && chartNow?.closed15m?.break !== 'DOWN' && belowBps !== null && belowBps <= 0
+        && (Math.abs(belowBps) / 10000) < cand.stopPct * 0.35
+        && /\b(?:5m|15m|30m|1h|4h):(?:OB_BULL|FVG_BULL|BREAKER_SUP)/i.test(belowKind))
+    );
+    const sideGx = cand.side === 'LONG' ? gx?.L : gx?.S;
+    const gxAgainst = finite(sideGx?.against) ?? 0;
+    const goxelConflict = gxAgainst >= 2 && !hasContinuationMicro && (finite(jev.confidence) ?? 0) < 0.55;
+    const committeeOpposed = commVoters >= 2 && commInfo.majority === oppTrain && commApprove === 0
+      && !strongContinuationMicro && (finite(jev.confidence) ?? 0) < 0.65;
+    const bench15Pp = finite(benchmark?.frames?.['15m']?.excessReturnPp);
+    const hasOpposing15mFormation = Array.isArray(ev?.humanChart?.formations)
+      && ev.humanChart.formations.some(f => f?.tf === '15m' && f?.side === oppTrain);
+    const unsweptSameSideLiqMagnet = (cand.side === 'LONG' && belowBps !== null && belowBps < 0 && (Math.abs(belowBps) / 10000) < cand.stopPct * 0.85 && /LIQ_LONGS/i.test(belowKind))
+      || (cand.side === 'SHORT' && aboveBps !== null && aboveBps > 0 && (aboveBps / 10000) < cand.stopPct * 0.85 && /LIQ_SHORTS/i.test(aboveKind));
+    const benchAgainstSide = (cand.side === 'LONG' && bench15Pp !== null && bench15Pp <= -0.35)
+      || (cand.side === 'SHORT' && bench15Pp !== null && bench15Pp >= 0.35);
+    const structurelessNeutralChop = !top3Arena && !institutionalFootprint.reversalConfirmed
+      && trNow['5m'] === 'MIXED' && trNow['15m'] === 'MIXED' && !chartNow?.closed15m?.break
+      && !hasContinuationMicro
+      && (benchAgainstSide || hasOpposing15mFormation || unsweptSameSideLiqMagnet);
+    if (noseToOppositeWall || goxelConflict || committeeOpposed || structurelessNeutralChop) {
+      telemetry.entryShieldBlocks++;
+      uRow.skipReason = noseToOppositeWall ? 'TERS_DUVAR_YAKIN' : (goxelConflict ? 'GOXEL_KARSI' : (committeeOpposed ? 'KURUL_KARSI' : 'YAPISIZ_YATAY_TUZAK'));
+      block('SPARTACUS_ENTRY_SHIELD_BLOCKED', sym, {
+        side: cand.side, noseToOppositeWall, goxelConflict, committeeOpposed, structurelessNeutralChop,
+        aboveBps, belowBps, gxAgainst, bench15Pp
+      });
+      return true;
+    }
     const hardMicroTrap = sideMicro?.state === 'TRAP_RISK_HIGH'
       || (sideMicro?.state === 'TRAP_RISK_ELEVATED' && Boolean(sideMicro.trapReason) && sideMicro.trapReason !== 'PRE_ENTRY_ADVERSE_ELEVATED');
     if (hardMicroTrap && !institutionalFootprint.reversalConfirmed) {
@@ -3601,7 +3667,7 @@ function createSpartacus({
       || (mpSide.queueSupport !== null && mpSide.queueSupport <= -0.45);
     const preferSmartLimit = top3Arena
       || cand.stopBasis === '15M_ZONE_STRUCTURE'
-      || cand.stopPct < 0.011;
+      || cand.stopPct < 0.013;
     const entryStyle = (policy.entryMode === 'MARKET' && !slippageRiskBook && !preferSmartLimit && !softMicroCaution) ? 'MARKET_NOW' : 'SMART_LIMIT';
     // Marketable IOC can take liquidity. Use the existing MARKET round-trip cost estimate for both modes.
     const feeR = 0.0012 / cand.stopPct;
@@ -3636,6 +3702,8 @@ function createSpartacus({
   async function scanTick() {
     cfg = readConfig(root);
     if (!cfg.enabled || scanning) return { ok: true, skipped: true };
+    const licBlock = entryLicenseBlock();
+    if (licBlock) { telemetry.lastSkipReason = licBlock; return { ok: true, skipped: true, reason: licBlock }; }
     if (typeof fetchUniverse !== 'function' || typeof fetchFrames !== 'function') return { ok: true, skipped: true, reason: 'NO_FEED' };
     scanning = true; telemetry.scans++; telemetry.lastScanAt = clock();
     try {
@@ -3964,6 +4032,8 @@ function createSpartacus({
         }
       }
 
+      const licBlock = entryLicenseBlock();
+      if (licBlock) return { ok: true, skipped: true, reason: licBlock };
       if (!cfg.enabled) return { ok: true, skipped: true };
       const liveSnap = typeof liveTop3Of === 'function' ? liveTop3Of(cfg) : null;
       if (Array.isArray(liveSnap?.top3) && liveSnap.top3.length) {
@@ -4210,6 +4280,7 @@ function createSpartacus({
       brainAdvisories: lastBrain?.advisories ?? brain.buildAdvisories({ mode }),
       lastBrain,
       archiveSummary: brain.archiveSummary(),
+      license: licenseGuard && typeof licenseGuard.status === 'function' ? licenseGuard.status() : null,
       lastError
     };
   }
@@ -4227,6 +4298,6 @@ module.exports = { spartacusRiskEvidence, spartacusPartialEvidence, commanderDer
   parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext,
   commanderChartNow, buildCommanderPlans, buildTop3ArenaPlans, computeTop3MaxSafeLeverage, detectTop3DistributionRegime, evaluateTop3ArenaSignal, scoreCommanderOpportunity, enrichCommanderGoxel,
   scoreEarlyTop3Ignition, computeMicropriceSignal, computePositioningTrapMatrix, computeInstitutionalFootprint, computeThesisGuard, computeAdaptiveProfitGuard, createLiveTop3Feed, createShadowAndRegretStore,
-  commanderEntryContext, managementMicroContext, spartacusBarrierEdge, createSpartacus, createSpartacusBrain, evaluateCandidate, extractHumanChart, liquidityCheck, loadCleanKnowledge,
+  commanderEntryContext, managementMicroContext, spartacusBarrierEdge, committeeSupportForSide, createSpartacus, createSpartacusBrain, evaluateCandidate, extractHumanChart, liquidityCheck, loadCleanKnowledge,
   readConfig, writeConfig, normalizeConfig, DEFAULT_CFG, TRAIL, TOP3_TRAIL, SETUP_TYPES, SPARTACUS_VERSION
 };

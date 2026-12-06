@@ -1,0 +1,27 @@
+JEV-BRAIN (SPARTACUS) — BILGISAYAR SISTEM GEREKSINIMLERI VE KURULUM ONCESI BILGI
+
+Programin 7/24 kesintisiz, hizli ve sorunsuz calisabilmesi icin asagidaki bilgisayar gereksinimlerini kontrol edin:
+
+[MINIMUM GEREKSINIMLER]
+* Isletim Sistemi : Windows 10 veya Windows 11 (64-bit) — (32-bit desteklenmez)
+* Islemci (CPU)   : En az 4 cekirdek
+* Bellek (RAM)    : En az 8 GB RAM
+* Depolama (Disk) : En az 5 GB bos SSD alan
+* Internet        : Kesintisiz genisbant internet (Binance Futures REST + WebSocket)
+* Guc Ayari       : Prizde Uyku Modu = ASLA (Kapali)
+
+[ONERILEN GEREKSINIMLER (EN IYI PERFORMANS)]
+* Isletim Sistemi : Windows 11 Pro / Home (64-bit)
+* Islemci (CPU)   : 6+ cekirdek modern CPU (Intel i5/i7 11. nesil+ veya AMD Ryzen 5/7+)
+* Bellek (RAM)    : 16 GB RAM veya uzeri
+* Depolama (Disk) : 20 GB+ bos NVMe SSD
+* Internet        : 25+ Mbps kablolu Ethernet + kesintisiz guc kaynagi (UPS)
+
+[KURULUM SONRASI NE YAPACAKSINIZ?]
+1. Kurulum bitince tarayicinizda otomatik olarak "Kurulum & Uyelik Sihirbazi" (/kurulum) acilir.
+2. Program her ihtimale karsi guvenli "TEST (Sanal Bakiye)" modunda baslar; siz onaylamadan gercek parayla islem yapmaz.
+3. Sihirbazda sırayla:
+   - PC Hazirlik Kontrolunu gorecek,
+   - Yasal Uyariyi onaylayacak,
+   - Ekrandaki "Cihaz Kodu (JEV-XXXX-XXXX-XXXX)"nu yoneticiye iletip uyelik anahtarini girecek,
+   - Binance Futures API + OpenRouter API anahtarlarinizi guvenli Windows DPAPI ile kaydedeceksiniz.

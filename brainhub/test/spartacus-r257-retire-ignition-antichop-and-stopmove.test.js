@@ -123,8 +123,8 @@ test('R2544.257 (1) retires TOP3_IGNITION_BREAKOUT chase by default, enforces SM
     now
   });
   assert.ok(floorPlans.length >= 1);
-  assert.ok(floorPlans[0].stopPct >= 0.0068, 'Top-3 min stop floor must be >= 0.68%, got ' + floorPlans[0].stopPct);
-  assert.ok(computeTop3MaxSafeLeverage(0.0068) >= 30);
+  assert.ok(floorPlans[0].stopPct >= 0.012, 'Top-3 min stop floor must be >= 1.20%, got ' + floorPlans[0].stopPct);
+  assert.ok(computeTop3MaxSafeLeverage(0.012) >= 17);
 });
 
 test('R2544.257 (2) seeds recent STOPs on startup and enforces 45m / 90m anti-chop cooldown (TESTERE_SOGUMA)', async () => {
@@ -271,9 +271,9 @@ test('R2544.257 (5) version identity and root deploy script byte-parity', () => 
   assert.match(SPARTACUS_VERSION, /^R2544\.25\d+-SPARTACUS$/);
   const rootDir = path.join(__dirname, '..');
   const outerRoot = path.join(rootDir, '..', '..');
-  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.258';/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.208-R2544\.258-JEV-Brain/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.258'/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.259';/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.209-R2544\.259-JEV-Brain/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.259'/);
   const html = fs.readFileSync(path.join(rootDir, 'office-dashboard', 'public', 'office.html'), 'utf8');
   assert.match(html, /TESTERE_SOGUMA/);
   assert.match(html, /\+0\.50R\/\+0\.66R/);
@@ -281,6 +281,6 @@ test('R2544.257 (5) version identity and root deploy script byte-parity', () => 
     const repoCopy = fs.readFileSync(path.join(rootDir, 'jev-brain', name), 'utf8');
     const diskCopy = fs.readFileSync(path.join(outerRoot, name), 'utf8');
     assert.equal(repoCopy, diskCopy, name + ' root copy must stay byte-identical to source copy');
-    assert.match(repoCopy, /R2544\.258/);
+    assert.match(repoCopy, /R2544\.259/);
   }
 });

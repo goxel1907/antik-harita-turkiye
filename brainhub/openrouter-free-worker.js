@@ -21,8 +21,8 @@ function createOpenRouterFreeWorker({
   dailyLimit=50,
   minuteLimit=10
 }={}){
-  const key=String(apiKey||'').trim();
-  const configured=key.startsWith('sk-or-v1-')&&typeof fetchImpl==='function';
+  let key=String(apiKey||'').trim();
+  let configured=key.startsWith('sk-or-v1-')&&typeof fetchImpl==='function';
   let freeModels=unique([...(models||[]),model,'openrouter/free']).filter(isOpenRouterFreeId),visionModels=new Set(); // R2544.115 free models that read an image (catalog)
   const preferred=unique(Array.isArray(preferredModels)?preferredModels:[]).filter(isOpenRouterFreeId);
   let failures=0,cooldownUntil=0,busy=false,rr=0;
@@ -180,7 +180,14 @@ function createOpenRouterFreeWorker({
   function status(){
     rollover();return {configured,model,models:freeModels,visionModels:[...visionModels],preferredModels:preferred.filter(id=>freeModels.includes(id)),freeOnly:true,optional:true,blocksJev:false,failures,cooldownUntil,busy,catalog:{...catalog},quota:{...quota,remaining:Math.max(0,quota.limit-quota.used),minuteUsed:minuteCalls.length},last:{...last},perModel:freeModels.map(id=>({model:id,...modelState(id),status:blocked(id)?'cooldown':modelState(id).lastOk===true&&clock()-modelState(id).lastOkAt<3600000?'healthy':modelState(id).attempts>0?'failed':'untested'}))};
   }
-  return {review,reviewModel,status};
+  function setApiKey(nextKey){
+    key=String(nextKey||'').trim();
+    configured=key.startsWith('sk-or-v1-')&&typeof fetchImpl==='function';
+    cooldownUntil=0;failures=0;
+    last={called:false,ok:false,at:null,model,reason:configured?'NOT_CALLED':'OPENROUTER_NOT_CONFIGURED'};
+    return status();
+  }
+  return {review,reviewModel,status,setApiKey};
 }
 
 module.exports={createOpenRouterFreeWorker};

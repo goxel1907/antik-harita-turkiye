@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JEV-Brain Kurulum, PC Kontrolü ve Üyelik Sihirbazı</title>
+<style>
+:root{color-scheme:dark;--bg:#0f1115;--s1:#171a21;--s2:#1e222b;--s3:#262b36;--line:#2f3542;--t1:#f4f5f7;--t2:#c3c6cf;--t3:#8b909c;--good:#19b956;--warn:#fab219;--bad:#e04848;--info:#3987e5;--r:12px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--t1);font:14px/1.55 "Segoe UI",system-ui,sans-serif}
+.wrap{max-width:1120px;margin:0 auto;padding:20px 18px 48px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:18px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+header h1{margin:0;font-size:21px}
+.sub{color:var(--t3);font-size:13px}
+.navbtns{display:flex;gap:8px;flex-wrap:wrap}
+.btn,button{font:inherit;font-weight:600;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--s2);color:var(--t1);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+.btn.primary,button.primary{background:var(--info);border-color:var(--info);color:#fff}
+.btn.good,button.good{background:var(--good);border-color:var(--good);color:#08160d}
+button:disabled{opacity:.45;cursor:not-allowed}
+.card{background:var(--s1);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;margin-bottom:16px}
+.card h2{margin:0 0 10px;font-size:17px;display:flex;align-items:center;gap:8px;justify-content:space-between}
+.badge{font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px;background:var(--s3);color:var(--t2)}
+.badge.ok{background:rgba(25,185,86,.18);color:#5ef095;border:1px solid rgba(25,185,86,.4)}
+.badge.warn{background:rgba(250,178,25,.18);color:#ffd266;border:1px solid rgba(250,178,25,.4)}
+.badge.bad{background:rgba(224,72,72,.18);color:#ff8585;border:1px solid rgba(224,72,72,.4)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+.specbox{background:var(--s2);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.specbox h3{margin:0 0 8px;font-size:14px;color:var(--info)}
+.specbox ul{margin:0;padding-left:18px;color:var(--t2);font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left}
+th{color:var(--t3);font-weight:600}
+.st-PASS{color:#5ef095;font-weight:700}.st-WARN{color:#ffd266;font-weight:700}.st-FAIL{color:#ff8585;font-weight:700}
+.legalbox{max-height:220px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px 14px;font-size:13px;color:var(--t2);margin-bottom:12px}
+.chk{display:flex;align-items:flex-start;gap:8px;margin:7px 0;font-size:13px;color:var(--t1);cursor:pointer}
+.chk input{margin-top:3px;width:16px;height:16px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+input[type=text],input[type=password],textarea{width:100%;padding:9px 11px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--t1);font:inherit}
+textarea{min-height:76px;font-family:Consolas,monospace;font-size:12px}
+.hwid{font-family:Consolas,monospace;font-size:18px;font-weight:800;letter-spacing:1px;padding:10px 14px;background:var(--bg);border:1px dashed var(--info);border-radius:8px;color:#7ec0ff;display:inline-block}
+.msg{margin-top:8px;font-size:13px;min-height:18px}
+.msg.ok{color:#5ef095}.msg.err{color:#ff8585}
+.steps{background:var(--s2);border-left:3px solid var(--info);padding:10px 12px;border-radius:6px;margin-bottom:10px;font-size:13px;color:var(--t2)}
+.steps ol{margin:4px 0 0;padding-left:18px}
+.muted{color:var(--t3);font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>⚙️ JEV-Brain Kurulum, PC Denetimi & Üyelik Sihirbazı</h1>
+      <div class="sub">Adım adım güvenli kurulum • Tüm API anahtarları yalnız bu bilgisayarda Windows DPAPI ile şifrelenir</div>
+    </div>
+    <div class="navbtns">
+      <button id="btnRefresh">↻ Durumu Yenile</button>
+      <a class="btn primary" href="/">📊 İşlem Ofisini Aç</a>
+    </div>
+  </header>
+
+  <div class="card" id="coreNoticeCard" style="display:none">
+    <h2>BrainHub Çekirdeği Beklemede <span class="badge warn">BAŞLATILMADI</span></h2>
+    <p class="sub">Kurulum sihirbazının Binance, OpenRouter ve lisans kayıtlarını kaydedebilmesi için yerel çekirdek (port 8787) çalışmalıdır.</p>
+    <button class="primary" id="btnStartCore">▶ Çekirdeği Şimdi Başlat</button>
+    <div class="msg" id="msgCore"></div>
+  </div>
+
+  <section class="card">
+    <h2>1. PC Sistem Gereksinimleri & Otomatik Hazırlık Kontrolü <span class="badge" id="badgeSys">KONTROL EDİLİYOR</span></h2>
+    <div class="grid2">
+      <div class="specbox">
+        <h3>Minimum PC Gereksinimleri</h3>
+        <ul>
+          <li><b>İşletim Sistemi:</b> Windows 10 veya Windows 11 (64-bit)</li>
+          <li><b>İşlemci (CPU):</b> En az 4 çekirdek</li>
+          <li><b>Bellek (RAM):</b> En az 8 GB RAM</li>
+          <li><b>Depolama:</b> En az 5 GB boş SSD disk alanı</li>
+          <li><b>İnternet:</b> Kesintisiz internet (Binance Futures WebSocket + REST)</li>
+          <li><b>Güç Ayarı:</b> Prizde <b>Uyku Modu = Asla (Kapalı)</b></li>
+        </ul>
+      </div>
+      <div class="specbox">
+        <h3>Önerilen PC Gereksinimleri (7/24 Sorunsuz Çalışma)</h3>
+        <ul>
+          <li><b>İşletim Sistemi:</b> Windows 11 Pro / Home (64-bit)</li>
+          <li><b>İşlemci (CPU):</b> 6+ çekirdek modern işlemci</li>
+          <li><b>Bellek (RAM):</b> 16 GB RAM (veya üzeri)</li>
+          <li><b>Depolama:</b> 20 GB+ boş NVMe SSD</li>
+          <li><b>İnternet:</b> 25+ Mbps kablolu (Ethernet) veya kesintisiz Wi-Fi</li>
+          <li><b>Ek Koruma:</b> Kesintisiz Güç Kaynağı (UPS) veya mini PC</li>
+        </ul>
+      </div>
+    </div>
+    <table>
+      <thead><tr><th>Kontrol Kalemi</th><th>Bu Bilgisayarda Ölçülen</th><th>Gereksinim</th><th>Durum</th></tr></thead>
+      <tbody id="sysTable"><tr><td colspan="4" class="muted">Donanım ve Binance bağlantısı ölçülüyor…</td></tr></tbody>
+    </table>
+    <div class="row">
+      <button id="btnDisableSleep">🔋 7/24 Çalışma İçin Uyku Modunu Kapat</button>
+      <button id="btnRecheckSys">↻ Donanımı Tekrar Ölç</button>
+    </div>
+    <div class="msg" id="msgSys"></div>
+  </section>
+
+  <section class="card">
+    <h2>2. Yasal Uyarılar ve Risk Sorumluluk Beyanı (Zorunlu) <span class="badge" id="badgeLegal">BEKLENİYOR</span></h2>
+    <div class="legalbox">
+      <b>ÖNEMLİ YASAL UYARI, SPK BİLDİRİMİ VE SORUMLULUK REDDİ:</b><br><br>
+      1. <b>Yatırım Danışmanlığı Değildir:</b> JEV-Brain / SPARTACUS yazılımı yalnızca kullanıcı tarafından belirlenen parametrelerle çalışan algoritmik analiz ve emir otomasyon aracıdır. Sermaye Piyasası Kurulu (SPK) veya herhangi bir düzenleyici kurum kapsamında yatırım danışmanlığı, portföy yöneticiliği veya al-sat tavsiyesi sunmaz.<br><br>
+      2. <b>Yüksek Risk &amp; Sermaye Kaybı:</b> Kripto para vadeli işlemleri (Binance Futures) ve kaldıraçlı işlemler çok yüksek risk taşır; yatırılan sermayenin kısa sürede tamamen kaybedilmesine (likidasyon) yol açabilir. Geçmiş test veya canlı performans sonuçları gelecekteki getirileri garanti etmez.<br><br>
+      3. <b>API Güvenliği Sorumluluğu:</b> Binance API anahtarınızı oluştururken <b>"Para Çekme (Enable Withdrawals)" yetkisini KESİNLİKLE KAPALI</b> tutmanız ve yalnızca bilgisayarınızın sabit/güncel IP adresine izin vermeniz zorunludur. API anahtarlarınız yalnızca kendi bilgisayarınızda Windows DPAPI ile şifrelenerek saklanır.<br><br>
+      4. <b>Teknik ve Piyasa Sorumluluğu:</b> Elektrik kesintisi, internet kopması, bilgisayar uyku modu, Binance API gecikmeleri, üçüncü parti sağlayıcı kesintileri ve açılan tüm emirlerin kâr/zarar sonuçlarından %100 kullanıcı sorumludur.
+    </div>
+    <label class="chk"><input type="checkbox" id="chkL1"> Bu yazılımın yatırım tavsiyesi olmadığını ve SPK kapsamında danışmanlık sunmadığını okudum, anladım.</label>
+    <label class="chk"><input type="checkbox" id="chkL2"> Kaldıraçlı kripto vadeli işlemlerin sermayemin tamamını kaybetme riski taşıdığını ve zararlardan kendi sorumluluğumu kabul ediyorum.</label>
+    <label class="chk"><input type="checkbox" id="chkL3"> Binance API anahtarımda Para Çekme (Withdrawals) iznini KAPALI tutacağımı taahhüt ediyorum.</label>
+    <label class="chk"><input type="checkbox" id="chkL4"> Tüm strateji, marj, kaldıraç ve LIVE açma/kapatma kararlarının kendi onayımla verileceğini kabul ediyorum.</label>
+    <div class="row" style="max-width:460px">
+      <input type="text" id="legalConfirmInput" placeholder="Onay için yazın: OKUDUM KABUL EDIYORUM">
+      <button class="primary" id="btnAcceptLegal">✓ Yasal Uyarıları Onayla</button>
+    </div>
+    <div class="msg" id="msgLegal"></div>
+  </section>
+
+  <section class="card">
+    <h2>3. Üyelik Süresi &amp; Cihaz Lisans Aktivasyonu <span class="badge" id="badgeLicense">—</span></h2>
+    <p class="muted">Program yalnızca yönetici tarafından bu Cihaz Koduna tanımlanan aktif üyelik süresi boyunca yeni işlem açar. Süre dolduğunda yeni pozisyon açılmaz; ancak halihazırda açık bir pozisyonunuz varsa stop ve kâr koruma takibi kapanana kadar kesintisiz devam eder.</p>
+    <div class="row">
+      <div>
+        <div class="muted">Bu Bilgisayarın Cihaz Kodu (Lisans talebi için yöneticiye gönderin):</div>
+        <div class="hwid" id="hwidBox">Yükleniyor…</div>
+      </div>
+      <button id="btnCopyHwid">📋 Cihaz Kodunu Kopyala</button>
+    </div>
+    <div id="licenseDetails" class="muted" style="margin-top:10px"></div>
+    <div style="margin-top:10px">
+      <label class="muted">Yöneticiden aldığınız Lisans Anahtarını (`JEV1....`) yapıştırın:</label>
+      <textarea id="licenseKeyInput" placeholder="JEV1.eyJ..."></textarea>
+    </div>
+    <div class="row">
+      <button class="good" id="btnActivateLicense">🔑 Üyelik Lisansını Etkinleştir</button>
+    </div>
+    <div class="msg" id="msgLicense"></div>
+  </section>
+
+  <section class="card">
+    <h2>4. Binance Futures Üyelik &amp; API Bağlantısı <span class="badge" id="badgeBinance">BEKLENİYOR</span></h2>
+    <div class="steps">
+      <b>Nasıl Yapılır? (İlk kez kuruyorsanız sırayla izleyin):</b>
+      <ol>
+        <li><b>binance.com</b> hesabınıza giriş yapın ve <b>Vadeli İşlemler (Futures)</b> cüzdanını aktifleştirip işlem yapmak istediğiniz USDT bakiyeyi Futures cüzdanına aktarın.</li>
+        <li><b>Hesap → API Yönetimi → API Oluştur (System Generated)</b> yolunu izleyin ve bir ad verin (ör. <i>JEV-PC</i>).</li>
+        <li>API izinlerinde <b>"Vadeli İşlemleri Etkinleştir (Enable Futures)" = AÇIK</b> yapın, <b>"Para Çekme (Enable Withdrawals)" = KESİNLİKLE KAPALI</b> bırakın.</li>
+        <li>Güvenlik için <b>"Yalnızca Güvenilir IP Adreslerine İzin Ver"</b> kutusuna kendi bilgisayarınızın IP adresini ekleyin.</li>
+        <li>Aşağıdaki 3 güvenlik kutucuğunu işaretleyip API Key ve Secret değerlerini girerek kaydedin.</li>
+      </ol>
+    </div>
+    <label class="chk"><input type="checkbox" id="chkB1"> Binance API anahtarımda <b>Futures (Vadeli İşlem)</b> izni AÇIK.</label>
+    <label class="chk"><input type="checkbox" id="chkB2"> Binance API anahtarımda <b>Withdrawals (Para Çekme)</b> izni KESİNLİKLE KAPALI.</label>
+    <label class="chk"><input type="checkbox" id="chkB3"> Binance API anahtarımda <b>IP Kısıtlaması</b> tanımlandı.</label>
+    <div class="grid2" style="margin-top:8px">
+      <div><label class="muted">Binance API Key</label><input type="password" id="bnKey" autocomplete="off"></div>
+      <div><label class="muted">Binance API Secret</label><input type="password" id="bnSec" autocomplete="off"></div>
+    </div>
+    <div class="row">
+      <button class="primary" id="btnSaveBinance">🔐 Binance API'yi Doğrula &amp; DPAPI ile Kaydet</button>
+    </div>
+    <div class="msg" id="msgBinance"></div>
+  </section>
+
+  <section class="card">
+    <h2>5. OpenRouter (JEV Komutan Karar Motoru) Üyeliği &amp; API <span class="badge" id="badgeOr">BEKLENİYOR</span></h2>
+    <div class="steps">
+      <b>Nasıl Yapılır?</b>
+      <ol>
+        <li><a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai</a> adresinden ücretsiz üye olup giriş yapın.</li>
+        <li><b>Credits</b> bölümünden JEV karar çağrıları için <b>5–10 $</b> bakiye yükleyin (çağrı başı ~0.002 $).</li>
+        <li><b>Keys → Create Key</b> butonundan `sk-or-v1-...` ile başlayan API anahtarınızı kopyalayıp aşağıya yapıştırın.</li>
+      </ol>
+    </div>
+    <div class="row" style="max-width:680px">
+      <input type="password" id="orKey" placeholder="sk-or-v1-..." autocomplete="off" style="flex:1 1 360px">
+      <button class="primary" id="btnSaveOr">🧠 Doğrula, Kaydet ve JEV Testi Yap</button>
+    </div>
+    <div class="msg" id="msgOr"></div>
+  </section>
+
+  <section class="card">
+    <h2>6. İsteğe Bağlı Ek Modüller &amp; Kasa Bazlı Başlangıç Ayarı <span class="badge ok">HAZIR</span></h2>
+    <div class="grid2">
+      <div class="specbox">
+        <h3>9Router (Ücretsiz AI Kurul — İsteğe Bağlı)</h3>
+        <p class="muted">İsterseniz yerel <code>http://127.0.0.1:20128</code> adresindeki 9Router panelinden API anahtarı oluşturup buraya girebilirsiniz. Girmezseniz JEV Komutanı + OpenRouter ücretsiz havuzuyla sistem eksiksiz çalışır.</p>
+        <div class="row">
+          <input type="password" id="routerKey" placeholder="9Router API key (isteğe bağlı)" style="flex:1">
+          <button id="btnSaveRouter">Kaydet</button>
+        </div>
+        <div class="msg" id="msgRouter"></div>
+      </div>
+      <div class="specbox">
+        <h3>Tailscale &amp; Telefon APK (İsteğe Bağlı)</h3>
+        <p class="muted" id="tailscaleNote">Telefonunuzdan yalnızca izleme ve aç/kapa kontrolü için bu PC'ye <b>tailscale.com</b> kurup masaüstündeki <b>PAIR / Eşleştir</b> kısayolunu çalıştırabilirsiniz. Telefon asla doğrudan emir göndermez.</p>
+        <div id="sizingAdviceBox" class="muted" style="margin-top:8px"></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+function officeKeyQs() { return location.search || ''; }
+async function apiGet(p) {
+  const r = await fetch(p + officeKeyQs(), { cache: 'no-store' });
+  return r.json();
+}
+async function apiPost(p, body) {
+  const r = await fetch(p + officeKeyQs(), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-jev-office-control': '1' },
+    body: JSON.stringify(body || {})
+  });
+  return { status: r.status, data: await r.json().catch(() => ({ ok: false })) };
+}
+function setMsg(id, ok, text) {
+  const el = $(id); el.className = 'msg ' + (ok ? 'ok' : 'err'); el.textContent = text || '';
+}
+function badge(id, cls, text) {
+  const el = $(id); el.className = 'badge ' + cls; el.textContent = text;
+}
+function renderSys(d) {
+  const tbody = $('#sysTable');
+  if (!d || !Array.isArray(d.checks)) { tbody.innerHTML = '<tr><td colspan="4">Okunamadı</td></tr>'; return; }
+  badge('#badgeSys', d.ready ? 'ok' : 'bad', d.ready ? 'PC HAZIR' : 'EKSİK / UYARI VAR');
+  tbody.innerHTML = d.checks.map(c =>
+    `<tr><td><b>${c.label}</b></td><td>${c.measured}</td><td class="muted">${c.required}</td><td class="st-${c.status}">${c.status === 'PASS' ? '✓ UYGUN' : c.status === 'WARN' ? '⚠ UYARI' : '✗ YETERSİZ'}</td></tr>`
+  ).join('');
+}
+function renderStatus(d) {
+  $('#coreNoticeCard').style.display = d.coreOnline === false ? 'block' : 'none';
+  $('#hwidBox').textContent = d.hwid || 'BİLİNMİYOR';
+  const legalOk = d.legal?.accepted === true;
+  badge('#badgeLegal', legalOk ? 'ok' : 'bad', legalOk ? 'ONAYLANDI' : 'ONAY GEREKLİ');
+  const lic = d.license || {};
+  if (d.edition === 'OWNER') {
+    badge('#badgeLicense', 'ok', 'YÖNETİCİ SÜRÜMÜ (SÜRESİZ)');
+    $('#licenseDetails').textContent = 'Bu kurulum yönetici modunda çalışıyor; süre kilidi uygulanmaz.';
+  } else if (lic.valid) {
+    badge('#badgeLicense', lic.remainingDays <= 5 ? 'warn' : 'ok', `AKTİF • ${lic.remainingDays} GÜN KALDI`);
+    $('#licenseDetails').textContent = `Müşteri: ${lic.customer || '-'} • Paket: ${lic.plan || '-'} • Bitiş: ${lic.expiresAt ? new Date(lic.expiresAt).toLocaleString('tr-TR') : '-'}`;
+  } else {
+    badge('#badgeLicense', 'bad', d.blockReason || 'LİSANS BEKLENİYOR');
+    $('#licenseDetails').textContent = `Durum: ${d.blockReason || lic.reason || 'Aktif lisans yok'} • Lütfen yukarıdaki Cihaz Kodunu yöneticiye iletin ve aldığınız anahtarı girin.`;
+  }
+  const bnOk = d.binance?.configured === true;
+  badge('#badgeBinance', bnOk ? 'ok' : 'warn', bnOk ? 'BAĞLI (DPAPI ŞİFRELİ)' : 'KURULUM BEKLİYOR');
+  const orOk = d.openRouter?.configured === true;
+  badge('#badgeOr', orOk ? 'ok' : 'warn', orOk ? 'BAĞLI (JEV HAZIR)' : 'KURULUM BEKLİYOR');
+  $('#tailscaleNote').textContent = d.tailscaleInstalled
+    ? 'Bu bilgisayarda Tailscale kurulu! Telefon eşleştirmesi için masaüstündeki JEV Pair kısayolunu kullanabilirsiniz.'
+    : 'Bu bilgisayarda Tailscale tespit edilmedi. Telefondan izlemek isterseniz tailscale.com üzerinden ücretsiz kurabilirsiniz.';
+  if (d.spartacus) {
+    $('#sizingAdviceBox').textContent = `Mevcut SPARTACUS Ayarı: Marj ${d.spartacus.marginQuote} $ • Kaldıraç ${d.spartacus.leverage}x • Max Poz ${d.spartacus.maxPositions} • Giriş ${d.spartacus.entryMode}`;
+  }
+}
+async function refreshAll() {
+  const [st, sys] = await Promise.all([apiGet('/api/setup/status'), apiGet('/api/setup/system-check')]);
+  renderStatus(st);
+  renderSys(sys);
+}
+$('#btnRefresh').onclick = refreshAll;
+$('#btnRecheckSys').onclick = async () => renderSys(await apiGet('/api/setup/system-check'));
+$('#btnStartCore').onclick = async () => {
+  setMsg('#msgCore', true, 'Çekirdek başlatılıyor, lütfen 5-10 saniye bekleyin…');
+  const r = await apiPost('/api/control/system-start', {});
+  setTimeout(refreshAll, 5000);
+};
+$('#btnDisableSleep').onclick = async () => {
+  const r = await apiPost('/api/control/setup/disable-sleep', {});
+  if (r.data?.ok) { setMsg('#msgSys', true, 'Prizde Uyku Modu ve Hazırda Bekleme başarıyla KAPATILDI.'); renderSys(r.data.readiness); }
+  else setMsg('#msgSys', false, r.data?.error || 'Güç ayarı güncellenemedi (yönetici izni gerekebilir).');
+};
+$('#btnCopyHwid').onclick = async () => {
+  const code = $('#hwidBox').textContent.trim();
+  try { await navigator.clipboard.writeText(code); setMsg('#msgLicense', true, 'Cihaz kodu panoya kopyalandı: ' + code); }
+  catch { setMsg('#msgLicense', false, 'Kopyalanamadı; kodu elle seçip kopyalayın: ' + code); }
+};
+$('#btnAcceptLegal').onclick = async () => {
+  const r = await apiPost('/api/control/setup/legal-consent', {
+    confirmText: $('#legalConfirmInput').value,
+    checks: {
+      notInvestmentAdvice: $('#chkL1').checked,
+      highLeverageLossRisk: $('#chkL2').checked,
+      apiWithdrawalsDisabled: $('#chkL3').checked,
+      fullUserResponsibility: $('#chkL4').checked
+    }
+  });
+  if (r.data?.ok) { setMsg('#msgLegal', true, 'Yasal onay kaydedildi.'); refreshAll(); }
+  else setMsg('#msgLegal', false, 'Hata: Tüm 4 kutucuğu işaretleyin ve kutuya OKUDUM KABUL EDIYORUM yazın.');
+};
+$('#btnActivateLicense').onclick = async () => {
+  const r = await apiPost('/api/control/setup/license', { licenseKey: $('#licenseKeyInput').value.trim() });
+  if (r.data?.ok) { setMsg('#msgLicense', true, 'Üyelik lisansı doğrulandı ve etkinleştirildi!'); $('#licenseKeyInput').value = ''; refreshAll(); }
+  else setMsg('#msgLicense', false, 'Lisans geçersiz: ' + (r.data?.error || 'Lütfen anahtarı ve cihaz kodunu kontrol edin.'));
+};
+$('#btnSaveBinance').onclick = async () => {
+  setMsg('#msgBinance', true, 'Binance API test ediliyor…');
+  const r = await apiPost('/api/control/setup/binance', {
+    apiKey: $('#bnKey').value.trim(), apiSecret: $('#bnSec').value.trim(),
+    futuresEnabled: $('#chkB1').checked, withdrawalsEnabled: $('#chkB2').checked, ipRestricted: $('#chkB3').checked
+  });
+  if (r.data?.ok) {
+    const wb = Number(r.data.walletBalance || 0);
+    const recMargin = Math.max(5, Math.min(250, Math.floor(wb * 0.06)));
+    setMsg('#msgBinance', true, `Başarılı! Bakiye: ${wb.toFixed(2)} USDT • Önerilen güvenli başlangıç marjı: ~${recMargin} $`);
+    $('#bnKey').value = ''; $('#bnSec').value = ''; refreshAll();
+  } else {
+    setMsg('#msgBinance', false, 'Binance hatası: ' + ((r.data?.reasons || []).join(', ') || r.data?.detail?.msg || r.data?.error || 'Bağlantı reddedildi.'));
+  }
+};
+$('#btnSaveOr').onclick = async () => {
+  setMsg('#msgOr', true, 'OpenRouter anahtarı doğrulanıyor ve JEV testi çalışıyor…');
+  const r = await apiPost('/api/control/setup/openrouter', { apiKey: $('#orKey').value.trim() });
+  if (r.data?.ok) {
+    setMsg('#msgOr', true, `OpenRouter DPAPI ile kaydedildi! JEV testi: ${r.data.probe?.ok ? 'BAŞARILI' : 'Kayıt tamam (test: ' + (r.data.probe?.reason || 'beklemede') + ')'}`);
+    $('#orKey').value = ''; refreshAll();
+  } else {
+    setMsg('#msgOr', false, 'OpenRouter hatası: ' + (r.data?.error || 'Geçersiz anahtar.'));
+  }
+};
+$('#btnSaveRouter').onclick = async () => {
+  const r = await apiPost('/api/control/setup/router-key', { routerKey: $('#routerKey').value.trim() });
+  if (r.data?.ok) { setMsg('#msgRouter', true, '9Router anahtarı DPAPI ile kaydedildi.'); $('#routerKey').value = ''; refreshAll(); }
+  else setMsg('#msgRouter', false, '9Router hatası: ' + (r.data?.error || '9Router 20128 portunda çalışmıyor olabilir.'));
+};
+refreshAll();
+</script>
+</body>
+</html>

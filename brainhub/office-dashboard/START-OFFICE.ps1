@@ -23,7 +23,13 @@ $logDir = Join-Path $here 'logs'
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
 function Resolve-Node {
-    $candidates = @((Get-Command node -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue), 'C:\Users\adm\AppData\Local\OpenClaw\deps\portable-node\node.exe')
+    $parentDir = Split-Path -Parent $BrainRoot
+    $candidates = @(
+        (Join-Path $parentDir 'deps\portable-node\node.exe'),
+        (Join-Path $BrainRoot 'deps\portable-node\node.exe'),
+        (Get-Command node -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+        'C:\Users\adm\AppData\Local\OpenClaw\deps\portable-node\node.exe'
+    )
     foreach ($n in $candidates) {
         if ($n -and (Test-Path -LiteralPath $n)) {
             $v = & $n -p 'parseInt(process.versions.node,10)'
@@ -92,7 +98,12 @@ if (-not $running) {
 $query = @()
 if ($key) { $query += "key=$key" }
 if ($Sim) { $query += 'demo=sim' }
-$url = "http://127.0.0.1:$Port/" + ($(if ($query.Count) { '?' + ($query -join '&') } else { '' }))
+$needsSetup = (Test-Path -LiteralPath (Join-Path $BrainRoot 'config\client-edition.json')) -and (
+    (-not (Test-Path -LiteralPath (Join-Path $BrainRoot 'config\legal-consent.json'))) -or
+    (-not (Test-Path -LiteralPath (Join-Path $BrainRoot 'config\client-license.json')))
+)
+$urlPath = if ($needsSetup) { '/kurulum' } else { '/' }
+$url = "http://127.0.0.1:$Port$urlPath" + ($(if ($query.Count) { '?' + ($query -join '&') } else { '' }))
 if ($Tailnet) {
     $tailscale = 'C:\Program Files\Tailscale\tailscale.exe'
     if (-not (Test-Path -LiteralPath $tailscale)) { throw 'Tailscale kurulu degil.' }

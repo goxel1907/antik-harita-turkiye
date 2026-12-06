@@ -1,0 +1,26 @@
+JEV-BRAIN (SPARTACUS) KULLANICI LISANS SOZLESMESI, YASAL UYARI VE SORUMLULUK REDDI
+
+Bu yazilimi kurmadan ve kullanmadan once asagidaki maddeleri dikkatle okuyunuz.
+Kuruluma devam edebilmek icin bu kosullari eksiksiz kabul etmeniz zorunludur.
+
+1. YATIRIM DANISMANLIGI DEGILDIR (SPK BILDIRIMI)
+- JEV-Brain / SPARTACUS yazilimi yalnizca kullanicinin kendi belirledigi parametreler ve strateji kurallariyla calisan bir teknik analiz ve algoritmik emir otomasyon aracidir.
+- Bu yazilim; Sermaye Piyasasi Kurulu (SPK) veya herhangi bir duzenleyici kurum kapsaminda "yatirim danismanligi", "portfoy yoneticiligi" ya da kisisel al-sat tavsiyesi sunmaz.
+
+2. YUKSEK RISK VE SERMAYE KAYBI UYARISI
+- Kripto para vadeli islemleri (Binance Futures) ve kaldiracli islemler son derece yuksek risk icerir; yatirilan sermayenin tamaminin kaybedilmesine (likidasyon) neden olabilir.
+- Gecmis test (TEST) veya canli (LIVE) sonuclar gelecekteki kazancin garantisi degildir.
+
+3. API GUVENLIGI VE VERI GIZLILIGI
+- Binance API anahtarinizi olustururken "Para Cekme (Enable Withdrawals)" iznini KESINLIKLE KAPALI tutmaniz ve yalnizca kendi IP adresinize kisitlama eklemeniz zorunludur.
+- Tum API anahtarlari yalnizca sizin bu bilgisayarinizda Windows DPAPI sifrelemesi ile yerel olarak saklanir; ucuncu kisilere veya lisans sunucusuna asla gonderilmez.
+
+4. TEKNIK VE MALI SORUMLULUK
+- Elektrik kesintisi, internet kopmasi, bilgisayarin uyku moduna gecmesi, Binance sunucu kesintileri/gecikmeleri, piyasa kaymalari ve acilan tum islemlerin kar/zarar sonuclarindan yalnizca ve %100 kullanici sorumludur.
+
+5. SURELI UYELIK VE LISANS KOSULU
+- Yazilim, yonetici tarafindan bu bilgisayarin donanim koduna (HWID) ozel olarak uretilen imzali lisans suresi boyunca yeni islem acar.
+- Uyelik suresi doldugunda yeni islem acilmaz; halihazirda acik pozisyon varsa stop ve kar takip korumasi kapanana kadar calismaya devam eder.
+- Yazilimin izinsiz kopyalanmasi, kirilmaya calisilmasi veya baska bilgisayarlara dagitilmasi yasaktir.
+
+Kuruluma devam ederek yukaridaki tum yasal uyarilari ve sorumluluk reddini kabul etmis olursunuz.

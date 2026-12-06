@@ -35,8 +35,10 @@ for ($i = 0; $i -lt $WaitNetworkSec; $i += 5) {
 Say "ag: $(if ($net) { 'hazir' } else { 'yanit yok, yine de devam' })"
 
 # 3) 9Router once (kurul modelleri ona bagli), yalniz bu bilgisayardan erisilir
-$node = Join-Path $env:LOCALAPPDATA 'OpenClaw\deps\portable-node\node.exe'
-$cli = Join-Path $env:LOCALAPPDATA 'OpenClaw\deps\portable-node\node_modules\9router\cli.js'
+$node = Join-Path $Root 'deps\portable-node\node.exe'
+$cli = Join-Path $Root 'deps\portable-node\node_modules\9router\cli.js'
+if (-not (Test-Path $node)) { $node = Join-Path $env:LOCALAPPDATA 'OpenClaw\deps\portable-node\node.exe' }
+if (-not (Test-Path $cli)) { $cli = Join-Path $env:LOCALAPPDATA 'OpenClaw\deps\portable-node\node_modules\9router\cli.js' }
 if (Listening 20128) { Say '9Router zaten calisiyor' }
 elseif (-not ((Test-Path $node) -and (Test-Path $cli))) { Say '9Router bulunamadi, atlandi' }
 elseif ($DryRun) { Say '9Router baslatilacakti (127.0.0.1:20128)' }

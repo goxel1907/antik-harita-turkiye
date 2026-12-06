@@ -777,8 +777,10 @@ body.sp-studio-focus #spartacusCard{display:block!important}
     <span class="chip" id="chipLive"><span class="dot"></span><span>LIVE —</span></span>
     <span class="chip" id="chipAuto"><span class="dot"></span><span>OTO —</span></span>
     <span class="chip" id="chipFresh"><span class="dot"></span><span>veri —</span></span>
+    <a class="tbtn" id="setupLinkBtn" href="/kurulum" title="PC kontrolü, yasal onay, lisans ve API kurulumu" style="text-decoration:none;display:inline-flex;align-items:center">🛠️ Kurulum &amp; Üyelik</a>
     <button class="tbtn" id="themeBtn" title="Tema">◐ Tema</button>
   </header>
+  <div id="clientSetupBanner" style="display:none;margin-bottom:10px;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--surface-1);align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"></div>
 
   <section class="modebar" id="modeBar" aria-label="İşlem modu">
     <span class="mtag" id="modeTag">MOD —</span>
@@ -4703,6 +4705,7 @@ async function tick(){
   try{
     const r = await fetch('/api/snapshot'+location.search, {cache:'no-store'});
     const s = await r.json(); last=s;
+    try{const sb=document.getElementById('clientSetupBanner');if(sb){const su=s.setup;if(su&&su.edition==='CLIENT'){sb.style.display='flex';const ok=su.canOpenNewTrades===true;sb.style.borderColor=ok?(su.remainingDays<=5?'var(--warning)':'var(--good)'):'var(--critical)';sb.innerHTML=`<span>${ok?`🔐 <b>Üyelik Aktif</b> • Kalan süre: <b>${su.remainingDays} gün</b> (${su.hwid||''})`:`⛔ <b>Üyelik / Kurulum Gerekli:</b> ${su.blockReason||'Lisans bekleniyor'} • Cihaz: <code>${su.hwid||''}</code>`}</span><a class="tbtn" href="/kurulum${location.search||''}" style="text-decoration:none;font-weight:700">Kurulum / Lisans Ekranını Aç →</a>`;}else{sb.style.display='none';}}}catch{}
     $('#demoBanner').style.display = s.demo?'block':'none';
     if(s.demo) $('#demoBanner').textContent = s.demoLabel || "DEMO VERİSİ — gerçek Brain Hub'a bağlı değil.";
     try{renderMode(s);}catch(e){console.warn('mode',e);} try{renderWallet(s);}catch(e){console.warn('wallet',e);} renderKpis(s); renderBurst(s); try{renderTop3(s);}catch(e){console.warn('top3',e);} try{renderZ5(s);}catch(e){console.warn('zirve5',e);} try{renderMovers(s);}catch(e){console.warn('movers',e);} try{renderResearch(s);}catch(e){console.warn('research',e);} try{renderGuardStrip(s);}catch(e){console.warn('guardStrip',e);} renderLanes(s); renderBlockers(s); const vinfo=renderVision(s); renderJev(s); renderWorkers(s);

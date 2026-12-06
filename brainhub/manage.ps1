@@ -10,7 +10,13 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 function Resolve-Node {
-    $candidates = @((Get-Command node -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue), 'C:\Users\adm\AppData\Local\OpenClaw\deps\portable-node\node.exe')
+    $parentDir = Split-Path -Parent $Root
+    $candidates = @(
+        (Join-Path $parentDir 'deps\portable-node\node.exe'),
+        (Join-Path $Root 'deps\portable-node\node.exe'),
+        (Get-Command node -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+        'C:\Users\adm\AppData\Local\OpenClaw\deps\portable-node\node.exe'
+    )
     foreach ($n in $candidates) {
         if ($n -and (Test-Path -LiteralPath $n)) {
             $v = & $n -p 'parseInt(process.versions.node,10)'
@@ -64,7 +70,7 @@ function Get-PropValue($InputObject, [string]$Name, $Default = $null) {
     if ($null -eq $prop) { return $Default }
     return $prop.Value
 }
-function Router-Key([string]$BrainRoot) {
+function Router-Key([string]$BrainRoot, [switch]$Optional) {
     $secret = Join-Path $BrainRoot 'config\router-key.dpapi'
     $key = Read-Dpapi $secret
     if ($key) { return $key }
@@ -90,6 +96,7 @@ function Router-Key([string]$BrainRoot) {
         } catch { }
       }
     }
+    if ($Optional) { return '' }
     throw '9Router anahtari bulunamadi. Anahtari panoya bir kez kopyalayip ayni komutu tekrar calistirin; calisan BrainHub durdurulmadi.'
 }
 function Brain-Pid([string]$BrainRoot) {
@@ -666,7 +673,7 @@ if ($Action -eq 'OpenRouterSetup') {
     $savedCandidate = ''
     $clipboardCandidate = ''
     try { Set-Clipboard -Value ' ' -ErrorAction Stop } catch { }
-    $routerKey = Router-Key $rootFull
+    $routerKey = Router-Key $rootFull -Optional
     Stop-Brain $rootFull
     Start-Brain $rootFull $node $routerKey
     Test-Brain $rootFull
@@ -702,7 +709,7 @@ if ($Action -eq 'OpenRouterCreditSetup') {
     Save-Dpapi $managementPath $candidate
     $candidate = ''; $savedCandidate = ''; $clipboardCandidate = ''
     try { Set-Clipboard -Value ' ' -ErrorAction Stop } catch { }
-    $routerKey = Router-Key $rootFull
+    $routerKey = Router-Key $rootFull -Optional
     Stop-Brain $rootFull
     Start-Brain $rootFull $node $routerKey
     $billing = Invoke-RestMethod -Uri 'http://127.0.0.1:8787/openrouter/billing?force=1' -Headers (Auth-Headers $rootFull) -TimeoutSec 20
@@ -938,7 +945,7 @@ if ($Action -eq 'LiveSetup') {
     $policy | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $cfgDir 'live-policy.json') -Encoding UTF8
     $apiKey = ''
     $apiSecret = ''
-    $key = Router-Key $rootFull
+    $key = Router-Key $rootFull -Optional
     Stop-Brain $rootFull
     Start-Brain $rootFull $node $key
     Test-Brain $rootFull
@@ -1032,12 +1039,17 @@ if ($Action -eq 'Restore') {
     Test-Brain $rootFull
     exit 0
 }
-if ($Action -eq 'Start') { Start-Brain $rootFull $node (Router-Key $rootFull); Test-Brain $rootFull; exit 0 }
+if ($Action -eq 'Start') {
+    Start-Brain $rootFull $node (Router-Key $rootFull -Optional)
+    if (Test-Path -LiteralPath (Join-Path $rootFull 'config\client-edition.json')) { Test-Brain $rootFull -SkipExternalBinanceSmoke }
+    else { Test-Brain $rootFull }
+    exit 0
+}
 
 $sourceDir = Get-Source $Source
 # CLAUDE_V109_UPDATER_FILESET: ChatGPT v9.5.109 wait-condition.js ve vision-benchmark.js eklemis ama bu listeye
 # koymamisti -> PC'de server.js MODULE_NOT_FOUND ile acilmaz, guncelleme geri alinirdi.
-$files = @('user-sizing.js','server.js','scanner.js','burst-scalp.js','burst-preparation.js','leader-committee.js','leader-live-intent.js','liquidation.js','position-guard.js','premove.js','engine.js','price-action.js','fvg-lifecycle.js','market.js','local-l2.js','market-maker-evidence.js','pipeline.js','store.js','office-performance.js','capacity-accounting.js','close-idempotency.js','close-exit-evidence.js','risk-gate.js','binance-dry-run-executor.js','binance-account-context.js','binance-rate-limit.js','live-authorization.js','binance-live-transport.js','live-controller.js','position-manager.js','jev-decision.js','spartacus-management-audit.js','spartacus-market-evidence.js','decision-failover.js','decision-advisors.js','jev-edge.js','jev-market-packet.js','jev-wire-market.js','chart-narrator.js','attention-priority.js','execution-telemetry.js','mobile-positions.js','mobile-status.js','profit-budget.js','burst-reduction.js','learning-quality.js','outcome-metrics.js','review-scheduler.js','knowledge-research.js','vision-contract-repair.js','plan-workers.js','openrouter-free-worker.js','wait-condition.js','vision-benchmark.js','claude-v109.js','trade-lanes.js','v110.js','claude-v111.js','claude-v112.js','market-liquidation-overlay.js','liquidation-history.js','chart-readout.js','trade-lessons.js','case-memory.js','preentry-microstructure.js','worker-expertise.js','free-model-registry.js','top3-hunter.js','fibo-zones.js','zirve5.js','pa-setups.js','pa-core.js','ind-info.js','trade-autopsy.js','position-desk.js','trader-brain.js','kesif.js','iz.js','model-committee.js','trader-exam.js','anlik-hat.js','anlik-ordu.js','anlik-yurutucu.js','anlik-cikis-lab.js','spartacus.js')
+$files = @('user-sizing.js','server.js','scanner.js','burst-scalp.js','burst-preparation.js','leader-committee.js','leader-live-intent.js','liquidation.js','position-guard.js','premove.js','engine.js','price-action.js','fvg-lifecycle.js','market.js','local-l2.js','market-maker-evidence.js','pipeline.js','store.js','office-performance.js','capacity-accounting.js','close-idempotency.js','close-exit-evidence.js','risk-gate.js','binance-dry-run-executor.js','binance-account-context.js','binance-rate-limit.js','live-authorization.js','binance-live-transport.js','live-controller.js','position-manager.js','jev-decision.js','spartacus-management-audit.js','spartacus-market-evidence.js','license-guard.js','decision-failover.js','decision-advisors.js','jev-edge.js','jev-market-packet.js','jev-wire-market.js','chart-narrator.js','attention-priority.js','execution-telemetry.js','mobile-positions.js','mobile-status.js','profit-budget.js','burst-reduction.js','learning-quality.js','outcome-metrics.js','review-scheduler.js','knowledge-research.js','vision-contract-repair.js','plan-workers.js','openrouter-free-worker.js','wait-condition.js','vision-benchmark.js','claude-v109.js','trade-lanes.js','v110.js','claude-v111.js','claude-v112.js','market-liquidation-overlay.js','liquidation-history.js','chart-readout.js','trade-lessons.js','case-memory.js','preentry-microstructure.js','worker-expertise.js','free-model-registry.js','top3-hunter.js','fibo-zones.js','zirve5.js','pa-setups.js','pa-core.js','ind-info.js','trade-autopsy.js','position-desk.js','trader-brain.js','kesif.js','iz.js','model-committee.js','trader-exam.js','anlik-hat.js','anlik-ordu.js','anlik-yurutucu.js','anlik-cikis-lab.js','spartacus.js')
 $cortexDoc = Join-Path $sourceDir 'docs\JEV-PRO-TRADER-CORTEX-R2534.md'
 $ossReferenceDoc = Join-Path $sourceDir 'docs\JEV-OPEN-SOURCE-REFERENCE-R2536.md'
 if (-not (Test-Path -LiteralPath $cortexDoc)) { throw 'Eksik dosya: docs\JEV-PRO-TRADER-CORTEX-R2534.md' }

@@ -1505,11 +1505,11 @@ function prepareDecisionRequest(input,opts={}){
 function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.fetch,clock=()=>Date.now(),committeeFallback=null,decisionAdvisors=null,advisoryTimeoutMs=2500}={}){
   if(!root)throw new Error('root required');
   if(typeof fetchImpl!=='function')throw new Error('fetch implementation required');
-  const cfg=normalizeConfig(root);
-  const key=String(apiKey||'').trim();
-  const management=String(managementKey||'').trim();
-  const configured=cfg.enabled&&key.startsWith('sk-or-v1-');
-  const managementConfigured=management.length>=20&&!/\s/.test(management);
+  let cfg=normalizeConfig(root);
+  let key=String(apiKey||'').trim();
+  let management=String(managementKey||'').trim();
+  let configured=cfg.enabled&&key.startsWith('sk-or-v1-');
+  let managementConfigured=management.length>=20&&!/\s/.test(management);
   const usageFile=path.join(root,'data','jev-usage.json');
   let billingCache={at:0,value:null};
   const invocation=new AsyncLocalStorage();
@@ -2896,7 +2896,17 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       (vetoReasons.length?' Beklenen koşul (mevcut plan): '+String(plan.waitFor||'Güncel kanıtlarla yeniden değerlendirme'):'');
     return {ok:true,configured:true,required:true,called:true,shadow:shadowWatch,veto:vetoReasons.length>0,vetoReasons,probabilities,timeframeConflicts,conflictingTFs,summaryTr,model:cfg.model,mode:cfg.mode,durationMs:out.durationMs,costUsd:out.costUsd,budget:out.budget};
   }
-  return {config:cfg,localStatus,remoteStatus,billingStatus,billingSnapshot,probe,judge,judgeExit,
+  function setCredentials({apiKey:nextKey,managementKey:nextMgmt}={}){
+    if(typeof nextKey==='string')key=nextKey.trim();
+    if(typeof nextMgmt==='string')management=nextMgmt.trim();
+    cfg=normalizeConfig(root);
+    configured=cfg.enabled&&key.startsWith('sk-or-v1-');
+    managementConfigured=management.length>=20&&!/\s/.test(management);
+    creditBlockedUntil=0;
+    providerState={lastError:null,lastOkAt:null,consecutiveAuthFailures:0,blockedUntil:0};
+    return localStatus();
+  }
+  return {config:cfg,localStatus,remoteStatus,billingStatus,billingSnapshot,setCredentials,probe,judge,judgeExit,
     sovereignPass1:routed(sovereignPass1),sovereignFinal:routed(sovereignFinal),sovereignLesson,sovereignKnowledgeReview,
     sovereignBurstArm:routed(sovereignBurstArm),sovereignBurstExit:routed(sovereignBurstExit),sovereignTop3Gate,
     sovereignPositionDesk,sovereignZirve5Gate,sovereignAnlikPreauth,sovereignAnlikDuayen,sovereignSpartacusEntry,sovereignSpartacusCommander,sovereignSpartacusManage,sovereignExit:routed(sovereignExit),budgetStatus};

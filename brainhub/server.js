@@ -37,6 +37,7 @@ const claudeV109=require('./claude-v109');
 const v110=require('./v110');
 const claudeV111=require('./claude-v111');
 const claudeV112=require('./claude-v112');
+const {createLicenseGuard}=require('./license-guard');
 
 const ROOT=process.env.BRAINHUB_ROOT||path.resolve(__dirname,'..');
 const CFG=path.join(ROOT,'config','models.json');
@@ -59,6 +60,7 @@ const ROUTER_DISABLED=!KEY;
 if(ROUTER_DISABLED)console.error('BRAINHUB_ROUTER_KEY missing: 9Router disabled (optional module); core continues');
 if(HOST!=='127.0.0.1'&&HOST!=='::1'&&CLIENT_TOKEN.length<32){console.error('BRAINHUB_CLIENT_TOKEN (32+ chars) required for non-loopback binding');process.exit(2);}
 const store=openStore(ROOT);
+const licenseGuard=createLicenseGuard({root:ROOT,dataDir:path.join(ROOT,'data')});
 const committeeFallback=createCommitteeFallback({committee:()=>deskCommittee});
 let decisionAdvisor=null;
 const jev=createJevClient({root:ROOT,apiKey:OPENROUTER_API_KEY,managementKey:OPENROUTER_MANAGEMENT_KEY,
@@ -2122,7 +2124,7 @@ const spartacus=createSpartacus({
     githubRepos:CURATED_OPEN_SOURCE_REPOS.map(({repo,url,roles,reviewedCommit,authority})=>({repo,url,roles,reviewedCommit,authority}))
   }),
   committeeVote:spartacusCommitteeVote,committeeStatus:spartacusCommitteeStatus,jevEntry:jev.sovereignSpartacusEntry,
-  jevCommander:jev.sovereignSpartacusCommander,jevManage:jev.sovereignSpartacusManage,jevStatus:spartacusJevStatus,log
+  jevCommander:jev.sovereignSpartacusCommander,jevManage:jev.sovereignSpartacusManage,jevStatus:spartacusJevStatus,licenseGuard,log
 });
 live.registerSpartacus(spartacus);
 
@@ -2133,7 +2135,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&u.pathname==='/health'){
       const ls=live.status();
       const local=localVisionConfig();
-      return send(res,200,{ok:true,time:new Date().toISOString(),host:HOST,port:PORT,routerKeyLoaded:!ROUTER_DISABLED,version:'brainhub-pro-1',jevSovereign:{packageVersion:'9.5.114-R2.5.3.2-JEV-SOVEREIGN-5M15M',releaseVersion:'R2542-JEV-TRADER-OFFICE',enabled:true,decisionOwner:'JEV',scannerAuthority:'ATTENTION_ONLY',workerAuthority:'EVIDENCE_ONLY',primaryLanes:['5m','15m'],passLimit:2,autonomousPlanWorkers:false,noScoreThresholds:true,noTwoOfThreeGate:true,noHard15mStrategicVeto:true,experienceMemory:'LIFETIME_AGGREGATE_PLUS_RECENT24_PLUS_JEV_LESSONS_PLUS_CASE_MEMORY',traderCortex:{version:'R2.5.3.4',mode:'LIVE_REASONING_REFERENCE_READ_ONLY'},dynamicKnowledge:{version:'R2.5.3.6',mode:'JEV_VERIFIED_RESILIENT_FREE_RESEARCH_OSS_REFERENCE'},marketContext:{version:'R2.5.3.7',mode:'COMPLETE_CORE_5M15M_PLUS_CONTEXT',entryTiming:'JEV_EXPLICIT',learningTaxonomy:'SETUP_FAMILY_TIMING_EDGE'},liveMirror:{version:'R2.5.4.1',mode:'ATOMIC_PACKET_CHART_TURKISH_STRUCTURAL'},positionManagement:{exitNow:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',partial:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',reduceRisk:'BINDING_REDUCE_ONLY_WHEN_ADVERSE_AND_LIVE_ARMED',protectProfit:'RUNNER_MANAGED',jevProfiles:'PARTIAL_BREAKEVEN_TRAIL_EXECUTABLE',externalPositions:'ADVISORY_ONLY'}},runtimeRelease:RUNTIME_RELEASE,runtimePatch:'R2544.200_ANLIK_OFFICE_CARD',runtimeBuiltBy:RUNTIME_BUILT_BY,binanceRateLimit:binanceRate.status(),featureVersion:claudeV112.featureVersion,builtBy:claudeV112.builtBy,claudeV112Marker:claudeV112.marker,claudeV112Base:claudeV112.baseBranch,claudeV111Marker:claudeV111.marker,claudeV111Base:claudeV111.baseBranch,claudeV111Config:claudeV111.readConfig(),v110FeatureVersion:v110.featureVersion,v110BuiltBy:v110.builtBy,v110Marker:v110.marker,v110Base:v110.base,tradeLanePolicy:v110.tradeLanePolicy,visionProfile:v110.visionProfile,claudeMarker:claudeV109.marker,baseBranch:claudeV109.baseBranch,changesDoc:claudeV109.changesDoc,claudeV109Config:claudeV109.readConfig(),execution:ls.armed?'LIVE_ARMED_PER_ORDER_GRANT_REQUIRED':'ADVISORY_ONLY',live:{configured:ls.liveConfigured,armed:ls.armed,expiresAt:ls.expiresAt},database:'sqlite',router:'9Router',configured:{opencode:(cfg.opencode||[]).length,kiro:(cfg.kiro||[]).length,localVision:local.enabled?local.models.length:0,openRouterJev:jev.localStatus().configured?1:0,total:(cfg.opencode||[]).length+(cfg.kiro||[]).length+(local.enabled?local.models.length:0)},features:['UNIFIED_9TF','CAUSAL_45M','ROLE_ROUTING','FAILED_BREAKOUT_GUARD','CHART_DATA','CHART_PNG_CLEAN','CHART_PNG_ANNOTATED','VISION_COMMITTEE_INPUT','VISION_CAPABILITY_FALLBACK','VISION_PROBE','VISION_PIXEL_PROBE','KIRO_FREE_QUOTA_VISION_OPT_IN','LOCAL_OLLAMA_VISION_FALLBACK','LOCAL_OLLAMA_VISION_16K','LOCAL_OLLAMA_VISION_32K','LOCAL_OLLAMA_VISION_ONLY','LOCAL_OLLAMA_VISION_TWO_STAGE','LOCAL_OLLAMA_VISION_BATCH3','LOCAL_OLLAMA_VISION_BATCH3_ACTIVE','LOCAL_OLLAMA_VISION_SINGLE_TF','LOCAL_OLLAMA_VISION_SINGLE_TF_FALLBACK','LOCAL_OLLAMA_VISION_COMPACT_FINALIZE','LOCAL_OLLAMA_VISION_TF_CONTRACT','LOCAL_OLLAMA_VISION_SPLIT_GLOBAL','LOCAL_OLLAMA_VISION_PROGRESS','LOCAL_OLLAMA_VISION_SEMANTIC_CONTRACT','LOCAL_OLLAMA_VISION_TEXT_REPAIR','LOCAL_OLLAMA_VISION_SLIM_TF_CONTEXT','LOCAL_OLLAMA_VISION_SINGLE_FLIGHT','LOCAL_OLLAMA_VISION_COMPACT_GLOBAL_CONTEXT','LOCAL_OLLAMA_VISION_NARRATIVE_REPAIR','VISION_SEMANTIC_DOWNGRADE','LOCAL_VISION_NO_DUPLICATE_IMAGE_REPAIR','LOCAL_OLLAMA_VISION_DIRECT_PIPELINE','VISION_CORE_LEVEL_DETERMINISTIC_REPAIR','VISION_BOTH_SIDE_TRIGGER_CANDIDATES','JEV_VISION_EVIDENCE_ONLY_NO_PLAN_SCHEMA','OPENROUTER_DPAPI_SECRET','OPENROUTER_JEV_DECISIONS_PROBE','OPENROUTER_JEV_ADVISORY_VETO_GATE','OPENROUTER_JEV_DAILY_BUDGET','OPENROUTER_JEV_SOFT_HARD_BUDGET','OPENROUTER_ACCOUNT_CREDIT_TELEMETRY','ACTIVE_POSITION_9TF_REVIEW','JEV_POSITION_EXIT_JUDGE','BRAIN_LEARNING_SOFT_CONTEXT','ANDROID_TURKISH_DECISION_TEXT','BACKGROUND_VISION_COLLISION_GUARD','VISION_WATCH_NONE_ANTI_CHOKE','USER_PANEL_EXACT_SIZING','VISION_RUNTIME_TRUTH_STATUS','LEADER_STATUS_STALE_SUPPRESSION','LEADER_AUTO_HEALTH_TELEMETRY','LEADER_AUTO_COVERAGE_SCHEDULER','USER_PANEL_EXACT_TOTAL_EXPOSURE','LEADER_APPROVED_ANALYSIS_REUSE','PREJEV_EXECUTION_TELEMETRY','BRAIN_LEARNING_OUTCOME_CONTEXT_ACTIVE','JEV_CORTEX_LIVE_REASONING_ALWAYS_ON','JEV_EXPERIENCE_MEMORY_ALWAYS_ON','JEV_LIFETIME_MEMORY_AGGREGATE','JEV_FREE_MODEL_KNOWLEDGE_RESEARCH','JEV_VERIFIED_DYNAMIC_KNOWLEDGE','JEV_RESEARCH_RETRY_FAILOVER','JEV_CURATED_OSS_REFERENCE_REGISTRY','JEV_CONTEXT_COMPLETE_PACKET','JEV_LIVE_MIRROR_READ_ONLY','JEV_MIRROR_PACKET_CHART_PARITY','JEV_LIVE_MIRROR_FULL_OVERLAYS','R2541_ATOMIC_PACKET_CHART','R2541_CONFIRMED_SWING_TRENDLINES','R2541_PATTERN_GEOMETRY','R2541_TURKISH_OFFICE_UI','R2542_JEV_TRADER_OFFICE','R2542_5M_SCALPER_DESK','R2542_15M_TRADER_DESK','R2542_DESK_PERFORMANCE_TELEMETRY','R2542_TRADE_RELEASE_TAG','ANDROID_REMOTE_EXECUTE_DISABLED_PC_SCHEDULER_ONLY','JEV_SETUP_FAMILY_LEARNING','JEV_EXPLICIT_ENTRY_TIMING','VISION_OB_OTE_FIB_OVERLAYS','JEV_EXIT_NOW_REDUCE_ONLY_BINDING','JEV_PARTIAL_REDUCE_ONLY_BINDING','TARGETED_PRIORITY_UNIVERSE_24','BINANCE_TOP24_GAINER_DISCOVERY','ACCUMULATION_PROXY_DISCOVERY','ANDROID_ATTENTION_SYNC','PLAN_WORKER_ORCHESTRATION','PLAN_WORKER_9ROUTER_TEXT','PLAN_WORKER_9ROUTER_FREE_ONLY','OPENROUTER_FREE_WORKER_SECOND_OPINION','WORKER_VISION_AVOIDANCE_TELEMETRY','PLAN_WORKER_PARALLEL_TIMER','V108_WORKER_ESCALATION_LATCH','V108_CONCRETE_WATCH_CONTRACT','LOCAL_VISION_FREE_QUOTA_FAILOVER','V109_EXPLICIT_FREE_QUOTA_FAILOVER','ANDROID_FULL_TURKISH_STATUS','VISION_CHART_896X504','VISION_SYNTHETIC_ACCURACY_BENCHMARK','VISION_CHART_640X360','VISION_CHART_448X252','KKK_DETAILED_9TF_DIAGNOSTICS','LEADER_DETAIL_PROBE','OPENCODE_OFFICIAL_FREE_INFERENCE','FREE_PROVIDER_DYNAMIC_DISCOVERY','OPENROUTER_FREE_POOL_FAILOVER','PROVIDER_HEALTH_GROUPS','HEADROOM_PORT_COLLISION_GUARD','R2544_19_IMMUTABLE_ENTRY_CASE','R2544_19_OUTCOME_PATH_MEMORY','R2544_19_ANALOG_COUNTEREXAMPLES','R2544_19_MICROSTRUCTURE_EVENTS','R2544_19_DATA_QUALITY_FLAGS','R2544_19_CONTEXT_BUDGETER','R2544_19_OSS_PROVENANCE','R2544_20_PREENTRY_ADVERSE_SELECTION','R2544_20_MULTIWINDOW_FLOW','R2544_20_PARTIAL_DEPTH_PRESSURE','R2544_20_JEV_ENTRY_TIMING_EVIDENCE','R2544_20_OFFICE_TRAP_RISK','R2544_21_SPARSE_FLOW_CONFIDENCE','R2544_21_WINDOW_SAMPLE_WEIGHTING','R2544_21_SHORT_WINDOW_CONFIDENCE','R2544_22_HARD_CONTEXT_BUDGET','R2544_22_PASS_SPECIFIC_BUDGET','R2544_22_CORE_MARKET_PROTECTED','R2544_22_PASS1_PASS2_HANDOFF','R2544_23_PASS1_QUESTION_COMPACTION','R2544_23_PASS1_ROUTING_MEMORY_TIGHT','R2544_24_PASS2_QUESTION_COMPACTION','R2544_24_PASS2_RECORD_COMPACTION','R2544_24_PASS2_MEMORY_TIGHT','R2544_25_PASS2_DYNAMIC_RESIDUAL_BUDGET','R2544_25_PASS2_RESIDUAL_QUESTION_TIGHT','R2544_25_PASS2_RESIDUAL_RECORD_TIGHT','R2544_25_PASS2_RESIDUAL_MEMORY_TIGHT','R2544_26_ACTIVE_SYMBOL_LOCAL_L2','R2544_26_SHADOW_MODELED_LIQUIDATION','R2544_26_BEHAVIOR_MEMORY_HARDENING','R2544_26_OSS_PROVENANCE_HARDENING','R2544_26_AUDIT_PROVENANCE_HASHES','R2544_27_BINANCE_RATE_LIMIT_GUARD','R2544_27_BINANCE_429_418_COOLDOWN','R2544_27_BINANCE_WS_PATH_HARDENING','R2544_27_BINANCE_418_MANUAL_RECOVERY_QUARANTINE','R2544_27_BINANCE_RECOVERY_WARMUP','R2544_27_BINANCE_SCANNER_BURST_SMOOTHING','R2544_27_BINANCE_REMOTE_WEIGHT_HEADER_TRUTH','R2544_27_BINANCE_REQUESTS_1M_TELEMETRY','R2544_27E_SCANNER_CANDLE_BOUNDARY_CACHE','R2544_27E_PREMOVE_REUSE','R2544_27E_STREAM_PRIMARY_REST_FALLBACK','R2544_27E_BINANCE_ROUTE_TELEMETRY','R2544_27F_BINANCE_WS_SPLIT_ENDPOINTS','R2544_27F_L2_SNAPSHOT_DISCIPLINE','R2544_27F_L2_CHURN_LEASE','R2544_28_JEV_SEMANTIC_CONSISTENCY','R2544_28_JEV_MANAGEMENT_EXECUTION','R2544_28_LOCAL_L2_CONFIDENCE_MERGE','R2544_28_ADVERSE_REDUCE_RISK','R2544_28_URGENT_POSITION_REVIEW','R2544_28_CAPTURE_TIMING_LEARNING','R2544_29_BURST_SCALP','R2544_29_JEV_BURST_PREAUTH','R2544_29_1S_3S_WS_IGNITION','R2544_29_LONG_SHORT_BURST_SYMMETRY','R2544_29_SEPARATE_BURST_SLOT','R2544_35_SHARED_ADDON_FAIL_CLOSED','R2544_29_ONE_PAUSE_EXCEPTION','R2544_29_BURST_LEARNING','R2544_31_JEV_OFFICE_LEVEL_PARITY','R2544_31_BURST_CHART_CONTEXT','R2544_31_DYNAMIC_FREE_CATALOG','R2544_31_FREE_QUOTA_GUARD','R2544_31_VALIDATED_EVIDENCE','R2544_32_CAUSAL_FAKE_BREAK_EVIDENCE','R2544_32_CLOSED_BODY_TREND_VALIDATION','R2544_32_PROTECTED_9TF_TREND_TRACE','R2544_33_AUTHORITATIVE_FREE_CATALOG','R2544_33_SHARED_WORKER_CHART_EVIDENCE','R2544_33_TASK_SPECIFIC_EVIDENCE_WORKERS','R2544_34_LOSSLESS_MARKET_ROWS','R2544_34_REQUEST_COMPONENT_BUDGET','R2544_35_MANAGEMENT_WIRE_BUDGET','R2544_35_COORDINATED_PROFIT_BUDGET','R2544_35_LEARNING_QUALITY','R2544_35_MOBILE_STATUS_PROJECTION','R2544_35_BURST_FRESH_WARM','R2544_35_JEV_BURST_PROFIT','R2544_37_CAUSAL_PRICE_ACTION','R2544_37_PRICE_ACTION_MEMORY','R2544_38_FVG_LIFECYCLE','R2544_38_FVG_ENTRY_MEMORY','R2544_39_BURST_DATA_RESERVATION','R2544_39_BURST_READINESS_TRACE','R2544_39_BURST_COMPLETE_TRIGGER','R2544_40_SHARED_ATTENTION_COOLDOWN','R2544_40_COVERAGE_BACKLOG_TRUTH','R2544_40_EXCHANGE_EXIT_EVIDENCE','R2544_40_CANONICAL_EXIT_LEARNING','R2544_41_POSITION_CONTEXT_HANDOFF','R2544_41_MIRROR_PRELOAD_PAIR','R2544_36_URGENT_REVIEW_PRIORITY','R2544_233_MANAGEMENT_AUDIT','R2544_233_CLOSED_5M_15M_CURRENT','R2544_233_EXCHANGE_EXIT_PROOF','R2544_233_DERIVATIVE_PACKET_PARITY','R2544_36_FRESH_POSITION_REVIEW','R2544_36_WEIGHTED_FLOW_MASS','R2544_36_BURST_PREAUTH_FEED_WARM','R2544_36_BURST_JEV_TRIGGER','R2544_36_PROFIT_GIVEBACK_TRUTH','R2544_36_CANONICAL_LEARNING_CLOSES','R2544_36_REDUCE_ERROR_PROVENANCE','R2544_36_BURST_DECISION_MEMORY','LIVE_FAIL_CLOSED',...claudeV109.features,...v110.features,...claudeV111.features,...claudeV112.features],featureCompatibility:{OPENCODE_OFFICIAL_FREE_INFERENCE:'BOOTSTRAP_ALIAS_ONLY',LOCAL_OLLAMA_VISION_SINGLE_TF:'FALLBACK_CAPABILITY',VISION_CHART_896X504:'BOOTSTRAP_ALIAS_ONLY',VISION_CHART_640X360:'BOOTSTRAP_ALIAS_ONLY'}});
+      return send(res,200,{ok:true,time:new Date().toISOString(),host:HOST,port:PORT,routerKeyLoaded:!ROUTER_DISABLED,version:'brainhub-pro-1',jevSovereign:{packageVersion:'9.5.114-R2.5.3.2-JEV-SOVEREIGN-5M15M',releaseVersion:'R2542-JEV-TRADER-OFFICE',enabled:true,decisionOwner:'JEV',scannerAuthority:'ATTENTION_ONLY',workerAuthority:'EVIDENCE_ONLY',primaryLanes:['5m','15m'],passLimit:2,autonomousPlanWorkers:false,noScoreThresholds:true,noTwoOfThreeGate:true,noHard15mStrategicVeto:true,experienceMemory:'LIFETIME_AGGREGATE_PLUS_RECENT24_PLUS_JEV_LESSONS_PLUS_CASE_MEMORY',traderCortex:{version:'R2.5.3.4',mode:'LIVE_REASONING_REFERENCE_READ_ONLY'},dynamicKnowledge:{version:'R2.5.3.6',mode:'JEV_VERIFIED_RESILIENT_FREE_RESEARCH_OSS_REFERENCE'},marketContext:{version:'R2.5.3.7',mode:'COMPLETE_CORE_5M15M_PLUS_CONTEXT',entryTiming:'JEV_EXPLICIT',learningTaxonomy:'SETUP_FAMILY_TIMING_EDGE'},liveMirror:{version:'R2.5.4.1',mode:'ATOMIC_PACKET_CHART_TURKISH_STRUCTURAL'},positionManagement:{exitNow:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',partial:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',reduceRisk:'BINDING_REDUCE_ONLY_WHEN_ADVERSE_AND_LIVE_ARMED',protectProfit:'RUNNER_MANAGED',jevProfiles:'PARTIAL_BREAKEVEN_TRAIL_EXECUTABLE',externalPositions:'ADVISORY_ONLY'}},runtimeRelease:RUNTIME_RELEASE,runtimePatch:'R2544.200_ANLIK_OFFICE_CARD',runtimeBuiltBy:RUNTIME_BUILT_BY,binanceRateLimit:binanceRate.status(),featureVersion:claudeV112.featureVersion,builtBy:claudeV112.builtBy,claudeV112Marker:claudeV112.marker,claudeV112Base:claudeV112.baseBranch,claudeV111Marker:claudeV111.marker,claudeV111Base:claudeV111.baseBranch,claudeV111Config:claudeV111.readConfig(),v110FeatureVersion:v110.featureVersion,v110BuiltBy:v110.builtBy,v110Marker:v110.marker,v110Base:v110.base,tradeLanePolicy:v110.tradeLanePolicy,visionProfile:v110.visionProfile,claudeMarker:claudeV109.marker,baseBranch:claudeV109.baseBranch,changesDoc:claudeV109.changesDoc,claudeV109Config:claudeV109.readConfig(),execution:ls.armed?'LIVE_ARMED_PER_ORDER_GRANT_REQUIRED':'ADVISORY_ONLY',live:{configured:ls.liveConfigured,armed:ls.armed,expiresAt:ls.expiresAt},license:licenseGuard.status(),database:'sqlite',router:'9Router',configured:{opencode:(cfg.opencode||[]).length,kiro:(cfg.kiro||[]).length,localVision:local.enabled?local.models.length:0,openRouterJev:jev.localStatus().configured?1:0,total:(cfg.opencode||[]).length+(cfg.kiro||[]).length+(local.enabled?local.models.length:0)},features:['UNIFIED_9TF','CAUSAL_45M','ROLE_ROUTING','FAILED_BREAKOUT_GUARD','CHART_DATA','CHART_PNG_CLEAN','CHART_PNG_ANNOTATED','VISION_COMMITTEE_INPUT','VISION_CAPABILITY_FALLBACK','VISION_PROBE','VISION_PIXEL_PROBE','KIRO_FREE_QUOTA_VISION_OPT_IN','LOCAL_OLLAMA_VISION_FALLBACK','LOCAL_OLLAMA_VISION_16K','LOCAL_OLLAMA_VISION_32K','LOCAL_OLLAMA_VISION_ONLY','LOCAL_OLLAMA_VISION_TWO_STAGE','LOCAL_OLLAMA_VISION_BATCH3','LOCAL_OLLAMA_VISION_BATCH3_ACTIVE','LOCAL_OLLAMA_VISION_SINGLE_TF','LOCAL_OLLAMA_VISION_SINGLE_TF_FALLBACK','LOCAL_OLLAMA_VISION_COMPACT_FINALIZE','LOCAL_OLLAMA_VISION_TF_CONTRACT','LOCAL_OLLAMA_VISION_SPLIT_GLOBAL','LOCAL_OLLAMA_VISION_PROGRESS','LOCAL_OLLAMA_VISION_SEMANTIC_CONTRACT','LOCAL_OLLAMA_VISION_TEXT_REPAIR','LOCAL_OLLAMA_VISION_SLIM_TF_CONTEXT','LOCAL_OLLAMA_VISION_SINGLE_FLIGHT','LOCAL_OLLAMA_VISION_COMPACT_GLOBAL_CONTEXT','LOCAL_OLLAMA_VISION_NARRATIVE_REPAIR','VISION_SEMANTIC_DOWNGRADE','LOCAL_VISION_NO_DUPLICATE_IMAGE_REPAIR','LOCAL_OLLAMA_VISION_DIRECT_PIPELINE','VISION_CORE_LEVEL_DETERMINISTIC_REPAIR','VISION_BOTH_SIDE_TRIGGER_CANDIDATES','JEV_VISION_EVIDENCE_ONLY_NO_PLAN_SCHEMA','OPENROUTER_DPAPI_SECRET','OPENROUTER_JEV_DECISIONS_PROBE','OPENROUTER_JEV_ADVISORY_VETO_GATE','OPENROUTER_JEV_DAILY_BUDGET','OPENROUTER_JEV_SOFT_HARD_BUDGET','OPENROUTER_ACCOUNT_CREDIT_TELEMETRY','ACTIVE_POSITION_9TF_REVIEW','JEV_POSITION_EXIT_JUDGE','BRAIN_LEARNING_SOFT_CONTEXT','ANDROID_TURKISH_DECISION_TEXT','BACKGROUND_VISION_COLLISION_GUARD','VISION_WATCH_NONE_ANTI_CHOKE','USER_PANEL_EXACT_SIZING','VISION_RUNTIME_TRUTH_STATUS','LEADER_STATUS_STALE_SUPPRESSION','LEADER_AUTO_HEALTH_TELEMETRY','LEADER_AUTO_COVERAGE_SCHEDULER','USER_PANEL_EXACT_TOTAL_EXPOSURE','LEADER_APPROVED_ANALYSIS_REUSE','PREJEV_EXECUTION_TELEMETRY','BRAIN_LEARNING_OUTCOME_CONTEXT_ACTIVE','JEV_CORTEX_LIVE_REASONING_ALWAYS_ON','JEV_EXPERIENCE_MEMORY_ALWAYS_ON','JEV_LIFETIME_MEMORY_AGGREGATE','JEV_FREE_MODEL_KNOWLEDGE_RESEARCH','JEV_VERIFIED_DYNAMIC_KNOWLEDGE','JEV_RESEARCH_RETRY_FAILOVER','JEV_CURATED_OSS_REFERENCE_REGISTRY','JEV_CONTEXT_COMPLETE_PACKET','JEV_LIVE_MIRROR_READ_ONLY','JEV_MIRROR_PACKET_CHART_PARITY','JEV_LIVE_MIRROR_FULL_OVERLAYS','R2541_ATOMIC_PACKET_CHART','R2541_CONFIRMED_SWING_TRENDLINES','R2541_PATTERN_GEOMETRY','R2541_TURKISH_OFFICE_UI','R2542_JEV_TRADER_OFFICE','R2542_5M_SCALPER_DESK','R2542_15M_TRADER_DESK','R2542_DESK_PERFORMANCE_TELEMETRY','R2542_TRADE_RELEASE_TAG','ANDROID_REMOTE_EXECUTE_DISABLED_PC_SCHEDULER_ONLY','JEV_SETUP_FAMILY_LEARNING','JEV_EXPLICIT_ENTRY_TIMING','VISION_OB_OTE_FIB_OVERLAYS','JEV_EXIT_NOW_REDUCE_ONLY_BINDING','JEV_PARTIAL_REDUCE_ONLY_BINDING','TARGETED_PRIORITY_UNIVERSE_24','BINANCE_TOP24_GAINER_DISCOVERY','ACCUMULATION_PROXY_DISCOVERY','ANDROID_ATTENTION_SYNC','PLAN_WORKER_ORCHESTRATION','PLAN_WORKER_9ROUTER_TEXT','PLAN_WORKER_9ROUTER_FREE_ONLY','OPENROUTER_FREE_WORKER_SECOND_OPINION','WORKER_VISION_AVOIDANCE_TELEMETRY','PLAN_WORKER_PARALLEL_TIMER','V108_WORKER_ESCALATION_LATCH','V108_CONCRETE_WATCH_CONTRACT','LOCAL_VISION_FREE_QUOTA_FAILOVER','V109_EXPLICIT_FREE_QUOTA_FAILOVER','ANDROID_FULL_TURKISH_STATUS','VISION_CHART_896X504','VISION_SYNTHETIC_ACCURACY_BENCHMARK','VISION_CHART_640X360','VISION_CHART_448X252','KKK_DETAILED_9TF_DIAGNOSTICS','LEADER_DETAIL_PROBE','OPENCODE_OFFICIAL_FREE_INFERENCE','FREE_PROVIDER_DYNAMIC_DISCOVERY','OPENROUTER_FREE_POOL_FAILOVER','PROVIDER_HEALTH_GROUPS','HEADROOM_PORT_COLLISION_GUARD','R2544_19_IMMUTABLE_ENTRY_CASE','R2544_19_OUTCOME_PATH_MEMORY','R2544_19_ANALOG_COUNTEREXAMPLES','R2544_19_MICROSTRUCTURE_EVENTS','R2544_19_DATA_QUALITY_FLAGS','R2544_19_CONTEXT_BUDGETER','R2544_19_OSS_PROVENANCE','R2544_20_PREENTRY_ADVERSE_SELECTION','R2544_20_MULTIWINDOW_FLOW','R2544_20_PARTIAL_DEPTH_PRESSURE','R2544_20_JEV_ENTRY_TIMING_EVIDENCE','R2544_20_OFFICE_TRAP_RISK','R2544_21_SPARSE_FLOW_CONFIDENCE','R2544_21_WINDOW_SAMPLE_WEIGHTING','R2544_21_SHORT_WINDOW_CONFIDENCE','R2544_22_HARD_CONTEXT_BUDGET','R2544_22_PASS_SPECIFIC_BUDGET','R2544_22_CORE_MARKET_PROTECTED','R2544_22_PASS1_PASS2_HANDOFF','R2544_23_PASS1_QUESTION_COMPACTION','R2544_23_PASS1_ROUTING_MEMORY_TIGHT','R2544_24_PASS2_QUESTION_COMPACTION','R2544_24_PASS2_RECORD_COMPACTION','R2544_24_PASS2_MEMORY_TIGHT','R2544_25_PASS2_DYNAMIC_RESIDUAL_BUDGET','R2544_25_PASS2_RESIDUAL_QUESTION_TIGHT','R2544_25_PASS2_RESIDUAL_RECORD_TIGHT','R2544_25_PASS2_RESIDUAL_MEMORY_TIGHT','R2544_26_ACTIVE_SYMBOL_LOCAL_L2','R2544_26_SHADOW_MODELED_LIQUIDATION','R2544_26_BEHAVIOR_MEMORY_HARDENING','R2544_26_OSS_PROVENANCE_HARDENING','R2544_26_AUDIT_PROVENANCE_HASHES','R2544_27_BINANCE_RATE_LIMIT_GUARD','R2544_27_BINANCE_429_418_COOLDOWN','R2544_27_BINANCE_WS_PATH_HARDENING','R2544_27_BINANCE_418_MANUAL_RECOVERY_QUARANTINE','R2544_27_BINANCE_RECOVERY_WARMUP','R2544_27_BINANCE_SCANNER_BURST_SMOOTHING','R2544_27_BINANCE_REMOTE_WEIGHT_HEADER_TRUTH','R2544_27_BINANCE_REQUESTS_1M_TELEMETRY','R2544_27E_SCANNER_CANDLE_BOUNDARY_CACHE','R2544_27E_PREMOVE_REUSE','R2544_27E_STREAM_PRIMARY_REST_FALLBACK','R2544_27E_BINANCE_ROUTE_TELEMETRY','R2544_27F_BINANCE_WS_SPLIT_ENDPOINTS','R2544_27F_L2_SNAPSHOT_DISCIPLINE','R2544_27F_L2_CHURN_LEASE','R2544_28_JEV_SEMANTIC_CONSISTENCY','R2544_28_JEV_MANAGEMENT_EXECUTION','R2544_28_LOCAL_L2_CONFIDENCE_MERGE','R2544_28_ADVERSE_REDUCE_RISK','R2544_28_URGENT_POSITION_REVIEW','R2544_28_CAPTURE_TIMING_LEARNING','R2544_29_BURST_SCALP','R2544_29_JEV_BURST_PREAUTH','R2544_29_1S_3S_WS_IGNITION','R2544_29_LONG_SHORT_BURST_SYMMETRY','R2544_29_SEPARATE_BURST_SLOT','R2544_35_SHARED_ADDON_FAIL_CLOSED','R2544_29_ONE_PAUSE_EXCEPTION','R2544_29_BURST_LEARNING','R2544_31_JEV_OFFICE_LEVEL_PARITY','R2544_31_BURST_CHART_CONTEXT','R2544_31_DYNAMIC_FREE_CATALOG','R2544_31_FREE_QUOTA_GUARD','R2544_31_VALIDATED_EVIDENCE','R2544_32_CAUSAL_FAKE_BREAK_EVIDENCE','R2544_32_CLOSED_BODY_TREND_VALIDATION','R2544_32_PROTECTED_9TF_TREND_TRACE','R2544_33_AUTHORITATIVE_FREE_CATALOG','R2544_33_SHARED_WORKER_CHART_EVIDENCE','R2544_33_TASK_SPECIFIC_EVIDENCE_WORKERS','R2544_34_LOSSLESS_MARKET_ROWS','R2544_34_REQUEST_COMPONENT_BUDGET','R2544_35_MANAGEMENT_WIRE_BUDGET','R2544_35_COORDINATED_PROFIT_BUDGET','R2544_35_LEARNING_QUALITY','R2544_35_MOBILE_STATUS_PROJECTION','R2544_35_BURST_FRESH_WARM','R2544_35_JEV_BURST_PROFIT','R2544_37_CAUSAL_PRICE_ACTION','R2544_37_PRICE_ACTION_MEMORY','R2544_38_FVG_LIFECYCLE','R2544_38_FVG_ENTRY_MEMORY','R2544_39_BURST_DATA_RESERVATION','R2544_39_BURST_READINESS_TRACE','R2544_39_BURST_COMPLETE_TRIGGER','R2544_40_SHARED_ATTENTION_COOLDOWN','R2544_40_COVERAGE_BACKLOG_TRUTH','R2544_40_EXCHANGE_EXIT_EVIDENCE','R2544_40_CANONICAL_EXIT_LEARNING','R2544_41_POSITION_CONTEXT_HANDOFF','R2544_41_MIRROR_PRELOAD_PAIR','R2544_36_URGENT_REVIEW_PRIORITY','R2544_233_MANAGEMENT_AUDIT','R2544_233_CLOSED_5M_15M_CURRENT','R2544_233_EXCHANGE_EXIT_PROOF','R2544_233_DERIVATIVE_PACKET_PARITY','R2544_36_FRESH_POSITION_REVIEW','R2544_36_WEIGHTED_FLOW_MASS','R2544_36_BURST_PREAUTH_FEED_WARM','R2544_36_BURST_JEV_TRIGGER','R2544_36_PROFIT_GIVEBACK_TRUTH','R2544_36_CANONICAL_LEARNING_CLOSES','R2544_36_REDUCE_ERROR_PROVENANCE','R2544_36_BURST_DECISION_MEMORY','LIVE_FAIL_CLOSED',...claudeV109.features,...v110.features,...claudeV111.features,...claudeV112.features],featureCompatibility:{OPENCODE_OFFICIAL_FREE_INFERENCE:'BOOTSTRAP_ALIAS_ONLY',LOCAL_OLLAMA_VISION_SINGLE_TF:'FALLBACK_CAPABILITY',VISION_CHART_896X504:'BOOTSTRAP_ALIAS_ONLY',VISION_CHART_640X360:'BOOTSTRAP_ALIAS_ONLY'}});
     }
     if(req.method==='GET'&&u.pathname==='/openrouter/status'){
       const remote=u.searchParams.get('remote')==='1';
@@ -2164,7 +2166,7 @@ const server=http.createServer(async(req,res)=>{
       return send(res,out?.ok?200:409,out);
     }
     if(req.method==='GET'&&u.pathname==='/live/status'){
-      const report={...live.status(),jevSovereign:{packageVersion:'9.5.114-R2.5.3.2-JEV-SOVEREIGN-5M15M',releaseVersion:'R2542-JEV-TRADER-OFFICE',enabled:true,decisionOwner:'JEV',primaryLanes:['5m','15m'],passLimit:2,workerMode:'JEV_DIRECTED_EVIDENCE_ONLY',experienceMemory:'LIFETIME_AGGREGATE_PLUS_RECENT24_PLUS_JEV_LESSONS_PLUS_CASE_MEMORY',traderCortex:{version:'R2.5.3.4',mode:'LIVE_REASONING_REFERENCE_READ_ONLY'},dynamicKnowledge:{version:'R2.5.3.6',mode:'JEV_VERIFIED_RESILIENT_FREE_RESEARCH_OSS_REFERENCE'},marketContext:{version:'R2.5.3.7',mode:'COMPLETE_CORE_5M15M_PLUS_CONTEXT',entryTiming:'JEV_EXPLICIT',learningTaxonomy:'SETUP_FAMILY_TIMING_EDGE'},liveMirror:{version:'R2.5.4.0',mode:'READ_ONLY_FULL_OVERLAY_PACKET_PARITY'},positionManagement:{exitNow:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',partial:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',reduceRisk:'BINDING_REDUCE_ONLY_WHEN_ADVERSE_AND_LIVE_ARMED',protectProfit:'RUNNER_MANAGED',jevProfiles:'PARTIAL_BREAKEVEN_TRAIL_EXECUTABLE',externalPositions:'ADVISORY_ONLY'}},runtimeRelease:RUNTIME_RELEASE,runtimePatch:'R2544.200_ANLIK_OFFICE_CARD',runtimeBuiltBy:RUNTIME_BUILT_BY,binanceRateLimit:binanceRate.status(),featureVersion:claudeV112.featureVersion,builtBy:claudeV112.builtBy,claudeV112Marker:claudeV112.marker,claudeV111Marker:claudeV111.marker,claudeV111Config:claudeV111.readConfig(),claudeRunner:live.runnerStatus(),claudeFastLane:live.fastLaneStatus(),v110FeatureVersion:v110.featureVersion,v110Marker:v110.marker,tradeLanePolicy:v110.tradeLanePolicy,visionProfile:v110.visionProfile,claudeMarker:claudeV109.marker,claudeV109Config:claudeV109.readConfig(),sizingAuthority:'USER_PANEL_EXACT',userSizing:live.userSizingStatus(),visionAvailability:visionAvailability(),visionProgress:{...localVisionProgress,queueDepth:localVisionQueueDepth,pipelineActive:decisionPipelineActive},jev:jev.localStatus(),openRouterFreeWorker:freeWorker.status(),knowledgeResearch:knowledgeResearch.status(),openRouterBilling:jev.billingSnapshot()};
+      const report={...live.status(),license:licenseGuard.status(),jevSovereign:{packageVersion:'9.5.114-R2.5.3.2-JEV-SOVEREIGN-5M15M',releaseVersion:'R2542-JEV-TRADER-OFFICE',enabled:true,decisionOwner:'JEV',primaryLanes:['5m','15m'],passLimit:2,workerMode:'JEV_DIRECTED_EVIDENCE_ONLY',experienceMemory:'LIFETIME_AGGREGATE_PLUS_RECENT24_PLUS_JEV_LESSONS_PLUS_CASE_MEMORY',traderCortex:{version:'R2.5.3.4',mode:'LIVE_REASONING_REFERENCE_READ_ONLY'},dynamicKnowledge:{version:'R2.5.3.6',mode:'JEV_VERIFIED_RESILIENT_FREE_RESEARCH_OSS_REFERENCE'},marketContext:{version:'R2.5.3.7',mode:'COMPLETE_CORE_5M15M_PLUS_CONTEXT',entryTiming:'JEV_EXPLICIT',learningTaxonomy:'SETUP_FAMILY_TIMING_EDGE'},liveMirror:{version:'R2.5.4.0',mode:'READ_ONLY_FULL_OVERLAY_PACKET_PARITY'},positionManagement:{exitNow:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',partial:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',reduceRisk:'BINDING_REDUCE_ONLY_WHEN_ADVERSE_AND_LIVE_ARMED',protectProfit:'RUNNER_MANAGED',jevProfiles:'PARTIAL_BREAKEVEN_TRAIL_EXECUTABLE',externalPositions:'ADVISORY_ONLY'}},runtimeRelease:RUNTIME_RELEASE,runtimePatch:'R2544.200_ANLIK_OFFICE_CARD',runtimeBuiltBy:RUNTIME_BUILT_BY,binanceRateLimit:binanceRate.status(),featureVersion:claudeV112.featureVersion,builtBy:claudeV112.builtBy,claudeV112Marker:claudeV112.marker,claudeV111Marker:claudeV111.marker,claudeV111Config:claudeV111.readConfig(),claudeRunner:live.runnerStatus(),claudeFastLane:live.fastLaneStatus(),v110FeatureVersion:v110.featureVersion,v110Marker:v110.marker,tradeLanePolicy:v110.tradeLanePolicy,visionProfile:v110.visionProfile,claudeMarker:claudeV109.marker,claudeV109Config:claudeV109.readConfig(),sizingAuthority:'USER_PANEL_EXACT',userSizing:live.userSizingStatus(),visionAvailability:visionAvailability(),visionProgress:{...localVisionProgress,queueDepth:localVisionQueueDepth,pipelineActive:decisionPipelineActive},jev:jev.localStatus(),openRouterFreeWorker:freeWorker.status(),knowledgeResearch:knowledgeResearch.status(),openRouterBilling:jev.billingSnapshot()};
       // R2544.57: the APK also gets the lanes (in tradingMode.run) and a compact İlk 3 summary
       // R2544.78: the phone also gets the balance (15 s cache: the phone's polling adds at most one account read per 15 s)
       if(u.searchParams.get('compact')==='1'){let account=null;try{account=await live.accountSummary({maxAgeMs:15000});}catch(e){account={ok:false,reasons:[String(e?.message||e)]};}
@@ -2209,6 +2211,7 @@ const server=http.createServer(async(req,res)=>{
       if('maxPositions' in p&&!(Number.isInteger(Number(p.maxPositions))&&Number(p.maxPositions)>=1&&Number(p.maxPositions)<=20))bad.push('en çok lot 1-20');
       if('entryMode' in p&&!['SMART_LIMIT','MARKET'].includes(String(p.entryMode)))bad.push('giriş tipi');
       if(bad.length)return send(res,400,{ok:false,error:'SPARTACUS_INVALID: '+bad.join(', ')});
+      if(p.live===true||p.test===true){const lg=licenseGuard.canOpenNewTrades();if(!lg.ok)return send(res,403,{ok:false,error:lg.reason,reasons:[lg.reason],license:licenseGuard.status()});}
       const before=spartacus.readConfig(),after=spartacus.setConfig(p);
       try{store.journal('SPARTACUS_AYAR',null,{before,after,by:body?.source==='APK'?'APK':'OFFICE'});}catch{}
       return send(res,200,spartacus.status());
@@ -2297,6 +2300,8 @@ const server=http.createServer(async(req,res)=>{
     }
     if(req.method==='POST'&&u.pathname==='/live/arm'){
       let body;try{body=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
+      const lg=licenseGuard.canOpenNewTrades();
+      if(!lg.ok)return send(res,403,{ok:false,armed:false,liveAllowed:false,execution:'LIVE_BLOCKED',error:lg.reason,reasons:[lg.reason],license:licenseGuard.status()});
       if(body?.confirm!=='LIVE')return send(res,400,{ok:false,armed:false,liveAllowed:false,execution:'LIVE_BLOCKED',reasons:['EXPLICIT_LIVE_CONFIRMATION_REQUIRED']});
       const out=await live.arm({confirmed:true});
       return send(res,out.ok?200:409,out);
@@ -2307,6 +2312,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='POST'&&u.pathname==='/live/mode'){
       let body;try{body=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
       const want=String(body?.mode||'').toUpperCase();
+      if(want==='LIVE'){const lg=licenseGuard.canOpenNewTrades();if(!lg.ok)return send(res,403,{ok:false,error:lg.reason,reasons:[lg.reason],license:licenseGuard.status()});}
       if(!['LIVE','TEST'].includes(want)||body?.confirm!==want)return send(res,400,{ok:false,reasons:['EXPLICIT_MODE_CONFIRMATION_REQUIRED']});
       const out=await live.setTradingMode({mode:want,startBalance:body?.testBalance,restart:body?.restart===true});
       return send(res,out.ok?200:409,out);
@@ -2327,6 +2333,7 @@ const server=http.createServer(async(req,res)=>{
       let body;try{body=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
       const action=String(body?.action||'').toUpperCase();
       if(!['STOP','START_TEST','PAUSE_TEST','RESET_TEST','GO_LIVE','GO_TEST'].includes(action))return send(res,400,{ok:false,reasons:['RUN_ACTION_INVALID']});
+      if(action==='GO_LIVE'||action==='START_TEST'){const lg=licenseGuard.canOpenNewTrades();if(!lg.ok)return send(res,403,{ok:false,error:lg.reason,reasons:[lg.reason],license:licenseGuard.status()});}
       if(action==='GO_LIVE'&&body?.confirm!=='LIVE')return send(res,400,{ok:false,reasons:['EXPLICIT_LIVE_CONFIRMATION_REQUIRED']});
       if(action==='RESET_TEST'&&body?.confirm!=='TEST')return send(res,400,{ok:false,reasons:['EXPLICIT_MODE_CONFIRMATION_REQUIRED']});
       const out=await live.runControl({action,testBalance:body?.testBalance});
@@ -3008,6 +3015,122 @@ const server=http.createServer(async(req,res)=>{
       let body;try{body=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
       try{return send(res,200,{ok:true,...store.claim(body.eventId,body.owner,body.resource,body.token,body.lineageId||body.eventId)});}catch(e){return send(res,400,{ok:false,error:String(e.message||e)});}
     }
+    if(req.method==='GET'&&u.pathname==='/setup/status'){
+      const ls=live.status(),spCfg=spartacus.readConfig(),licSt=licenseGuard.status();
+      return send(res,200,{
+        ok:true,release:RUNTIME_RELEASE,...licSt,
+        binance:{configured:ls.liveConfigured===true,armed:ls.armed===true,policyOk:ls.policy?.ok===true},
+        openRouter:{...jev.localStatus(),keyFileExists:fs.existsSync(path.join(ROOT,'config','openrouter-api-key.dpapi'))},
+        router:{loaded:!ROUTER_DISABLED,keyFileExists:fs.existsSync(path.join(ROOT,'config','router-key.dpapi'))},
+        tailscaleInstalled:fs.existsSync('C:\\Program Files\\Tailscale\\tailscale.exe'),
+        spartacus:{marginQuote:spCfg.marginQuote,leverage:spCfg.leverage,maxPositions:spCfg.maxPositions,entryMode:spCfg.entryMode,jevEnabled:spCfg.jevEnabled}
+      });
+    }
+    if(req.method==='GET'&&u.pathname==='/setup/system-check'){
+      const check=await licenseGuard.inspectSystemReadiness({root:ROOT});
+      if(check?.measured?.binanceReachable&&check?.measured?.clockDriftMs!==null)licenseGuard.observeExchangeTime(Date.now()-check.measured.clockDriftMs);
+      return send(res,200,check);
+    }
+    if(req.method==='POST'&&u.pathname==='/setup/disable-sleep'){
+      if(process.platform==='win32'){
+        try{
+          const cp=require('child_process');
+          cp.execFileSync('powercfg.exe',['/change','standby-timeout-ac','0'],{windowsHide:true,timeout:5000});
+          cp.execFileSync('powercfg.exe',['/change','hibernate-timeout-ac','0'],{windowsHide:true,timeout:5000});
+        }catch(e){return send(res,500,{ok:false,error:String(e?.message||e).slice(0,120)});}
+      }
+      return send(res,200,{ok:true,readiness:await licenseGuard.inspectSystemReadiness({root:ROOT})});
+    }
+    if(req.method==='POST'&&u.pathname==='/setup/legal-consent'){
+      let body;try{body=JSON.parse(await readBody(req,8192));}catch{return send(res,400,{ok:false,error:'invalid json'});}
+      const out=licenseGuard.acceptLegalConsent(body);
+      if(!out.ok)return send(res,400,out);
+      try{store.journal('LEGAL_CONSENT_ACCEPTED',null,{version:out.legal.version,hwid:licenseGuard.hwid});}catch{}
+      return send(res,200,{...out,status:licenseGuard.status()});
+    }
+    if(req.method==='POST'&&u.pathname==='/setup/license'){
+      let body;try{body=JSON.parse(await readBody(req,16384));}catch{return send(res,400,{ok:false,error:'invalid json'});}
+      const out=await licenseGuard.activateLicense({licenseKey:body?.licenseKey,remoteControlUrl:body?.remoteControlUrl});
+      if(!out.ok)return send(res,400,out);
+      try{store.journal('CLIENT_LICENSE_ACTIVATED',null,{lid:out.status?.license?.lid||null,expiresAt:out.status?.license?.expiresAt||null,hwid:licenseGuard.hwid});}catch{}
+      return send(res,200,out);
+    }
+    if(req.method==='POST'&&u.pathname==='/setup/binance'){
+      let body;try{body=JSON.parse(await readBody(req,8192));}catch{return send(res,400,{ok:false,error:'invalid json'});}
+      if(body?.futuresEnabled!==true||body?.withdrawalsEnabled!==false||body?.ipRestricted!==true){
+        return send(res,400,{ok:false,reasons:['BINANCE_SAFETY_CHECKS_REQUIRED']});
+      }
+      const out=await live.updateCredentials({apiKey:body?.apiKey,apiSecret:body?.apiSecret,source:'SETUP_WIZARD'});
+      body=null;
+      if(!out.ok)return send(res,409,out);
+      const policyPath=path.join(ROOT,'config','live-policy.json');
+      let pol={};try{if(fs.existsSync(policyPath))pol=JSON.parse(fs.readFileSync(policyPath,'utf8').replace(/^\uFEFF/,''));}catch{}
+      const nextPol={
+        armMinutes:Number.isInteger(Number(pol.armMinutes))&&Number(pol.armMinutes)>=5?Number(pol.armMinutes):1440,
+        expectedLeverage:Number.isInteger(Number(pol.expectedLeverage))&&Number(pol.expectedLeverage)>=1?Number(pol.expectedLeverage):15,
+        maxEntryDeviationPct:Number(pol.maxEntryDeviationPct)>0&&Number(pol.maxEntryDeviationPct)<=5?Number(pol.maxEntryDeviationPct):1.5,
+        limits:{
+          maxRiskPctPerTrade:Number(pol.limits?.maxRiskPctPerTrade)>0?Number(pol.limits.maxRiskPctPerTrade):5,
+          maxNotionalPctPerTrade:Number(pol.limits?.maxNotionalPctPerTrade)>0?Number(pol.limits.maxNotionalPctPerTrade):100,
+          maxDailyLossPct:Number(pol.limits?.maxDailyLossPct)>0?Number(pol.limits.maxDailyLossPct):20,
+          maxOpenPositions:Number.isInteger(Number(pol.limits?.maxOpenPositions))&&Number(pol.limits.maxOpenPositions)>=1?Number(pol.limits.maxOpenPositions):5,
+          maxFamilyExposurePct:Number(pol.limits?.maxFamilyExposurePct)>0?Number(pol.limits.maxFamilyExposurePct):100
+        },
+        riskAuthority:pol.riskAuthority==='STRICT_POLICY_CAP'?'STRICT_POLICY_CAP':'USER_PANEL_EXACT',
+        apiPermissions:{configured:true,futuresEnabled:true,withdrawalsEnabled:false,ipRestricted:true}
+      };
+      fs.mkdirSync(path.dirname(policyPath),{recursive:true});
+      fs.writeFileSync(policyPath,JSON.stringify(nextPol,null,2)+'\n','utf8');
+      return send(res,200,{...out,liveConfigured:live.status().liveConfigured===true});
+    }
+    if(req.method==='POST'&&u.pathname==='/setup/openrouter'){
+      let body;try{body=JSON.parse(await readBody(req,8192));}catch{return send(res,400,{ok:false,error:'invalid json'});}
+      const keyStr=String(body?.apiKey||'').trim();body=null;
+      if(!/^sk-or-v1-[A-Za-z0-9_-]{20,}$/.test(keyStr))return send(res,400,{ok:false,error:'OPENROUTER_KEY_FORMAT_INVALID'});
+      try{
+        const vr=await fetch('https://openrouter.ai/api/v1/key',{headers:{authorization:'Bearer '+keyStr},signal:AbortSignal.timeout(12000)});
+        if(!vr.ok)return send(res,409,{ok:false,error:'OPENROUTER_KEY_REJECTED',httpStatus:vr.status});
+      }catch(e){return send(res,503,{ok:false,error:'OPENROUTER_VERIFY_FAILED',detail:String(e?.message||e).slice(0,120)});}
+      const cfgDir=path.join(ROOT,'config');
+      const saveDpapi=(f,val)=>{
+        if(process.platform!=='win32'){fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f,val,'utf8');return;}
+        fs.mkdirSync(path.dirname(f),{recursive:true});
+        const sc=['$p=$env:BH_DPAPI_FILE','$v=[Console]::In.ReadToEnd().Trim()','if($v.Length -lt 8){exit 3}','$s=ConvertTo-SecureString -String $v -AsPlainText -Force','$v=$null','$t=$p+\'.tmp\'','Set-Content -LiteralPath $t -Value ($s | ConvertFrom-SecureString) -Encoding ASCII -NoNewline','Move-Item -LiteralPath $t -Destination $p -Force'].join(';');
+        const out=require('child_process').spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',sc],{input:val,env:{...process.env,PSModulePath:path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','Modules'),BH_DPAPI_FILE:f},encoding:'utf8',windowsHide:true,timeout:10000,maxBuffer:16384});
+        if(out.error||out.status!==0)throw new Error('DPAPI_WRITE_FAILED');
+      };
+      try{saveDpapi(path.join(cfgDir,'openrouter-api-key.dpapi'),keyStr);}catch(e){return send(res,500,{ok:false,error:String(e?.message||e)});}
+      const jevPath=path.join(cfgDir,'jev.json');
+      if(!fs.existsSync(jevPath)){
+        fs.writeFileSync(jevPath,JSON.stringify({enabled:true,model:'typesafe/jev-1.13',decisionsUrl:'https://openrouter.ai/api/alpha/decisions',keyUrl:'https://openrouter.ai/api/v1/key',creditsUrl:'https://openrouter.ai/api/v1/credits',billingCacheMs:300000,mode:'SOVEREIGN_DIRECTOR_5M15M',softBudgetUsd:0,dailyCapUsd:100,timeoutMs:30000,maxPayloadChars:48000,reservePerCallUsd:0.002},null,2)+'\n','utf8');
+      }
+      jev.setCredentials({apiKey:keyStr});
+      freeWorker.setApiKey(keyStr);deskFreeWorker.setApiKey(keyStr);examFreeWorker.setApiKey(keyStr);
+      let probe=null;
+      try{probe=await jev.probe();}catch(e){probe={ok:false,error:String(e?.message||e).slice(0,120)};}
+      try{store.journal('OPENROUTER_KEY_SAVED',null,{probeOk:probe?.ok===true});}catch{}
+      return send(res,200,{ok:true,configured:true,openRouter:jev.localStatus(),probe});
+    }
+    if(req.method==='POST'&&u.pathname==='/setup/router-key'){
+      let body;try{body=JSON.parse(await readBody(req,8192));}catch{return send(res,400,{ok:false,error:'invalid json'});}
+      const rk=String(body?.routerKey||'').trim();body=null;
+      if(!/^[A-Za-z0-9_\-]{16,200}$/.test(rk))return send(res,400,{ok:false,error:'ROUTER_KEY_FORMAT_INVALID'});
+      try{
+        const vr=await fetch('http://127.0.0.1:20128/v1/models',{headers:{authorization:'Bearer '+rk},signal:AbortSignal.timeout(6000)});
+        if(!vr.ok)return send(res,409,{ok:false,error:'ROUTER_KEY_REJECTED',httpStatus:vr.status});
+      }catch(e){return send(res,503,{ok:false,error:'ROUTER_UNREACHABLE',detail:String(e?.message||e).slice(0,120)});}
+      try{
+        const f=path.join(ROOT,'config','router-key.dpapi');
+        if(process.platform!=='win32'){fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f,rk,'utf8');}
+        else{
+          fs.mkdirSync(path.dirname(f),{recursive:true});
+          const sc=['$p=$env:BH_DPAPI_FILE','$v=[Console]::In.ReadToEnd().Trim()','if($v.Length -lt 8){exit 3}','$s=ConvertTo-SecureString -String $v -AsPlainText -Force','$v=$null','$t=$p+\'.tmp\'','Set-Content -LiteralPath $t -Value ($s | ConvertFrom-SecureString) -Encoding ASCII -NoNewline','Move-Item -LiteralPath $t -Destination $p -Force'].join(';');
+          const out=require('child_process').spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',sc],{input:rk,env:{...process.env,PSModulePath:path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','Modules'),BH_DPAPI_FILE:f},encoding:'utf8',windowsHide:true,timeout:10000,maxBuffer:16384});
+          if(out.error||out.status!==0)throw new Error('DPAPI_WRITE_FAILED');
+        }
+      }catch(e){return send(res,500,{ok:false,error:String(e?.message||e)});}
+      return send(res,200,{ok:true,saved:true,restartRecommended:true});
+    }
     return send(res,404,{ok:false,error:'not found'});
   }catch(e){
     log('SERVER '+String(e.stack||e));
@@ -3017,7 +3140,7 @@ const server=http.createServer(async(req,res)=>{
 
 server.listen(PORT,HOST,()=>{
   log('BrainHub listening on http://'+HOST+':'+PORT);
-  if(process.env.BRAINHUB_ANLIK!=='0'&&!process.env.NODE_TEST_CONTEXT){anlik.start().catch(e=>log('ANLIK START FAIL '+String(e?.message||e).slice(0,120)));live.anlikExec?.start?.();spLiveTop3.start().catch(()=>{});spartacus.start();} // R2544.198 gölge hat + R2544.202 yürütücü + R2544.217 SPARTACUS
+  if(process.env.BRAINHUB_ANLIK!=='0'&&!process.env.NODE_TEST_CONTEXT){anlik.start().catch(e=>log('ANLIK START FAIL '+String(e?.message||e).slice(0,120)));live.anlikExec?.start?.();spLiveTop3.start().catch(()=>{});spartacus.start();licenseGuard.startBackgroundSync();} // R2544.198 gölge hat + R2544.202 yürütücü + R2544.217 SPARTACUS + R2544.259 Lisans senkronu
   // CLAUDE_R2544_15_LIQUIDATION_HISTORY: tüm piyasa likidasyon kaydı açılışta başlar (analiz beklemeden birikir).
   try{if(process.env.BRAINHUB_LIQ_HISTORY!=='0'&&!process.env.NODE_TEST_CONTEXT){market.liquidationHistory.start();log('LIQUIDATION_HISTORY started '+JSON.stringify(market.liquidationHistory.health()));}}catch(e){log('LIQUIDATION_HISTORY FAIL '+String(e.message||e));}
 });
@@ -3086,7 +3209,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.258';
+const RUNTIME_RELEASE='R2544.259';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

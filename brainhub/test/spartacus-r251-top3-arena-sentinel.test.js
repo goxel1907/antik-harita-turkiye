@@ -103,7 +103,7 @@ test('R2544.251 buildTop3ArenaPlans unlocks +90% gainers with 1m vurkac stops & 
   assert.equal(plans.length, 2);
   assert.equal(plans[0].lane, 'TOP3_ARENA');
   assert.equal(plans[0].stopBasis, '1M_VURKAC_SWING');
-  assert.ok(plans[0].safeLev >= 30, 'tight 1m vurkac stop should unlock high liquidation-safe leverage, got ' + plans[0].safeLev);
+  assert.ok(plans[0].safeLev >= 17, '1.20% minimum Top-3 structural stop floor unlocks >=17x safe leverage, got ' + plans[0].safeLev);
   assert.equal(computeTop3MaxSafeLeverage(0.006, 25), 25); // respects exchange bracket ceiling
   assert.equal(computeTop3MaxSafeLeverage(0.025), 8); // 21% max 1R risk ceiling on wide 2.5% stop
   assert.ok(plans[0].targetPct >= plans[0].stopPct * 4);
@@ -203,12 +203,12 @@ test('R2544.251 top3ArenaTick dispatches #1 CKBUSDT immediately at coin max safe
   assert.equal(tickRes.dispatched, 'CKBUSDT');
   assert.equal(jevCalls, 1);
   assert.ok(sentPacket.state.record.evidence.top3Arena.active);
-  assert.equal(postedLevs[0], 25); // coin's bracket max safe leverage (higher than panel 13x!)
+  assert.equal(postedLevs[0], 17); // 1.20% min structural stop unlocks 17x safe leverage (higher than panel 13x!)
   const openRows = sp.status().open;
   assert.equal(openRows.length, 2);
   const ckb = openRows.find(x => x.sym === 'CKBUSDT');
   assert.equal(ckb.top3Arena, true);
-  assert.equal(ckb.leverage, 25);
+  assert.equal(ckb.leverage, 17);
 
   // Now test VIP slot reservation directly when only 1 standard lot is open: a 2nd non-Top3 lot must be blocked with SPARTACUS_TOP3_SLOT_RESERVED
   sp._test.lots.delete(ckb.id);

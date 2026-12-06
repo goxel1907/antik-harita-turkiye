@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>JEV-Brain (SPARTACUS) PC Gereksinimleri ve Müşteri Kurulum Rehberi</title>
+<style>
+body{margin:0;background:#0f1115;color:#f4f5f7;font:15px/1.6 "Segoe UI",system-ui,sans-serif}
+.wrap{max-width:960px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:24px;margin:0 0 6px}
+.sub{color:#8b909c;margin-bottom:22px}
+.card{background:#171a21;border:1px solid #2f3542;border-radius:12px;padding:18px 20px;margin-bottom:16px}
+h2{margin:0 0 10px;font-size:18px;color:#6eb2ff}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.box{background:#1e222b;border:1px solid #2f3542;border-radius:10px;padding:14px}
+ul,ol{margin:6px 0 0;padding-left:20px}
+code{background:#0b0d11;padding:2px 6px;border-radius:6px;color:#7ec0ff}
+.warn{border-left:4px solid #e04848;background:#23181b;padding:12px 14px;border-radius:8px;color:#ffd0d0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🚀 JEV-Brain (SPARTACUS R2544.259) Kurulum &amp; PC Gereksinimleri Rehberi</h1>
+  <div class="sub">Tek tıklamalı Windows kurulumu sonrası adım adım güvenli başlangıç kılavuzu</div>
+
+  <div class="card">
+    <h2>1. Bilgisayar (PC) Sistem Gereksinimleri</h2>
+    <div class="grid">
+      <div class="box">
+        <b>Minimum Gereksinimler</b>
+        <ul>
+          <li>Windows 10 / 11 (64-bit)</li>
+          <li>4 çekirdek işlemci</li>
+          <li>8 GB RAM</li>
+          <li>5 GB boş SSD disk alanı</li>
+          <li>Kesintisiz internet bağlantısı</li>
+          <li>Prizde Uyku Modu = <b>Kapalı (Asla)</b></li>
+        </ul>
+      </div>
+      <div class="box">
+        <b>Önerilen (7/24 Kesintisiz Çalışma)</b>
+        <ul>
+          <li>Windows 11 Pro / Home (64-bit)</li>
+          <li>6+ çekirdek modern CPU</li>
+          <li>16 GB+ RAM</li>
+          <li>20 GB+ NVMe SSD</li>
+          <li>25+ Mbps kablolu Ethernet bağlantısı</li>
+          <li>Kesintisiz Güç Kaynağı (UPS) veya mini PC</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2. Kurulum Adımları</h2>
+    <ol>
+      <li><code>JEV-Brain-Kurulum-R2544.259.exe</code> dosyasına sağ tıklayıp <b>Yönetici olarak çalıştır</b>ın (veya çift tıklayın).</li>
+      <li><b>Yasal Uyarılar</b> ve <b>PC Gereksinimleri</b> ekranlarını okuyup onaylayın.</li>
+      <li>Kurulum bittiğinde masaüstünüze kısayollar eklenir ve tarayıcınızda otomatik olarak <code>http://127.0.0.1:8790/kurulum</code> sihirbazı açılır.</li>
+      <li>Sihirbazdaki <b>Cihaz Kodunuzu (JEV-XXXX-XXXX-XXXX)</b> kopyalayıp yöneticinize gönderin ve aldığınız üyelik lisans anahtarını yapıştırın.</li>
+      <li>Sihirbazdaki yönergeleri izleyerek <b>Binance Futures API</b> (Para Çekme = KAPALI) ve <b>OpenRouter (JEV Komutan)</b> hesaplarınızı bağlayın.</li>
+      <li>İlk olarak <b>TEST (Sanal Bakiye)</b> modunda sistemi izleyin; hazır olduğunuzda yalnızca kendi onayınızla <b>CANLI</b> moda geçin.</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>3. Önemli Yasal ve Güvenlik Hatırlatması</h2>
+    <div class="warn">
+      <b>Yatırım Tavsiyesi Değildir:</b> Bu yazılım algoritmik analiz ve emir otomasyon aracıdır; SPK kapsamında yatırım danışmanlığı sunmaz. Kaldıraçlı kripto vadeli işlemler yüksek zarar/sermaye kaybı riski taşır. Tüm API anahtarlarınız yalnızca kendi bilgisayarınızda Windows DPAPI ile şifreli tutulur; Binance API'de <b>Para Çekme iznini daima KAPALI</b> bırakınız.
+    </div>
+  </div>
+</div>
+</body>
+</html>
