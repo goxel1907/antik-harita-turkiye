@@ -13,7 +13,7 @@ const top3Lib = require('./top3-hunter');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 
-const SPARTACUS_VERSION = 'R2544.261-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.262-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -1498,8 +1498,14 @@ function detectPredatorCounterTrap({ frames = null, humanChart = null, chartNow 
     };
   };
   const r5 = scanStopRaid(frames?.['5m']), r15 = scanStopRaid(frames?.['15m']);
-  const bullRaid = r5.bullRaid || r15.bullRaid || (pa.sweeps15m?.long || 0) > 0 || (pa.sweeps5m?.long || 0) > 0;
-  const bearRaid = r5.bearRaid || r15.bearRaid || (pa.sweeps15m?.short || 0) > 0 || (pa.sweeps5m?.short || 0) > 0;
+  const hasRawRaidFrames = (Array.isArray(frames?.['5m']) && frames['5m'].length >= 7)
+    || (Array.isArray(frames?.['15m']) && frames['15m'].length >= 7);
+  const bullRaid = hasRawRaidFrames
+    ? (r5.bullRaid || r15.bullRaid)
+    : ((pa.sweeps15m?.long || 0) > 0 || (pa.sweeps5m?.long || 0) > 0);
+  const bearRaid = hasRawRaidFrames
+    ? (r5.bearRaid || r15.bearRaid)
+    : ((pa.sweeps15m?.short || 0) > 0 || (pa.sweeps5m?.short || 0) > 0);
 
   if (bullRaid && (bidAbsorb || (trades30 >= 10 && buyPct30 !== null && buyPct30 >= 55) || (queueImb !== null && queueImb >= 0.18))) {
     return { triggered: true, side: 'LONG', kind: 'STOP_RAID_RECLAIM', scoreBonus: 18, raidExtremePx: r5.bullExtreme ?? r15.bullExtreme ?? null, summaryTr: 'Alt stop-avı fitili geri alındı + alıcı emilimi' };
@@ -2198,7 +2204,7 @@ function createSpartacus({
     evGate: { evOnly: 0, confidenceOnly: 0, both: 0, passed: 0 },
     jevEntryCalls: 0, jevManageCalls: 0, commanderPreflightBlocks: 0, noSetup15m: 0, barrierLocks: 0, candleEndSkips: 0, institutionalBlocks: 0,
     top3Triggers: 0, top3Entries: 0, top3SlotReserves: 0, runnerCarries: 0, fakeMoveShields: 0, markLagShields: 0,
-    chopCooldownSkips: 0, stopMoveMarkClamps: 0, stopImmediateCloses: 0, weakTightenSkips: 0, entryShieldBlocks: 0
+    chopCooldownSkips: 0, stopMoveMarkClamps: 0, stopImmediateCloses: 0, weakTightenSkips: 0, entryShieldBlocks: 0, unbackedExecExitBlocks: 0
   };
   // Each awaited dependency owns its correlation id. Parallel symbols cannot overwrite a shared stage.
   const operationActive=new Map(),operationFailures=new Map(),tracedErrors=new WeakMap();
@@ -3275,25 +3281,43 @@ function createSpartacus({
                 const curRLot = (finite(lot?.curPct) || 0) / slPctLot;
                 const bestRLot = (finite(lot?.bestPct) || 0) / slPctLot;
                 const pgAct = lot ? computeAdaptiveProfitGuard({ lot, runtime: lotRuntime.get(lot.id) || null, snap: typeof streamSnapshotOf === 'function' ? streamSnapshotOf(lot.sym) : null, now: clock() }) : null;
+                const qLast = posRow?.quoteEvidence?.last || null;
+                const liveSpreadBps = qLast?.bid > 0 && qLast?.ask >= qLast.bid
+                  ? ((qLast.ask - qLast.bid) / ((qLast.ask + qLast.bid) / 2)) * 10000
+                  : finite(lot?.spreadBps);
+                const quoteAgeMs = finite(posRow?.quoteEvidence?.ageMs);
+                const liveL2Usd = finite(posRow?.microContext?.l2DepthUsd);
+                const realExecutionEmergency = Boolean(
+                  posRow?.thesisGuard?.executionEmergency
+                  || lot?.stopAlgoId == null
+                  || (liveSpreadBps !== null && liveSpreadBps >= 12)
+                  || (quoteAgeMs !== null && quoteAgeMs >= 25000)
+                  || (liveL2Usd !== null && liveL2Usd > 0 && liveL2Usd < 4000)
+                );
+                const allowExecExitBypass = act.decision?.choice === 'EXIT_EXECUTION'
+                  && (realExecutionEmergency || curRLot <= -0.32);
                 const lockHold = act.action === 'EXIT_NOW'
                   && lot?.setup === 'JEV_COMMANDER_15M'
                   && posRow?.thesisGuard?.barrierHoldRecommended === true
-                  && act.decision?.choice !== 'EXIT_EXECUTION';
+                  && !allowExecExitBypass;
                 const fakeShakeoutShield = act.action === 'EXIT_NOW'
                   && lot
-                  && act.decision?.choice !== 'EXIT_EXECUTION'
+                  && !allowExecExitBypass
                   && pgAct?.pullbackRegime === 'FAKE_SHAKEOUT'
                   && curRLot >= 0.30
                   && (finite(act.decision?.confidence) ?? 0) < 0.75
                   && !posRow?.thesisGuard?.executionEmergency;
                 const runnerProtectedCarry = act.action === 'EXIT_NOW'
                   && lot?.top3Arena === true
-                  && act.decision?.choice !== 'EXIT_EXECUTION'
+                  && !allowExecExitBypass
                   && (lot.stopPhase === 'BASABAS' || lot.stopPhase === 'IZ_SUREN')
                   && curRLot >= 0.60
                   && (finite(act.decision?.confidence) ?? 0) < 0.68
                   && !posRow?.thesisGuard?.executionEmergency;
                 const prematurePartial = act.action === 'PARTIAL_TP' && lot && !lot.partialDone && curRLot < 0.85 && bestRLot < 0.95;
+                if ((lockHold || fakeShakeoutShield || runnerProtectedCarry) && act.decision?.choice === 'EXIT_EXECUTION') {
+                  telemetry.unbackedExecExitBlocks = (telemetry.unbackedExecExitBlocks || 0) + 1;
+                }
                 if (lockHold) {
                   telemetry.barrierLocks++;
                   await applyJevManage(act.id, 'HOLD', {
@@ -3691,11 +3715,24 @@ function createSpartacus({
         && (Math.abs(belowBps) / 10000) < cand.stopPct * 0.35
         && /\b(?:5m|15m|30m|1h|4h):(?:OB_BULL|FVG_BULL|BREAKER_SUP)/i.test(belowKind))
     );
-    const sideGx = cand.side === 'LONG' ? gx?.L : gx?.S;
+    const sideGx = cand.side === 'LONG' ? (goxelLong ?? gx?.L) : (goxelShort ?? gx?.S);
     const gxAgainst = finite(sideGx?.against) ?? 0;
+    const gxBig = finite(sideGx?.big);
+    const gxProClear = sideGx?.checked === true && sideGx.ok !== false && (gxBig === null || gxBig <= 1);
     const predatorAligned = predatorTrap?.triggered === true && predatorTrap.side === cand.side;
-    const goxelConflict = (gxAgainst >= 3 && !institutionalFootprint.reversalConfirmed && !predatorAligned && (finite(jev.confidence) ?? 0) < 0.72)
-      || (gxAgainst >= 2 && ((!hasContinuationMicro && (finite(jev.confidence) ?? 0) < 0.55) || (takerFlow?.conflictingWindows === true && !strongContinuationMicro && (finite(jev.confidence) ?? 0) < 0.72)));
+    const confVal = finite(jev.confidence) ?? 0;
+    const alignedTfsEarly = cand.side === 'LONG' ? upTfs : downTfs;
+    const oppTfsEarly = cand.side === 'LONG' ? downTfs : upTfs;
+    const liveFlowAligned = meaningful30 && (cand.side === 'LONG' ? flow30BuyPct >= 55 : flow30BuyPct <= 45);
+    const trendBackedEntry = alignedTfsEarly >= 2 && oppTfsEarly <= 1 && !takerFlow?.conflictingWindows;
+    const goxelConflict = confVal < 0.72 && !institutionalFootprint.reversalConfirmed && !predatorAligned && (
+      gxAgainst >= 4
+      || (gxAgainst === 3 && !((trendBackedEntry || gxProClear) && (top3Arena || hasContinuationMicro || liveFlowAligned) && confVal >= 0.46))
+      || (gxAgainst === 2 && (
+        (!hasContinuationMicro && confVal < (alignedTfsEarly >= 2 ? (gxProClear ? 0.42 : 0.48) : 0.65))
+        || (takerFlow?.conflictingWindows === true && !strongContinuationMicro && !trendBackedEntry)
+      ))
+    );
     const committeeOpposed = commVoters >= 2 && commInfo.majority === oppTrain && commApprove === 0
       && !strongContinuationMicro && (finite(jev.confidence) ?? 0) < 0.65;
     const bench15Pp = finite(benchmark?.frames?.['15m']?.excessReturnPp);
@@ -3795,7 +3832,7 @@ function createSpartacus({
     }
     cand.entryContext=commanderEntryContext({cand,jev,evidence});
     await executeApprovedEntry({sym,uRow,cand,signalClosedAt:closedAt,jev,evInfo,
-      gx:cand.side==='LONG'?gx?.L:gx?.S,micro:cand.side==='LONG'?longFlow:shortFlow,
+      gx:sideGx,micro:cand.side==='LONG'?longFlow:shortFlow,
       liq:latestLiq,deriv,comm:committee,entryStyle,levWant:top3Arena?(cand.safeLev??policy.leverage):policy.leverage,commanderPermit});
     return true;
     } finally { commanderBusy = false; }
