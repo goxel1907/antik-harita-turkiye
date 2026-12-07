@@ -68,7 +68,7 @@ function signManifestWithRsa({ privateKey, pubJwk, fields }) {
     pcSizeBytes: 1024,
     pcUpdateUrl: 'https://example.com/update.zip',
     pcSetupExeUrl: '',
-    apkVersion: '9.5.153',
+    apkVersion: '9.5.154',
     apkSha256: '',
     apkUrl: 'https://example.com/app.apk',
     driveFolderUrl: 'https://drive.google.com/drive/folders/abc123xyz000',
@@ -212,7 +212,7 @@ test('R2544.260 (4) mobileStatus projects appUpdate & jev-spartacus build output
       notesTr: 'Ok'
     }
   });
-  assert.equal(m.mobileFeatures, 'R2544.266');
+  assert.equal(m.mobileFeatures, 'R2544.267');
   assert.equal(m.appUpdate.apkVersion, '9.5.150');
   assert.ok(Buffer.byteLength(JSON.stringify(m), 'utf8') < 48000, 'R240 48KB payload cap');
 
@@ -230,8 +230,8 @@ test('R2544.260 (4) mobileStatus projects appUpdate & jev-spartacus build output
   assert.doesNotMatch(updScript, /\r\n/, 'JEV-CLIENT-UPDATE.ps1 must keep LF');
 
   const suiteDir = 'C:\\JEV-Brain\\dist-installer\\jev-spartacus';
-  const setupExe = path.join(suiteDir, '1-Musteri-PC-Kurulum-EXE', 'JEV-Brain-Kurulum-R2544.266.exe');
-  const updZip = path.join(suiteDir, '2-Otomatik-Guncelleme-Merkezi-PC-ve-APK', 'JEV-Brain-Guncelleme-R2544.266.zip');
+  const setupExe = path.join(suiteDir, '1-Musteri-PC-Kurulum-EXE', 'JEV-Brain-Kurulum-R2544.267.exe');
+  const updZip = path.join(suiteDir, '2-Otomatik-Guncelleme-Merkezi-PC-ve-APK', 'JEV-Brain-Guncelleme-R2544.267.zip');
   const manifestFile = path.join(suiteDir, '2-Otomatik-Guncelleme-Merkezi-PC-ve-APK', 'jev-update-manifest.json');
   const pubKeyFile = path.join(rootDir, 'license-public-key.json');
 
@@ -243,8 +243,8 @@ test('R2544.260 (4) mobileStatus projects appUpdate & jev-spartacus build output
   const pub = JSON.parse(fs.readFileSync(pubKeyFile, 'utf8'));
   const verified = verifyUpdateManifest(mf, pub);
   assert.equal(verified.ok, true, 'Real built jev-update-manifest.json must verify against license-public-key.json');
-  assert.equal(verified.payload.pcRelease, 'R2544.266');
-  assert.equal(verified.payload.apkVersion, '9.5.153');
+  assert.equal(verified.payload.pcRelease, 'R2544.267');
+  assert.equal(verified.payload.apkVersion, '9.5.154');
 
   const actualSha = crypto.createHash('sha256').update(fs.readFileSync(updZip)).digest('hex').toUpperCase();
   assert.equal(verified.payload.pcSha256, actualSha, 'Signed manifest SHA-256 must match JEV-Brain-Guncelleme-R2544.260.zip');
