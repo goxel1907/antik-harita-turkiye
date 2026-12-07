@@ -2130,9 +2130,9 @@ const spartacus=createSpartacus({
 live.registerSpartacus(spartacus);
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.265',
-  currentOfficeVersion:'2.5.215-R2544.265-JEV-Brain',
-  currentApkVersion:'9.5.152',
+  currentRelease:'R2544.266',
+  currentOfficeVersion:'2.5.216-R2544.266-JEV-Brain',
+  currentApkVersion:'9.5.153',
   licenseGuard,
   getSafetyState:()=>{
     const ls=live.status(),sp=spartacus?.status?spartacus.status():{};
@@ -3269,7 +3269,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.265';
+const RUNTIME_RELEASE='R2544.266';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

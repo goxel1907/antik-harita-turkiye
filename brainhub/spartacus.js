@@ -13,7 +13,7 @@ const top3Lib = require('./top3-hunter');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 
-const SPARTACUS_VERSION = 'R2544.265-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.266-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -1232,6 +1232,10 @@ function evaluateSettlementAndRolloverRegime({ now = Date.now(), side = null, de
   const s = String(side || '').toUpperCase();
   const paysFunding = (s === 'LONG' && fundPct !== null && fundPct > 0) || (s === 'SHORT' && fundPct !== null && fundPct < 0);
   const adverseFundingPct = paysFunding ? Math.abs(fundPct) : 0;
+  const receivesFunding = (s === 'LONG' && fundPct !== null && fundPct < 0) || (s === 'SHORT' && fundPct !== null && fundPct > 0);
+  const receivedFundingPct = receivesFunding ? Math.abs(fundPct) : 0;
+  const lastSettleAt = realClock ? Math.floor(now / 14_400_000) * 14_400_000 : null;
+  const msSinceSettlement = (lastSettleAt !== null && now >= lastSettleAt) ? (now - lastSettleAt) : null;
   const safeSl = finite(slPct) > 0 ? finite(slPct) : 0.015;
   const fundingCostR = r4((adverseFundingPct / 100) / safeSl);
 
@@ -1245,11 +1249,17 @@ function evaluateSettlementAndRolloverRegime({ now = Date.now(), side = null, de
   } else if (paysFunding && msToFunding !== null && ((msToFunding <= 15 * 60_000 && (adverseFundingPct >= 0.15 || fundingCostR >= 0.12)) || (msToFunding <= 5 * 60_000 && adverseFundingPct >= 0.08))) {
     blockEntry = true;
     reason = 'FONLAMA_KESINTI_KALKANI';
+  } else if (receivesFunding && !reversalBacked && (
+    (msSinceSettlement !== null && msSinceSettlement <= 20 * 60_000 && receivedFundingPct >= 0.30)
+    || (msToFunding !== null && msToFunding <= 35 * 60_000 && receivedFundingPct >= 0.45)
+  )) {
+    blockEntry = true;
+    reason = 'FONLAMA_SONRASI_BOSALTMA_TUZAGI';
   }
   const forceSmartLimit = postDailyOpenStabilizing || (msToFunding !== null && msToFunding <= 10 * 60_000 && Math.abs(fundPct ?? 0) >= 0.05);
   return {
-    inDailyCloseTransition, postDailyOpenStabilizing, msToFunding, fundPct, paysFunding,
-    adverseFundingPct: r4(adverseFundingPct), fundingCostR, blockEntry, reason, forceSmartLimit
+    inDailyCloseTransition, postDailyOpenStabilizing, msToFunding, msSinceSettlement, fundPct, paysFunding, receivesFunding,
+    adverseFundingPct: r4(adverseFundingPct), receivedFundingPct: r4(receivedFundingPct), fundingCostR, blockEntry, reason, forceSmartLimit
   };
 }
 
@@ -3074,7 +3084,10 @@ function createSpartacus({
     const curR = (l.curPct || 0) / l.slPct;
     const lev = finite(l.leverage) || 1;
     const bestRoi = bestPct * lev;
-    const beBuf = Math.max(TRAIL.beFeeBuf, l.slPct * TRAIL.beSlFrac);
+    const spreadPct = Math.max(0, (finite(l.spreadBps) ?? 0) / 10000);
+    const tickPct = (finite(l.tickSize) > 0 && l.entryPrice > 0) ? (finite(l.tickSize) / l.entryPrice) : 0;
+    const frictionExtra = (spreadPct >= 0.0004 || tickPct >= 0.0004) ? (spreadPct * 1.25 + tickPct * 1.50) : 0;
+    const beBuf = Math.max(TRAIL.beFeeBuf + frictionExtra, l.slPct * TRAIL.beSlFrac);
     const snap = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(l.sym) : null;
     const pg = computeAdaptiveProfitGuard({ lot: l, runtime: lotRuntime.get(l.id) || null, snap, now: clock() });
     let lvlPct = null, phase = null;
@@ -3701,6 +3714,23 @@ function createSpartacus({
       block('SPARTACUS_DAILY_CLOSE_ROLLOVER_SHIELD', null, { packedAt });
       return false;
     }
+    const midPxPre = (liveBook?.bid > 0 && liveBook?.ask >= liveBook.bid) ? ((liveBook.bid + liveBook.ask) / 2) : 0;
+    const tickSizePre = finite(symbolInfo?.tickSize) ?? finite(symbolInfo?.instrument?.tickSize);
+    const minTickBps = (tickSizePre !== null && tickSizePre > 0 && midPxPre > 0) ? ((tickSizePre / midPxPre) * 10000) : 0;
+    const allIntrabarScalpPlans = plans.length > 0 && plans.every(p => p.stopBasis === '1M_VURKAC_SWING' || p.stopBasis === '5M_SWING_3BAR');
+    const maxCommanderSpreadBps = allIntrabarScalpPlans ? 9.5 : 10.0;
+    const maxCommanderTickBps = allIntrabarScalpPlans ? 7.5 : 8.5;
+    if (((finite(marketGate?.spreadBps) !== null && marketGate.spreadBps > maxCommanderSpreadBps) || (minTickBps > maxCommanderTickBps && (finite(marketGate?.spreadBps) ?? 0) >= 6.0)) && !predatorTrap.triggered) {
+      uRow.skipReason = 'GENIS_MAKAS_TICK_ENGELI';
+      telemetry.wideSpreadTickBlocks = (telemetry.wideSpreadTickBlocks || 0) + 1;
+      block('SPARTACUS_SPREAD_TOO_WIDE', sym, {
+        spreadBps: marketGate?.spreadBps ?? null,
+        minTickBps: r2(minTickBps),
+        maxCommanderSpreadBps,
+        maxCommanderTickBps
+      });
+      return false;
+    }
     const msLeft15m = (closedAt + 900000) - packedAt;
     if (msLeft15m > 0 && msLeft15m < 75000 && !institutionalFootprint.reversalConfirmed && !predatorTrap.triggered && !realTimeTop3Override) {
       uRow.skipReason = '15M_KAPANIS_BEKLENIYOR';
@@ -3917,16 +3947,48 @@ function createSpartacus({
     );
     const benchAgainstSide = (cand.side === 'LONG' && bench15Pp !== null && bench15Pp <= -0.35)
       || (cand.side === 'SHORT' && bench15Pp !== null && bench15Pp >= 0.35);
-    const structurelessNeutralChop = !top3Arena && !sameSideReversal
+    const hasRichStreamContext = takerFlow?.available === true || deriv?.available === true || committee != null;
+    const unbackedMixedMicroChop = Boolean(sideMicro?.state)
+      && hasRichStreamContext
+      && institutionalFootprint.activeTrainSide !== cand.side
+      && !(commApprove > 0 && commVoters > 0 && commInfo.majority === cand.side && liveFlowAligned)
+      && confVal < 0.68;
+    const structurelessNeutralChop = !sameSideReversal && !predatorAligned
+      && institutionalFootprint.activeTrainSide !== cand.side
+      && !(arenaSignal?.freshRaidReclaim === true)
       && trNow['5m'] === 'MIXED' && trNow['15m'] === 'MIXED' && !chartNow?.closed15m?.break
       && !hasContinuationMicro
-      && (benchAgainstSide || hasOpposing15mFormation || unsweptSameSideLiqMagnet);
-    if (noseToOppositeWall || goxelConflict || committeeOpposed || structurelessNeutralChop || unsweptLiqBait || confirmedOppositeSweep) {
+      && (benchAgainstSide || hasOpposing15mFormation || (!top3Arena && unsweptSameSideLiqMagnet) || unbackedMixedMicroChop);
+    const htfAgainstCand = cand.side === 'SHORT'
+      ? ((trNow['1h'] === 'UP' || trNow['4h'] === 'UP') && !(arenaDist?.postBlowoffDistribution && arenaDist?.bearStructure))
+      : (trNow['1h'] === 'DOWN' || trNow['4h'] === 'DOWN');
+    const rawJevP1R = finite(jev.p1R) ?? 0;
+    const unbackedTop3SweepReversal = top3Arena && arenaSignal?.agent === 'TOP3_LIQ_SWEEP_REVERSAL'
+      && !predatorAligned
+      && (
+        (htfAgainstCand && (!hasContinuationMicro || rawJevP1R < 0.56 || confVal < 0.58))
+        || (cand.stopBasis === '1M_VURKAC_SWING' && !hasContinuationMicro && !(arenaSignal?.freshRaidReclaim === true) && (rawJevP1R < 0.54 || confVal < 0.50))
+      );
+    const unbackedCounter5mSwing = !top3Arena && cand.stopBasis === '5M_SWING_3BAR'
+      && !sameSideReversal && !predatorAligned && !hasContinuationMicro
+      && htfAgainstCand && commVoters > 0 && commApprove === 0 && confVal < 0.65;
+    const unbackedCounterReversal = unbackedTop3SweepReversal || unbackedCounter5mSwing;
+    if (noseToOppositeWall || goxelConflict || committeeOpposed || structurelessNeutralChop || unbackedCounterReversal || unsweptLiqBait || confirmedOppositeSweep) {
       telemetry.entryShieldBlocks++;
-      uRow.skipReason = noseToOppositeWall ? 'TERS_DUVAR_YAKIN' : (goxelConflict ? 'GOXEL_KARSI' : (committeeOpposed ? 'KURUL_KARSI' : (structurelessNeutralChop ? 'YAPISIZ_YATAY_TUZAK' : (confirmedOppositeSweep ? 'TERS_SWEEP_DONUS_ENGELI' : 'LIKIDITE_YEMI_TUZAGI'))));
+      uRow.skipReason = noseToOppositeWall
+        ? 'TERS_DUVAR_YAKIN'
+        : (goxelConflict
+          ? 'GOXEL_KARSI'
+          : (committeeOpposed
+            ? 'KURUL_KARSI'
+            : (structurelessNeutralChop
+              ? 'YAPISIZ_YATAY_TUZAK'
+              : (unbackedCounterReversal
+                ? 'TERS_TREND_ZAYIF_DONUS'
+                : (confirmedOppositeSweep ? 'TERS_SWEEP_DONUS_ENGELI' : 'LIKIDITE_YEMI_TUZAGI')))));
       markGateBlock(uRow.skipReason);
       block('SPARTACUS_ENTRY_SHIELD_BLOCKED', sym, {
-        side: cand.side, noseToOppositeWall, goxelConflict, committeeOpposed, structurelessNeutralChop, unsweptLiqBait, confirmedOppositeSweep,
+        side: cand.side, noseToOppositeWall, goxelConflict, committeeOpposed, structurelessNeutralChop, unbackedCounterReversal, unsweptLiqBait, confirmedOppositeSweep,
         aboveBps, belowBps, gxAgainst, bench15Pp
       });
       return true;
