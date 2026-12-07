@@ -93,7 +93,7 @@ if 'ANDROID_ORDER_INITIATION_DISABLED_PC_ONLY' not in client:
 client = replace(
     client,
     '    public static final String LOCAL_APK_VERSION = "9.5.151";',
-    '    public static final String LOCAL_APK_VERSION = "9.5.154";'
+    '    public static final String LOCAL_APK_VERSION = "9.5.155";'
 )
 
 client = replace(
@@ -185,7 +185,7 @@ client = replace(
     '        String cacheKey = sym + ":" + stf;\n'
     '        long nowMs = System.currentTimeMillis();\n'
     '        JSONObject cached = V95158_CHART_CACHE.get(cacheKey);\n'
-    '        if (cached != null && nowMs - cached.optLong("_cachedAtMs", 0L) < 12000L) return cached;\n'
+    '        if (cached != null && nowMs - cached.optLong("_cachedAtMs", 0L) < 4500L) return cached;\n'
     '        if (c != null && configured(c)) {\n'
     '            try {\n'
     '                JSONObject srv = get(c, "/live/spartacus-chart?symbol=" + sym + "&tf=" + stf + "&bars=64");\n'
@@ -360,26 +360,69 @@ new_refresh = r'''    private String v95158LastSyncLabel = "";
     private String v95158SelectedChartSym = "";
     private String v95158SelectedChartTf = "15m";
     private boolean v95158UserPickedChartSym = false;
+    private int v95158HoverCandleIdx = -1;
+    private String v95158HoverChartKey = "";
+    private final android.os.Handler v95158AutoHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private volatile boolean v95158AutoRunning = false;
+    private volatile boolean v95158SyncBusy = false;
+    private volatile long v95158LastWalletAt = 0L;
+    private volatile long v95158TouchCooldownUntil = 0L;
+    private final Runnable v95158AutoSyncRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!v95158AutoRunning || isFinishing()) return;
+            v95158SyncNow(false);
+            if (v95158AutoRunning) v95158AutoHandler.postDelayed(this, 3500L);
+        }
+    };
 
-    private void v95155ManualRefresh(final android.content.SharedPreferences sp) {
+    private void v95158StartAutoSync() {
+        v95158AutoRunning = true;
+        v95158AutoHandler.removeCallbacks(v95158AutoSyncRunnable);
+        v95158AutoHandler.postDelayed(v95158AutoSyncRunnable, 400L);
+    }
+
+    private void v95158StopAutoSync() {
+        v95158AutoRunning = false;
+        v95158AutoHandler.removeCallbacks(v95158AutoSyncRunnable);
+    }
+
+    private void v95158SyncNow(final boolean manual) {
+        if (!manual && (v95158SyncBusy || !BrainHubClient.configured(this))) return;
+        v95158SyncBusy = true;
         v95132Io.execute(() -> {
             String errTxt = null;
+            boolean syncedOk = false;
             try {
                 BrainHubClient.spartacusFull(this);
-                try { BrainHubClient.realWallet(this); } catch (Throwable ignored) {}
+                long nowSync = System.currentTimeMillis();
+                if (manual || nowSync - v95158LastWalletAt >= 7500L) {
+                    try { BrainHubClient.realWallet(this); v95158LastWalletAt = nowSync; } catch (Throwable ignored) {}
+                }
                 BrainHubClient.liveStatus(this);
                 java.text.SimpleDateFormat fmtSync = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US);
-                v95158LastSyncLabel = "PC eşitlendi • " + fmtSync.format(new java.util.Date());
+                v95158LastSyncLabel = (manual ? "Yenilendi • " : "Canlı 3sn • ") + fmtSync.format(new java.util.Date());
+                syncedOk = true;
             } catch (Throwable errSync) {
                 errTxt = "Yenileme hatası: " + V95113PcTruth.err(errSync);
-                v95158LastSyncLabel = errTxt;
+                if (manual || v95158LastSyncLabel.isEmpty()) v95158LastSyncLabel = errTxt;
+            } finally {
+                v95158SyncBusy = false;
             }
-            final String errToShow = errTxt;
+            final String errToShow = manual ? errTxt : null;
+            final boolean doRedraw = manual || syncedOk;
             runOnUiThread(() -> {
+                if (isFinishing()) return;
                 if (errToShow != null) Toast.makeText(this, errToShow, Toast.LENGTH_SHORT).show();
-                try { v95153InstallSpartacusCard(); } catch (Throwable ignored) {}
+                if (doRedraw && (manual || (v9549CanRebuildUi() && System.currentTimeMillis() >= v95158TouchCooldownUntil))) {
+                    try { v95153InstallSpartacusCard(); } catch (Throwable ignored) {}
+                }
             });
         });
+    }
+
+    private void v95155ManualRefresh(final android.content.SharedPreferences sp) {
+        v95158SyncNow(true);
     }'''
 main = main[:refresh_bounds[0]] + new_refresh + main[refresh_bounds[1]:]
 
@@ -423,7 +466,8 @@ new_open_dialog = r'''    private static int v95158ParseHexColor(String hexStr, 
     private android.view.View v95158CreateOfficeChartCanvas(final String sym, final String initTf, final org.json.JSONObject spState, final int heightDp, final android.widget.TextView crosshairInfoTv) {
         final org.json.JSONObject[] chartHolder = new org.json.JSONObject[] { BrainHubClient.peekCachedOfficeChart(sym, initTf) };
         final String[] tfHolder = new String[] { initTf == null ? "15m" : initTf };
-        final int[] hoverIdx = new int[] { -1 };
+        final String chartKey = sym + ":" + tfHolder[0];
+        final int[] hoverIdx = new int[] { chartKey.equals(v95158HoverChartKey) ? v95158HoverCandleIdx : -1 };
 
         final android.view.View canvasView = new android.view.View(this) {
             final android.graphics.Paint pPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
@@ -674,8 +718,11 @@ new_open_dialog = r'''    private static int v95158ParseHexColor(String hexStr, 
                 float plotR = w * 0.620f;
                 float tx = evTouch.getX();
                 if (tx >= plotL && tx <= plotR) {
+                    v95158TouchCooldownUntil = System.currentTimeMillis() + 2500L;
                     int idx = Math.max(0, Math.min(cArr.length() - 1, (int) (((tx - plotL) / (plotR - plotL)) * cArr.length())));
                     hoverIdx[0] = idx;
+                    v95158HoverChartKey = chartKey;
+                    v95158HoverCandleIdx = idx;
                     org.json.JSONObject cd = cArr.optJSONObject(idx);
                     if (cd != null && crosshairInfoTv != null) {
                         java.text.SimpleDateFormat df = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault());
@@ -689,6 +736,7 @@ new_open_dialog = r'''    private static int v95158ParseHexColor(String hexStr, 
                 }
             } else if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) {
                 hoverIdx[0] = -1;
+                v95158HoverCandleIdx = -1;
                 vTouch.invalidate();
             }
             return false;
@@ -1008,6 +1056,8 @@ new_bespoke_card = r'''    // ==================================================
             v95155CardBg = (android.graphics.drawable.GradientDrawable) card.getBackground();
         }
         card.setVisibility(android.view.View.VISIBLE);
+        final android.widget.ScrollView svKeep = v9544MainScroll();
+        final int keepScrollY = svKeep != null ? svKeep.getScrollY() : 0;
         card.removeAllViews();
 
         if (st.length() == 0 || !st.has("cfg")) {
@@ -1045,6 +1095,7 @@ new_bespoke_card = r'''    // ==================================================
             setupRow2.addView(btnApiSetup, v95158Lp(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f, 0, 6));
             setupRow2.addView(btnUpdSetup, v95158Lp(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f, 0, 0));
             card.addView(setupRow2, v95158Lp(-1, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 6, 0));
+            if (svKeep != null && keepScrollY > 0) { svKeep.scrollTo(0, keepScrollY); svKeep.post(() -> { if (svKeep.getScrollY() != keepScrollY) svKeep.scrollTo(0, keepScrollY); }); }
             return;
         }
 
@@ -1078,7 +1129,7 @@ new_bespoke_card = r'''    // ==================================================
         android.widget.LinearLayout titleCol = new android.widget.LinearLayout(this);
         titleCol.setOrientation(android.widget.LinearLayout.VERTICAL);
         titleCol.addView(text("SPARTACUS", 17f, android.graphics.Color.rgb(243, 247, 255), true));
-        String pcVer = st.optString("version", "R2544.267").replace("-SPARTACUS", "");
+        String pcVer = st.optString("version", "R2544.268").replace("-SPARTACUS", "");
         titleCol.addView(text(pcVer + " · APK " + BrainHubClient.LOCAL_APK_VERSION + (v95158LastSyncLabel.isEmpty() ? "" : " · " + v95158LastSyncLabel), 9.5f, android.graphics.Color.rgb(150, 169, 191), false));
         topBar.addView(titleCol, v95158Lp(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f, 0, 6));
 
@@ -1596,6 +1647,7 @@ new_bespoke_card = r'''    // ==================================================
         if (!err.isEmpty() && !"null".equals(err)) {
             card.addView(text("⚠ " + err, 11f, android.graphics.Color.rgb(248, 113, 113), false), v95158Lp(-1, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 0f, 6, 0));
         }
+        if (svKeep != null && keepScrollY > 0) { svKeep.scrollTo(0, keepScrollY); svKeep.post(() -> { if (svKeep.getScrollY() != keepScrollY) svKeep.scrollTo(0, keepScrollY); }); }
     }'''
 
 # Note: fix accidental `l.optBoolean ? false : false;` leftover before writing!
@@ -1647,6 +1699,21 @@ main = main[:skip_bounds[0]] + new_skip_tr + main[skip_bounds[1]:]
 
 if '// ' + MARKER not in main:
     main = main.rstrip('\n') + '\n// ' + MARKER + '\n'
+main = replace(
+    main,
+    '        // V9549_START_UI_LOOP\n        v9549StartUiLoop();\n',
+    '        // V9549_START_UI_LOOP\n        v9549StartUiLoop();\n        v95158StartAutoSync(); // ' + MARKER + '\n'
+)
+main = replace(
+    main,
+    '        // V9549_STOP_UI_LOOP\n        v9549StopUiLoop();\n',
+    '        // V9549_STOP_UI_LOOP\n        v9549StopUiLoop();\n        v95158StopAutoSync(); // ' + MARKER + '\n'
+)
+main = replace(
+    main,
+    '        try { v9550NormalizeRecentTradeCardPosition(); } catch (Throwable ignored) {}\n    }',
+    '        try { v9550NormalizeRecentTradeCardPosition(); } catch (Throwable ignored) {}\n        try { v95157PurgeLegacyClutter(); } catch (Throwable ignored) {} // ' + MARKER + '\n    }'
+)
 if '// ' + MARKER not in client:
     client = client.rstrip('\n') + '\n// ' + MARKER + '\n'
 
@@ -1654,6 +1721,6 @@ MAIN.write_text(main, encoding='utf-8')
 CLIENT.write_text(client, encoding='utf-8')
 
 build = re.sub(r'versionCode\s+(\d+)', lambda m: 'versionCode ' + str(int(m.group(1)) + 1), build, count=1)
-build = re.sub(r"versionName\s+'[^']+'", "versionName '9.5.154-r2544.267-spartacus-bespoke'", build, count=1)
+build = re.sub(r"versionName\s+'[^']+'", "versionName '9.5.155-r2544.268-spartacus-bespoke'", build, count=1)
 BUILD.write_text(build, encoding='utf-8')
 print(MARKER + '_SOURCE_OK')
