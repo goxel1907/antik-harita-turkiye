@@ -93,7 +93,7 @@ if 'ANDROID_ORDER_INITIATION_DISABLED_PC_ONLY' not in client:
 client = replace(
     client,
     '    public static final String LOCAL_APK_VERSION = "9.5.151";',
-    '    public static final String LOCAL_APK_VERSION = "9.5.153";'
+    '    public static final String LOCAL_APK_VERSION = "9.5.154";'
 )
 
 client = replace(
@@ -1078,7 +1078,7 @@ new_bespoke_card = r'''    // ==================================================
         android.widget.LinearLayout titleCol = new android.widget.LinearLayout(this);
         titleCol.setOrientation(android.widget.LinearLayout.VERTICAL);
         titleCol.addView(text("SPARTACUS", 17f, android.graphics.Color.rgb(243, 247, 255), true));
-        String pcVer = st.optString("version", "R2544.266").replace("-SPARTACUS", "");
+        String pcVer = st.optString("version", "R2544.267").replace("-SPARTACUS", "");
         titleCol.addView(text(pcVer + " · APK " + BrainHubClient.LOCAL_APK_VERSION + (v95158LastSyncLabel.isEmpty() ? "" : " · " + v95158LastSyncLabel), 9.5f, android.graphics.Color.rgb(150, 169, 191), false));
         topBar.addView(titleCol, v95158Lp(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f, 0, 6));
 
@@ -1625,6 +1625,7 @@ new_skip_tr = r'''    private static String v95155SkipTr(String code) {
             case "GENIS_MAKAS_TICK_ENGELI": return "Geniş makas / kademe sürtünme engeli";
             case "YAPISIZ_YATAY_TUZAK": return "Yapısız 5m+15m yatay testere";
             case "TERS_TREND_ZAYIF_DONUS": return "Üst trende karşı zayıf dönüş";
+            case "KARSI_VAKUM_TUZAGI": return "Roket vakumuna karşı zayıf dönüş";
             case "TERS_DUVAR_YAKIN": return "Yakın ters yapısal duvar engeli";
             case "GOXEL_KARSI": return "Goxel çoklu ekran karşı engeli";
             case "TERS_SWEEP_DONUS_ENGELI": return "Ters likidite süpürme dönüş engeli";
@@ -1653,6 +1654,6 @@ MAIN.write_text(main, encoding='utf-8')
 CLIENT.write_text(client, encoding='utf-8')
 
 build = re.sub(r'versionCode\s+(\d+)', lambda m: 'versionCode ' + str(int(m.group(1)) + 1), build, count=1)
-build = re.sub(r"versionName\s+'[^']+'", "versionName '9.5.153-r2544.266-spartacus-bespoke'", build, count=1)
+build = re.sub(r"versionName\s+'[^']+'", "versionName '9.5.154-r2544.267-spartacus-bespoke'", build, count=1)
 BUILD.write_text(build, encoding='utf-8')
 print(MARKER + '_SOURCE_OK')
