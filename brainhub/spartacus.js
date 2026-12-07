@@ -13,7 +13,7 @@ const top3Lib = require('./top3-hunter');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 
-const SPARTACUS_VERSION = 'R2544.264-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.265-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -4559,6 +4559,11 @@ function createSpartacus({
       { id: 'YURUTUCU', rol: 'Akıllı Emir & Kâr Takip Ajanı', durum: lots.size > 0 ? 'POZ_YONETIYOR' : (enabledNow(cfg) && armed() ? 'HAZIR' : 'BEKLEMEDE'), not: `açık ${lots.size}/${cfg.maxPositions} • ${cfg.marginQuote} $ × ${cfg.leverage}x • ${cfg.entryMode}` },
       { id: 'BEYIN', rol: 'Birleşik Otopsi & Öğrenme Beyni', durum: 'AKTIF', not: `${allDig.total.n} Spartacus otopsisi • ${allDig.legacy.top3 + allDig.legacy.zirve5 + allDig.legacy.anlik} arşiv dersi` }
     ];
+    const publicChartRec = rec => {
+      if (!rec || typeof rec !== 'object') return rec;
+      const { frames: _ignoredFrames, ...rest } = rec;
+      return rest;
+    };
     return {
       ok: true, version: SPARTACUS_VERSION, mode, armed: armed() === true,
       activeNow: enabledNow(cfg) && armed() === true, config: cfg, hesap,
@@ -4566,8 +4571,8 @@ function createSpartacus({
       top3Arena: { activeTop3: top3ArenaState.activeTop3, leaderboardSource: top3ArenaState.leaderboardSource, leaderboardAgeMs: top3ArenaState.leaderboardAgeMs, triggersFired: top3ArenaState.triggersFired, jevDispatches: top3ArenaState.jevDispatches, dryPlanSkips: top3ArenaState.dryPlanSkips || 0, lastTickAt: top3ArenaState.lastTickAt, slotReservedForTop3: cfg.maxPositions >= 2 && hasLiveTop3Pool() && ![...lots.values()].some(l => l.top3Arena) },
       gears, agents,
       universe: lastUniverse,
-      lastChart,
-      chartsBySym: Object.fromEntries([...chartsBySym.entries()].slice(0, 18)),
+      lastChart: publicChartRec(lastChart),
+      chartsBySym: Object.fromEntries([...chartsBySym.entries()].slice(0, 18).map(([k, v]) => [k, publicChartRec(v)])),
       committeeTable: { ...(commTable || { healthy: 0, total: 0, models: [] }), lastVote: lastCommittee },
       jevLive: { ...(jevSt || {}), quote: jevQuote, lastVerdict: lastJevVerdict, calls: telemetry.jevCalls, okCalls: telemetry.jevOk, rejects: telemetry.jevRejects },
       knowledge: { total: knowledge.total, usable: knowledge.usable, filteredStubs: knowledge.filteredStubs },

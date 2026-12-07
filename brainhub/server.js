@@ -2130,9 +2130,9 @@ const spartacus=createSpartacus({
 live.registerSpartacus(spartacus);
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.264',
-  currentOfficeVersion:'2.5.214-R2544.264-JEV-Brain',
-  currentApkVersion:'9.5.151',
+  currentRelease:'R2544.265',
+  currentOfficeVersion:'2.5.215-R2544.265-JEV-Brain',
+  currentApkVersion:'9.5.152',
   licenseGuard,
   getSafetyState:()=>{
     const ls=live.status(),sp=spartacus?.status?spartacus.status():{};
@@ -2230,6 +2230,23 @@ const server=http.createServer(async(req,res)=>{
       const before=spartacus.readConfig(),after=spartacus.setConfig(p);
       try{store.journal('SPARTACUS_AYAR',null,{before,after,by:body?.source==='APK'?'APK':'OFFICE'});}catch{}
       return send(res,200,spartacus.status());
+    }
+    if(req.method==='GET'&&u.pathname==='/live/spartacus-chart'){
+      const symbol=String(u.searchParams.get('symbol')||'').trim().toUpperCase();
+      const rawTf=String(u.searchParams.get('tf')||'15m').trim().toLowerCase();
+      const tf=['1m','3m','5m','15m','30m','1h','4h','1d'].includes(rawTf)?rawTf:'15m';
+      const bars=Math.max(32,Math.min(128,Number(u.searchParams.get('bars'))||64));
+      if(!market.validSymbol(symbol))return send(res,400,{ok:false,error:'invalid symbol'});
+      try{
+        const chart=await market.chartContext(symbol,tf,bars);
+        const spOpen=(spartacus.status()?.open||[]).find(p=>String(p?.sym||'').toUpperCase()===symbol)||null;
+        const pos=spOpen?{
+          side:spOpen.side,entryPrice:spOpen.entry,stopPrice:spOpen.stop,takeProfit1:spOpen.target,markPrice:spOpen.curPx,
+          liquidationPrice:(spOpen.liquidation?.available===true&&spOpen.liquidation?.current===true&&spOpen.liquidation?.source==='BINANCE_POSITION_RISK_V3'&&Number(spOpen.liquidation?.liquidationPrice)>0)?spOpen.liquidation.liquidationPrice:null
+        }:{};
+        const model=market.buildPositionChartModel(chart,pos,bars);
+        return send(res,200,{ok:true,symbol,tf,generatedAt:chart.generatedAt||new Date().toISOString(),positionSide:spOpen?.side||null,...model});
+      }catch(e){return send(res,400,{ok:false,error:String(e?.message||e)});}
     }
     if(req.method==='GET'&&u.pathname==='/live/kesif'){
       return send(res,200,live.kesifStatus());
@@ -3252,7 +3269,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.264';
+const RUNTIME_RELEASE='R2544.265';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

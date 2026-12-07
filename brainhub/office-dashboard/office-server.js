@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.214-R2544.264-JEV-Brain';
+const OFFICE_VERSION = '2.5.215-R2544.265-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -40,6 +40,7 @@ const ALLOWED_BRAIN_PATHS = new Set([
   '/live/kesif', // R2544.148 KEŞİF: modellerin kendi tahmini + karne
   '/live/anlik', // R2544.200 ANLIK HAT (gölge): kapılar, JEV/kurul izinleri, Goxel, grafik
   '/live/spartacus', // R2544.217 SPARTACUS: tek ana strateji + birleşik beyin + çift yön yürütme
+  '/live/spartacus-chart', // R2544.265: Office callout grafik verisi (Android + read-only)
   '/setup/status', '/setup/system-check', '/setup/update-status' // R2544.260 kurulum + lisans + PC denetimi + guncelleme
 ]);
 

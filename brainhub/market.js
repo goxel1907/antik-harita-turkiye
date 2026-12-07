@@ -1799,6 +1799,53 @@ function renderChartPng(chart, mode = 'clean', options = {}) {
   return encodePng(outWidth,outHeight,scaled);
 }
 
+// Display-only Office chart model (candles + OB zones + liquidity + position levels) for native APK & SVG parity.
+function buildPositionChartModel(chart, position = {}, maxBars = 64) {
+  const good = v => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+  const limit = Math.max(2, Math.min(128, Number(maxBars) || 64));
+  const candles = (chart?.candles || []).filter(c => ['open', 'high', 'low', 'close'].every(k => good(c[k]))).slice(-limit);
+  if (candles.length < 2) throw new Error('chart candles required');
+  const levels = [];
+  const add = (p, name, color, kind = 'primary') => { if (good(p) && Number(p) > 0) levels.push({ price: Number(p), name, color, kind }); };
+  add(position.entryPrice, 'GİRİŞ', '#edf4ff', 'primary');
+  add(position.stopPrice, 'GÜNCEL SL', '#ff6b79', 'primary');
+  add(position.takeProfit1, 'HEDEF', '#49ddac', 'primary');
+  const last = Number(candles.at(-1).close);
+  add(last, 'SON MUM FİYATI', '#ffd66b', 'primary');
+  add(position.liquidationPrice, 'BORSA LİKİDASYON', '#ff8af0', 'primary');
+  const lo = Math.min(...candles.map(c => Number(c.low)), ...levels.map(l => l.price));
+  const hi = Math.max(...candles.map(c => Number(c.high)), ...levels.map(l => l.price));
+  const pad = Math.max(hi - lo, Math.abs(last) * 0.001) * 0.09, min = lo - pad, max = hi + pad;
+  const ob = chart?.analysis?.orderBlocks || {};
+  const zones = [];
+  for (const [list, bull] of [[ob.bullish, true], [ob.bearish, false]]) {
+    const zone = (Array.isArray(list) ? list : [])
+      .filter(q => !q.broken && good(q.low) && good(q.high) && Number(q.high) >= min && Number(q.low) <= max)
+      .sort((a, b) => Math.abs((Number(a.high) + Number(a.low)) / 2 - last) - Math.abs((Number(b.high) + Number(b.low)) / 2 - last))[0];
+    if (zone) {
+      const color = bull ? '#56c4ee' : '#bd9aff';
+      zones.push({ low: Number(zone.low), high: Number(zone.high), color });
+      add((Number(zone.low) + Number(zone.high)) / 2, bull ? 'ALIM EMİR BLOĞU' : 'SATIŞ EMİR BLOĞU', color, 'study');
+    }
+  }
+  try {
+    const closed = candles.filter(c => c.forming !== true);
+    const ctx = PA.context(closed, closed.length - 1, null, { n: 3, lookback: 64, within: 24 });
+    for (const [q, name, color] of [[ctx.liquidityAbove?.[0], 'ÜST LİKİDİTE', '#ffa66b'], [ctx.liquidityBelow?.[0], 'ALT LİKİDİTE', '#78bfff']]) {
+      if (q && q.price >= min && q.price <= max) add(q.price, name, color, 'study');
+    }
+  } catch {}
+  return {
+    candles: candles.map(c => ({
+      t: Number.isFinite(Number(c.openTime)) ? Number(c.openTime) : null,
+      o: Number(c.open), h: Number(c.high), l: Number(c.low), c: Number(c.close),
+      v: Number(c.volume) || 0, f: c.forming === true
+    })),
+    zones,
+    levels
+  };
+}
+
 // Display-only SVG: browser system fonts stay readable at any zoom. No trading decisions.
 function renderPositionChartSvg(chart, position = {}) {
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
@@ -1910,4 +1957,4 @@ async function globalContext() {
   globalCache = { at: now, result };
   return result;
 }
-module.exports = { compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, cachedRestDepth, cachedRestCvd120, ensureRestL2Depth, cachedRestL2Depth, commanderTradeFlow, globalCacheValid, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };
+module.exports = { compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, cachedRestDepth, cachedRestCvd120, ensureRestL2Depth, cachedRestL2Depth, commanderTradeFlow, globalCacheValid, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, buildPositionChartModel, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };
