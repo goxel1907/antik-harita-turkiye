@@ -14,7 +14,7 @@ const preMoveLib = require('./premove');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 
-const SPARTACUS_VERSION = 'R2544.271-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.272-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -93,6 +93,36 @@ const SETUP_TYPES = ['BREAK_RETEST_15M', 'SWEEP_RECLAIM', 'FIBO_OB_SFP_CONFLUENC
 const STUB_RE = STUB_KNOWLEDGE_RE;
 
 const finite = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };
+// R2544.272 ERKEN İPTAL (kullanıcı 08.12 onayı: "önerin bu ise ve güveniyorsan kur"): işlem +0,2R kâr görmeden −0,5R zarara inerse
+// borsadaki −1R stopu beklemeden kapanır. Ölçüm: gerçek 209 CANLI işlem (02–07.12), 1 dk mum yolu: net +95 $ (iki yarı +29 / +66 $),
+// komşu eşikler −0,4R +103 $, −0,6R +64 $. Kesilen her işlemin "kesilmeseydi" sonucu 4 saate kadar izlenir (erken-iptal-karne.json).
+const ERKEN_IPTAL = { cutR: 0.50, favR: 0.20, maxQuoteAgeMs: 5000, karneMs: 4 * 3600e3, karneCheckMs: 300e3, karneTickMs: 60e3, karneKeep: 500 };
+function erkenIptalGerekli(l, now = Date.now()) {
+  if (!l || l.status !== 'OPEN' || !(finite(l.slPct) > 0) || l.partialDone === true) return false;
+  if (!(finite(l.priceAt) > 0) || now - l.priceAt > ERKEN_IPTAL.maxQuoteAgeMs) return false;
+  const bestR = (finite(l.bestPct) || 0) / l.slPct, curR = (finite(l.curPct) ?? 0) / l.slPct;
+  return bestR < ERKEN_IPTAL.favR && curR <= -ERKEN_IPTAL.cutR;
+}
+// Kesilen işlemde plan (ilk stop / hedef) hangisine önce değerdi? Aynı mumda ikisi birden: HEDEF sayılır (kuralın lehine yazmamak için).
+function erkenIptalSonuc(it, klines, now = Date.now(), maxMs = ERKEN_IPTAL.karneMs) {
+  if (!it || !Array.isArray(klines)) return null;
+  const L = it.side === 'LONG', e = finite(it.entry), st = finite(it.stop), tg = finite(it.target), q = finite(it.qty), from = Math.floor(it.exitAt / 60000) * 60000;
+  if (!(e > 0 && st > 0 && tg > 0 && q > 0)) return { sonuc: 'VERI_YOK', farkUsd: null };
+  const gross = px => (L ? px - e : e - px) * q;
+  let last = null, lastAt = null;
+  for (const k of klines) {
+    const ot = finite(k?.[0]), hi = finite(k?.[2]), lo = finite(k?.[3]), cl = finite(k?.[4]);
+    if (ot === null || ot < from || hi === null || lo === null) continue;
+    if (ot - it.exitAt > maxMs) break;
+    const hitT = L ? hi >= tg : lo <= tg, hitS = L ? lo <= st : hi >= st;
+    const dk = Math.max(0, Math.round((ot - it.exitAt) / 60000));
+    if (hitT) return { sonuc: 'HEDEF', dk, planGrossUsd: Math.round(gross(tg) * 1e4) / 1e4, farkUsd: Math.round(((finite(it.grossUsd) || 0) - gross(tg)) * 1e4) / 1e4 };
+    if (hitS) return { sonuc: 'STOP', dk, planGrossUsd: Math.round(gross(st) * 1e4) / 1e4, farkUsd: Math.round(((finite(it.grossUsd) || 0) - gross(st)) * 1e4) / 1e4 };
+    last = cl; lastAt = ot;
+  }
+  if (now - it.exitAt >= maxMs && last !== null) return { sonuc: 'ACIK', dk: Math.round((lastAt - it.exitAt) / 60000), planGrossUsd: Math.round(gross(last) * 1e4) / 1e4, farkUsd: Math.round(((finite(it.grossUsd) || 0) - gross(last)) * 1e4) / 1e4 };
+  return null;
+}
 const r4 = v => Number.isFinite(Number(v)) ? Number(Number(v).toFixed(4)) : null;
 const r2 = v => Number.isFinite(Number(v)) ? Number(Number(v).toFixed(2)) : null;
 const rPx = v => { const n = finite(v); if (n === null) return null; const a = Math.abs(n); return Number(n.toFixed(a > 0 && a < 0.1 ? 6 : a < 10 ? 4 : 2)); };
@@ -2536,6 +2566,14 @@ function createSpartacus({
   let cfg = readConfig(root);
   const brain = createSpartacusBrain({ dataDir, clock });
   const alphaStore = createShadowAndRegretStore({ dataDir, clock });
+  // R2544.272 erken iptal karnesi (kalıcı): bekleyen = sonucu henüz belli olmayan kesimler, biten = kesilmeseydi ne olacağı belli olanlar
+  const erkenKarne = { pending: [], done: [], lastTickAt: -Infinity };
+  const erkenKarneFile = dataDir ? path.join(dataDir, 'spartacus', 'erken-iptal-karne.json') : null;
+  if (erkenKarneFile) try { const j = JSON.parse(fs.readFileSync(erkenKarneFile, 'utf8')); if (Array.isArray(j.pending)) erkenKarne.pending = j.pending.slice(-50); if (Array.isArray(j.done)) erkenKarne.done = j.done.slice(-ERKEN_IPTAL.karneKeep); } catch {}
+  function saveErkenKarne() {
+    if (!erkenKarneFile) return;
+    try { fs.mkdirSync(path.dirname(erkenKarneFile), { recursive: true }); fs.writeFileSync(erkenKarneFile + '.tmp', JSON.stringify({ version: 'R2544.272', kural: ERKEN_IPTAL, pending: erkenKarne.pending, done: erkenKarne.done.slice(-ERKEN_IPTAL.karneKeep) })); fs.renameSync(erkenKarneFile + '.tmp', erkenKarneFile); } catch {}
+  }
   const lots = new Map(), inflight = new Set(), inflightNonTop3 = new Set(), cooldown = new Map(), lastCloseOutcome = new Map(), lastProfitCloseByMode = new Map(), stopHistoryBySym = new Map(), rejectedSignals = new Map(), recentDecisions = [];
   let filters = { at: 0, map: null }, hedge = { at: 0, mode: null, v: false };
   let timers = [], scanning = false, managing = false, arenaTicking = false, commanderBusy = false, lastPosCheck = 0, lastTop3UniAt = -Infinity, lastError = null;
@@ -2555,7 +2593,7 @@ function createSpartacus({
     evGate: { evOnly: 0, confidenceOnly: 0, both: 0, passed: 0 },
     jevEntryCalls: 0, jevManageCalls: 0, commanderPreflightBlocks: 0, noSetup15m: 0, barrierLocks: 0, candleEndSkips: 0, institutionalBlocks: 0,
     top3Triggers: 0, top3Entries: 0, top3SlotReserves: 0, runnerCarries: 0, fakeMoveShields: 0, markLagShields: 0,
-    chopCooldownSkips: 0, top3EskiKilitGirisleri: 0, stopMoveMarkClamps: 0, stopImmediateCloses: 0, weakTightenSkips: 0, entryShieldBlocks: 0, unbackedExecExitBlocks: 0
+    chopCooldownSkips: 0, top3EskiKilitGirisleri: 0, erkenIptal: 0, stopMoveMarkClamps: 0, stopImmediateCloses: 0, weakTightenSkips: 0, entryShieldBlocks: 0, unbackedExecExitBlocks: 0
   };
   // Each awaited dependency owns its correlation id. Parallel symbols cannot overwrite a shared stage.
   const operationActive=new Map(),operationFailures=new Map(),tracedErrors=new WeakMap();
@@ -2676,6 +2714,35 @@ function createSpartacus({
   }
   const call = (m, ep, params, signed = true) => observeOperation(m+' '+ep,params?.symbol||null,()=>exchangeResponse(m, ep, { params, credentials: credentials(), signed }));
   const hasCommanderPending = () => pendingUnreadable || commanderPending.size > 0 || commanderInflight.size > 0;
+  // R2544.272 erken iptal karnesi: kesilen işlemin sonrası Binance 1 dk mumlarıyla (imzasız, herkese açık) dakikada en çok bir kez, kesim başına 5 dk'da bir okunur.
+  async function erkenKarneTick(now = clock()) {
+    if (!erkenKarne.pending.length || now - erkenKarne.lastTickAt < ERKEN_IPTAL.karneTickMs) return false;
+    erkenKarne.lastTickAt = now; let changed = false;
+    for (const it of [...erkenKarne.pending]) {
+      const age = now - it.exitAt;
+      if (age < ERKEN_IPTAL.karneMs && now - (it.lastCheckAt || it.exitAt) < ERKEN_IPTAL.karneCheckMs) continue;
+      it.lastCheckAt = now; changed = true;
+      let k = null;
+      try { k = await call('GET', '/fapi/v1/klines', { symbol: it.sym, interval: '1m', startTime: String(Math.floor(it.exitAt / 60000) * 60000), limit: '250' }, false); } catch {}
+      const res = Array.isArray(k) ? erkenIptalSonuc(it, k, now) : (age > ERKEN_IPTAL.karneMs + 3600e3 ? { sonuc: 'VERI_YOK', farkUsd: null } : null);
+      if (!res) continue;
+      erkenKarne.pending = erkenKarne.pending.filter(x => x.id !== it.id);
+      const { lastCheckAt, ...rest } = it; erkenKarne.done.push({ ...rest, ...res, cozuldu: now });
+      while (erkenKarne.done.length > ERKEN_IPTAL.karneKeep) erkenKarne.done.shift();
+    }
+    if (changed) saveErkenKarne();
+    return changed;
+  }
+  function erkenIptalStatus() {
+    const d = erkenKarne.done.filter(x => x.sonuc === 'STOP' || x.sonuc === 'HEDEF' || x.sonuc === 'ACIK');
+    const sum = d.reduce((a, x) => a + (finite(x.farkUsd) || 0), 0);
+    return { kural: `+${ERKEN_IPTAL.favR}R görmeden −${ERKEN_IPTAL.cutR}R olursa kapat`, cutR: ERKEN_IPTAL.cutR, favR: ERKEN_IPTAL.favR,
+      kesilen: erkenKarne.done.length + erkenKarne.pending.length, bekleyen: erkenKarne.pending.length, cozulen: d.length,
+      stopOlacakti: d.filter(x => x.sonuc === 'STOP').length, hedefeGidecekti: d.filter(x => x.sonuc === 'HEDEF').length, acikKaldi: d.filter(x => x.sonuc === 'ACIK').length,
+      netEtkiUsd: Math.round(sum * 100) / 100,
+      son: erkenKarne.done.slice(-5).reverse().map(x => ({ sym: x.sym, side: x.side, at: x.exitAt, gercekUsd: x.grossUsd, sonuc: x.sonuc, dk: x.dk ?? null, farkUsd: x.farkUsd })),
+      not: 'Fark = gerçek kesim sonucu − kesilmeseydi plan sonucu (ilk stop ya da hedef, 4 saate kadar). Artı ise erken iptal kazandırdı. Komisyon iki durumda da aynı sayıldı.' };
+  }
 
   function writeOrders(file, collection) {
     try {
@@ -3306,6 +3373,13 @@ function createSpartacus({
       lastProfitCloseByMode.set(l.mode || modeNow(), { at: now, sym: l.sym, netUsd: rec.netUsd, rMult });
     }
     if (why === 'STOP') recordStopHistory(l.sym, l.mode, l.side, now);
+    if (why === 'ERKEN_IPTAL') { // R2544.272: kesilmeseydi ne olacaktı? karnesi
+      telemetry.erkenIptal = (telemetry.erkenIptal || 0) + 1;
+      erkenKarne.pending.push({ id: l.id, mode: l.mode, sym: l.sym, side: l.side, entry: l.entryPrice, stop: rec.initialStop, target: rec.target, qty: rec.qty,
+        exitAt: now, exitPx: rPx(exit), grossUsd: r4(gross), netUsd: r4(net), riskUsd: r4(riskUsd), mfeR: rec.mfeR, maeR: rec.maeR, dogrulandi: fillsVerified });
+      while (erkenKarne.pending.length > 50) erkenKarne.pending.shift();
+      saveErkenKarne();
+    }
     saveOpen();
     if (dir) try { fs.appendFileSync(path.join(dir, 'spartacus-' + new Date(now).toISOString().slice(0, 10) + '.jsonl'), JSON.stringify(rec) + '\n'); } catch {}
     const lesson = brain.record(rec);
@@ -3559,6 +3633,7 @@ function createSpartacus({
           await closeLot(l, 'STOP').catch(() => null);
           continue;
         }
+        if (erkenIptalGerekli(l, clock())) { await closeLot(l, 'ERKEN_IPTAL').catch(() => null); continue; } // R2544.272
         // R2544.221/R2544.267: +1.20R (Top-3 +1.35R) veya >=+0.95R tepe sonrası belirgin kinematik hız tükenişinde otomatik kısmi kâr al!
         const bestRNow = l.slPct > 0 ? (l.bestPct || 0) / l.slPct : 0;
         const curRNow = l.slPct > 0 ? (l.curPct || 0) / l.slPct : 0;
@@ -4843,6 +4918,7 @@ function createSpartacus({
       cfg = readConfig(root);
       const now = clock();
       top3ArenaState.lastTickAt = now;
+      try { await erkenKarneTick(now); } catch {} // R2544.272
 
       if (lots.size && typeof streamSnapshotOf === 'function') {
         for (const l of [...lots.values()]) {
@@ -4862,6 +4938,7 @@ function createSpartacus({
                 await closeLot(l, 'STOP').catch(() => null);
                 continue;
               }
+              if (erkenIptalGerekli(l, clock())) { await closeLot(l, 'ERKEN_IPTAL').catch(() => null); continue; } // R2544.272
               const bestRNow = l.slPct > 0 ? (l.bestPct || 0) / l.slPct : 0;
               const curRNow = l.slPct > 0 ? (l.curPct || 0) / l.slPct : 0;
               const autoTargetR = l.top3Arena ? TOP3_TRAIL.autoPartialAtR : TRAIL.autoPartialAtR;
@@ -5172,6 +5249,7 @@ function createSpartacus({
       brainAdvisories: lastBrain?.advisories ?? brain.buildAdvisories({ mode }),
       lastBrain,
       archiveSummary: brain.archiveSummary(),
+      erkenIptal: erkenIptalStatus(), // R2544.272
       license: licenseGuard && typeof licenseGuard.status === 'function' ? licenseGuard.status() : null,
       lastError
     };
@@ -5182,11 +5260,11 @@ function createSpartacus({
     hasCommanderPending,
     hasCommanderExposure: () => hasCommanderPending() || [...lots.values()].some(l=>l.setup==='JEV_COMMANDER_15M'),
     readConfig: () => readConfig(root), setConfig: patch => { cfg = writeConfig(root, patch); return cfg; },
-    _test: { waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
+    _test: { erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
   };
 }
 
-module.exports = { spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
+module.exports = { ERKEN_IPTAL, erkenIptalGerekli, erkenIptalSonuc, spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
   parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext,
   commanderChartNow, buildCommanderPlans, buildTop3ArenaPlans, computeTop3MaxSafeLeverage, detectTop3DistributionRegime, evaluateTop3ArenaSignal, scoreCommanderOpportunity, enrichCommanderGoxel,
   scoreEarlyTop3Ignition, detectPredatorCounterTrap, computeVolatilePulseKinematics, computeMicropriceSignal, computePositioningTrapMatrix, computeInstitutionalFootprint, computeThesisGuard, computeAdaptiveProfitGuard, evaluateSettlementAndRolloverRegime, createLiveTop3Feed, createShadowAndRegretStore,

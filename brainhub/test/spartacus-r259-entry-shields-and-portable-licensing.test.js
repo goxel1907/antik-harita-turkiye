@@ -343,7 +343,7 @@ test('R2544.259 (4) Portable C# Admin EXE interop, Legal Consent, Clock-Rollback
 });
 
 test('R2544.259 (5) Onboarding /kurulum HTML, version identity, LF line endings & built setup.exe verification', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.271-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.272-SPARTACUS');
   const rootDir = path.join(__dirname, '..');
   const setupHtml = fs.readFileSync(path.join(rootDir, 'office-dashboard', 'public', 'setup.html'), 'utf8');
   assert.match(setupHtml, /Minimum PC Gereksinimleri/);
