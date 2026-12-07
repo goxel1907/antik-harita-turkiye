@@ -93,7 +93,7 @@ if 'ANDROID_ORDER_INITIATION_DISABLED_PC_ONLY' not in client:
 client = replace(
     client,
     '    public static final String LOCAL_APK_VERSION = "9.5.151";',
-    '    public static final String LOCAL_APK_VERSION = "9.5.152";'
+    '    public static final String LOCAL_APK_VERSION = "9.5.153";'
 )
 
 client = replace(
@@ -1078,7 +1078,7 @@ new_bespoke_card = r'''    // ==================================================
         android.widget.LinearLayout titleCol = new android.widget.LinearLayout(this);
         titleCol.setOrientation(android.widget.LinearLayout.VERTICAL);
         titleCol.addView(text("SPARTACUS", 17f, android.graphics.Color.rgb(243, 247, 255), true));
-        String pcVer = st.optString("version", "R2544.265").replace("-SPARTACUS", "");
+        String pcVer = st.optString("version", "R2544.266").replace("-SPARTACUS", "");
         titleCol.addView(text(pcVer + " · APK " + BrainHubClient.LOCAL_APK_VERSION + (v95158LastSyncLabel.isEmpty() ? "" : " · " + v95158LastSyncLabel), 9.5f, android.graphics.Color.rgb(150, 169, 191), false));
         topBar.addView(titleCol, v95158Lp(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f, 0, 6));
 
@@ -1603,6 +1603,47 @@ new_bespoke_card = new_bespoke_card.replace('                boolean isT3 = l.op
 
 main = main[:card_bounds[0]] + new_bespoke_card + main[card_bounds[1]:]
 
+skip_bounds = method_bounds(main, '    private static String v95155SkipTr(')
+if not skip_bounds:
+    raise RuntimeError(f'{MARKER} v95155SkipTr bounds not found')
+
+new_skip_tr = r'''    private static String v95155SkipTr(String code) {
+        if (code == null || code.isEmpty() || "null".equals(code)) return "beklemede";
+        switch (code) {
+            case "STOP_OUT_OF_LIMITS": return "Stop çok geniş (geçildi)";
+            case "TOP3_AJAN_BEKLENIYOR": return "Top-3 anlık tetik bekliyor";
+            case "MIKRO_TUZAK_RISKI": return "Mikro tuzak kalkanı";
+            case "BALINA_AKISINA_KARSI": return "Balina / 5m+15m akış kilidi";
+            case "MM_DAGITIM_TUZAGI": return "Dağıtım tuzağı engeli";
+            case "ZIRVE_YORULMA_TUZAGI": return "24s zirve yorulma / tavan engeli";
+            case "GUN_KAPANISI_GECIS_KALKANI":
+            case "SPARTACUS_DAILY_CLOSE_ROLLOVER_SHIELD": return "03:00 gün kapanışı geçiş kalkanı";
+            case "FONLAMA_KESINTI_KALKANI":
+            case "SPARTACUS_SETTLEMENT_OR_FUNDING_SHIELD": return "Fonlama kesintisi kalkanı";
+            case "ASIRI_FONLAMA_SIKISMA_TUZAGI": return "Aşırı ters fonlama sıkışma engeli";
+            case "FONLAMA_SONRASI_BOSALTMA_TUZAGI": return "Fonlama sonrası boşaltma tuzağı";
+            case "GENIS_MAKAS_TICK_ENGELI": return "Geniş makas / kademe sürtünme engeli";
+            case "YAPISIZ_YATAY_TUZAK": return "Yapısız 5m+15m yatay testere";
+            case "TERS_TREND_ZAYIF_DONUS": return "Üst trende karşı zayıf dönüş";
+            case "TERS_DUVAR_YAKIN": return "Yakın ters yapısal duvar engeli";
+            case "GOXEL_KARSI": return "Goxel çoklu ekran karşı engeli";
+            case "TERS_SWEEP_DONUS_ENGELI": return "Ters likidite süpürme dönüş engeli";
+            case "LIKIDITE_YEMI_TUZAGI": return "Alınmamış likidite yemi tuzağı";
+            case "KURUMSAL_TERS_DONUS": return "Kurumsal ters dönüş kalkanı";
+            case "NEGATIF_EV": return "EV < +0.05R engeli";
+            case "JEV_BEKLE": return "JEV bekle dedi";
+            case "JEV_YOK": return "JEV yanıtı yok";
+            case "TOP3_SLOT_AYRILDI": return "1 slot Top-3 için ayrıldı";
+            case "SPARTACUS_15M_REENTRY_COOLDOWN": return "Stop sonrası 15dk soğuma";
+            case "RET_SOGUMA": return "Aynı mum ret soğuması";
+            case "15M_MUM_YENILENDI": return "15dk mum yenilendi";
+            case "KURULUM_BEKLENIYOR":
+            case "SPARTACUS_NO_SETUP": return "Yapı / kurulum taranıyor";
+            default: return code.replace("SPARTACUS_", "").replace('_', ' ');
+        }
+    }'''
+main = main[:skip_bounds[0]] + new_skip_tr + main[skip_bounds[1]:]
+
 if '// ' + MARKER not in main:
     main = main.rstrip('\n') + '\n// ' + MARKER + '\n'
 if '// ' + MARKER not in client:
@@ -1612,6 +1653,6 @@ MAIN.write_text(main, encoding='utf-8')
 CLIENT.write_text(client, encoding='utf-8')
 
 build = re.sub(r'versionCode\s+(\d+)', lambda m: 'versionCode ' + str(int(m.group(1)) + 1), build, count=1)
-build = re.sub(r"versionName\s+'[^']+'", "versionName '9.5.152-r2544.265-spartacus-bespoke'", build, count=1)
+build = re.sub(r"versionName\s+'[^']+'", "versionName '9.5.153-r2544.266-spartacus-bespoke'", build, count=1)
 BUILD.write_text(build, encoding='utf-8')
 print(MARKER + '_SOURCE_OK')

@@ -800,7 +800,7 @@ workflows:
           python3 "$CM_BUILD_DIR/futures15m_alarm/v95158_r2544_265_spartacus_bespoke_chart_ui.py"
           python3 "$CM_BUILD_DIR/futures15m_alarm/test_spartacus_bespoke_chart_ui.py"
           grep -q 'V95158_R2544_265_SPARTACUS_BESPOKE_CHART_UI' /tmp/futures15m-build/Futures15mAlarm/app/src/main/java/com/futuresalarm/app/MainActivity.java
-          grep -q "versionName '9.5.152-r2544.265-spartacus-bespoke'" /tmp/futures15m-build/Futures15mAlarm/app/build.gradle
+          grep -q "versionName '9.5.153-r2544.266-spartacus-bespoke'" /tmp/futures15m-build/Futures15mAlarm/app/build.gradle
           if grep -q 'post(c, "/live/execute", intent, true)\|post(c, "/live/burst"' /tmp/futures15m-build/Futures15mAlarm/app/src/main/java/com/futuresalarm/app/BrainHubClient.java; then
             echo 'R2544_265_SPARTACUS_BESPOKE_ANDROID_ORDER_INITIATION_FORBIDDEN'
             exit 1
