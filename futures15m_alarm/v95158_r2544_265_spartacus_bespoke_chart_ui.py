@@ -600,7 +600,7 @@ new_open_dialog = r'''    private static int v95158ParseHexColor(String hexStr, 
                 java.util.Arrays.sort(order, (idxA, idxB) -> Double.compare(lvlNum.get(idxB)[0], lvlNum.get(idxA)[0]));
 
                 float boxH = Math.min(dp(26), Math.max(dp(19), (volB - plotT - dp(8)) / Math.max(1, order.length) - dp(2)));
-                float boxStep = boxH + dp(2.2f);
+                float boxStep = boxH + getResources().getDisplayMetrics().density * 2.2f;
                 float nextY = plotT;
                 for (int oi = 0; oi < order.length; oi++) {
                     int idx = order[oi];

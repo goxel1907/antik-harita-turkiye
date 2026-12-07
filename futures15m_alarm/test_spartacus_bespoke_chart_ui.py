@@ -1,6 +1,7 @@
 """R2544.265 generated Java source checks for APK 9.5.152 bespoke SPARTACUS UI & Office callout chart."""
 from pathlib import Path
 import os
+import re
 import sys
 import unittest
 
@@ -55,6 +56,8 @@ class SpartacusBespokeChartUiTests(unittest.TestCase):
         shadow_test.c = self.c
         shadow_test.g = self.g
         shadow_test.test_no_lambda_variable_shadowing_in_main_or_client()
+        self.assertIsNone(re.search(r'\bdp\s*\(\s*[^)]*(?:\d+\.\d+|\d+[fFdD]\b)', self.m))
+        self.assertIsNone(re.search(r'\bdp\s*\(\s*[^)]*(?:\d+\.\d+|\d+[fFdD]\b)', self.c))
 
 
 if __name__ == '__main__':
