@@ -14,7 +14,7 @@ const preMoveLib = require('./premove');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 
-const SPARTACUS_VERSION = 'R2544.268-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.269-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -1850,17 +1850,18 @@ function detectPredatorCounterTrap({ frames = null, humanChart = null, chartNow 
   if (bearRaid && !(trades30 >= 15 && buyPct30 !== null && buyPct30 > 58) && (askAbsorb || (trades30 >= 10 && buyPct30 !== null && buyPct30 <= 45) || (queueImb !== null && queueImb <= -0.18))) {
     return { triggered: true, side: 'SHORT', kind: 'STOP_RAID_RECLAIM', scoreBonus: 18, raidExtremePx: r5.bearExtreme ?? r15.bearExtreme ?? null, summaryTr: 'Üst stop-avı fitili geri alındı + satıcı emilimi' };
   }
-  if (wsLongLiq >= 4500 && wsLongLiq > wsShortLiq * 1.6 && (bidAbsorb || (buyPct30 !== null && buyPct30 >= 57)) && (oiDelta === null || oiDelta <= 0.08)) {
+  if (wsLongLiq >= 4500 && wsLongLiq > wsShortLiq * 1.6 && (bidAbsorb || (trades30 >= 15 && buyPct30 !== null && buyPct30 >= 57)) && (oiDelta === null || oiDelta <= 0.08)) {
     return { triggered: true, side: 'LONG', kind: 'FORCED_LIQ_EXHAUSTION', scoreBonus: 18, raidExtremePx: null, summaryTr: 'Zorunlu LONG likidasyon süpürmesi sonrası dönüş akışı' };
   }
-  if (wsShortLiq >= 4500 && wsShortLiq > wsLongLiq * 1.6 && (askAbsorb || (buyPct30 !== null && buyPct30 <= 43)) && (oiDelta === null || oiDelta <= 0.08)) {
+  if (wsShortLiq >= 4500 && wsShortLiq > wsLongLiq * 1.6 && (askAbsorb || (trades30 >= 15 && buyPct30 !== null && buyPct30 <= 43)) && (oiDelta === null || oiDelta <= 0.08)) {
     return { triggered: true, side: 'SHORT', kind: 'FORCED_LIQ_EXHAUSTION', scoreBonus: 18, raidExtremePx: null, summaryTr: 'Zorunlu SHORT likidasyon sıkıştırması sonrası satıcı dönüşü' };
   }
+  const trades120 = finite(w120?.trades) ?? 0;
   const hasTrapDir = dir => traps.some(t => String(t?.direction ?? t?.[3] ?? '').toUpperCase() === dir && (finite(t?.barsAgo ?? t?.[6]) ?? 0) <= 2);
-  if ((String(longFlow?.trapReason || '').includes('RESISTANCE_WALL_PULLED') || hasTrapDir('DOWN')) && buyPct120 !== null && buyPct120 <= 47 && buyPct30 !== null && buyPct30 >= 58) {
+  if ((String(longFlow?.trapReason || '').includes('RESISTANCE_WALL_PULLED') || hasTrapDir('DOWN')) && trades30 >= 20 && trades120 >= 60 && buyPct120 !== null && buyPct120 <= 47 && buyPct30 !== null && buyPct30 >= 58) {
     return { triggered: true, side: 'LONG', kind: 'FAKE_BREAKOUT_CVD_TRAP', scoreBonus: 18, raidExtremePx: null, summaryTr: 'Sahte aşağı kırılım CVD tuzağı (satıcı tükendi, 30s alıcı üstün)' };
   }
-  if ((String(shortFlow?.trapReason || '').includes('SUPPORT_WALL_PULLED') || hasTrapDir('UP')) && buyPct120 !== null && buyPct120 >= 53 && buyPct30 !== null && buyPct30 <= 42) {
+  if ((String(shortFlow?.trapReason || '').includes('SUPPORT_WALL_PULLED') || hasTrapDir('UP')) && trades30 >= 20 && trades120 >= 60 && buyPct120 !== null && buyPct120 >= 53 && buyPct30 !== null && buyPct30 <= 42) {
     return { triggered: true, side: 'SHORT', kind: 'FAKE_BREAKOUT_CVD_TRAP', scoreBonus: 18, raidExtremePx: null, summaryTr: 'Sahte yukarı kırılım CVD tuzağı (alıcı tükendi, 30s satıcı üstün)' };
   }
   return { triggered: false, side: null, kind: null, scoreBonus: 0, raidExtremePx: null, summaryTr: null };
@@ -1909,12 +1910,14 @@ function computeInstitutionalFootprint({ chartNow = null, humanChart = null, der
   let regime = 'NEUTRAL_FOOTPRINT', favorableSide = null, activeTrainSide = null, trapAgainstSide = null, reversalConfirmed = false;
   const upBias = upTfCount >= 3 || (tr['5m'] === 'UP' && tr['15m'] === 'UP');
   const downBias = downTfCount >= 3 || (tr['5m'] === 'DOWN' && tr['15m'] === 'DOWN');
+  const pos15Fp = finite(pa.range15PosPct);
+  const allowQueueBullRev = queueImb !== null && queueImb >= 0.25 && (pos15Fp === null || pos15Fp < 80) && (buyPct120 === null || buyPct120 >= 50);
   const allowBullRev = downBias
     ? ((bidAbsorb || resistPulled) && buyPct30 !== null && buyPct30 >= 57)
-    : (bidAbsorb || resistPulled || (buyPct30 !== null && buyPct30 >= 56) || (queueImb !== null && queueImb >= 0.25));
+    : (bidAbsorb || resistPulled || (buyPct30 !== null && buyPct30 >= 56) || allowQueueBullRev);
   const allowBearRev = upBias
     ? ((askAbsorb || supportPulled) && buyPct30 !== null && buyPct30 <= 43 && (oiDelta === null || oiDelta <= -0.15))
-    : (askAbsorb || supportPulled || (buyPct30 !== null && buyPct30 <= 44) || (oiDelta !== null && oiDelta <= -0.18));
+    : (askAbsorb || supportPulled || (buyPct30 !== null && buyPct30 <= 44) || (oiDelta !== null && oiDelta <= -0.18 && (buyPct30 === null || buyPct30 <= 50)));
 
   if ((bullSweep || wsLongLiq > wsShortLiq * 1.5 + 5000) && allowBullRev) {
     regime = 'MM_STOP_HUNT_REVERSAL_LONG'; favorableSide = 'LONG'; reversalConfirmed = true;
@@ -4009,7 +4012,7 @@ function createSpartacus({
     const allIntrabarScalpPlans = plans.length > 0 && plans.every(p => p.stopBasis === '1M_VURKAC_SWING' || p.stopBasis === '5M_SWING_3BAR');
     const maxCommanderSpreadBps = allIntrabarScalpPlans ? 9.5 : 10.0;
     const maxCommanderTickBps = allIntrabarScalpPlans ? 7.5 : 8.5;
-    if (((finite(marketGate?.spreadBps) !== null && marketGate.spreadBps > maxCommanderSpreadBps) || (minTickBps > maxCommanderTickBps && (finite(marketGate?.spreadBps) ?? 0) >= 6.0)) && !predatorTrap.triggered) {
+    if ((finite(marketGate?.spreadBps) !== null && marketGate.spreadBps > maxCommanderSpreadBps) || (minTickBps > maxCommanderTickBps && (finite(marketGate?.spreadBps) ?? 0) >= 6.0)) {
       uRow.skipReason = 'GENIS_MAKAS_TICK_ENGELI';
       telemetry.wideSpreadTickBlocks = (telemetry.wideSpreadTickBlocks || 0) + 1;
       block('SPARTACUS_SPREAD_TOO_WIDE', sym, {
@@ -4178,14 +4181,40 @@ function createSpartacus({
       && (finite(uRow?.chg24) ?? 0) >= 65
       && aboveBps !== null && aboveBps > 0 && (aboveBps / 10000) < cand.stopPct * 1.10
       && ((flow120Trades >= 80 && flow120BuyPct !== null && flow120BuyPct < 53.5) || (commVoters >= 3 && commApprove === 0 && (flow30BuyPct ?? 50) < 66));
-    if (againstWhaleTrain || intoMmTrap || againstConfirmedReversal || shortIntoRocket || longIntoWaterfall || longIntoBlowoffCeiling) {
+    const bench15Pp = finite(benchmark?.frames?.['15m']?.excessReturnPp);
+    const range15PosNow = finite(ev?.humanChart?.paCore?.range15PosPct);
+    const m15DirNow = String(ev?.humanChart?.wicksAndTraps?.m15Candle?.dir || '').toUpperCase();
+    const exhaustedRangeExtremeConflict = !sameSideReversal && !pullbackResumptionBacked && (
+      (cand.side === 'LONG'
+        && range15PosNow !== null && range15PosNow >= 82
+        && m15DirNow === 'BEAR'
+        && bench15Pp !== null && bench15Pp <= -0.35
+        && oi5mNow !== null && oi5mNow <= -0.15
+        && (flow120BuyPct === null || flow120BuyPct < 50)
+        && (flow30BuyPct === null || flow30BuyPct < 55)
+        && !bidAbsorbNow)
+      || (cand.side === 'SHORT'
+        && range15PosNow !== null && range15PosNow <= 18
+        && m15DirNow === 'BULL'
+        && bench15Pp !== null && bench15Pp >= 0.35
+        && oi5mNow !== null && oi5mNow <= -0.15
+        && (flow120BuyPct === null || flow120BuyPct > 50)
+        && (flow30BuyPct === null || flow30BuyPct > 45)
+        && !askAbsorbNow)
+    );
+    const opposingLiveTakerSurge = meaningful30 && confVal >= 0.30 && confVal < 0.72 && (
+      (cand.side === 'LONG' && flow30BuyPct <= 42 && !bidAbsorbNow)
+      || (cand.side === 'SHORT' && flow30BuyPct >= 58 && !askAbsorbNow)
+    );
+    if (againstWhaleTrain || intoMmTrap || againstConfirmedReversal || shortIntoRocket || longIntoWaterfall || longIntoBlowoffCeiling || exhaustedRangeExtremeConflict || opposingLiveTakerSurge) {
       telemetry.institutionalBlocks++;
-      uRow.skipReason = intoMmTrap ? 'MM_DAGITIM_TUZAGI' : (againstConfirmedReversal ? 'KURUMSAL_TERS_DONUS' : (longIntoBlowoffCeiling ? 'ZIRVE_YORULMA_TUZAGI' : 'BALINA_AKISINA_KARSI'));
+      uRow.skipReason = intoMmTrap ? 'MM_DAGITIM_TUZAGI' : (againstConfirmedReversal ? 'KURUMSAL_TERS_DONUS' : ((longIntoBlowoffCeiling || exhaustedRangeExtremeConflict) ? 'ZIRVE_YORULMA_TUZAGI' : (opposingLiveTakerSurge ? 'ANLIK_AKIS_TERS_BOSALTMA' : 'BALINA_AKISINA_KARSI')));
       markGateBlock(uRow.skipReason);
       block('SPARTACUS_INSTITUTIONAL_FLOW_CONFLICT', sym, {
         side: cand.side, regime: institutionalFootprint.regime, buyPct30: flow30BuyPct ?? institutionalFootprint.buyPct30,
         buyPct120: institutionalFootprint.buyPct120, oiDelta5mPct: institutionalFootprint.oiDelta5mPct, upTfs, downTfs,
-        aboveBps, commApprove, commVoters, longIntoBlowoffCeiling, againstConfirmedReversal
+        aboveBps, commApprove, commVoters, longIntoBlowoffCeiling, exhaustedRangeExtremeConflict, range15PosNow, m15DirNow, bench15Pp,
+        againstConfirmedReversal, opposingLiveTakerSurge
       });
       return true;
     }
@@ -4215,7 +4244,11 @@ function createSpartacus({
     const gxAgainst = finite(sideGx?.against) ?? 0;
     const gxBig = finite(sideGx?.big);
     const gxProClear = sideGx?.checked === true && sideGx.ok !== false && (gxBig === null || gxBig <= 1);
-    const predatorAligned = predatorTrap?.triggered === true && predatorTrap.side === cand.side;
+    const forming15Chg = finite(chartNow?.forming15m?.changePct);
+    const waterfallAgainstCand = (cand.side === 'LONG' && forming15Chg !== null && forming15Chg <= -2.5 && flow120Trades >= 80 && flow120BuyPct !== null && flow120BuyPct < 45)
+      || (cand.side === 'SHORT' && forming15Chg !== null && forming15Chg >= 2.5 && flow120Trades >= 80 && flow120BuyPct !== null && flow120BuyPct > 55);
+    const predatorAligned = predatorTrap?.triggered === true && predatorTrap.side === cand.side
+      && !(waterfallAgainstCand && predatorTrap.kind === 'FORCED_LIQ_EXHAUSTION');
     const chartForms = Array.isArray(ev?.humanChart?.formations) ? ev.humanChart.formations : [];
     const hasConfForm = (sideWanted, re) => chartForms.some(f => (f?.tf === '5m' || f?.tf === '15m') && f?.side === sideWanted && f?.status === 'CONFIRMED' && re.test(String(f?.name || '')));
     const confirmedOppositeSweep = confVal < 0.72 && !sameSideReversal && !predatorAligned && !strongContinuationMicro && (
@@ -4225,7 +4258,6 @@ function createSpartacus({
     const distShortConfirmedEarly = cand.side === 'SHORT' && ((arenaDist?.postBlowoffDistribution === true && (downTfs >= 1 || freshShortFlow)) || (trNow['5m'] === 'DOWN' && trNow['15m'] === 'DOWN'));
     const liveFlowAligned = meaningful30 && (cand.side === 'LONG' ? flow30BuyPct >= 55 : flow30BuyPct <= 45);
     const trendBackedEntry = alignedTfsEarly >= 2 && oppTfsEarly <= 1 && !takerFlow?.conflictingWindows;
-    const bench15Pp = finite(benchmark?.frames?.['15m']?.excessReturnPp);
     const top3LeaderTrendBacked = top3Arena === true
       && alignedTfsEarly >= 2 && oppTfsEarly === 0
       && (bench15Pp === null || bench15Pp >= -0.15)
@@ -4367,11 +4399,15 @@ function createSpartacus({
     const effectiveEvMinR = strictShortGate ? Math.max(policy.evMinR, 0.12) : policy.evMinR;
     const alignedTfs = cand.side === 'LONG' ? upTfs : downTfs;
     const oppTfs = cand.side === 'LONG' ? downTfs : upTfs;
+    const live30OpposesCand = meaningful30 && (cand.side === 'LONG' ? flow30BuyPct < 50 : flow30BuyPct > 50);
+    const commSupportsAPlus = commVoters === 0 || (commVoters === 1 ? commApprove > 0 : commApprove * 2 >= commVoters);
     const aPlusEdgeVerified = !strictShortGate
+      && !waterfallAgainstCand
+      && !live30OpposesCand
       && (alignedTfs >= 1 || sameSideReversal || predatorAligned || distShortConfirmed)
       && p1R >= 0.52 && evR >= 0.10
       && (sideOppScore >= 82 || top3Arena || predatorAligned || distShortConfirmed)
-      && (commVoters === 0 || commApprove > 0);
+      && commSupportsAPlus;
     const liveConfFloor = (alignedTfs === 0 && oppTfs >= 1 && !sameSideReversal && !predatorAligned && !distShortConfirmed)
       ? 0.45
       : (hasRichLiveStreams ? (modeNow() === 'LIVE' ? (strictShortGate ? 0.46 : (aPlusEdgeVerified ? 0.30 : 0.42)) : (strictShortGate ? 0.38 : 0.30)) : 0.04);
