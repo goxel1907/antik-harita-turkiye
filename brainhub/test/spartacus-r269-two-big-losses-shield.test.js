@@ -229,7 +229,7 @@ async function runLiveScenario({
 }
 
 test('R2544.269 (1) RIVERUSDT Replay: blocks 13:18 dump-into-fill LONG #2 (33.78% 30s buyers) while keeping 13:03 winner LONG #1 open', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.269-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.270-SPARTACUS');
   const now = Date.parse('2026-12-07T10:18:24Z');
   const pxRiver2 = 0.5688;
   const fRiver = {
@@ -377,7 +377,7 @@ test('R2544.269 (2) AZTECUSDT Replay: blocks 8.94bps coarse tick even on FORCED_
   // Case B: Fine tick (0.000001) + -4.705% forming15m waterfall + 120s 40.49% + Kurul WAIT (1/4) + conf=0.30 -> blocked!
   const resWaterfall = await runLiveScenario({ ...commonAz, tickSize: 0.000001 });
   assert.equal(resWaterfall.ordersSent, 0, 'Waterfall + Kurul WAIT (1/4) + conf=0.30 must NOT open even on fine tick');
-  assert.ok(['NEGATIF_EV', 'LIKIDITE_YEMI_TUZAGI'].includes(resWaterfall.skipReason), 'unexpected skipReason=' + resWaterfall.skipReason);
+  assert.ok(['NEGATIF_EV', 'LIKIDITE_YEMI_TUZAGI', 'VAKUM_SONDU_GEC_GIRIS'].includes(resWaterfall.skipReason), 'unexpected skipReason=' + resWaterfall.skipReason);
 });
 
 test('R2544.269 (3) Blocks ESPORTS SHORT against 80.13% 30s buyers, preserves ESP/SKYAI/MET winners, and keeps altin-baslangic-R2544.267 intact', async () => {

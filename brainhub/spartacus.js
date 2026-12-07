@@ -14,7 +14,7 @@ const preMoveLib = require('./premove');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 
-const SPARTACUS_VERSION = 'R2544.269-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.270-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -2536,7 +2536,7 @@ function createSpartacus({
   let cfg = readConfig(root);
   const brain = createSpartacusBrain({ dataDir, clock });
   const alphaStore = createShadowAndRegretStore({ dataDir, clock });
-  const lots = new Map(), inflight = new Set(), inflightNonTop3 = new Set(), cooldown = new Map(), lastCloseOutcome = new Map(), stopHistoryBySym = new Map(), rejectedSignals = new Map(), recentDecisions = [];
+  const lots = new Map(), inflight = new Set(), inflightNonTop3 = new Set(), cooldown = new Map(), lastCloseOutcome = new Map(), lastProfitCloseByMode = new Map(), stopHistoryBySym = new Map(), rejectedSignals = new Map(), recentDecisions = [];
   let filters = { at: 0, map: null }, hedge = { at: 0, mode: null, v: false };
   let timers = [], scanning = false, managing = false, arenaTicking = false, commanderBusy = false, lastPosCheck = 0, lastTop3UniAt = -Infinity, lastError = null;
   let lastUniverse = [], lastChart = null, lastCommittee = null, lastJevVerdict = null, lastBrain = null;
@@ -2622,14 +2622,25 @@ function createSpartacus({
     stopHistoryBySym.set(sym, arr.slice(-20));
   }
   for (const rec of brain.all()) {
-    if (!rec?.sym || rec.why !== 'STOP') continue;
+    if (!rec?.sym) continue;
     const t = Date.parse(rec.exitAt || '') || 0;
-    if (t > 0 && clock() - t <= 21600e3) {
-      recordStopHistory(rec.sym, rec.mode || null, rec.side || null, t);
-      if (t > (cooldown.get(rec.sym) || 0)) {
-        cooldown.set(rec.sym, t);
-        lastCloseOutcome.set(rec.sym, { at: t, why: 'STOP', rMult: rec.rMultiple ?? null, side: rec.side || null, mode: rec.mode || null });
-      }
+    if (!(t > 0 && clock() - t <= 21600e3)) continue;
+    const recMode = rec.mode || null;
+    const recR = finite(rec.rMultiple);
+    const recNet = finite(rec.netUsd);
+    const recMfe = finite(rec.mfeR);
+    const prevSym = lastCloseOutcome.get(rec.sym);
+    if (!prevSym || t >= prevSym.at) {
+      lastCloseOutcome.set(rec.sym, { at: t, why: rec.why || null, rMult: recR, mfeR: recMfe, netUsd: recNet, side: rec.side || null, mode: recMode });
+    }
+    if ((recR !== null && recR >= 0.35) || (recNet !== null && recNet >= 2.0)) {
+      const mKey = recMode || 'LIVE';
+      const prevWin = lastProfitCloseByMode.get(mKey);
+      if (!prevWin || t >= prevWin.at) lastProfitCloseByMode.set(mKey, { at: t, sym: rec.sym, netUsd: recNet, rMult: recR });
+    }
+    if (rec.why === 'STOP') {
+      recordStopHistory(rec.sym, recMode, rec.side || null, t);
+      if (t > (cooldown.get(rec.sym) || 0)) cooldown.set(rec.sym, t);
     }
   }
   function symbolCooldownInfo(sym, wantSide = null, isTop3Cand = false, nowMs = clock()) {
@@ -2644,7 +2655,8 @@ function createSpartacus({
     const prevOut = lastCloseOutcome.get(sym);
     const sameModePrev = !prevOut?.mode || prevOut.mode === mode;
     const sameSideStop = sameModePrev && prevOut?.why === 'STOP' && (!wantSide || !prevOut?.side || prevOut.side === wantSide);
-    const cdMs = sameSideStop ? 1800e3 : (isTop3Cand ? 180e3 : (cfg.cooldownMin * 60e3));
+    const oppSideStop = sameModePrev && prevOut?.why === 'STOP' && Boolean(wantSide && prevOut?.side && prevOut.side !== wantSide);
+    const cdMs = sameSideStop ? 1800e3 : (oppSideStop ? 720e3 : (isTop3Cand ? 180e3 : (cfg.cooldownMin * 60e3)));
     return { lastAt, cdMs, chop: false, stops: stops3h };
   }
   const block = (reason, sym = null, detail = null) => {
@@ -3283,7 +3295,13 @@ function createSpartacus({
       why, fillsVerified,fillHistoryComplete,exitQuantityComplete,grossUsd:fillsVerified?r4(gross):null,feeUsd:fillsVerified?r4(fee):null,netUsd:fillsVerified?r4(net):null,rMultiple:fillsVerified?rMult:null,
       observedPartialResult:fillsVerified?null:{grossUsd:r4(gross),feeUsd:r4(fee),netUsd:r4(net),exitQty,exitPx:rPx(exit)}
     };
-    lots.delete(l.id); lotRuntime.delete(l.id); cooldown.set(l.sym, now); lastCloseOutcome.set(l.sym, { at: now, why, rMult, side: l.side, mode: l.mode }); if (why === 'STOP') recordStopHistory(l.sym, l.mode, l.side, now); saveOpen();
+    lots.delete(l.id); lotRuntime.delete(l.id); cooldown.set(l.sym, now);
+    lastCloseOutcome.set(l.sym, { at: now, why, rMult, mfeR: rec.mfeR, netUsd: rec.netUsd, side: l.side, mode: l.mode });
+    if ((finite(rMult) ?? 0) >= 0.35 || (finite(rec.netUsd) ?? 0) >= Math.max(1.5, (finite(l.marginQuote) || 20) * 0.05)) {
+      lastProfitCloseByMode.set(l.mode || modeNow(), { at: now, sym: l.sym, netUsd: rec.netUsd, rMult });
+    }
+    if (why === 'STOP') recordStopHistory(l.sym, l.mode, l.side, now);
+    saveOpen();
     if (dir) try { fs.appendFileSync(path.join(dir, 'spartacus-' + new Date(now).toISOString().slice(0, 10) + '.jsonl'), JSON.stringify(rec) + '\n'); } catch {}
     const lesson = brain.record(rec);
     alphaStore.recordEarlyExit(rec);
@@ -3356,7 +3374,7 @@ function createSpartacus({
     const prePartialWindow = !l.partialDone && bestR < autoPartialR && pg.pullbackRegime !== 'GENUINE_REVERSAL';
     const postPartialRunnerBand = Boolean(l.partialDone) && bestR < (l.top3Arena ? 3.00 : 2.20) && pg.pullbackRegime !== 'GENUINE_REVERSAL';
     const roiTrailActive = lev > 1 && bestRoi >= 0.24 && bestPct >= Math.max(0.0125, beBuf + 0.0040);
-    const midRatchetActive = lev > 1 && bestR >= 1.05 && bestPct >= beBuf + 0.0025;
+    const midRatchetActive = lev > 1 && bestR >= 0.98 && bestPct >= beBuf + 0.0015;
     const roiBeActive = lev > 1 && l.slPct >= 0.018 && bestRoi >= 0.145 && bestPct >= 0.0110;
     const useAdaptiveTrail = roiTrailActive || midRatchetActive || (l.top3Arena
       ? (bestR >= TOP3_TRAIL.trailStartR || (pg.minRetainFrac > 0 && bestR >= 1.25))
@@ -4183,8 +4201,56 @@ function createSpartacus({
       && ((flow120Trades >= 80 && flow120BuyPct !== null && flow120BuyPct < 53.5) || (commVoters >= 3 && commApprove === 0 && (flow30BuyPct ?? 50) < 66));
     const bench15Pp = finite(benchmark?.frames?.['15m']?.excessReturnPp);
     const range15PosNow = finite(ev?.humanChart?.paCore?.range15PosPct);
+    const range5PosNow = finite(ev?.humanChart?.paCore?.range5PosPct);
     const m15DirNow = String(ev?.humanChart?.wicksAndTraps?.m15Candle?.dir || '').toUpperCase();
-    const exhaustedRangeExtremeConflict = !sameSideReversal && !pullbackResumptionBacked && (
+    const m5DirNow = String(ev?.humanChart?.wicksAndTraps?.m5Candle?.dir || '').toUpperCase();
+    const forming15Chg = finite(chartNow?.forming15m?.changePct);
+    const brk15Now = String(chartNow?.closed15m?.break || '').toUpperCase();
+    const vpRegNow = String(volatilePulse?.regime || '');
+    const ofiNow = finite(volatilePulse?.ofiPressure);
+    const icebergAligned = (cand.side === 'LONG' && institutionalFootprint.regime === 'MM_ICEBERG_ABSORPTION_LONG')
+      || (cand.side === 'SHORT' && institutionalFootprint.regime === 'MM_ICEBERG_ABSORPTION_SHORT');
+    const isPulseVacuumTrig = top3Arena && (arenaSignal?.trigger === 'PULSE_VACUUM_LONG' || arenaSignal?.trigger === 'PULSE_VACUUM_SHORT');
+    const pulseVacuumDecayed = isPulseVacuumTrig && takerFlow?.available === true && (
+      flow30Trades < 18
+      || (cand.side === 'LONG'
+        ? ((flow30BuyPct !== null && flow30BuyPct < 66)
+          || (flow120Trades >= 80 && flow120BuyPct !== null && flow120BuyPct < 50
+            && !((flow30BuyPct ?? 0) >= 74 && ((range5PosNow !== null && range5PosNow < 50) || bidAbsorbNow))
+            && !((flow30BuyPct ?? 0) >= 78 && vpRegNow === 'IGNITION_VACUUM_LONG' && m15DirNow !== 'BEAR' && trNow['5m'] === 'UP' && trNow['15m'] === 'UP'))
+          || (ofiNow !== null && ofiNow < 0.05 && !((flow30BuyPct ?? 0) >= 85 && trNow['1h'] === 'UP')))
+        : ((flow30BuyPct !== null && flow30BuyPct > 34)
+          || (flow120Trades >= 80 && flow120BuyPct !== null && flow120BuyPct > 50
+            && !((flow30BuyPct ?? 100) <= 26 && ((range5PosNow !== null && range5PosNow > 50) || askAbsorbNow))
+            && !((flow30BuyPct ?? 100) <= 30 && vpRegNow === 'IGNITION_VACUUM_SHORT' && m15DirNow !== 'BULL'))
+          || (ofiNow !== null && ofiNow > -0.05 && !((flow30BuyPct ?? 100) <= 15 && trNow['1h'] === 'DOWN'))))
+    );
+    const pulseVacuumBlowoffChase = isPulseVacuumTrig && takerFlow?.available === true && (
+      (cand.side === 'LONG' && vpRegNow !== 'IGNITION_VACUUM_LONG' && (
+        (forming15Chg !== null && forming15Chg >= 1.50 && (range5PosNow === null || range5PosNow >= 75))
+        || (range15PosNow !== null && range15PosNow >= 75 && (range5PosNow === null || range5PosNow >= 70)
+          && (m15DirNow === 'BEAR' || (oi5mNow !== null && oi5mNow <= -0.35 && (forming15Chg === null || forming15Chg >= 0)) || (aboveBps !== null && aboveBps >= 0 && aboveBps < 10)))
+      ))
+      || (cand.side === 'SHORT' && vpRegNow !== 'IGNITION_VACUUM_SHORT' && (
+        (range5PosNow !== null && range5PosNow <= 15)
+        || (forming15Chg !== null && forming15Chg <= -1.50 && (range5PosNow === null || range5PosNow <= 25))
+        || (range15PosNow !== null && range15PosNow <= 25 && (range5PosNow === null || range5PosNow <= 30)
+          && (m15DirNow === 'BULL' || (belowBps !== null && belowBps <= 0 && Math.abs(belowBps) < 10)))
+      ))
+    );
+    const dualWindowFlowAgainst = meaningful30 && confVal >= 0.30 && flow120Trades >= 80 && flow120BuyPct !== null && !icebergAligned && !sameSideReversal && (
+      (cand.side === 'LONG' && flow30BuyPct < 48.5 && flow120BuyPct < 49.5 && !bidAbsorbNow)
+      || (cand.side === 'SHORT' && flow30BuyPct > 51.5 && flow120BuyPct > 50.5 && !askAbsorbNow)
+    );
+    const fakeHighRangePullback = top3Arena && arenaSignal?.trigger === 'PULLBACK_LONG' && cand.side === 'LONG'
+      && !pullbackResumptionBacked
+      && range15PosNow !== null && range15PosNow >= 78 && range5PosNow !== null && range5PosNow >= 72 && brk15Now !== 'UP'
+      && ((volatilePulse?.hasMultiSensorStream === true && ofiNow !== null && ofiNow < 0) || (aboveBps !== null && aboveBps >= 0 && aboveBps < 10) || (meaningful30 && flow30BuyPct < 60));
+    const upperRangeBear15mChop = !icebergAligned && cand.side === 'LONG'
+      && range15PosNow !== null && range15PosNow >= 74 && m15DirNow === 'BEAR' && brk15Now !== 'UP'
+      && ((trNow['5m'] === 'MIXED' && trNow['15m'] === 'MIXED' && (commApprove === 0 || (ofiNow !== null && ofiNow < 0)))
+        || (flow120Trades >= 80 && flow120BuyPct !== null && flow120BuyPct < 50 && oi5mNow !== null && oi5mNow < 0));
+    const exhaustedRangeExtremeConflict = upperRangeBear15mChop || (!sameSideReversal && !pullbackResumptionBacked && (
       (cand.side === 'LONG'
         && range15PosNow !== null && range15PosNow >= 82
         && m15DirNow === 'BEAR'
@@ -4201,20 +4267,43 @@ function createSpartacus({
         && (flow120BuyPct === null || flow120BuyPct > 50)
         && (flow30BuyPct === null || flow30BuyPct > 45)
         && !askAbsorbNow)
-    );
+    ));
     const opposingLiveTakerSurge = meaningful30 && confVal >= 0.30 && confVal < 0.72 && (
       (cand.side === 'LONG' && flow30BuyPct <= 42 && !bidAbsorbNow)
       || (cand.side === 'SHORT' && flow30BuyPct >= 58 && !askAbsorbNow)
     );
-    if (againstWhaleTrain || intoMmTrap || againstConfirmedReversal || shortIntoRocket || longIntoWaterfall || longIntoBlowoffCeiling || exhaustedRangeExtremeConflict || opposingLiveTakerSurge) {
+    const prevSymOutNow = lastCloseOutcome.get(sym);
+    const postClimaxRechase = Boolean(prevSymOutNow && (!prevSymOutNow.mode || prevSymOutNow.mode === mode)
+      && prevSymOutNow.side === cand.side && (finite(prevSymOutNow.mfeR) ?? 0) >= 2.0
+      && packedAt >= prevSymOutNow.at && packedAt - prevSymOutNow.at < 1800e3
+      && ((cand.side === 'LONG' && range15PosNow !== null && range15PosNow >= 78)
+        || (cand.side === 'SHORT' && range15PosNow !== null && range15PosNow <= 22)));
+    const lastWinNow = lastProfitCloseByMode.get(mode);
+    const postWinProfitLockBlock = Boolean(lastWinNow && packedAt >= lastWinNow.at && packedAt - lastWinNow.at < 720e3 && !icebergAligned
+      && ((commVoters > 0 && commApprove === 0) || (commVoters === 0 && confVal < 0.62))
+      && ((meaningful30 && (cand.side === 'LONG' ? flow30BuyPct < 56 : flow30BuyPct > 44))
+        || (flow120Trades >= 80 && flow120BuyPct !== null && (cand.side === 'LONG' ? flow120BuyPct < 50 : flow120BuyPct > 50))
+        || (cand.side === 'LONG' && range15PosNow !== null && range15PosNow >= 75 && brk15Now !== 'UP')
+        || (cand.side === 'SHORT' && range15PosNow !== null && range15PosNow <= 25 && brk15Now !== 'DOWN')));
+    if (againstWhaleTrain || intoMmTrap || againstConfirmedReversal || shortIntoRocket || longIntoWaterfall || longIntoBlowoffCeiling || exhaustedRangeExtremeConflict || opposingLiveTakerSurge || pulseVacuumDecayed || pulseVacuumBlowoffChase || dualWindowFlowAgainst || fakeHighRangePullback || postClimaxRechase || postWinProfitLockBlock) {
       telemetry.institutionalBlocks++;
-      uRow.skipReason = intoMmTrap ? 'MM_DAGITIM_TUZAGI' : (againstConfirmedReversal ? 'KURUMSAL_TERS_DONUS' : ((longIntoBlowoffCeiling || exhaustedRangeExtremeConflict) ? 'ZIRVE_YORULMA_TUZAGI' : (opposingLiveTakerSurge ? 'ANLIK_AKIS_TERS_BOSALTMA' : 'BALINA_AKISINA_KARSI')));
+      uRow.skipReason = intoMmTrap ? 'MM_DAGITIM_TUZAGI'
+        : (againstConfirmedReversal ? 'KURUMSAL_TERS_DONUS'
+          : ((longIntoBlowoffCeiling || exhaustedRangeExtremeConflict) ? 'ZIRVE_YORULMA_TUZAGI'
+            : (opposingLiveTakerSurge ? 'ANLIK_AKIS_TERS_BOSALTMA'
+              : (pulseVacuumDecayed ? 'VAKUM_SONDU_GEC_GIRIS'
+                : (pulseVacuumBlowoffChase ? 'TEPE_DIP_KOVALAMA_ENGELI'
+                  : (dualWindowFlowAgainst ? 'CIFT_PENCERE_TERS_AKIS'
+                    : (fakeHighRangePullback ? 'SAHTE_GERI_CEKILME_TEPE'
+                      : (postClimaxRechase ? 'ZIRVE_SONRASI_TEKRAR_KOVALAMA'
+                        : (postWinProfitLockBlock ? 'KAR_KORUMA_KALITE_BARAJI' : 'BALINA_AKISINA_KARSI')))))))));
       markGateBlock(uRow.skipReason);
       block('SPARTACUS_INSTITUTIONAL_FLOW_CONFLICT', sym, {
         side: cand.side, regime: institutionalFootprint.regime, buyPct30: flow30BuyPct ?? institutionalFootprint.buyPct30,
         buyPct120: institutionalFootprint.buyPct120, oiDelta5mPct: institutionalFootprint.oiDelta5mPct, upTfs, downTfs,
-        aboveBps, commApprove, commVoters, longIntoBlowoffCeiling, exhaustedRangeExtremeConflict, range15PosNow, m15DirNow, bench15Pp,
-        againstConfirmedReversal, opposingLiveTakerSurge
+        aboveBps, commApprove, commVoters, longIntoBlowoffCeiling, exhaustedRangeExtremeConflict, range15PosNow, range5PosNow, m15DirNow, bench15Pp,
+        againstConfirmedReversal, opposingLiveTakerSurge, pulseVacuumDecayed, pulseVacuumBlowoffChase, dualWindowFlowAgainst,
+        fakeHighRangePullback, postClimaxRechase, postWinProfitLockBlock
       });
       return true;
     }
@@ -4244,7 +4333,6 @@ function createSpartacus({
     const gxAgainst = finite(sideGx?.against) ?? 0;
     const gxBig = finite(sideGx?.big);
     const gxProClear = sideGx?.checked === true && sideGx.ok !== false && (gxBig === null || gxBig <= 1);
-    const forming15Chg = finite(chartNow?.forming15m?.changePct);
     const waterfallAgainstCand = (cand.side === 'LONG' && forming15Chg !== null && forming15Chg <= -2.5 && flow120Trades >= 80 && flow120BuyPct !== null && flow120BuyPct < 45)
       || (cand.side === 'SHORT' && forming15Chg !== null && forming15Chg >= 2.5 && flow120Trades >= 80 && flow120BuyPct !== null && flow120BuyPct > 55);
     const predatorAligned = predatorTrap?.triggered === true && predatorTrap.side === cand.side
@@ -4314,12 +4402,16 @@ function createSpartacus({
         && ((flow30BuyPct !== null && flow30BuyPct < 57.5 && volatilePulse.flowAccel <= 0.03) || (!top3Arena && cand.stopBasis === '5M_SWING_3BAR' && !hasContinuationMicro && (commApprove ?? 0) === 0)))
     );
     const kinematicSweepExempt = Boolean(arenaSignal?.kinematicBacked === true && kinematicSideConfirmed && rawJevP1R >= 0.53 && confVal >= 0.38);
-    const unbackedTop3SweepReversal = top3Arena && arenaSignal?.agent === 'TOP3_LIQ_SWEEP_REVERSAL'
+    const unabsorbedCounterHtfSweep = top3Arena && arenaSignal?.agent === 'TOP3_LIQ_SWEEP_REVERSAL' && htfAgainstCand && (
+      (cand.side === 'SHORT' && !askAbsorbNow && ((m15DirNow === 'BULL' && m5DirNow === 'BULL') || (flow120Trades >= 120 && flow120BuyPct !== null && flow120BuyPct > 51.5) || (ofiNow !== null && ofiNow > 0.03)))
+      || (cand.side === 'LONG' && !bidAbsorbNow && ((m15DirNow === 'BEAR' && m5DirNow === 'BEAR') || (flow120Trades >= 120 && flow120BuyPct !== null && flow120BuyPct < 48.5) || (ofiNow !== null && ofiNow < -0.03)))
+    );
+    const unbackedTop3SweepReversal = unabsorbedCounterHtfSweep || (top3Arena && arenaSignal?.agent === 'TOP3_LIQ_SWEEP_REVERSAL'
       && !predatorAligned && !kinematicSweepExempt
       && (
         (htfAgainstCand && (!hasContinuationMicro || rawJevP1R < 0.56 || confVal < 0.58))
         || (cand.stopBasis === '1M_VURKAC_SWING' && !hasContinuationMicro && !(arenaSignal?.freshRaidReclaim === true) && (rawJevP1R < 0.54 || confVal < 0.50))
-      );
+      ));
     const unbackedCounter5mSwing = !top3Arena && cand.stopBasis === '5M_SWING_3BAR'
       && !sameSideReversal && !predatorAligned && !hasContinuationMicro
       && htfAgainstCand && commVoters > 0 && commApprove === 0 && confVal < 0.65;
@@ -5085,7 +5177,7 @@ function createSpartacus({
     hasCommanderPending,
     hasCommanderExposure: () => hasCommanderPending() || [...lots.values()].some(l=>l.setup==='JEV_COMMANDER_15M'),
     readConfig: () => readConfig(root), setConfig: patch => { cfg = writeConfig(root, patch); return cfg; },
-    _test: { waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
+    _test: { waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
   };
 }
 

@@ -343,7 +343,7 @@ test('R2544.259 (4) Portable C# Admin EXE interop, Legal Consent, Clock-Rollback
 });
 
 test('R2544.259 (5) Onboarding /kurulum HTML, version identity, LF line endings & built setup.exe verification', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.269-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.270-SPARTACUS');
   const rootDir = path.join(__dirname, '..');
   const setupHtml = fs.readFileSync(path.join(rootDir, 'office-dashboard', 'public', 'setup.html'), 'utf8');
   assert.match(setupHtml, /Minimum PC Gereksinimleri/);
@@ -359,7 +359,7 @@ test('R2544.259 (5) Onboarding /kurulum HTML, version identity, LF line endings 
   const licMod = fs.readFileSync(path.join(rootDir, 'license-guard.js'), 'utf8');
   assert.doesNotMatch(licMod, /\r\n/, 'license-guard.js must keep LF');
 
-  const setupExe = 'C:\\JEV-Brain\\dist-installer\\jev-spartacus\\1-Musteri-PC-Kurulum-EXE\\JEV-Brain-Kurulum-R2544.269.exe';
+  const setupExe = 'C:\\JEV-Brain\\dist-installer\\jev-spartacus\\1-Musteri-PC-Kurulum-EXE\\JEV-Brain-Kurulum-R2544.270.exe';
   assert.ok(fs.existsSync(setupExe), 'Compiled Windows installer EXE must exist: ' + setupExe);
   assert.ok(fs.statSync(setupExe).size > 20 * 1024 * 1024, 'Setup EXE should bundle portable Node + app cleanly');
 });
