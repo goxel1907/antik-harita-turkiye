@@ -1,6 +1,9 @@
-; JEV-Brain (SPARTACUS R2544.263) Tek Tiklamali Windows 64-bit Kurulum Betigi
+; JEV-Brain (SPARTACUS R2544.268) Tek Tiklamali Windows 64-bit Kurulum Betigi
+#ifndef ReleaseTag
+  #define ReleaseTag "R2544.268"
+#endif
 #ifndef AppVersion
-  #define AppVersion "2.5.213.263"
+  #define AppVersion "2.5.218.268"
 #endif
 #ifndef StagingDir
   #define StagingDir "C:\JEV-Brain\dist-installer\_staging_client"
@@ -16,7 +19,7 @@
 AppId={{8D6E4A21-7C12-4F5A-9D82-254425900001}
 AppName=JEV-Brain (SPARTACUS)
 AppVersion={#AppVersion}
-AppVerName=JEV-Brain SPARTACUS R2544.263
+AppVerName=JEV-Brain SPARTACUS {#ReleaseTag}
 AppPublisher=JEV-Brain
 DefaultDirName=C:\JEV-Brain
 DisableProgramGroupPage=yes

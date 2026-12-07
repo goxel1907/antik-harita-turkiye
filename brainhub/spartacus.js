@@ -14,7 +14,7 @@ const preMoveLib = require('./premove');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 
-const SPARTACUS_VERSION = 'R2544.267-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.268-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -3779,6 +3779,7 @@ function createSpartacus({
           } catch {}
         }
       }
+      if (lastError && /^manageTick\b/i.test(lastError)) lastError = null;
     } catch (e) { lastError = loopFailure(e,'manageTick'); }
     finally { managing = false; }
   }
@@ -4415,6 +4416,7 @@ function createSpartacus({
       knowledge = loadCleanKnowledge(dataDir);
       const uni = await fetchUniverse(cfg);
       const list = (Array.isArray(uni) ? uni : []).slice(0, 16);
+      if (list.length && lastError && /^(?:fetchUniverse|scanTick|top3ArenaTick)\b/i.test(lastError)) lastError = null;
       lastTop3UniAt = clock();
       telemetry.lastUniverseCount = list.length;
       if (!list.length) return { ok: true, scanned: 0 };
@@ -4789,6 +4791,7 @@ function createSpartacus({
           const uni = await fetchUniverse(cfg);
           const list = (Array.isArray(uni) ? uni : []).slice(0, 16);
           if (list.length) {
+            if (lastError && /^(?:fetchUniverse|top3ArenaTick)\b/i.test(lastError)) lastError = null;
             lastUniverse = list.map((it, idx) => ({
               sym: String(it?.symbol || it || '').toUpperCase(),
               tier: it?.tier || (idx < 6 ? 'TOP6' : (idx < 12 ? 'ADAY' : 'VOLATIL')),

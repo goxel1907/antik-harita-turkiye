@@ -1,9 +1,9 @@
 ﻿param(
     [string]$SourceRoot = 'C:\JEV-Brain\source',
     [string]$OutRoot = 'C:\JEV-Brain\dist-installer',
-    [string]$ReleaseTag = 'R2544.267',
-    [string]$OfficeVersion = '2.5.217-R2544.267-JEV-Brain',
-    [string]$ApkVersion = '9.5.154',
+    [string]$ReleaseTag = 'R2544.268',
+    [string]$OfficeVersion = '2.5.218-R2544.268-JEV-Brain',
+    [string]$ApkVersion = '9.5.155',
     [string]$ApkSourceRoot = 'C:\JEV-Brain\apk-source'
 )
 $ErrorActionPreference = 'Stop'
@@ -203,7 +203,7 @@ $sysTxt = Get-Content -LiteralPath (Join-Path $instDir 'PC-SISTEM-GEREKSINIMLERI
 $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
 if (-not (Test-Path -LiteralPath $iscc)) { throw "Inno Setup ISCC.exe bulunamadi: $iscc" }
 $iss = Join-Path $instDir 'jev-brain-setup.iss'
-& $iscc "/DOutputDir=$clientOutDir" "/DStagingDir=$staging" "/DOutputExeName=JEV-Brain-Kurulum-$ReleaseTag" $iss
+& $iscc "/DReleaseTag=$ReleaseTag" "/DOutputDir=$clientOutDir" "/DStagingDir=$staging" "/DOutputExeName=JEV-Brain-Kurulum-$ReleaseTag" $iss
 if ($LASTEXITCODE -ne 0) { throw "ISCC.exe derleme hatasi (exit $LASTEXITCODE)" }
 
 Remove-Item -LiteralPath (Join-Path $instDir 'stage-license-bom.txt'), (Join-Path $instDir 'stage-sysreq-bom.txt') -Force -ErrorAction SilentlyContinue
