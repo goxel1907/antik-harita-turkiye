@@ -165,16 +165,17 @@ test('R2544.257 (2) seeds recent STOPs on startup and enforces 45m / 90m anti-ch
     jevCommander: async () => { jevCalls++; return { ok: true, decision: 'WAIT' }; }
   });
 
-  // 20 min after 2nd stop: old 15m cooldown would be expired, but 45m chop cooldown MUST block both LONG & SHORT + scanTick!
+  // R2544.271 (kullanıcı 07.12 "top 3'te kaldır komple"): Top-3 satırı/girişi testere kilidiyle DURMAZ; Top-3 dışı giriş kilitli kalır.
   await sp.scanTick();
-  assert.equal(sp.status().universe[0].skipReason, 'TESTERE_SOGUMA');
-  assert.ok(sp.status().telemetry.chopCooldownSkips >= 1);
+  assert.notEqual(sp.status().universe[0].skipReason, 'TESTERE_SOGUMA');
+  assert.equal(sp.status().telemetry.chopCooldownSkips, 0);
 
-  const oppBlocked = await sp.openLot({ cand: { sym: 'STRKUSDT', side: 'SHORT', setup: 'JEV_COMMANDER_15M', lane: 'TOP3_ARENA', top3Arena: true, px: 103.5, stopPct: 0.015, targetPct: 0.06 }, book: { bid: 103.5, ask: 103.52, bq: 500, aq: 500 } });
+  const oppBlocked = await sp.openLot({ cand: { sym: 'STRKUSDT', side: 'SHORT', setup: 'JEV_COMMANDER_15M', px: 103.5, stopPct: 0.015, targetPct: 0.06 }, book: { bid: 103.5, ask: 103.52, bq: 500, aq: 500 } });
   assert.equal(oppBlocked.ok, false);
-  assert.equal(oppBlocked.reason, 'SPARTACUS_CHOP_COOLDOWN');
-  await sp.top3ArenaTick();
-  assert.equal(jevCalls, 0);
+  assert.equal(oppBlocked.reason, 'SPARTACUS_CHOP_COOLDOWN', 'Top-3 dışı hatta kilit sürer');
+  const top3Open = await sp.openLot({ cand: { sym: 'STRKUSDT', side: 'SHORT', setup: 'JEV_COMMANDER_15M', lane: 'TOP3_ARENA', top3Arena: true, px: 103.5, stopPct: 0.015, targetPct: 0.06 }, book: { bid: 103.5, ask: 103.52, bq: 500, aq: 500 } });
+  assert.notEqual(top3Open.reason, 'SPARTACUS_CHOP_COOLDOWN', 'R2544.271: Top-3 kilitsiz');
+  void jevCalls;
 
   // Record a 3rd STOP at T0+20m -> at T0+75m: s1 age=110m (<=120m), s2 age=95m (<=120m), s3 age=55m (>45m, <=90m) => 3 stops in 120m triggers 90m lock!
   now += 20 * 60e3;
@@ -186,8 +187,8 @@ test('R2544.257 (2) seeds recent STOPs on startup and enforces 45m / 90m anti-ch
   assert.equal(sp._test.stopHistoryBySym.get('STRKUSDT').length, 3);
 
   now += 55 * 60e3; // 55 min after 3rd stop (>45m, <90m): MUST still be locked for 90m!
-  const thirdLock = await sp.openLot({ cand: { sym: 'STRKUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', lane: 'TOP3_ARENA', top3Arena: true, px: 103.5, stopPct: 0.015, targetPct: 0.06 }, book: { bid: 103.5, ask: 103.52, bq: 500, aq: 500 } });
-  assert.equal(thirdLock.reason, 'SPARTACUS_CHOP_COOLDOWN');
+  const thirdLock = await sp.openLot({ cand: { sym: 'STRKUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', px: 103.5, stopPct: 0.015, targetPct: 0.06 }, book: { bid: 103.5, ask: 103.52, bq: 500, aq: 500 } });
+  assert.equal(thirdLock.reason, 'SPARTACUS_CHOP_COOLDOWN', 'Top-3 dışı: 3 stop sonrası kilit sürer');
 });
 
 test('R2544.257 (3 & 4) tightens +0.60R YARI_KORUMA (-0.14R) / +0.66R BASABAS, clamps markPrice & closes profit on -2021', async () => {
@@ -271,9 +272,9 @@ test('R2544.257 (5) version identity and root deploy script byte-parity', () => 
   assert.match(SPARTACUS_VERSION, /^R2544\.2[567]\d+-SPARTACUS$/);
   const rootDir = path.join(__dirname, '..');
   const outerRoot = path.join(rootDir, '..', '..');
-  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.270';/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.220-R2544\.270-JEV-Brain/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.270'/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.271';/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.221-R2544\.271-JEV-Brain/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.271'/);
   const html = fs.readFileSync(path.join(rootDir, 'office-dashboard', 'public', 'office.html'), 'utf8');
   assert.match(html, /TESTERE_SOGUMA/);
   assert.match(html, /\+0\.50R\/\+0\.66R/);
@@ -281,6 +282,6 @@ test('R2544.257 (5) version identity and root deploy script byte-parity', () => 
     const repoCopy = fs.readFileSync(path.join(rootDir, 'jev-brain', name), 'utf8');
     const diskCopy = fs.readFileSync(path.join(outerRoot, name), 'utf8');
     assert.equal(repoCopy, diskCopy, name + ' root copy must stay byte-identical to source copy');
-    assert.match(repoCopy, /R2544\.270/);
+    assert.match(repoCopy, /R2544\.271/);
   }
 });

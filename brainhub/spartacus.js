@@ -14,7 +14,7 @@ const preMoveLib = require('./premove');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 
-const SPARTACUS_VERSION = 'R2544.270-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.271-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -2555,7 +2555,7 @@ function createSpartacus({
     evGate: { evOnly: 0, confidenceOnly: 0, both: 0, passed: 0 },
     jevEntryCalls: 0, jevManageCalls: 0, commanderPreflightBlocks: 0, noSetup15m: 0, barrierLocks: 0, candleEndSkips: 0, institutionalBlocks: 0,
     top3Triggers: 0, top3Entries: 0, top3SlotReserves: 0, runnerCarries: 0, fakeMoveShields: 0, markLagShields: 0,
-    chopCooldownSkips: 0, stopMoveMarkClamps: 0, stopImmediateCloses: 0, weakTightenSkips: 0, entryShieldBlocks: 0, unbackedExecExitBlocks: 0
+    chopCooldownSkips: 0, top3EskiKilitGirisleri: 0, stopMoveMarkClamps: 0, stopImmediateCloses: 0, weakTightenSkips: 0, entryShieldBlocks: 0, unbackedExecExitBlocks: 0
   };
   // Each awaited dependency owns its correlation id. Parallel symbols cannot overwrite a shared stage.
   const operationActive=new Map(),operationFailures=new Map(),tracedErrors=new WeakMap();
@@ -2650,14 +2650,18 @@ function createSpartacus({
     const stops3h = recentStops.filter(x => nowMs - x.at <= 10800e3).length;
     const latestStopAt = recentStops.length ? recentStops[recentStops.length - 1].at : 0;
     const lastAt = Math.max(cooldown.get(sym) || 0, latestStopAt);
-    if (stops6h >= 3) return { lastAt, cdMs: 21600e3, chop: true, stops: stops6h };
-    if (stops3h >= 2) return { lastAt, cdMs: 10800e3, chop: true, stops: stops3h };
+    // R2544.271 (kullanıcı 07.12: "top 3'e genel işlem açıyoruz, engellemek saçma; kaldır komple"): 3 sa / 6 sa testere kilidi
+    // Top-3 hattında UYGULANMAZ. Yerine yeni süzgeç yok; kilit olsaydı engellenecek giriş kayda işaretlenir (eskiKilit) ki sonuç ileriye ölçülsün.
+    const oldChop = stops6h >= 3 ? { cdMs: 21600e3, stops: stops6h } : (stops3h >= 2 ? { cdMs: 10800e3, stops: stops3h } : null);
+    const oldChopActive = Boolean(oldChop && lastAt > 0 && nowMs - lastAt < oldChop.cdMs);
+    if (oldChop && !isTop3Cand) return { lastAt, cdMs: oldChop.cdMs, chop: true, stops: oldChop.stops };
+    const eskiKilit = oldChopActive ? { stops3h, stops6h, kilitDk: Math.round(oldChop.cdMs / 60000), sonStopOnceDk: Math.round((nowMs - latestStopAt) / 60000) } : null;
     const prevOut = lastCloseOutcome.get(sym);
     const sameModePrev = !prevOut?.mode || prevOut.mode === mode;
     const sameSideStop = sameModePrev && prevOut?.why === 'STOP' && (!wantSide || !prevOut?.side || prevOut.side === wantSide);
     const oppSideStop = sameModePrev && prevOut?.why === 'STOP' && Boolean(wantSide && prevOut?.side && prevOut.side !== wantSide);
     const cdMs = sameSideStop ? 1800e3 : (oppSideStop ? 720e3 : (isTop3Cand ? 180e3 : (cfg.cooldownMin * 60e3)));
-    return { lastAt, cdMs, chop: false, stops: stops3h };
+    return { lastAt, cdMs, chop: false, stops: stops3h, eskiKilit };
   }
   const block = (reason, sym = null, detail = null) => {
     telemetry.blocked[reason] = (telemetry.blocked[reason] || 0) + 1;
@@ -2946,7 +2950,7 @@ function createSpartacus({
     const commSum = committee ? committeeSupportForSide(committee, cand.side).summary : null;
     const lot = {
       id, sym: cand.sym, side: cand.side, setup: cand.setup, lane: cand.lane || 'STANDARD', top3Arena: cand.lane === 'TOP3_ARENA' || cand.top3Arena === true, mode, qty: executed, origQty: executed,
-      stopBasis: cand.stopBasis || null, top3Agent: cand.top3Agent || null, top3Trigger: cand.top3Trigger || null,
+      stopBasis: cand.stopBasis || null, top3Agent: cand.top3Agent || null, top3Trigger: cand.top3Trigger || null, eskiKilit: cand.eskiKilit || null,
       entryOrderId:entry?.orderId==null?null:String(entry.orderId),
       entryPrice: ep, signalPx: refPx, scanPx: cand.px, driftBps: driftBps ?? null, slippageBps, spreadBps: liqOk.spreadBps,
       stopPx, initialStopPx: stopPx, targetPx: tickPx(L ? ep * (1 + cand.targetPct) : ep * (1 - cand.targetPct), f.tickSize, L ? 'up' : 'down'),
@@ -2971,7 +2975,7 @@ function createSpartacus({
       return { ok: false, reason: 'SPARTACUS_STOP_FAILED', orderPlaced: true };
     }
     lots.set(id, lot); const saved = saveOpen();
-    telemetry.entriesOpened++; if (lot.top3Arena) telemetry.top3Entries++; if (fillType === 'LIMIT') telemetry.makerFills++; else telemetry.marketFills++;
+    telemetry.entriesOpened++; if (lot.top3Arena) telemetry.top3Entries++; if (lot.eskiKilit) telemetry.top3EskiKilitGirisleri++; if (fillType === 'LIMIT') telemetry.makerFills++; else telemetry.marketFills++;
     pushDecision({ at: clock(), sym: cand.sym, side: cand.side, setup: cand.setup, lane: lot.lane, action: 'OPEN', fillType, ep, stopPx, leverage: lev, slippageBps, driftBps, p1R: lot.p1R, evR: lot.evR, reason: cand.entryReasonTr || null });
     journal('SPARTACUS_ACILDI', cand.sym, { id, mode, side: cand.side, setup: cand.setup, lane: lot.lane, top3Arena: lot.top3Arena, fillType, qty: executed, entry: ep, stop: stopPx, target: lot.targetPx, nextLiqR: lot.nextLiqR, p1R: lot.p1R, evR: lot.evR, jevConf: lot.jevConf, committee: commSum, microState: lot.microState, oiDelta5m: lot.oiDelta5m, fundingPct: lot.fundingPct, entryReasonTr: lot.entryReasonTr, leverage: lev, marginQuote: marginQuote, slippageBps, driftBps, spreadBps: liqOk.spreadBps, latencyMs: clock() - t0 });
     return { ok: true, id, entryPrice: ep, slippageBps, fillType, ...(pending?{saved}:{}) };
@@ -3026,6 +3030,7 @@ function createSpartacus({
       if (cdInfo.chop) telemetry.chopCooldownSkips++;
       return block(cdInfo.chop ? 'SPARTACUS_CHOP_COOLDOWN' : 'SPARTACUS_COOLDOWN', cand.sym, cdInfo.chop ? { stops: cdInfo.stops, cooldownMin: Math.round(cdInfo.cdMs / 60000) } : null);
     }
+    if (cdInfo.eskiKilit) cand = { ...cand, eskiKilit: cdInfo.eskiKilit }; // R2544.271 ölçüm etiketi (karar değil)
 
     inflight.add(cand.sym);
     if (!isTop3Cand) inflightNonTop3.add(cand.sym);
@@ -3277,7 +3282,7 @@ function createSpartacus({
     const now = clock();
     const rec = {
       id: l.id, mode: l.mode, sym: l.sym, side: l.side, setup: l.setup, lane: l.lane || 'STANDARD', top3Arena: l.top3Arena === true, fillType: l.fillType,
-      stopBasis: l.stopBasis || null, top3Agent: l.top3Agent || null, top3Trigger: l.top3Trigger || null,
+      stopBasis: l.stopBasis || null, top3Agent: l.top3Agent || null, top3Trigger: l.top3Trigger || null, eskiKilit: l.eskiKilit || null,
       entryAt: new Date(l.openedAt).toISOString(), exitAt: new Date(now).toISOString(),
       sec: Math.round((now - l.openedAt) / 100) / 10, entry: l.entryPrice,exitExact:fillsVerified?exit:null, exit: fillsVerified?rPx(exit):null,
       initialStop: l.initialStopPx ?? l.stopPx, finalStop: l.stopPx, target: l.targetPx ?? null,

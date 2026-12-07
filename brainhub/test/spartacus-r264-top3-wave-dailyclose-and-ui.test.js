@@ -42,7 +42,7 @@ function makeCandles(now, tfMs, count, startPx, step, wickFn = null) {
 }
 
 test('R2544.264 (1) AVAAIUSDT staircase continuation + conf=0.34/p1R=0.53 live approval + 4x Top-3 leverage cap', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.270-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.271-SPARTACUS');
   const now = Date.parse('2026-12-06T22:45:10Z'); // well away from 00:00 UTC transition
 
   // Build 15m/1h uptrend where old 15m OB is far below (~25% lower), while 5m forms crisp higher lows!

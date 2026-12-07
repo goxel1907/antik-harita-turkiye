@@ -249,7 +249,7 @@ test('R2544.261 (3) detectPredatorCounterTrap: STOP_RAID_RECLAIM, FORCED_LIQ_EXH
 });
 
 test('R2544.261 (4) LIVE 0.42 confidence floor & 3h/6h symbol circuit breaker + R2544.261 version identity', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.270-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.271-SPARTACUS');
   let now = Date.parse('2026-12-06T14:00:00Z');
   const k15 = makeCandles(now, 900000, 64, 100, 0.12);
   const k5 = makeCandles(now, 300000, 64, 104, 0.05);

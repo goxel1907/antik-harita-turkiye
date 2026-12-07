@@ -212,7 +212,7 @@ test('R2544.260 (4) mobileStatus projects appUpdate & jev-spartacus build output
       notesTr: 'Ok'
     }
   });
-  assert.equal(m.mobileFeatures, 'R2544.270');
+  assert.equal(m.mobileFeatures, 'R2544.271');
   assert.equal(m.appUpdate.apkVersion, '9.5.150');
   assert.ok(Buffer.byteLength(JSON.stringify(m), 'utf8') < 48000, 'R240 48KB payload cap');
 
