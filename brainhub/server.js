@@ -12,6 +12,7 @@ const {openStore}=require('./store');
 const {createLiveController}=require('./live-controller');
 const {createAnlikLane}=require('./anlik-hat'); // R2544.198 ANLIK HAT (gölge, emir yok)
 const { createSpartacus, createLiveTop3Feed, parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, scoreEarlyTop3Ignition } = require('./spartacus'); // R2544.217 SPARTACUS tek ana strateji & beyin
+const {createSepet}=require('./sepet'); // R2544.275 SEPET (göreli güç çifti; Alpha101 + GTJA191 + Qlib158; TEST/CANLI anahtarı kullanıcıda)
 const {createJevClient}=require('./jev-decision');
 const {createCommitteeFallback}=require('./decision-failover');
 const {createOpenRouterFreeWorker}=require('./openrouter-free-worker');
@@ -2128,10 +2129,12 @@ const spartacus=createSpartacus({
   jevCommander:jev.sovereignSpartacusCommander,jevManage:jev.sovereignSpartacusManage,jevStatus:spartacusJevStatus,licenseGuard,log
 });
 live.registerSpartacus(spartacus);
+// R2544.275 SEPET: gölge hesap her zaman (öğrenme birikir); emir yalnız SEPET TEST/CANLI anahtarı açıkken ve sistem çalışırken (armed)
+const sepet=createSepet({root:ROOT,executor:live.sepetExec,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>u.sym),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.274',
-  currentOfficeVersion:'2.5.224-R2544.274-JEV-Brain',
+  currentRelease:'R2544.275',
+  currentOfficeVersion:'2.5.225-R2544.275-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -2212,6 +2215,21 @@ const server=http.createServer(async(req,res)=>{
       if(ex&&Object.keys(ex).length){const before=anlik.readConfig().exec;anlik.setConfig({exec:ex});try{store.journal('ANLIK_YURUTUCU_AYAR',null,{before,after:anlik.readConfig().exec,by:'OFFICE'});}catch{}}
       if(typeof body?.enabled==='boolean'){anlik.setConfig({enabled:body.enabled});if(body.enabled)await anlik.start();}
       return send(res,200,anlik.status());
+    }
+    // R2544.275 SEPET — durum + ayar (TEST/CANLI anahtarı, marj, kaldıraç). Bacak sayısı sabit 2 (kullanıcı kararı: 1 AL + 1 SAT).
+    if(req.method==='GET'&&u.pathname==='/live/sepet'){return send(res,200,sepet.status());}
+    if(req.method==='POST'&&u.pathname==='/live/sepet'){
+      let body;try{body=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
+      const ex=body?.exec&&typeof body.exec==='object'?Object.fromEntries(Object.entries(body.exec).filter(([k,v])=>(['test','live'].includes(k)&&typeof v==='boolean')||(['marginQuote','leverage'].includes(k)&&Number.isFinite(Number(v))))):null;
+      if(typeof body?.enabled!=='boolean'&&!(ex&&Object.keys(ex).length))return send(res,400,{ok:false,error:'enabled boolean or exec object required'});
+      if(ex){const bad=[];if('marginQuote' in ex&&!(Number(ex.marginQuote)>=5&&Number(ex.marginQuote)<=1000))bad.push('marj 5-1000 $');if('leverage' in ex&&!(Number.isInteger(Number(ex.leverage))&&Number(ex.leverage)>=10&&Number(ex.leverage)<=25))bad.push('kaldıraç 10-25x');
+        if(bad.length)return send(res,400,{ok:false,error:'SEPET_INVALID: '+bad.join(', ')});
+        for(const k of ['marginQuote','leverage'])if(k in ex)ex[k]=Number(ex[k]);
+        if(ex.live===true||ex.test===true){const lg=licenseGuard.canOpenNewTrades();if(!lg.ok)return send(res,403,{ok:false,error:lg.reason,reasons:[lg.reason],license:licenseGuard.status()});}}
+      const before=sepet.readConfig();sepet.setConfig({...(typeof body?.enabled==='boolean'?{enabled:body.enabled}:{}),...(ex&&Object.keys(ex).length?{exec:ex}:{})});
+      try{store.journal('SEPET_AYAR',null,{before,after:sepet.readConfig(),by:body?.source==='APK'?'APK':'OFFICE'});}catch{}
+      if(body?.enabled===true)sepet.start().catch(e=>log('SEPET START FAIL '+String(e?.message||e).slice(0,120)));else if(body?.enabled===false)sepet.stop(); // başlatma arka planda (evren indirme ~15 sn)
+      return send(res,200,sepet.status());
     }
     // R2544.217 SPARTACUS STRATEJİSİ — durum + ayar (marj, kaldıraç, LONG/SHORT, TEST/CANLI, JEV, giriş tipi)
     if(req.method==='GET'&&u.pathname==='/live/spartacus'){return send(res,200,spartacus.status());}
@@ -3201,6 +3219,7 @@ const server=http.createServer(async(req,res)=>{
 server.listen(PORT,HOST,()=>{
   log('BrainHub listening on http://'+HOST+':'+PORT);
   if(process.env.BRAINHUB_ANLIK!=='0'&&!process.env.NODE_TEST_CONTEXT){anlik.start().catch(e=>log('ANLIK START FAIL '+String(e?.message||e).slice(0,120)));live.anlikExec?.start?.();spLiveTop3.start().catch(()=>{});spartacus.start();licenseGuard.startBackgroundSync();} // R2544.198 gölge hat + R2544.202 yürütücü + R2544.217 SPARTACUS + R2544.259 Lisans senkronu
+  if(process.env.BRAINHUB_SEPET!=='0'&&!process.env.NODE_TEST_CONTEXT){live.sepetExec?.start?.();if(sepet.readConfig().enabled)sepet.start().catch(e=>log('SEPET START FAIL '+String(e?.message||e).slice(0,120)));} // R2544.275 SEPET (gölge + yürütücü)
   // CLAUDE_R2544_15_LIQUIDATION_HISTORY: tüm piyasa likidasyon kaydı açılışta başlar (analiz beklemeden birikir).
   try{if(process.env.BRAINHUB_LIQ_HISTORY!=='0'&&!process.env.NODE_TEST_CONTEXT){market.liquidationHistory.start();log('LIQUIDATION_HISTORY started '+JSON.stringify(market.liquidationHistory.health()));}}catch(e){log('LIQUIDATION_HISTORY FAIL '+String(e.message||e));}
 });
@@ -3269,7 +3288,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.274';
+const RUNTIME_RELEASE='R2544.275';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

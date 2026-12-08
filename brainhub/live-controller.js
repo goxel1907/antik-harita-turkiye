@@ -10,6 +10,7 @@ const { capacity } = require('./capacity-accounting');
 const path = require('node:path');
 const {createAnlikExecutor,buildAnlikLesson}=require('./anlik-yurutucu'); // R2544.202 ANLIK yürütücü (TEST kâğıt / CANLI Binance, anahtarlar kullanıcıda)
 const anlikLib=require('./anlik-hat');
+const sepetLib=require('./sepet'); // R2544.275 SEPET (göreli güç çifti: 1 AL + 1 SAT; Alpha101 + GTJA191 + Qlib158)
 const spartacusLib=require('./spartacus'); // R2544.217 SPARTACUS tek ana strateji & beyin
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
@@ -409,7 +410,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
   const top3SymbolOk=s=>/^[A-Z0-9]{2,24}USDT$/.test(String(s||''));
   const activeTop3For=symbol=>{const s=String(symbol||'').toUpperCase();return Object.values(top3State.active||{}).find(a=>String(a?.symbol||'').toUpperCase()===s)||null;};
   // R2544.202: ANLIK lotu kendi yürütücüsünce yönetilir (10-60 sn); Normal sistemin incelemesi ve lot sayımı ona karışmaz
-  let anlikExec=null,spartacusInst=null;const activeAnlikFor=symbol=>!!((anlikExec&&anlikExec.hasOpen(symbol))||(spartacusInst&&spartacusInst.hasOpen(symbol)));
+  let anlikExec=null,sepetExec=null,spartacusInst=null;const activeAnlikFor=symbol=>!!((anlikExec&&anlikExec.hasOpen(symbol))||(sepetExec&&sepetExec.hasOpen(symbol))||(spartacusInst&&spartacusInst.hasOpen(symbol))); // R2544.275: SEPET lotları da hattın kendi lotudur
   let top3Busy=false,top3CloseCache={at:0,rows:null};
   // R2544.57 lane selection (user 13.10.2026: "normal sistem seçildiğinde yalnız JEV karar vererek; İlk 3 Avcısı JEV'li ya da
   // JEV'siz; ayrı ayrı, istenildiğinde CANLI'ya"). OTO is the normal lane's on/off while the run is on (STOP turns it off),
@@ -8057,7 +8058,18 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
       balance:()=>{const v=accountSummaryCache.value;return v&&v.ok?{ok:true,kip:testModeNow()?'TEST':'LIVE',available:finite(v.availableBalance),wallet:finite(v.walletBalance),yasSn:Math.round((clock()-accountSummaryCache.at)/1000)}:{ok:false,kip:testModeNow()?'TEST':'LIVE',reason:String((v?.reasons||[])[0]||'HENUZ_OKUNMADI').slice(0,60)};},
       lanes:()=>{const l=readLanes();let t3=false,z5=false,soz=false;try{t3=top3Lib.readTop3Config(root).enabled===true;}catch{}try{z5=z5Lib.readConfig(root).enabled===true;}catch{}try{soz=readSozConfig().enabled===true;}catch{}
         return {normal:l.normal===true,ilk3:t3,zirve5:z5,kesifSoz:soz};},journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},clock,dataDir:path.join(root,'data'),
-      symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));}})),
+      symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(sepetExec&&sepetExec.hasOpen(s))||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));}})),
+    // R2544.275 SEPET yürütücüsü: ANLIK ile aynı yürütücü (TEST kâğıt / CANLI Binance, AYNI çağrılar); kendi anahtarları, kendi açık-lot dosyası (data\sepet\anlik)
+    sepetExec:(sepetExec=createAnlikExecutor({transport,credentials:()=>currentCredentials(),credentialsReady,armed:()=>armedNow(),testMode:()=>testModeNow(),
+      readExec:()=>sepetLib.readConfig(root).exec,topUp:m=>testTopUp(m,'SEPET'),
+      onLesson:rec=>{const lesson=sepetLib.buildSepetLesson(rec,top3Lib.buildLesson);
+        const file=path.join(root,'data','sepet','sepet-dersler.json');let list=[];try{list=JSON.parse(fs.readFileSync(file,'utf8'));if(!Array.isArray(list))list=[];}catch{}
+        if(!list.some(l=>l.id===lesson.id)){list.push(lesson);if(list.length>500)list=list.slice(-500);try{fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file+'.tmp',JSON.stringify(list));fs.renameSync(file+'.tmp',file);}catch{}}
+        try{store.journal('SEPET_LESSON',rec.sym,lesson);}catch{}
+        try{store.recordLearning?.('SEPET_LESSON',rec.sym,{...lesson,setup:'SEPET_'+rec.variant,outcomePct:lesson.resultPct!==null?lesson.resultPct*100:null,authority:'SEPET_LANE_MEMORY'});}catch{}},
+      balance:()=>{const v=accountSummaryCache.value;return v&&v.ok?{ok:true,kip:testModeNow()?'TEST':'LIVE',available:finite(v.availableBalance),wallet:finite(v.walletBalance),yasSn:Math.round((clock()-accountSummaryCache.at)/1000)}:{ok:false,kip:testModeNow()?'TEST':'LIVE',reason:String((v?.reasons||[])[0]||'HENUZ_OKUNMADI').slice(0,60)};},
+      journal:(k,s,p)=>{try{store.journal(String(k).replace(/^ANLIK_/,'SEPET_'),s,p);}catch{}},clock,dataDir:path.join(root,'data','sepet'),
+      symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(anlikExec&&anlikExec.hasOpen(s))||(spartacusInst&&spartacusInst.hasOpen(s))||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));}})),
     anlikGoxel:async sym=>{if(!/^[A-Z0-9]{1,28}USDT$/.test(String(sym||'')))return null;const {sc,pk}=await gxScreens(sym,clock());return {L:KESIF.goxelEntry('LONG',sc,pk),S:KESIF.goxelEntry('SHORT',sc,pk)};},
     registerSpartacus:sp=>{spartacusInst=sp;},
     spartacusDeps:()=>({transport,credentials:()=>currentCredentials(),credentialsReady,armed:()=>armedNow(),testMode:()=>testModeNow(),
@@ -8065,7 +8077,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
         && !readTradingMode(root,defaultTradingMode).liveWindDownAt,
       topUp:m=>testTopUp(m,'SPARTACUS'),
       balance:()=>{const v=accountSummaryCache.value;return v&&v.ok?{ok:true,kip:testModeNow()?'TEST':'LIVE',available:finite(v.availableBalance),wallet:finite(v.walletBalance),yasSn:Math.round((clock()-accountSummaryCache.at)/1000)}:{ok:false,kip:testModeNow()?'TEST':'LIVE',reason:String((v?.reasons||[])[0]||'HENUZ_OKUNMADI').slice(0,60)};},
-      symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(anlikExec&&anlikExec.hasOpen(s))||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));},
+      symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(anlikExec&&anlikExec.hasOpen(s))||(sepetExec&&sepetExec.hasOpen(s))||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));},
       goxelCheck:async sym=>{if(!/^[A-Z0-9]{1,28}USDT$/.test(String(sym||'')))return null;const {sc,pk}=await gxScreens(sym,clock());return {L:KESIF.goxelEntry('LONG',sc,pk),S:KESIF.goxelEntry('SHORT',sc,pk)};},
       journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},recordLearning:(k,s,p)=>{try{store.recordLearning?.(k,s,p);}catch{}},clock}),
     _testKesifTick:()=>kesifTick(), _testKesifState:()=>kesifState, _testTop3Settle:()=>top3Settle(), _testUserCloseTick:n=>userCloseTick(n), _testGoxelLive:()=>goxelLiveTick(), _testDeskLooks:()=>deskLooks,

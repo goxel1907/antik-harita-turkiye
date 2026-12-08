@@ -1,0 +1,245 @@
+'use strict';
+// R2544.275 SEPET — GÖRELİ GÜÇ ÇİFTİ (kullanıcı 08.12: "yap Alpha101 ve GTJA191", "test yap o zaman sistemde canlı testi başlat";
+// kararlar: hat başına 2 lot = 1 AL + 1 SAT, bacak 40 $ × 10x).
+// Tek coinde yön tahmin etmez: kullanıcının oyun alanındaki coinleri BİRBİRİNE göre sıralar (kullanıcı 08.12: "biz top 3 ve top 6 ve top 3'e aday
+// coinlere oynuyoruz, ETH nedir"). Bacaklar YALNIZ SPARTACUS'un o anki Top 6 (Top 3 dahil) + ADAY listesinden seçilir. Öğrenme (IC) aynı aileden:
+// bu liste + 24 sa en çok yükselen 30 likit coin (hacim ≥ 15 M $). BTCUSDT yalnız GTJA kıyas endeksi; bacak olmaz.
+// Gözlem: temel 16 + Qlib158 (158) + Alpha101 (100) + GTJA191 (184) = 458. Her dakika her gözlemin BİLGİ KATSAYISI (IC) ölçülür:
+// gözlem sırası ↔ 5/15/60 dk sonraki getiri sırası (Spearman). ÖĞRENEN puan: son 3 saatin 15 dk IC ortalaması |≥ 0,03| ve işaret
+// tutarlılığı ≥ %60 olan gözlemler ağırlık alır (yalnız GEÇMİŞ IC; ileriye bakma yok). En az 30 IC ölçümü yoksa işlem yok (ISINIYOR).
+// 15 dakikada bir (:00 :15 :30 :45 kapanışı): puanı en yüksek coin AL, en düşük coin SAT. Aynı kalan bacak tutulur (ücret yok),
+// değişen bacak kapanır, yenisi açılır. Bir bacak açılamazsa diğeri de kapatılır (çıplak yön bahsi yok).
+// Yürütme: anlik-yurutucu (TEST = kâğıt borsa, CANLI = Binance, AYNI çağrılar). TEST/CANLI anahtarları kullanıcıda (Office SEPET kartı), varsayılan KAPALI.
+// Koruma: borsada %3 stop (15 dk'lık olağan hareketin çok dışında; 10x'te tasfiye ~%9, stop önce gelir). Hedef emri %50 uzakta (fiilen yok).
+// 6 saatlik süre sınırı yalnız emniyet (motor durursa). Gölge karne (dakika kapanışı, kayma yok) TEST'ten AYRI ve etiketli tutulur.
+const fs = require('fs'), path = require('path');
+const QL = require('./qlib158'), AM = require('./alfa-motoru');
+
+const SEPET_VERSION = 'R2544.275-SEPET';
+const NG = 30, MIN_QV = 15e6, H = [5, 15, 60], REB = 15, PANEL_T = 300, SL_PCT = 0.03, TP_PCT = 0.5, MAX_MS = 6 * 3600e3, FEE = 0.0005;
+const W_MIN_N = 30, W_MIN_IC = 0.03, W_MIN_CONS = 0.6, W_WINDOW_MIN = 180;
+const BASE = ['GETIRI_1DK', 'GETIRI_5DK', 'GETIRI_15DK', 'GETIRI_60DK', 'AKIS_1DK', 'AKIS_5DK', 'AKIS_15DK', 'HACIM_PATLAMASI', 'SIKISMA', 'GUNLUK_KONUM',
+  'FONLAMA_GUNLUK', 'LIKIDASYON_NET_5DK', 'ACIK_POZISYON_15DK', 'DEFTER_DENGESIZLIGI', 'OYNAKLIK_60DK', 'DEGISIM_24S'];
+const DEFAULT_CFG = { enabled: true, exec: { test: false, live: false, gate: 'SEPET', marginQuote: 40, leverage: 10, maxLeverage: 10, maxPositions: 2 } };
+const finite = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };
+const r4 = v => (Number.isFinite(v) ? Number(v.toFixed(4)) : null);
+
+function cfgPath(root) { return path.join(root, 'config', 'sepet.json'); }
+function readConfig(root) {
+  let raw = {}; try { raw = JSON.parse(fs.readFileSync(cfgPath(root), 'utf8')) || {}; } catch {}
+  const e = raw.exec && typeof raw.exec === 'object' ? raw.exec : {};
+  return { enabled: raw.enabled !== false, exec: { ...DEFAULT_CFG.exec, ...e, gate: 'SEPET', maxPositions: 2,
+    test: e.test === true, live: e.live === true, marginQuote: finite(e.marginQuote) ?? DEFAULT_CFG.exec.marginQuote,
+    leverage: Math.max(10, Math.min(25, finite(e.leverage) ?? 10)), maxLeverage: Math.max(10, Math.min(25, finite(e.leverage) ?? 10)) } };
+}
+function writeConfig(root, patch = {}) {
+  const cur = readConfig(root), next = { enabled: typeof patch.enabled === 'boolean' ? patch.enabled : cur.enabled, exec: { ...cur.exec, ...(patch.exec || {}) } };
+  next.exec.gate = 'SEPET'; next.exec.maxPositions = 2; next.exec.maxLeverage = next.exec.leverage;
+  const f = cfgPath(root); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f + '.tmp', JSON.stringify(next, null, 2)); fs.renameSync(f + '.tmp', f);
+  return readConfig(root);
+}
+
+// ---- saf yardımcılar (sınanır) ----
+function ranks(v) { const idx = v.map((x, i) => [x, i]).sort((a, b) => a[0] - b[0]); const r = new Array(v.length); idx.forEach(([, i], k) => { r[i] = k; }); return r; }
+function spearman(x, y) { const n = x.length; if (n < 15) return null; const a = ranks(x), b = ranks(y), m = (n - 1) / 2; let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) { sxy += (a[i] - m) * (b[i] - m); sxx += (a[i] - m) ** 2; syy += (b[i] - m) ** 2; } return sxx && syy ? sxy / Math.sqrt(sxx * syy) : null; }
+// ağırlık: son 3 saatin 15 dk IC'si; en az 30 ölçüm, |ort| ≥ 0,03, işaret tutarlılığı ≥ %60
+function learnWeights(icByFeature, nowT) {
+  return icByFeature.map(a => { const w = (a || []).filter(x => x.t >= nowT - W_WINDOW_MIN * 60000); if (w.length < W_MIN_N) return 0;
+    const m = w.reduce((s, x) => s + x.v, 0) / w.length, pos = w.filter(x => x.v > 0).length / w.length;
+    return Math.abs(m) >= W_MIN_IC && (pos >= W_MIN_CONS || pos <= 1 - W_MIN_CONS) ? m : 0; });
+}
+// puan: ağırlıklı yüzdelik sıra toplamı (her gözlemde en az 15 coin değeri olmalı)
+function scoreSnap(snap, w) {
+  if (!w.some(x => x !== 0)) return null; const list = [...snap.keys()], sc = new Map(list.map(s => [s, 0]));
+  for (let k = 0; k < w.length; k++) { if (!w[k]) continue; const have = list.filter(s => Number.isFinite(snap.get(s).f[k])); if (have.length < 15) continue;
+    const rk = ranks(have.map(s => snap.get(s).f[k])); have.forEach((s, i) => sc.set(s, sc.get(s) + w[k] * (rk[i] / (have.length - 1) - 0.5))); }
+  return sc;
+}
+// çift seçimi: en yüksek puan AL, en düşük puan SAT; meşgul coin (başka hattın açık lotu) atlanır, sıradaki alınır
+// allowed: oyun alanı (SPARTACUS Top 6 + ADAY); boşsa çift yok
+function pickPair(sc, isBusy = () => false, allowed = null) {
+  if (!sc || sc.size < 12) return null; const ok = s => !allowed || allowed.has(s);
+  const arr = [...sc.entries()].filter(([s, v]) => Number.isFinite(v) && ok(s)).sort((a, b) => b[1] - a[1]);
+  const long = arr.find(([s]) => !isBusy(s)), short = [...arr].reverse().find(([s]) => !isBusy(s) && (!long || s !== long[0]));
+  if (!long || !short || long[1] <= short[1]) return null;
+  return { long: { sym: long[0], score: r4(long[1]) }, short: { sym: short[0], score: r4(short[1]) } };
+}
+// R2544.275 SEPET dersi: ana beynin ders biçimi + SEPET alanları; R = net / (lot × stop mesafesi)
+const SEPET_XT = { HEDEF: 'TOP3_TAKE_PROFIT', STOP: 'TOP3_STOP', SURE: 'TOP3_TIME_EXIT', BORSA: 'TOP3_STOP_OR_EXTERNAL', STOP_KONAMADI: 'TOP3_SYSTEM_CLOSE', SEPET_YENILEME: 'TOP3_SYSTEM_CLOSE', SEPET_TEK_BACAK: 'TOP3_SYSTEM_CLOSE' };
+function buildSepetLesson(rec, buildLesson) { const notional = (finite(rec.marginQuote) || 0) * (finite(rec.leverage) || 0), risk = notional * (finite(rec.slPct) || SL_PCT);
+  const lot = { id: 'sepet-' + rec.id, symbol: rec.sym, side: rec.side, rule: 'SEPET_' + String(rec.variant || '').slice(0, 60), mode: rec.mode, entryPrice: rec.entry, exitPrice: rec.exit, stopPct: finite(rec.slPct), tpPrice: finite(rec.tpPx), openedAt: rec.openedAt, closedAt: rec.closedAt };
+  return { ...buildLesson(lot, { netPnl: rec.netUsd, rMultiple: risk > 0 ? Number((rec.netUsd / risk).toFixed(3)) : null, exitType: SEPET_XT[rec.why] || 'TOP3_SYSTEM_CLOSE' }, null),
+    lane: 'SEPET', variant: rec.variant, gate: rec.gate, leverage: rec.leverage, marginQuote: rec.marginQuote, feeUsd: rec.feeUsd, why: rec.why, sec: rec.sec, screenFacts: rec.facts || null }; }
+
+function createSepet({ root, executor = null, isBusy = () => false, arena = () => [], journal = () => {}, log = () => {}, clock = () => Date.now(),
+  fetchImpl = globalThis.fetch, WebSocketImpl = globalThis.WebSocket, dataDir = null, autoTimers = true } = {}) {
+  const ALFA = AM.loadFormulas(), FN = [...BASE, ...QL.NAMES.map(n => 'Q_' + n), ...ALFA.list.map(x => x.name)], NF = FN.length, NQ = BASE.length + QL.NAMES.length;
+  const dir = dataDir || path.join(root, 'data', 'sepet'); try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+  const F = 'https://fapi.binance.com', MWS = 'wss://fstream.binance.com/market/ws', PWS = 'wss://fstream.binance.com/public/ws';
+  const tick = new Map(), mark = new Map(), ivH = new Map(), KL = new Map(), liq = new Map(), oi = new Map(), book = new Map(), snaps = new Map(), ic = {};
+  let syms = [], mws = null, pws = null, rid = 1, timers = [], started = false, lastError = null, alfaMs = null, alfaDolu = null, gapFilled = 0, lastMinute = null, icDay = null;
+  let lastW = null, lastPick = null, lastReb = null, rebBusy = false, cross = new Set(), lastArena = [];
+  const arenaNow = () => { try { const a = arena(); lastArena = (Array.isArray(a) ? a : []).map(x => String(x || '').toUpperCase()).filter(x => /^[A-Z0-9]{1,28}USDT$/.test(x) && x !== 'BTCUSDT'); } catch (e) { err('arena', e); } return lastArena; };
+  const golge = { pos: null, px: null, recs: [] }; // gölge çift (dakika kapanışı; TEST'ten ayrı)
+  const j = async u => (await fetchImpl(u)).json();
+  const fin = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };
+  const err = (w, e) => { lastError = w + ': ' + String(e?.message || e).slice(0, 120); };
+  const icFile = t => path.join(dir, 'ic-' + new Date(t).toISOString().slice(0, 10) + '.jsonl');
+
+  // ---- veri akışı ----
+  function msend(ws, m, p) { if (ws && ws.readyState === 1) for (let i = 0; i < p.length; i += 50) ws.send(JSON.stringify({ method: m, params: p.slice(i, i + 50), id: rid++ })); }
+  function onKline(sym, k) { const r = KL.get(sym) || []; const bar = { t: +k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c, v: +k.v, q: +k.q, V: +k.V };
+    if (!r.length || r[r.length - 1].t < bar.t) { const gap = r.length && bar.t - r[r.length - 1].t > 60000; r.push(bar); while (r.length > 400) r.shift(); KL.set(sym, r); if (gap) fillGap(sym); } }
+  function onMarket(d) {
+    if (Array.isArray(d)) { for (const x of d) { if (x.e === '24hrTicker') tick.set(x.s, { P: fin(x.P), q: fin(x.q), h: fin(x.h), l: fin(x.l) }); else if (x.e === 'markPriceUpdate') mark.set(x.s, { r: fin(x.r), p: fin(x.p) }); } return; }
+    if (d && d.e === 'kline' && d.k && d.k.x) onKline(d.s, d.k);
+    else if (d && d.e === 'forceOrder' && d.o) { const o = d.o, usd = (+o.ap || +o.p) * (+o.z || +o.q); if (usd > 0) { const a = liq.get(o.s) || []; a.push([clock(), o.S === 'BUY' ? usd : -usd]); while (a.length && a[0][0] < clock() - 300e3) a.shift(); liq.set(o.s, a); } }
+  }
+  function onBook(d) { if (d && d.e === 'depthUpdate') { let b = 0, a = 0; for (const [p, q] of d.b || []) b += p * q; for (const [p, q] of d.a || []) a += p * q; if (b + a > 0) book.set(d.s, (b - a) / (b + a)); } }
+  function mconnect() { if (!WebSocketImpl) return; try { mws = new WebSocketImpl(MWS); } catch (e) { err('ws', e); return; }
+    mws.onopen = () => msend(mws, 'SUBSCRIBE', ['!ticker@arr', '!markPrice@arr@1s', '!forceOrder@arr', ...syms.map(s => s.toLowerCase() + '@kline_1m')]);
+    mws.onmessage = ev => { let d; try { d = JSON.parse(ev.data); } catch { return; } onMarket(d); };
+    mws.onerror = () => {}; mws.onclose = () => { if (started) setTimeout(mconnect, 1500); }; }
+  function pconnect() { if (!WebSocketImpl) return; try { pws = new WebSocketImpl(PWS); } catch (e) { err('ws', e); return; }
+    pws.onopen = () => msend(pws, 'SUBSCRIBE', syms.map(s => s.toLowerCase() + '@depth5@500ms'));
+    pws.onmessage = ev => { let d; try { d = JSON.parse(ev.data); } catch { return; } onBook(d); };
+    pws.onerror = () => {}; pws.onclose = () => { if (started) setTimeout(pconnect, 2000); }; }
+  const gapBusy = new Set();
+  async function fillGap(s) { if (gapBusy.has(s)) return; gapBusy.add(s);
+    try { const a = await j(`${F}/fapi/v1/klines?symbol=${s}&interval=1m&limit=60`); if (Array.isArray(a)) { const r = KL.get(s) || [], have = new Set(r.map(b => b.t)), lastClosed = Math.floor(clock() / 60000) * 60000 - 60000; let n = 0;
+      for (const k of a) { const t = +k[0]; if (t > lastClosed || have.has(t)) continue; r.push({ t, o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5], q: +k[7], V: +k[9] }); n++; }
+      if (n) { r.sort((x, y) => x.t - y.t); while (r.length > 400) r.shift(); KL.set(s, r); gapFilled += n; } } } catch (e) { err('gap', e); } finally { gapBusy.delete(s); } }
+  async function universe() {
+    const t = await j(F + '/fapi/v1/ticker/24hr'); try { const fi = await j(F + '/fapi/v1/fundingInfo'); for (const x of fi) ivH.set(x.symbol, Number(x.fundingIntervalHours) || 8); } catch {}
+    // oyun alanı: SPARTACUS Top 6 + ADAY ∪ 24 sa en çok yükselen 30 likit coin (hacmi büyük ama yerinde sayan ETH/BTC gibi coinler girmez)
+    const gain = (Array.isArray(t) ? t : []).filter(x => /USDT$/.test(x.symbol) && !/^(USDC|FDUSD|BUSD|TUSD|BTC|ETH)USDT$/.test(x.symbol) && Number(x.quoteVolume) >= MIN_QV && Number(x.priceChangePercent) > 0)
+      .sort((a, b) => Number(b.priceChangePercent) - Number(a.priceChangePercent)).slice(0, NG).map(x => x.symbol);
+    const want = [...new Set([...arenaNow(), ...gain])]; cross = new Set(want);
+    const next = [...want, 'BTCUSDT']; // BTC yalnız GTJA kıyas endeksi (kesit dışında)
+    const add = next.filter(s => !syms.includes(s)), drop = syms.filter(s => !next.includes(s) && !(executor && executor.list().some(l => l.sym === s)));
+    if (drop.length) { msend(mws, 'UNSUBSCRIBE', drop.map(s => s.toLowerCase() + '@kline_1m')); msend(pws, 'UNSUBSCRIBE', drop.map(s => s.toLowerCase() + '@depth5@500ms')); for (const s of drop) { KL.delete(s); book.delete(s); oi.delete(s); } }
+    syms = [...new Set([...syms.filter(s => !drop.includes(s)), ...next])];
+    for (const s of add) { try { const a = await j(`${F}/fapi/v1/klines?symbol=${s}&interval=1m&limit=331`); if (Array.isArray(a)) KL.set(s, a.slice(0, -1).map(k => ({ t: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5], q: +k[7], V: +k[9] }))); } catch {} }
+    if (add.length) { msend(mws, 'SUBSCRIBE', add.map(s => s.toLowerCase() + '@kline_1m')); msend(pws, 'SUBSCRIBE', add.map(s => s.toLowerCase() + '@depth5@500ms')); log('SEPET evren ' + syms.length); }
+  }
+  async function pollOI() { for (const s of syms) { try { const x = await j(`${F}/fapi/v1/openInterest?symbol=${s}`); const v = Number(x.openInterest); if (v > 0) { const a = oi.get(s) || []; a.push([clock(), v]); while (a.length > 8) a.shift(); oi.set(s, a); } } catch {} } }
+
+  // ---- gözlemler ----
+  const lr = (a, b) => (a > 0 && b > 0 ? Math.log(b / a) * 1e4 : null);
+  function feats(s, r) {
+    const L = r.length, c = r[L - 1].c; if (L < 62) return null;
+    const tiN = n => { let v = 0, V = 0; for (let i = L - n; i < L; i++) { v += r[i].v; V += r[i].V; } return v > 0 ? 2 * V / v - 1 : null; };
+    const rv = n => { let x = 0; for (let i = L - n; i < L; i++) { const q = Math.log(r[i].c / r[i - 1].c); x += q * q; } return Math.sqrt(x); };
+    let v5 = 0, v60 = 0; for (let i = L - 5; i < L; i++) v5 += r[i].v; for (let i = L - 60; i < L; i++) v60 += r[i].v;
+    const tk = tick.get(s), mk = mark.get(s), lq = liq.get(s) || [], now = clock(); let ln = 0; for (const [t, u] of lq) if (t >= now - 300e3) ln += u;
+    const oa = oi.get(s); let oic = null; if (oa && oa.length >= 2) { const last = oa[oa.length - 1]; let ref = null; for (const x of oa) if (last[0] - x[0] >= 15 * 60000 - 90e3) ref = x; if (ref) oic = (last[1] / ref[1] - 1) * 100; }
+    const rv15 = rv(15), rv60 = rv(60);
+    return [lr(r[L - 2].c, c), lr(r[L - 6].c, c), lr(r[L - 16].c, c), lr(r[L - 61].c, c), tiN(1), tiN(5), tiN(15), v60 > 0 ? v5 / (v60 / 12) : null, rv60 > 0 ? rv15 / (rv60 * 0.5) : null,
+      tk && tk.h > tk.l ? (c - tk.l) / (tk.h - tk.l) : null, mk && mk.r !== null ? mk.r / (ivH.get(s) || 8) * 24 * 100 : null, tk && tk.q > 0 ? ln / (tk.q / 288) : null, oic,
+      book.has(s) ? book.get(s) : null, rv60 * 1e4, tk ? tk.P : null, ...(QL.compute(r) || new Array(QL.NAMES.length).fill(null))].map(v => (v === null || v === undefined || !Number.isFinite(v) ? null : v));
+  }
+  function persistIc(m, h, line) { try { const f = icFile(m), day = f; if (icDay !== day) { icDay = day; fs.appendFileSync(f, JSON.stringify({ adlar: FN }) + '\n'); } fs.appendFileSync(f, JSON.stringify({ t: m, h, v: line }) + '\n'); } catch (e) { err('ic', e); } }
+  function loadIc() { const idx = new Map(FN.map((x, i) => [x, i])); let n = 0;
+    for (const back of [2, 1, 0]) { const f = icFile(clock() - back * 86400e3); if (!fs.existsSync(f)) continue; let names = null;
+      for (const ln of fs.readFileSync(f, 'utf8').split('\n')) { if (!ln) continue; let o; try { o = JSON.parse(ln); } catch { continue; } if (o.adlar) { names = o.adlar; continue; } if (!names || !Array.isArray(o.v)) continue;
+        o.v.forEach((v, jx) => { const k = idx.get(names[jx]); if (k === undefined || v === null) return; const key = k + '|' + o.h; (ic[key] || (ic[key] = [])).push({ t: o.t, v }); if (ic[key].length > 3000) ic[key].shift(); }); n++; } }
+    return n; }
+
+  // ---- dakika döngüsü ----
+  function minute(m = Math.floor(clock() / 60000) * 60000 - 60000) {
+    if (snaps.has(m)) return null; const snap = new Map();
+    for (const s of syms) { if (s === 'BTCUSDT' || (cross.size && !cross.has(s))) continue; const r = KL.get(s); if (!r || !r.length || r[r.length - 1].t !== m) continue; const f = feats(s, r); if (f) snap.set(s, { c: r[r.length - 1].c, f }); }
+    if (snap.size < 15) return null;
+    { const list = [...snap.keys()], t0 = clock(); let res = null; try { res = AM.evaluate(ALFA.list, AM.buildPanel(list, KL, m, PANEL_T, 'BTCUSDT')); } catch (e) { err('alfa', e); }
+      let dolu = 0, tum = 0; list.forEach((s, i) => { const f = snap.get(s).f; for (const A of ALFA.list) { const v = res && res[A.name] ? res[A.name][i] : NaN; const ok = Number.isFinite(v); f.push(ok ? v : null); tum++; if (ok) dolu++; } });
+      alfaMs = clock() - t0; alfaDolu = tum ? Math.round(100 * dolu / tum) : null; }
+    snaps.set(m, snap); for (const k of [...snaps.keys()]) if (k < m - 70 * 60000) snaps.delete(k); lastMinute = m;
+    for (const h of H) { const old = snaps.get(m - h * 60000); if (!old) continue; const common = [...old.keys()].filter(s => snap.has(s)); if (common.length < 15) continue;
+      const ret = common.map(s => lr(old.get(s).c, snap.get(s).c)), line = new Array(NF).fill(null);
+      for (let k = 0; k < NF; k++) { const xs = [], ys = []; common.forEach((s, i) => { const v = old.get(s).f[k]; if (Number.isFinite(v) && ret[i] !== null) { xs.push(v); ys.push(ret[i]); } });
+        const v = spearman(xs, ys); line[k] = v === null ? null : Math.round(v * 1e4) / 1e4; if (v !== null) { const key = k + '|' + h; (ic[key] || (ic[key] = [])).push({ t: m, v }); if (ic[key].length > 3000) ic[key].shift(); } }
+      persistIc(m, h, line); }
+    if ((m / 60000) % REB === 0) return rebalance(m, snap);
+    return null;
+  }
+  function weightsAt(m) { return learnWeights(Array.from({ length: NF }, (_, k) => ic[k + '|15']), m); }
+  // gölge çift: her 15 dk seçim, dakika kapanışından kâr/zarar, değişen bacakta %0,05 ücret (bacak = marj × kaldıraç)
+  function golgeSettle(m, snap, pick, notional) {
+    if (golge.pos) { let gross = 0; for (const [s, side] of golge.pos) { const p0 = golge.px.get(s), p1 = snap.get(s)?.c; if (p0 > 0 && p1 > 0) gross += side * (p1 / p0 - 1) * notional; }
+      const nw = new Map(pick ? [[pick.long.sym, 1], [pick.short.sym, -1]] : []); let ch = 0; for (const [s, d] of nw) if (golge.pos.get(s) !== d) ch++; for (const [s, d] of golge.pos) if (nw.get(s) !== d) ch++;
+      const fee = ch * notional * FEE; golge.recs.push({ t: m, gross: r4(gross), fee: r4(fee), net: r4(gross - fee) }); while (golge.recs.length > 2000) golge.recs.shift();
+      try { fs.appendFileSync(path.join(dir, 'golge-cift.jsonl'), JSON.stringify({ t: m, pos: [...golge.pos], gross: r4(gross), fee: r4(fee) }) + '\n'); } catch {} }
+    else if (pick) golge.recs.push({ t: m, gross: 0, fee: r4(2 * notional * FEE), net: r4(-2 * notional * FEE) });
+    golge.pos = pick ? new Map([[pick.long.sym, 1], [pick.short.sym, -1]]) : null; golge.px = pick ? new Map([[pick.long.sym, snap.get(pick.long.sym).c], [pick.short.sym, snap.get(pick.short.sym).c]]) : null;
+  }
+  async function rebalance(m, snap) {
+    const w = weightsAt(m); lastW = w; const sc = scoreSnap(snap, w);
+    const allowed = new Set(arenaNow());
+    const pick = sc && allowed.size ? pickPair(sc, s => isBusy(s) && !(executor && executor.list().some(l => l.sym === s)), allowed) : null;
+    const cfg = readConfig(root), notional = cfg.exec.marginQuote * cfg.exec.leverage;
+    golgeSettle(m, snap, pick, notional);
+    lastPick = pick ? { at: new Date(m).toISOString(), ...pick, weights: w.filter(x => x).length } : { at: new Date(m).toISOString(), long: null, short: null, weights: w.filter(x => x).length, reason: !sc ? 'ISINIYOR' : (!allowed.size ? 'OYUN_ALANI_YOK' : 'CIFT_YOK') };
+    return reconcile(pick, snap, 'SEPET_YENILEME');
+  }
+  // yürütücüyle eşleştir: hedefte olmayan bacak kapanır; eksik bacak açılır; çift tamamlanamazsa tüm bacaklar kapanır
+  async function reconcile(pick, snap, why) {
+    if (!executor || rebBusy) return lastReb; rebBusy = true;
+    const out = { at: new Date(clock()).toISOString(), closed: [], opened: [], skipped: [], result: null };
+    try {
+      const target = new Map(pick ? [[pick.long.sym, 'LONG'], [pick.short.sym, 'SHORT']] : []);
+      for (const l of executor.list()) if (target.get(l.sym) !== l.side) { const r = await executor.closeId(l.id, why); out.closed.push({ sym: l.sym, side: l.side, ok: !!r.ok, netUsd: r.netUsd ?? null, reason: r.reason || null }); }
+      const held = new Set(executor.list().map(l => l.sym + '|' + l.side));
+      for (const [sym, side] of target) { if (held.has(sym + '|' + side)) continue;
+        const px = snap?.get(sym)?.c || null, score = side === 'LONG' ? pick.long.score : pick.short.score;
+        const r = await executor.open({ key: 'SEPET|' + sym, sym, side, variant: 'OGRENEN', gate: 'SEPET', tpPct: TP_PCT, slPct: SL_PCT, maxMs: MAX_MS, px,
+          facts: { puan: score, agirlikliGozlem: lastPick?.weights ?? null, ciftKarsi: side === 'LONG' ? pick.short.sym : pick.long.sym } });
+        (r.ok ? out.opened : out.skipped).push({ sym, side, ok: !!r.ok, reason: r.reason || null }); }
+      const now = executor.list();
+      if (target.size === 2 && now.length !== 2 && now.length > 0) { // çıplak yön bahsi yok: tek bacak kaldıysa kapat
+        for (const l of now) { const r = await executor.closeId(l.id, 'SEPET_TEK_BACAK'); out.closed.push({ sym: l.sym, side: l.side, ok: !!r.ok, netUsd: r.netUsd ?? null, reason: 'TEK_BACAK' }); }
+        out.result = 'TEK_BACAK_KAPATILDI'; }
+      else out.result = target.size ? (now.length === 2 ? 'CIFT_ACIK' : 'ACILAMADI') : 'HEDEF_YOK';
+      if (out.closed.length || out.opened.length || out.result === 'TEK_BACAK_KAPATILDI') journal('SEPET_YENILEME', null, { ...out, pick });
+    } catch (e) { err('reconcile', e); out.result = 'HATA'; }
+    finally { rebBusy = false; }
+    lastReb = out; return out;
+  }
+
+  // ---- durum ----
+  function st(a) { const n = a.length; if (!n) return null; const m = a.reduce((x, y) => x + y, 0) / n, sd = Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / n); return { n, m, t: n > 1 && sd > 0 ? m / (sd / Math.sqrt(n)) : null }; }
+  function icTable(limit = 15) { const rows = [];
+    for (let k = 0; k < NF; k++) for (const h of H) { const a = ic[k + '|' + h] || []; if (a.length < 10) continue; const nov = a.filter(x => (x.t / 60000) % h === 0).map(x => x.v); if (nov.length < 10) continue;
+      const s = st(nov), hf = Math.floor(nov.length / 2); rows.push({ gozlem: FN[k], ufukDk: h, n: nov.length, ic: r4(st(a.map(x => x.v)).m), t: s && s.t !== null ? r4(s.t) : null, yari1: r4(st(nov.slice(0, hf))?.m ?? NaN), yari2: r4(st(nov.slice(hf))?.m ?? NaN) }); }
+    return rows.sort((a, b) => Math.abs(b.t || 0) - Math.abs(a.t || 0)).slice(0, limit); }
+  function status() {
+    const cfg = readConfig(root), ex = executor ? executor.status() : null, w = lastW || [], wn = w.filter(x => x).length;
+    const g = golge.recs, gNet = g.reduce((s, x) => s + x.net, 0), gHalf = Math.floor(g.length / 2);
+    const icN = (ic[FN.indexOf('GETIRI_15DK') + '|15'] || []).filter(x => x.t >= clock() - W_WINDOW_MIN * 60000).length;
+    return { ok: true, version: SEPET_VERSION, enabled: cfg.enabled, running: started, exec: cfg.exec, gozlemSayisi: NF, formul: { hesaplanan: ALFA.list.length, disarida: ALFA.dropped.map(x => x.name + ': ' + x.why) },
+      evren: cross.size || syms.length, oyunAlani: lastArena, sonDakika: lastMinute ? new Date(lastMinute).toISOString() : null, alfaMs, alfaDoluPct: alfaDolu, kayipMumGeriCekilen: gapFilled,
+      ogrenme: { durum: wn ? 'AGIRLIKLI' : 'ISINIYOR', son3saatIcOlcumu: icN, gereken: W_MIN_N, agirlikliGozlem: wn,
+        enGucluAgirliklar: w.map((v, k) => [FN[k], v]).filter(x => x[1]).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 10).map(([n, v]) => ({ gozlem: n, agirlik: r4(v) })) },
+      sonSecim: lastPick, sonYenileme: lastReb, kural: { bacak: '1 AL + 1 SAT', yenilemeDk: REB, stopPct: SL_PCT * 100, hedef: 'yok (%50)', emniyetSureSaat: MAX_MS / 3600e3 },
+      golgeKarne: { not: 'gölge: dakika kapanışı, kayma yok — TEST/CANLI karnesi değildir', donem: g.length, netUsd: r4(gNet), brutUsd: r4(g.reduce((s, x) => s + x.gross, 0)), ucretUsd: r4(g.reduce((s, x) => s + x.fee, 0)),
+        enIyiHaric: g.length ? r4(gNet - Math.max(...g.map(x => x.net))) : null, yari1: r4(g.slice(0, gHalf).reduce((s, x) => s + x.net, 0)), yari2: r4(g.slice(gHalf).reduce((s, x) => s + x.net, 0)) },
+      yurutucu: ex ? { mode: ex.mode, armed: ex.armed, activeNow: ex.activeNow, enabled: ex.enabled, marginQuote: ex.marginQuote, leverage: ex.leverage, open: ex.open, recent: (ex.recent || []).slice(0, 20), stats: ex.stats, skips: ex.skips, lastError: ex.lastError } : null,
+      icTablosu: icTable(), lastError };
+  }
+  async function start() {
+    if (started) return; started = true;
+    try { const n = loadIc(); if (n) log('SEPET IC kaydı okundu ' + n); } catch (e) { err('icload', e); }
+    try { await universe(); } catch (e) { err('universe', e); }
+    mconnect(); pconnect();
+    if (autoTimers) {
+      timers.push(setInterval(() => universe().catch(e => err('universe', e)), 5 * 60000)); // oyun alanı 5 dk'da bir yenilenir
+      timers.push(setInterval(() => pollOI().catch(() => {}), 5 * 60000)); setTimeout(() => pollOI().catch(() => {}), 15000);
+      timers.push(setInterval(() => { try { const sec = new Date(clock()).getUTCSeconds(); if (sec >= 3 && sec <= 25) { const p = minute(); if (p && p.catch) p.catch(e => err('rebalance', e)); } } catch (e) { err('minute', e); } }, 2000));
+      for (const t of timers) t.unref?.();
+    }
+  }
+  function stop() { started = false; for (const t of timers) clearInterval(t); timers = []; try { mws?.close(); } catch {} try { pws?.close(); } catch {} }
+  return { start, stop, status, readConfig: () => readConfig(root), setConfig: p => writeConfig(root, p), minute, rebalance, reconcile,
+    _test: { KL, snaps, ic, FN, golge, onKline, onMarket, feats, weightsAt, universe, setSyms: a => { syms = a; }, setCross: a => { cross = new Set(a); } } };
+}
+module.exports = { createSepet, readConfig, writeConfig, learnWeights, scoreSnap, pickPair, spearman, buildSepetLesson, SEPET_VERSION, SL_PCT, TP_PCT, MAX_MS };

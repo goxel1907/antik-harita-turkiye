@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.224-R2544.274-JEV-Brain';
+const OFFICE_VERSION = '2.5.225-R2544.275-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -40,6 +40,7 @@ const ALLOWED_BRAIN_PATHS = new Set([
   '/live/kesif', // R2544.148 KEŞİF: modellerin kendi tahmini + karne
   '/live/anlik', // R2544.200 ANLIK HAT (gölge): kapılar, JEV/kurul izinleri, Goxel, grafik
   '/live/spartacus', // R2544.217 SPARTACUS: tek ana strateji + birleşik beyin + çift yön yürütme
+  '/live/sepet', // R2544.275 SEPET: göreli güç çifti (1 AL + 1 SAT), öğrenme + karne
   '/live/spartacus-chart', // R2544.265: Office callout grafik verisi (Android + read-only)
   '/setup/status', '/setup/system-check', '/setup/update-status' // R2544.260 kurulum + lisans + PC denetimi + guncelleme
 ]);
@@ -135,7 +136,7 @@ const CONTROL_ROUTES = {
   '/api/control/close': '/live/position/close', '/api/control/sizing': '/live/sizing', '/api/control/system': '/system/shutdown',
   '/api/control/mode': '/live/mode', '/api/control/arm': '/live/arm', '/api/control/disarm': '/live/disarm', '/api/control/oto': '/live/leader-auto',
   '/api/control/run': '/live/run', '/api/control/top3': '/live/top3', '/api/control/lanes': '/live/lanes', '/api/control/zirve5': '/live/zirve5',
-  '/api/control/kesif': '/live/kesif', '/api/control/anlik': '/live/anlik', '/api/control/spartacus': '/live/spartacus',
+  '/api/control/kesif': '/live/kesif', '/api/control/anlik': '/live/anlik', '/api/control/spartacus': '/live/spartacus', '/api/control/sepet': '/live/sepet',
   '/api/control/setup/legal-consent': '/setup/legal-consent',
   '/api/control/setup/license': '/setup/license',
   '/api/control/setup/binance': '/setup/binance',
@@ -158,6 +159,9 @@ const CONTROL_BODY = {
     if (b.entryMode === 'SMART_LIMIT' || b.entryMode === 'MARKET') out.entryMode = b.entryMode;
     return out;
   },
+  // R2544.275 SEPET: yalnız TEST/CANLI anahtarı, marj, kaldıraç ve gölge aç/kapa (bacak sayısı sabit 2)
+  '/api/control/sepet': b => { const e = b.exec && typeof b.exec === 'object' ? b.exec : null, ex = e ? Object.fromEntries(Object.entries(e).filter(([k, v]) => (['test', 'live'].includes(k) && typeof v === 'boolean') || (['marginQuote', 'leverage'].includes(k) && Number.isFinite(Number(v))))) : null;
+    return { ...(typeof b.enabled === 'boolean' ? { enabled: b.enabled } : {}), ...(ex && Object.keys(ex).length ? { exec: ex } : {}) }; },
   // R2544.200 ANLIK HAT (gölge): aç / kapa; R2544.202 yürütücü: yalnız bu alanlar (TEST/CANLI anahtarı, kapı, marj, en çok lot, kaldıraç)
   '/api/control/anlik': b => { const e = b.exec && typeof b.exec === 'object' ? b.exec : null, ex = e ? Object.fromEntries(Object.entries(e).filter(([k, v]) => (['test', 'live', 'autoLive'].includes(k) && typeof v === 'boolean') ||
     (k === 'gate' && typeof v === 'string' && /^[A-Z_]{3,12}$/.test(v)) || (['marginQuote', 'maxPositions', 'leverage', 'maxLeverage'].includes(k) && Number.isFinite(Number(v))))) : null;
@@ -800,6 +804,7 @@ async function buildSnapshot() {
   const zirve5 = await cached('zirve5', 5000, () => brainGet('/live/zirve5'));
   const kesif = await cached('kesif', 15000, () => brainGet('/live/kesif')); // R2544.148
   const anlik = await cached('anlik', 5000, () => brainGet('/live/anlik')); // R2544.200
+  const sepet = await cached('sepet', 5000, () => brainGet('/live/sepet')); // R2544.275
   const spartacus = await cached('spartacus', 4000, () => brainGet('/live/spartacus')); // R2544.217 SPARTACUS
   const movers = await cached('movers', 15000, () => brainGet('/live/movers'));
   // R2544.66 referans projeler ve test sonuçları (Office klasöründeki kayıt; sonuçlar raporlardan, elle güncellenir)
@@ -847,6 +852,7 @@ async function buildSnapshot() {
     zirve5: zirve5?.ok === true ? scrub(zirve5.data) : null,
     kesif: kesif?.ok === true ? scrub(kesif.data) : null, // R2544.148 KEŞİF
     anlik: anlik?.ok === true ? scrub(anlik.data) : null, // R2544.200 ANLIK HAT
+    sepet: sepet?.ok === true ? scrub(sepet.data) : null, // R2544.275 SEPET
     spartacus: spartacus?.ok === true ? scrub(spartacus.data) : null, // R2544.217 SPARTACUS
     movers: movers?.ok === true ? scrub(movers.data) : null,
     research,
@@ -912,7 +918,7 @@ const server = http.createServer(async (req, res) => {
       try { parsed = raw ? JSON.parse(raw) : {}; } catch { return send(res, 400, { ok: false, error: 'invalid json' }); }
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parsed = {};
       const r = await brainPost(CONTROL_ROUTES[u.pathname], JSON.stringify(CONTROL_BODY[u.pathname](parsed)));
-      for (const k of ['status', 'account', 'positions', 'burst', 'top3', 'zirve5']) cache.delete(k); cache.delete('kesif'); cache.delete('anlik'); cache.delete('spartacus'); // R2544.148/217 // the next snapshot shows the new state
+      for (const k of ['status', 'account', 'positions', 'burst', 'top3', 'zirve5']) cache.delete(k); cache.delete('kesif'); cache.delete('anlik'); cache.delete('spartacus'); cache.delete('sepet'); // R2544.148/217 // the next snapshot shows the new state
       return send(res, r.status || 502, scrub(r.data || { ok: false, error: r.error || 'core unavailable' }));
     }
     if (req.method !== 'GET') return send(res, 405, { ok: false, error: 'read-only' });

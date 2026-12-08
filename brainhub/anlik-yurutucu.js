@@ -240,6 +240,9 @@ function createAnlikExecutor({ transport, credentials = () => null, credentialsR
     finally { managing = false; }
   }
   function hasOpen(sym) { const s = String(sym || '').toUpperCase(); return inflight.has(s) || [...lots.values()].some(l => l.sym === s); }
+  // R2544.275 SEPET: hat kendi açık lotlarını görür ve değişen bacağı kimliğiyle kapatır (önce kapat, sonra borsadaki stop silinir — closeLot ile aynı yol)
+  function list() { return [...lots.values()].filter(l => l.status === 'OPEN').map(l => ({ id: l.id, sym: l.sym, side: l.side, variant: l.variant, mode: l.mode, entryPrice: l.entryPrice, openedAt: l.openedAt, qty: l.qty })); }
+  async function closeId(id, why = 'HAT_KAPATTI') { const l = lots.get(id); if (!l || l.status !== 'OPEN') return { ok: false, reason: 'LOT_NOT_OPEN' }; return closeLot(l, String(why || 'HAT_KAPATTI').slice(0, 40)); }
   function status() { const c = cfgNow(), mode = modeNow();
     let hesap = null, diger = null; try { hesap = balance(); } catch {} try { diger = lanes(); } catch {}
     return { version: EXEC_VERSION, mode, armed: armed() === true, enabled: { test: c.test, live: c.live }, activeNow: enabledNow(c) && armed() === true, gate: c.gate, marginQuote: c.marginQuote,
@@ -253,7 +256,7 @@ function createAnlikExecutor({ transport, credentials = () => null, credentialsR
   }
   function start() { if (!autoTimers || timers.length) return; timers.push(setInterval(() => { manage(); }, 500)); for (const t of timers) t.unref?.(); }
   function stop() { for (const t of timers) clearInterval(t); timers = []; }
-  return { open, manage, warm, hasOpen, onPrice, applyJevAction, openForJev, status, start, stop, _test: { lots, prep, closeLot, finalize, cfgNow, desiredTrail, moveStop } };
+  return { open, manage, warm, hasOpen, list, closeId, onPrice, applyJevAction, openForJev, status, start, stop, _test: { lots, prep, closeLot, finalize, cfgNow, desiredTrail, moveStop } };
 }
 
 // R2544.212 ANLIK dersi: ana beynin ders biçimi (top3 buildLesson) + ANLIK alanları; R = net / (lot × stop mesafesi)
