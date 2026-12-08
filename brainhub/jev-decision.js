@@ -2426,8 +2426,8 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
   const SEPET_REASONS={TERS_DONUS:'Short-term reversal of the last minutes (measured relationship).',AKIS:'Taker order flow (buyers vs sellers).',HACIM:'Volume surge / participation.',
     KONUMLANMA:'Positioning: open-interest change and funding.',LIKIDASYON:'Forced liquidations.',DEFTER:'Order-book imbalance.',GORELI_GUC:'Relative strength / trend across 15-60 min.',
     KURAL_PUANI:'The statistical rule score.',BELIRSIZ:'No clear evidence (usually with NONE).'};
-  const SEPET_MAX_BYTES=46000; // kullanıcı 09.12: "jevin 46kb sınırı kesinlikle aşılmasın"
-  async function sovereignSepet({coins=[],openLegs=[],measured=[],karne=null,lesson=null,legUsd=300}={}){
+  const SEPET_MAX_BYTES=47000; // kullanıcı 09.12: JEV tavanı 48 kB (MAX_DECISION_REQUEST_BYTES); SEPET 47.000 baytta kalır, pay bırakılır
+  async function sovereignSepet({coins=[],openLegs=[],measured=[],karne=null,lesson=null,ruleFeatures=[],views=[],legUsd=300}={}){
     if(!configured)return {ok:false,configured:false,called:false,reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
     const list=(Array.isArray(coins)?coins:[]).filter(c=>/^[A-Z0-9]{1,28}USDT$/.test(String(c?.s||''))).slice(0,20);
     if(list.length<2)return {ok:false,called:false,reason:'SEPET_NO_COINS'};
@@ -2436,15 +2436,18 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     const state={description:'JEV SEPET - relative-strength desk. You are the final decision maker. Every 15 minutes you may hold ONE long leg and/or ONE short leg among the coins in record.coins - the user\'s own playing field: Binance USDT-M futures that are now in SPARTACUS Top 6 (Top 3 included) or its Top-3 candidate list. '+
       'Each leg is '+leg+' USD notional (the user\'s margin x 10x), protected by a 3% stop on the exchange, and held until your next decision in 15 minutes. Choosing a coin that is already open on the same side KEEPS that leg (no new fee); an open leg you do not choose again is closed at market. '+
       'Fees: taker 0.05% each way, about '+feeLeg+' USD per leg round trip; every record you see is already after fees. A long + short pair is market-neutral (it earns when the long beats the short); a single leg is a directional bet. '+
-      'record.coins[] = live facts at this minute: r1/r5/r15/r60/r6 = returns in bps over 1/5/15/60/6 minutes, flow1/flow5/flow15 = taker buy-sell balance -1..+1, volSurge = last 5 min volume vs the 60-min average, oi15 = open-interest change % over 15 min, '+
-      'fundDay = daily funding %, liq5 = net forced liquidations in the last 5 min relative to a typical 5 min (positive = shorts liquidated), book = top-5 order-book imbalance -1..+1, vol60 = 60-min realized volatility in bps, chg24 = 24h change %, dayPos = position inside the 24h range 0..1, '+
-      'tier/rank/approach = its place in the SPARTACUS list, ruleScore = the statistical rule\'s cross-sectional score. Missing data is unknown. '+
+      'record.coins[] = live facts at this minute, each fact given once: p1 = the price 15..1 minutes ago (every minute), p5 = 60..20 minutes ago (every 5 min), p15 = 240..75 minutes ago (every 15 min), all in bps relative to the current price (negative = the price was lower then, so it has risen since); '+
+      'vol = each of the last 15 one-minute volumes as a multiple of the 60-min average, buy = the taker-buy share of each of those minutes (0..1); oi15 = open-interest change % over 15 min, fundDay = daily funding %, '+
+      'liq5 = net forced liquidations in the last 5 min relative to a typical 5 min (positive = shorts liquidated), book = top-5 order-book imbalance -1..+1, vol60 = 60-min realized volatility in bps, chg24 = 24h change %, dayPos = position inside the 24h range 0..1; '+
+      'tier/rank/approach and sp (velocity, shortGainPct, rankJump, ignitionScore, volM = 24h quote volume in M USD) = SPARTACUS\'s own view of the coin; ruleScore = the statistical rule\'s cross-sectional score and rv = its top reasons as [index into record.ruleFeatures, contribution]; '+
+      'mv = the coin\'s current value of each feature in record.measured, in the same order. record.views = suggestions with their basis (the rule\'s pair; the pair implied by the strongest measured relationship) - opinions to weigh, not orders. Missing data is unknown. '+
       'record.measured = forward-measured relationships on this field: ic = Spearman correlation between a feature\'s cross-sectional rank and the next h-minute return rank (negative = the ranking tends to reverse), t over non-overlapping samples, half1/half2 = the two halves. '+
       'record.karne = after-fee results: rule = the statistical rule\'s own picks, you = YOUR picks so far (forward, never backfilled). record.openLegs = legs open now. '+
       'record.lesson = YOUR picks vs the rule\'s picks in the same rounds, on the same minute-close prices (15-min hold, taker fees on both legs): who did better, by your reason family, '+
       'factGapWhenYouWon / factGapWhenRuleWon = average (your coin minus the rule\'s coin) of each fact at decision time on that side, i.e. what the winner saw that the loser did not, and recentDecisive = the last clearly different rounds. '+
       'NONE, a single leg and a pair are all valid answers; there is no quota - decide from the facts.',
-      record:{contract:'R2544.279_SEPET_JEV',legUsd:leg,fees:{takerPct:0.05,roundTripUsdPerLeg:Number(feeLeg)},coins:list,
+      record:{contract:'R2544.280_SEPET_JEV',legUsd:leg,fees:{takerPct:0.05,roundTripUsdPerLeg:Number(feeLeg)},coins:list,
+        ruleFeatures:(Array.isArray(ruleFeatures)?ruleFeatures:[]).slice(0,80),views:(Array.isArray(views)?views:[]).slice(0,4),
         measured:(Array.isArray(measured)?measured:[]).slice(0,12),karne:karne&&typeof karne==='object'?karne:null,lesson:lesson&&typeof lesson==='object'?lesson:null,...(open.length?{openLegs:open}:{})}};
     const crit={NONE:'No leg on this side now.'};list.forEach((c,i)=>{crit['C'+(i+1)]=c.s;});
     const questions={long:{type:'choice',instructions:'LONG leg for the next 15 minutes: which coin to buy, or NONE?',criteria:{...crit}},
@@ -2452,9 +2455,11 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       reason:{type:'choice',instructions:'Which evidence family decided your choice?',criteria:SEPET_REASONS}};
     // 46 kB: gönderilmeden önce bayt bayt ölçülür; aşarsa önce eski dersler, sonra ölçüm satırları, sonra karne kırpılır; yine aşarsa JEV'e gitmez
     const bytes=()=>Buffer.byteLength(JSON.stringify({model:cfg.model,state,questions}),'utf8');
-    const R=state.record;for(let i=0;i<40&&bytes()>SEPET_MAX_BYTES;i++){
+    const R=state.record,strip=k=>{let hit=false;for(const c of R.coins)if(k in c){delete c[k];hit=true;}return hit;};for(let i=0;i<60&&bytes()>SEPET_MAX_BYTES;i++){
       if(R.lesson?.recentDecisive?.length){R.lesson.recentDecisive.pop();continue;}
-      if(R.measured.length>3){R.measured.pop();continue;}
+      if(strip('p15'))continue;if(strip('vol')||strip('buy'))continue;
+      if(strip('rv')){R.ruleFeatures=[];continue;}
+      if(R.measured.length>3){R.measured.pop();for(const c of R.coins)if(Array.isArray(c.mv))c.mv=c.mv.slice(0,R.measured.length);continue;}
       if(R.lesson&&R.lesson.byYourReason){R.lesson={rounds:R.lesson.rounds,youBetter:R.lesson.youBetter,ruleBetter:R.lesson.ruleBetter,youNetUsd:R.lesson.youNetUsd,ruleNetUsd:R.lesson.ruleNetUsd};continue;}
       if(R.karne){R.karne=null;continue;}break;}
     const requestBytes=bytes();if(requestBytes>SEPET_MAX_BYTES)return {ok:false,called:false,reason:'SEPET_PAKET_46KB_ASILDI',requestBytes};

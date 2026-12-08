@@ -24,7 +24,7 @@
 const fs = require('fs'), path = require('path');
 const QL = require('./qlib158'), AM = require('./alfa-motoru');
 
-const SEPET_VERSION = 'R2544.279-SEPET';
+const SEPET_VERSION = 'R2544.280-SEPET';
 const NG = 30, MIN_QV = 15e6, H = [5, 15, 60], REB = 15, PANEL_T = 300, SL_PCT = 0.03, TP_PCT = 0.5, MAX_MS = 6 * 3600e3, FEE = 0.0005;
 const W_MIN_N = 30, W_MIN_IC = 0.03, W_MIN_CONS = 0.6, W_WINDOW_MIN = 180;
 const BASE = ['GETIRI_1DK', 'GETIRI_5DK', 'GETIRI_15DK', 'GETIRI_60DK', 'AKIS_1DK', 'AKIS_5DK', 'AKIS_15DK', 'HACIM_PATLAMASI', 'SIKISMA', 'GUNLUK_KONUM',
@@ -91,7 +91,7 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
   let syms = [], mws = null, pws = null, rid = 1, timers = [], started = false, lastError = null, alfaMs = null, alfaDolu = null, gapFilled = 0, lastMinute = null, icDay = null;
   let lastW = null, lastPick = null, lastReb = null, rebBusy = false, cross = new Set(), lastArena = [];
   let arenaRows = new Map(), lastJev = null; const jevStats = { calls: 0, ok: 0, fail: 0, costUsd: 0 };
-  const arenaNow = () => { try { const a = arena(), rows = new Map(); lastArena = (Array.isArray(a) ? a : []).map(x => { const sym = String((x && typeof x === 'object' ? x.sym : x) || '').toUpperCase(); if (x && typeof x === 'object') rows.set(sym, { tier: x.tier || null, rank: finite(x.rank), approach: x.approach || null }); return sym; })
+  const arenaNow = () => { try { const a = arena(), rows = new Map(); lastArena = (Array.isArray(a) ? a : []).map(x => { const sym = String((x && typeof x === 'object' ? x.sym : x) || '').toUpperCase(); if (x && typeof x === 'object') rows.set(sym, { tier: x.tier || null, rank: finite(x.rank), approach: x.approach || null, velocity: finite(x.velocity), shortGainPct: finite(x.shortGainPct), rankJump: finite(x.rankJump), ignitionScore: finite(x.ignitionScore), volM: finite(x.volM) }); return sym; })
     .filter(x => /^[A-Z0-9]{1,28}USDT$/.test(x) && x !== 'BTCUSDT'); arenaRows = rows; } catch (e) { err('arena', e); } return lastArena; };
   const golge = { pos: null, px: null, recs: [] }; // gölge çift (dakika kapanışı; TEST'ten ayrı)
   const j = async u => (await fetchImpl(u)).json();
@@ -191,11 +191,44 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
   const IX = { r1: fx('GETIRI_1DK'), r5: fx('GETIRI_5DK'), r15: fx('GETIRI_15DK'), r60: fx('GETIRI_60DK'), flow1: fx('AKIS_1DK'), flow5: fx('AKIS_5DK'), flow15: fx('AKIS_15DK'), volSurge: fx('HACIM_PATLAMASI'),
     dayPos: fx('GUNLUK_KONUM'), fundDay: fx('FONLAMA_GUNLUK'), liq5: fx('LIKIDASYON_NET_5DK'), oi15: fx('ACIK_POZISYON_15DK'), book: fx('DEFTER_DENGESIZLIGI'), vol60: fx('OYNAKLIK_60DK'), chg24: fx('DEGISIM_24S'), r6: fx('GT020') };
   const rnd = (v, d) => (Number.isFinite(v) ? Number(v.toFixed(d)) : null);
-  function jevCoins(snap, sc, allowed) {
+  // karşılaştırmalı öğrenme için iç veri (JEV paketine ayrıca gitmez; paketteki fiyat yolundan türetilebilir)
+  function factsOf(snap, s) { const f = snap.get(s)?.f || [], g = k => (k >= 0 ? f[k] : null);
+    return { r6: rnd(Number.isFinite(g(IX.r6)) ? g(IX.r6) * 100 : null, 1), r15: rnd(g(IX.r15), 1), r60: rnd(g(IX.r60), 1), flow5: rnd(g(IX.flow5), 3), volSurge: rnd(g(IX.volSurge), 2),
+      oi15: rnd(g(IX.oi15), 2), fundDay: rnd(g(IX.fundDay), 3), book: rnd(g(IX.book), 3), liq5: rnd(g(IX.liq5), 2) }; }
+  // R2544.280 (kullanıcı 09.12: "jeve giden bilgileri 48kb sınırına göre artır, verinin yanında görüş ve öneri de benzersiz olacak"):
+  // her bilgi bir kez: fiyat yolu üst üste binmeden (15..1 dk dakikalık, 60..20 dk 5'er, 240..75 dk 15'er; şimdiki fiyata göre bps), son 15 dk hacim ve alıcı payı
+  function pathOf(s) { const r = KL.get(s); if (!r || r.length < 242) return null; const L = r.length, now = r[L - 1].c; if (!(now > 0)) return null;
+    const bp = k => (r[L - 1 - k] && r[L - 1 - k].c > 0 ? Math.round((r[L - 1 - k].c / now - 1) * 1e4) : null);
+    const p1 = [], p5 = [], p15 = []; for (let k = 15; k >= 1; k--) p1.push(bp(k)); for (let k = 60; k >= 20; k -= 5) p5.push(bp(k)); for (let k = 240; k >= 75; k -= 15) p15.push(bp(k));
+    let v60 = 0; for (let i = L - 60; i < L; i++) v60 += r[i].v; const av = v60 / 60, vol = [], buy = [];
+    for (let i = L - 15; i < L; i++) { vol.push(av > 0 ? rnd(r[i].v / av, 1) : null); buy.push(r[i].v > 0 ? rnd(r[i].V / r[i].v, 2) : null); }
+    return { p1, p5, p15, vol, buy }; }
+  // kuralın görüşü: coin başına puana en çok katkı veren 5 gözlem (adlar pakette bir kez: ruleFeatures)
+  function ruleContrib(snap, w, syms) {
+    const top = w.map((v, k) => [k, v]).filter(x => x[1]).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 40), list = [...snap.keys()], contrib = new Map(syms.map(x => [x, []]));
+    for (const [k, wk] of top) { const have = list.filter(x => Number.isFinite(snap.get(x).f[k])); if (have.length < 15) continue;
+      const rk = ranks(have.map(x => snap.get(x).f[k])); have.forEach((x, i) => { if (contrib.has(x)) contrib.get(x).push([k, wk * (rk[i] / (have.length - 1) - 0.5)]); }); }
+    const used = []; const out = new Map();
+    for (const [x, arr] of contrib) { const t5 = arr.sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 5); for (const [k] of t5) if (!used.includes(k)) used.push(k); out.set(x, t5); }
+    for (const [x, t5] of out) out.set(x, t5.map(([k, c]) => [used.indexOf(k), rnd(c, 4)]));
+    return { names: used.map(k => FN[k]), contrib: out };
+  }
+  function jevCoins(snap, sc, allowed, measured = [], rc = null) {
     return [...allowed].filter(s => snap.has(s)).map(s => { const f = snap.get(s).f, g = k => (k >= 0 ? f[k] : null), ar = arenaRows.get(s) || {};
-      return { s, tier: ar.tier || null, rank: ar.rank ?? null, approach: ar.approach || null, r1: rnd(g(IX.r1), 1), r5: rnd(g(IX.r5), 1), r6: rnd(Number.isFinite(g(IX.r6)) ? g(IX.r6) * 100 : null, 1), r15: rnd(g(IX.r15), 1), r60: rnd(g(IX.r60), 1),
-        flow1: rnd(g(IX.flow1), 3), flow5: rnd(g(IX.flow5), 3), flow15: rnd(g(IX.flow15), 3), volSurge: rnd(g(IX.volSurge), 2), oi15: rnd(g(IX.oi15), 2), fundDay: rnd(g(IX.fundDay), 3), liq5: rnd(g(IX.liq5), 2),
-        book: rnd(g(IX.book), 3), vol60: rnd(g(IX.vol60), 0), chg24: rnd(g(IX.chg24), 1), dayPos: rnd(g(IX.dayPos), 2), ruleScore: sc && sc.has(s) ? rnd(sc.get(s), 3) : null }; });
+      return { s, tier: ar.tier || null, rank: ar.rank ?? null, approach: ar.approach || null,
+        sp: { velocity: ar.velocity ?? null, shortGainPct: ar.shortGainPct ?? null, rankJump: ar.rankJump ?? null, ignitionScore: ar.ignitionScore ?? null, volM: ar.volM ?? null },
+        ...(pathOf(s) || {}), oi15: rnd(g(IX.oi15), 2), fundDay: rnd(g(IX.fundDay), 3), liq5: rnd(g(IX.liq5), 2), book: rnd(g(IX.book), 3), vol60: rnd(g(IX.vol60), 0),
+        chg24: rnd(g(IX.chg24), 1), dayPos: rnd(g(IX.dayPos), 2), ruleScore: sc && sc.has(s) ? rnd(sc.get(s), 3) : null,
+        ...(rc ? { rv: rc.contrib.get(s) || [] } : {}), mv: measured.map(m => rnd(g(FN.indexOf(m.feature)), 4)) }; });
+  }
+  // görüş ve öneriler (emir değil): kuralın çifti + en güçlü ölçülmüş ilişkinin işaret ettiği çift
+  function viewsFor(snap, pick, measured, coins) {
+    const v = []; if (pick) v.push({ by: 'RULE', long: pick.long.sym, short: pick.short.sym, basis: 'cross-sectional score; reasons per coin in rv' });
+    const st = measured.filter(m => Number.isFinite(m.t) && Number.isFinite(m.half1) && Number.isFinite(m.half2) && Math.sign(m.half1) === Math.sign(m.ic) && Math.sign(m.half2) === Math.sign(m.ic)).sort((a, b) => Math.abs(b.t) - Math.abs(a.t))[0];
+    if (st) { const k = FN.indexOf(st.feature), vals = coins.map(c => [c.s, snap.get(c.s)?.f[k]]).filter(x => Number.isFinite(x[1])).sort((a, b) => a[1] - b[1]);
+      if (vals.length >= 2) { const lo = vals[0][0], hi = vals[vals.length - 1][0];
+        v.push({ by: 'MEASURED', feature: st.feature, h: st.h, t: st.t, long: st.ic < 0 ? lo : hi, short: st.ic < 0 ? hi : lo, basis: st.ic < 0 ? 'negative IC: the lowest value tended to outperform over h minutes' : 'positive IC: the highest value tended to outperform over h minutes' }); } }
+    return v;
   }
   // karne: gerçek kapanış kayıtlarından (TEST/CANLI × KURAL/JEV), ücret dahil
   let karneCache = { at: 0, v: null };
@@ -245,12 +278,13 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
     golgeSettle(m, snap, pick, notional); // gölge = KURAL'ın seçimi (JEV açıkken de karşılaştırma için ölçülür)
     if (cfg.exec.jev && typeof jevDecide === 'function') {
       settleKiyas(m, snap, notional);
-      const coins = jevCoins(snap, sc, new Set([...allowed].filter(s => !(isBusy(s) && !(executor && executor.list().some(l => l.sym === s))))));
+      const measured = icTable(30).filter(r => r.n >= 20).slice(0, 12).map(r => ({ feature: r.gozlem, h: r.ufukDk, n: r.n, ic: r.ic, t: r.t, half1: r.yari1, half2: r.yari2 }));
+      const free = new Set([...allowed].filter(s => !(isBusy(s) && !(executor && executor.list().some(l => l.sym === s))))), rc = sc ? ruleContrib(snap, w, [...free]) : null;
+      const coins = jevCoins(snap, sc, free, measured, rc), views = viewsFor(snap, pick, measured, coins);
       if (coins.length < 2) { lastPick = { at: new Date(m).toISOString(), by: 'JEV', long: null, short: null, reason: allowed.size ? 'COIN_YOK' : 'OYUN_ALANI_YOK' }; return lastReb; }
       const k = karneByVariant(), openLegs = executor ? (executor.status().open || []).map(l => ({ sym: l.sym, side: l.side, mode: l.mode, pnlPct: l.pnlPct, minutes: Math.round((l.sec || 0) / 60) })) : [];
-      const measured = icTable(30).filter(r => r.n >= 20).slice(0, 12).map(r => ({ feature: r.gozlem, h: r.ufukDk, n: r.n, ic: r.ic, t: r.t, half1: r.yari1, half2: r.yari2 }));
       jevStats.calls++; let r;
-      try { r = await jevDecide({ coins, openLegs, measured, legUsd: notional, lesson: lessonForJev(),
+      try { r = await jevDecide({ coins, openLegs, measured, legUsd: notional, lesson: lessonForJev(), ruleFeatures: rc ? rc.names : [], views,
         karne: { rule: { canli: k.CANLI_KURAL || null, test: k.TEST_KURAL || null, shadow: { periods: golge.recs.length, netUsd: r4(golge.recs.reduce((a, x) => a + x.net, 0)) } }, you: { canli: k.CANLI_JEV || null, test: k.TEST_JEV || null } } }); }
       catch (e) { r = { ok: false, reason: String(e?.message || e).slice(0, 80) }; }
       if (!r || !r.ok) { jevStats.fail++; lastJev = { at: new Date(clock()).toISOString(), ok: false, reason: r?.reason || 'JEV_FAILED' };
@@ -263,7 +297,7 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
       journal('SEPET_JEV_KARAR', null, { ...lastJev, rule: lastPick.rule, bytes: r.requestBytes ?? null });
       { const syms = [...new Set([r.long, r.short, pick?.long.sym, pick?.short.sym].filter(Boolean))], byS = new Map(coins.map(c => [c.s, c]));
         kiyas.pending = { t: m, jev: { long: r.long || null, short: r.short || null, reason: r.reason || null }, rule: { long: pick?.long.sym || null, short: pick?.short.sym || null },
-          px: Object.fromEntries(syms.map(x => [x, snap.get(x)?.c ?? null])), facts: Object.fromEntries(syms.map(x => [x, Object.fromEntries(KF.map(f => [f, byS.get(x)?.[f] ?? null]))])) }; saveKiyas(); }
+          px: Object.fromEntries(syms.map(x => [x, snap.get(x)?.c ?? null])), facts: Object.fromEntries(syms.map(x => [x, factsOf(snap, x)])) }; saveKiyas(); }
       return reconcile(jp.long || jp.short ? jp : null, snap, 'SEPET_YENILEME', r.owner === 'COMMITTEE' ? 'KURUL' : 'JEV');
     }
     lastPick = pick ? { at: new Date(m).toISOString(), by: 'KURAL', ...pick, weights: w.filter(x => x).length } : { at: new Date(m).toISOString(), by: 'KURAL', long: null, short: null, weights: w.filter(x => x).length, reason: !sc ? 'ISINIYOR' : (!allowed.size ? 'OYUN_ALANI_YOK' : 'CIFT_YOK') };

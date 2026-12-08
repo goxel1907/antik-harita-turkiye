@@ -2134,11 +2134,11 @@ live.registerSpartacus(spartacus);
 const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO_TEST'});log('SEPET ZARAR SINIRI -> GO_TEST '+JSON.stringify({ok:a?.ok,reasons:a?.reasons||null,total:info?.total}));
   for(let i=0;i<36;i++){await new Promise(r=>setTimeout(r,5000));if(live.tradingModeStatus()?.mode==='TEST'){const b=await live.runControl({action:'START_TEST'});log('SEPET ZARAR SINIRI -> START_TEST '+JSON.stringify({ok:b?.ok,reasons:b?.reasons||null}));return;}}
   log('SEPET ZARAR SINIRI: 3 dk içinde TEST kipine geçilemedi (başka hattın açık gerçek pozisyonu olabilir); SEPET CANLI kapalı');}catch(e){log('SEPET ZARAR SINIRI HATA '+String(e?.message||e).slice(0,120));}};
-const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
+const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.279',
-  currentOfficeVersion:'2.5.229-R2544.279-JEV-Brain',
+  currentRelease:'R2544.280',
+  currentOfficeVersion:'2.5.230-R2544.280-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -3293,7 +3293,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.279';
+const RUNTIME_RELEASE='R2544.280';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

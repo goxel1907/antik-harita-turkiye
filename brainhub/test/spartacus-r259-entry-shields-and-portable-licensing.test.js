@@ -359,7 +359,7 @@ test('R2544.259 (5) Onboarding /kurulum HTML, version identity, LF line endings 
   const licMod = fs.readFileSync(path.join(rootDir, 'license-guard.js'), 'utf8');
   assert.doesNotMatch(licMod, /\r\n/, 'license-guard.js must keep LF');
 
-  const setupExe = 'C:\\JEV-Brain\\dist-installer\\jev-spartacus\\1-Musteri-PC-Kurulum-EXE\\JEV-Brain-Kurulum-R2544.279.exe';
+  const setupExe = 'C:\\JEV-Brain\\dist-installer\\jev-spartacus\\1-Musteri-PC-Kurulum-EXE\\JEV-Brain-Kurulum-R2544.280.exe';
   assert.ok(fs.existsSync(setupExe), 'Compiled Windows installer EXE must exist: ' + setupExe);
   assert.ok(fs.statSync(setupExe).size > 20 * 1024 * 1024, 'Setup EXE should bundle portable Node + app cleanly');
 });

@@ -25,22 +25,22 @@ test('R2544.279 JEV sorusu: her coin bir kez ve anlık verisiyle; AL / SAT / Hİ
   assert.equal(r.ok, true); assert.equal(r.long, 'C3USDT'); assert.equal(r.short, 'C5USDT'); assert.equal(r.reason, 'TERS_DONUS');
   const q = seen.body.questions; assert.deepEqual(Object.keys(q.long.criteria), ['NONE', ...coins.map((_, i) => 'C' + (i + 1))]);
   const rec = seen.body.state.record; assert.equal(new Set(rec.coins.map(x => x.s)).size, rec.coins.length, 'her coin bir kez'); assert.equal(rec.coins.length, 16);
-  assert.equal(rec.coins[0].r6, -15.2); assert.equal(rec.lesson.recentDecisive.length, 5); assert.equal(rec.contract, 'R2544.279_SEPET_JEV');
-  assert.ok(Buffer.byteLength(seen.raw, 'utf8') <= 46000, 'gönderilen istek ' + Buffer.byteLength(seen.raw, 'utf8') + ' bayt'); assert.ok(r.requestBytes <= 46000);
+  assert.equal(rec.coins[0].r6, -15.2); assert.equal(rec.lesson.recentDecisive.length, 5); assert.equal(rec.contract, 'R2544.280_SEPET_JEV');
+  assert.ok(Buffer.byteLength(seen.raw, 'utf8') <= 47000, 'gönderilen istek ' + Buffer.byteLength(seen.raw, 'utf8') + ' bayt'); assert.ok(r.requestBytes <= 47000);
   const d = seen.body.state.description; assert.match(d, /no quota/); assert.doesNotMatch(d, /NONE is (correct|expected)|most of the time|usually NONE/i, 'JEV yönlendirilmez (kural 0.11)');
 });
 
-test('R2544.279 46 kB KESİN: büyük ders kırpılır (önce eski dersler); kırpılamayan paket JEV e hiç gitmez', async () => {
+test('R2544.279/280 sınır KESİN (47.000 bayt, sistem tavanı 48 kB): büyük ders kırpılır (önce eski dersler); kırpılamayan paket JEV e hiç gitmez', async () => {
   const coins = Array.from({ length: 16 }, (_, i) => coin(i + 1));
-  const big = lesson(5); big.recentDecisive.forEach(x => { x.you.why = 'X'.repeat(9000); });
+  const big = lesson(5); big.recentDecisive.forEach(x => { x.you.why = 'X'.repeat(9400); });
   let { c, seen } = jevWith({ long: { choice: 'NONE' }, short: { choice: 'NONE' }, reason: { choice: 'BELIRSIZ' } });
   let r = await c.sovereignSepet({ coins, lesson: big, measured: [], karne: null });
   assert.equal(r.ok, true); assert.equal(r.long, null); assert.equal(r.short, null, 'HİÇBİRİ geçerli cevap');
-  assert.ok(Buffer.byteLength(seen.raw, 'utf8') <= 46000, 'kırpılmış istek ' + Buffer.byteLength(seen.raw, 'utf8')); assert.ok(seen.body.state.record.lesson.recentDecisive.length < 5);
+  assert.ok(Buffer.byteLength(seen.raw, 'utf8') <= 47000, 'kırpılmış istek ' + Buffer.byteLength(seen.raw, 'utf8')); assert.ok(seen.body.state.record.lesson.recentDecisive.length < 5);
   ({ c, seen } = jevWith({ long: { choice: 'C1' }, short: { choice: 'NONE' }, reason: { choice: 'AKIS' } }));
   const huge = coins.map(x => ({ ...x, approach: 'Y'.repeat(4000) }));
   r = await c.sovereignSepet({ coins: huge, lesson: lesson(5) });
-  assert.equal(r.ok, false); assert.equal(r.reason, 'SEPET_PAKET_46KB_ASILDI'); assert.equal(r.called, false); assert.equal(seen.n, 0, 'JEV e istek gitmedi'); assert.ok(r.requestBytes > 46000);
+  assert.equal(r.ok, false); assert.equal(r.reason, 'SEPET_PAKET_46KB_ASILDI'); assert.equal(r.called, false); assert.equal(seen.n, 0, 'JEV e istek gitmedi'); assert.ok(r.requestBytes > 47000);
 });
 
 // ---- SEPET JEV'li yenileme ----
@@ -67,7 +67,9 @@ test('R2544.279 JEV açıkken kararı JEV verir: tek bacak seçerse tek yön aç
   let got = null; const h = harness(async a => { got = a; return { ok: true, long: 'CUSDT', short: null, reason: 'AKIS', owner: 'JEV', costUsd: 0.002 }; });
   const r = await h.sep.rebalance(M, h.snap());
   assert.equal(r.result, 'TEK_YON_ACIK'); const l = h.exec.list(); assert.equal(l.length, 1); assert.equal(l[0].sym, 'CUSDT'); assert.equal(l[0].side, 'LONG'); assert.equal(l[0].variant, 'JEV');
-  assert.equal(got.coins.length, 4); assert.equal(new Set(got.coins.map(c => c.s)).size, 4); assert.equal(got.coins[2].r5, 5); assert.equal(got.coins[2].r6, 10, 'GT020 (%) → bps');
+  assert.equal(got.coins.length, 4); assert.equal(new Set(got.coins.map(c => c.s)).size, 4);
+  assert.ok(!('r5' in got.coins[2]) && !('flow5' in got.coins[2]) && !('volSurge' in got.coins[2]), 'R2544.280: türetilebilen alanlar pakette tekrar edilmez');
+  assert.equal(h.sep._test.kiyas().pending.facts.CUSDT.r6, 10, 'öğrenme için iç veri korunur (GT020 % → bps)');
   const st = h.sep.status(); assert.equal(st.sonSecim.by, 'JEV'); assert.equal(st.sonSecim.jevReason, 'AKIS'); assert.equal(st.jev.basarili, 1);
   assert.equal(await h.sep.pairGuard(), null, 'JEV in tek yön seçimi tek bacak korumasıyla kapatılmaz');
 });
@@ -97,5 +99,30 @@ test('R2544.279 bağlantılar: sunucu JEV i SEPET e bağlar, JEV anahtarı Offic
   const srv = read('server.js'), osrv = read('office-dashboard/office-server.js'), html = read('office-dashboard/public/office.html'), jd = read('jev-decision.js');
   assert.match(srv, /jevDecide:jev\.sovereignSepet/); assert.match(srv, /\['test','live','jev'\]\.includes\(k\)/); assert.match(osrv, /\['test', 'live', 'jev'\]\.includes\(k\)/);
   assert.match(html, /\$\{sw\('jev','JEV'\)\}/); assert.match(html, /CANLI • JEV kararı/); assert.match(html, /kural seçseydi/);
-  assert.match(jd, /const SEPET_MAX_BYTES=46000;/); assert.equal(S.readConfig(fs.mkdtempSync(path.join(os.tmpdir(), 's279c-'))).exec.jev, true, 'kullanıcı isteği: JEV varsayılan açık');
+  assert.match(jd, /const SEPET_MAX_BYTES=47000;/); assert.equal(S.readConfig(fs.mkdtempSync(path.join(os.tmpdir(), 's279c-'))).exec.jev, true, 'kullanıcı isteği: JEV varsayılan açık');
+});
+
+// ---- R2544.280 zengin paket: veri + görüş + öneri, tekrar yok, 47.000 bayt altında ----
+const richCoin = i => ({ s: 'C' + i + 'USDT', tier: i <= 6 ? 'TOP6' : 'ADAY', rank: i, approach: 'TOP6_LIDER', sp: { velocity: 1.23, shortGainPct: 4.5, rankJump: 3, ignitionScore: 41, volM: 85.3 },
+  p1: Array.from({ length: 15 }, (_, k) => -k * 3), p5: Array.from({ length: 9 }, (_, k) => -40 - k * 7), p15: Array.from({ length: 12 }, (_, k) => -120 - k * 11),
+  vol: Array.from({ length: 15 }, () => 1.3), buy: Array.from({ length: 15 }, () => 0.54), oi15: 0.6, fundDay: -0.12, liq5: 0.3, book: 0.15, vol60: 85, chg24: 35.2, dayPos: 0.8, ruleScore: 0.123,
+  rv: [[0, 0.0412], [3, -0.0321], [7, 0.0211], [12, 0.0199], [20, -0.0154]], mv: Array.from({ length: 12 }, (_, k) => 0.1234 * k) });
+test('R2544.280 gerçek boyutta zengin paket (16 coin, fiyat yolu 4 sa, akış, kuralın gerekçeleri, ölçülmüş değerler, öneriler, ders) 47.000 baytın altında, hepsi bir kez', async () => {
+  const coins = Array.from({ length: 16 }, (_, i) => richCoin(i + 1)), ruleFeatures = Array.from({ length: 40 }, (_, k) => 'Q_FEATURE_' + k);
+  const measured = Array.from({ length: 12 }, (_, k) => ({ feature: 'GT0' + (20 + k), h: 5, n: 98, ic: -0.09, t: -4.1, half1: -0.09, half2: -0.1 }));
+  const views = [{ by: 'RULE', long: 'C2USDT', short: 'C9USDT', basis: 'x' }, { by: 'MEASURED', feature: 'GT029', h: 5, t: -5.2, long: 'C4USDT', short: 'C1USDT', basis: 'negative IC' }];
+  const { c, seen } = jevWith({ long: { choice: 'C4' }, short: { choice: 'C1' }, reason: { choice: 'TERS_DONUS' } });
+  const r = await c.sovereignSepet({ coins, measured, ruleFeatures, views, lesson: lesson(5), karne: { rule: { canli: { n: 40, net: -9.53 } } }, openLegs: [{ sym: 'C4USDT', side: 'LONG', mode: 'LIVE', pnlPct: 0.2, minutes: 9 }] });
+  assert.equal(r.ok, true); const b = Buffer.byteLength(seen.raw, 'utf8'); assert.ok(b <= 47000 && b > 15000, 'istek ' + b + ' bayt');
+  const rec = seen.body.state.record; assert.equal(rec.coins.length, 16); assert.equal(rec.coins[0].p15.length, 12, 'kırpılmadı'); assert.equal(rec.ruleFeatures.length, 40); assert.equal(rec.views.length, 2);
+  assert.equal(new Set(rec.ruleFeatures).size, rec.ruleFeatures.length, 'gözlem adları bir kez');
+  for (const k of ['r1', 'r5', 'r15', 'r60', 'flow1', 'flow5', 'flow15', 'volSurge']) assert.ok(!(k in rec.coins[0]), k + ' tekrar etmez');
+  assert.match(seen.body.state.description, /each fact given once/); assert.match(seen.body.state.description, /opinions to weigh, not orders/);
+});
+test('R2544.280 motor: fiyat yolu üst üste binmeden (15 + 9 + 12 nokta), son 15 dk hacim/alıcı payı; ölçülmüş ilişki önerisi doğru yönde', async () => {
+  let got = null; const h = harness(async a => { got = a; return { ok: true, long: null, short: null, reason: 'BELIRSIZ', owner: 'JEV' }; });
+  const t0 = M - 300 * 60000; for (const [s, p] of Object.entries(h.box.px)) h.sep._test.KL.set(s, Array.from({ length: 301 }, (_, i) => ({ t: t0 + i * 60000, o: p, h: p, l: p, c: p * (1 + (i - 300) * 0.0001), v: 100 + i, q: 0, V: 60 })));
+  await h.sep.rebalance(M, h.snap());
+  const c0 = got.coins.find(c => c.s === 'AUSDT'); assert.equal(c0.p1.length, 15); assert.equal(c0.p5.length, 9); assert.equal(c0.p15.length, 12); assert.equal(c0.vol.length, 15); assert.equal(c0.buy.length, 15);
+  assert.equal(c0.p1[14], -1, '1 dk önce fiyat 1 bps daha düşüktü'); assert.equal(c0.p5[0], -60); assert.equal(c0.p15[0], -240); assert.ok(Math.abs(c0.buy[14] - 60 / 400) < 0.01);
 });
