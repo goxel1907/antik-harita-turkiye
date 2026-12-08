@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createSpartacus, writeConfig, SPARTACUS_VERSION, GERI_CEKILME, geriCekilmeFiyati, geriCekilmeVaryantlari } = require('../spartacus');
+const { createSpartacus, writeConfig, SPARTACUS_VERSION, GERI_CEKILME, geriCekilmeFiyati, geriCekilmeVaryantlari, computeTop3MaxSafeLeverage } = require('../spartacus');
 
 const T0 = Date.parse('2026-12-08T04:00:10Z');
 function harness({ geriCekilmeR = 0.2, klines = null } = {}) {
@@ -81,6 +81,17 @@ test('R2544.273 düzeltme: akış tetik verse de taze defter limitin üstündeys
   assert.equal(sp._test.geriCekilme.sayac.teyitsiz, 1); assert.equal(sp._test.geriCekilme.sayac.engel, 0);
   box.now += 20e3; box.bid = 99.55; box.ask = 99.57; box.sbid = undefined; box.sask = undefined; await sp._test.geriCekilmeTick(box.now);
   assert.ok(box.orders.length >= 1, 'taze defter de limitte: girildi'); assert.equal(sp._test.geriCekilme.sayac.dolan, 1);
+});
+
+test('R2544.273 düzeltme 2: Top-3 geri çekilme girişinde kaldıraç PLAN stopuyla hesaplanır (pozisyon ikiye katlanmaz)', async () => {
+  const { sp, box } = harness();
+  await sp._test.executeApprovedEntry({ sym: 'XUSDT', uRow: {}, cand: { ...cand(), lane: 'TOP3_ARENA', top3Arena: true }, signalClosedAt: null, jev: null, evInfo: null, levWant: 10 });
+  box.now += 20e3; box.bid = 99.58; box.ask = 99.6; await sp._test.geriCekilmeTick(box.now);
+  const lot = [...sp._test.lots.values()][0]; assert.ok(lot, 'açıldı');
+  const planStop = (100.01 - 98) / 100.01, newStop = (99.6 - 98) / 99.6;
+  assert.ok(computeTop3MaxSafeLeverage(newStop) > computeTop3MaxSafeLeverage(planStop), 'kısa stop formülde daha yüksek kaldıraç verirdi');
+  assert.equal(lot.leverage, Math.min(computeTop3MaxSafeLeverage(planStop), 25), 'kaldıraç plan stopuyla');
+  assert.ok(Math.abs(lot.geriCekilme.planStopPct - planStop) < 1e-9);
 });
 
 test('R2544.273 ayar 0 → eski davranış (onaydan hemen sonra emir); SHORT da simetrik bekler', async () => {

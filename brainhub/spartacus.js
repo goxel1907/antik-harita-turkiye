@@ -3165,7 +3165,9 @@ function createSpartacus({
     try {
       let wantLev;
       if (isTop3Cand) {
-        const liqSafeCap = computeTop3MaxSafeLeverage(cand.stopPct);
+        // R2544.273 düzeltme 2 (TEST 04:23/04:53 BB): geri çekilme stopu kısaltınca bu formül kaldıracı 10x→17-20x yükseltip pozisyonu ikiye
+        // katlıyordu (komisyon 2x). Geri çekilme girişinde kaldıraç PLANDAKİ (bekleme öncesi) stop mesafesiyle hesaplanır: pozisyon plandaki gibi kalır.
+        const liqSafeCap = computeTop3MaxSafeLeverage(finite(cand.geriCekilme?.planStopPct) > 0 ? cand.geriCekilme.planStopPct : cand.stopPct);
         if (!liqSafeCap) return block('SPARTACUS_STOP_LIQ_TOO_CLOSE', cand.sym);
         const brMax = await fetchSymbolMaxLeverage(cand.sym, cfg.marginQuote * liqSafeCap, creds);
         wantLev = brMax ? Math.min(liqSafeCap, brMax) : Math.min(liqSafeCap, finite(leverageWant) ?? liqSafeCap);
@@ -3991,7 +3993,7 @@ function createSpartacus({
           const targetPct = L ? (p.targetAbs - px) / px : (px - p.targetAbs) / px;
           const cand = { ...p.args.cand, px, stopPct, targetPct, stopPx: p.stopAbs, targetPx: p.targetAbs,
             entryReasonTr: `${p.args.cand.entryReasonTr || 'JEV Komutan'} • geri çekilme ${p.kR}R (${Math.round((now - p.at) / 1000)} sn)`,
-            geriCekilme: { kR: p.kR, base: p.base, lp: p.lp, tetikPx: px, beklemeSn: Math.round((now - p.at) / 1000) } };
+            geriCekilme: { kR: p.kR, base: p.base, lp: p.lp, tetikPx: px, beklemeSn: Math.round((now - p.at) / 1000), planStopPct: Math.abs(p.base - p.stopAbs) / p.base } };
           const before = lots.size;
           await executeApprovedEntry({ ...p.args, sym: p.sym, cand, signalClosedAt: null, geriCekilmeTetik: true });
           const opened = [...lots.values()].find(l => l.sym === p.sym);
