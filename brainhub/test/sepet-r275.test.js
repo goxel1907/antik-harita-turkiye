@@ -108,6 +108,14 @@ test('R2544.275 yürütme: çift açılır (TEST kâğıt borsa, 40 $ × 10x, bo
   assert.ok(!fs.existsSync(path.join(h.root, 'data', 'anlik', 'yurutucu-acik.json')));
 });
 
+test('R2544.276 açık bacağın anlık fiyatı: saniyelik işaret fiyatı yürütücüye gider, K/Z canlı görünür (kullanıcı 08.12 onayı)', async () => {
+  const h = harness(); await h.sep.reconcile(pick('AUSDT', 'BUSDT'), snapOf(h.box), 'SEPET_YENILEME');
+  h.sep._test.onMarket([{ e: 'markPriceUpdate', s: 'AUSDT', p: '102', r: '0.0001' }, { e: 'markPriceUpdate', s: 'BUSDT', p: '49', r: '0.0001' }, { e: 'markPriceUpdate', s: 'ZZUSDT', p: '5', r: '0' }]);
+  const o = h.exec.status().open, a = o.find(l => l.sym === 'AUSDT'), b = o.find(l => l.sym === 'BUSDT');
+  assert.equal(a.curPx, 102); assert.equal(a.pnlPct, 2, 'AL 100 → 102 = +%2'); assert.equal(b.curPx, 49); assert.equal(b.pnlPct, 2, 'SAT 50 → 49 = +%2');
+  assert.equal(S.SEPET_VERSION, 'R2544.276-SEPET');
+});
+
 test('R2544.275 tek bacak kalırsa kapatılır (çıplak yön bahsi yok); hedef yoksa bütün bacaklar kapanır', async () => {
   const h = harness({ known: ['AUSDT', 'BUSDT'] }); const { exec, sep, box } = h;
   let r = await sep.reconcile(pick('AUSDT', 'CUSDT'), snapOf(box), 'SEPET_YENILEME');

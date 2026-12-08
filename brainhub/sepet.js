@@ -15,7 +15,7 @@
 const fs = require('fs'), path = require('path');
 const QL = require('./qlib158'), AM = require('./alfa-motoru');
 
-const SEPET_VERSION = 'R2544.275-SEPET';
+const SEPET_VERSION = 'R2544.276-SEPET';
 const NG = 30, MIN_QV = 15e6, H = [5, 15, 60], REB = 15, PANEL_T = 300, SL_PCT = 0.03, TP_PCT = 0.5, MAX_MS = 6 * 3600e3, FEE = 0.0005;
 const W_MIN_N = 30, W_MIN_IC = 0.03, W_MIN_CONS = 0.6, W_WINDOW_MIN = 180;
 const BASE = ['GETIRI_1DK', 'GETIRI_5DK', 'GETIRI_15DK', 'GETIRI_60DK', 'AKIS_1DK', 'AKIS_5DK', 'AKIS_15DK', 'HACIM_PATLAMASI', 'SIKISMA', 'GUNLUK_KONUM',
@@ -92,7 +92,8 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
   function onKline(sym, k) { const r = KL.get(sym) || []; const bar = { t: +k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c, v: +k.v, q: +k.q, V: +k.V };
     if (!r.length || r[r.length - 1].t < bar.t) { const gap = r.length && bar.t - r[r.length - 1].t > 60000; r.push(bar); while (r.length > 400) r.shift(); KL.set(sym, r); if (gap) fillGap(sym); } }
   function onMarket(d) {
-    if (Array.isArray(d)) { for (const x of d) { if (x.e === '24hrTicker') tick.set(x.s, { P: fin(x.P), q: fin(x.q), h: fin(x.h), l: fin(x.l) }); else if (x.e === 'markPriceUpdate') mark.set(x.s, { r: fin(x.r), p: fin(x.p) }); } return; }
+    if (Array.isArray(d)) { for (const x of d) { if (x.e === '24hrTicker') tick.set(x.s, { P: fin(x.P), q: fin(x.q), h: fin(x.h), l: fin(x.l) }); else if (x.e === 'markPriceUpdate') { const mp = fin(x.p); mark.set(x.s, { r: fin(x.r), p: mp });
+      if (mp > 0 && executor && executor.hasOpen(x.s)) executor.onPrice(x.s, mp, mp); } } return; } // R2544.276: açık bacağın anlık fiyatı ve K/Z'si (saniyede bir işaret fiyatı)
     if (d && d.e === 'kline' && d.k && d.k.x) onKline(d.s, d.k);
     else if (d && d.e === 'forceOrder' && d.o) { const o = d.o, usd = (+o.ap || +o.p) * (+o.z || +o.q); if (usd > 0) { const a = liq.get(o.s) || []; a.push([clock(), o.S === 'BUY' ? usd : -usd]); while (a.length && a[0][0] < clock() - 300e3) a.shift(); liq.set(o.s, a); } }
   }
