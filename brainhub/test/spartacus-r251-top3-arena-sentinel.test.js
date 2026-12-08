@@ -142,7 +142,7 @@ test('R2544.251 top3ArenaTick dispatches #1 CKBUSDT immediately at coin max safe
   };
   const analyses = Object.fromEntries(Object.entries(frames).map(([tf, b]) => [tf, engine.structure(b, tf)]));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r251-arena-'));
-  writeConfig(root, { commanderScan: true, top3IgnitionEnabled: true, test: false, live: true, committeeEnabled: false, marginQuote: 25, leverage: 13, maxPositions: 2, entryMode: 'MARKET' });
+  writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, top3IgnitionEnabled: true, test: false, live: true, committeeEnabled: false, marginQuote: 25, leverage: 13, maxPositions: 2, entryMode: 'MARKET' });
   fs.mkdirSync(path.join(root, 'config'), { recursive: true });
   fs.writeFileSync(path.join(root, 'config', 'jev.json'), '{"enabled":true}');
 
@@ -247,7 +247,7 @@ test('R2544.251 fixes ALGO/XLM/PARTI early exits and carries Top-3 wave profits 
   // Case 3: manageTick refuses PARTIAL_TP at +0.46R (PARTIUSDT scenario) and carries protected Top-3 runner instead of low-conf EXIT_NOW
   let now = nowBase;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r251-carry-'));
-  writeConfig(root, { enabled: true, test: true, live: false, jevEnabled: true, marginQuote: 25, leverage: 25, entryMode: 'MARKET' });
+  writeConfig(root, { geriCekilmeR: 0,  enabled: true, test: true, live: false, jevEnabled: true, marginQuote: 25, leverage: 25, entryMode: 'MARKET' });
   let manageChoice = 'PARTIAL_PROFIT', manageConf = 0.25, partialOrders = 0, exitOrders = 0, liveBid = 100.46;
   const sp = createSpartacus({
     root, dataDir: path.join(root, 'data'), clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,

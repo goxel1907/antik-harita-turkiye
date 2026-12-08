@@ -110,7 +110,7 @@ async function runLiveScenario({
   const midPx = (freshBook.bid + freshBook.ask) / 2;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `sp-r270-${sym.toLowerCase()}-`));
   try {
-    writeConfig(root, {
+    writeConfig(root, { geriCekilmeR: 0, 
       commanderScan: true,
       top3IgnitionEnabled: false,
       live: true,
@@ -220,7 +220,7 @@ async function runLiveScenario({
 }
 
 test('R2544.270 (1) PULSE_VACUUM persistence & anti-blowoff chase: blocks ESP/SKYAI/CKB traps while keeping healthy SKYAI winner open', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.272-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.273-SPARTACUS');
   const now = Date.parse('2026-12-07T15:29:53Z');
   const curBucket15 = Math.floor(now / 900000) * 900000;
 
@@ -533,7 +533,7 @@ test('R2544.270 (3) Whipsaw opposite-side STOP cooldown (12m), post-climax re-ch
   let now = Date.parse('2026-12-07T15:00:00Z');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r270-cd-'));
   try {
-    writeConfig(root, { commanderScan: true, top3IgnitionEnabled: false, live: true, test: false, committeeEnabled: true, marginQuote: 40, leverage: 12, cooldownMin: 15 });
+    writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, top3IgnitionEnabled: false, live: true, test: false, committeeEnabled: true, marginQuote: 40, leverage: 12, cooldownMin: 15 });
     const px = 1.0;
     const buildFrames = t => ({
       '1m': makeCandles(t, 60000, 30, px * 0.96, px * 0.0012),
@@ -641,7 +641,7 @@ test('R2544.270 (4) +0.88R mid-ratchet locks real profit on +1.02R RIVERUSDT pea
   const now = Date.parse('2026-12-07T14:20:00Z');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r270-trail-'));
   try {
-    writeConfig(root, { commanderScan: true, live: false, test: true, jevEnabled: false, marginQuote: 40, leverage: 17 });
+    writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, live: false, test: true, jevEnabled: false, marginQuote: 40, leverage: 17 });
     const sp = createSpartacus({
       root,
       dataDir: path.join(root, 'data'),

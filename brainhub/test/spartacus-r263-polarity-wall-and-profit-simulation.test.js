@@ -62,7 +62,7 @@ function makeMixedCandles(now, tfMs, count, base, amp = 0.004) {
 }
 
 test('R2544.264 (1) ESPORTSUSDT profit flip: unlocks 22:20 distribution SHORT, blocks 23:08 bottom SHORT, and allows V-bounce sweep LONG', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.272-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.273-SPARTACUS');
 
   // Leg A: 22:20 Early Distribution Top @ 0.010185 (WHALE_ALGO_TWAP_DISTRIBUTION_SHORT, gxAgainst=3 pro-clear, p1R=0.63, conf=0.36) -> OPENS SHORT!
   const nowA = Date.parse('2026-12-06T19:20:17Z');
@@ -82,7 +82,7 @@ test('R2544.264 (1) ESPORTSUSDT profit flip: unlocks 22:20 distribution SHORT, b
 
   const rootA = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r263-espA-'));
   try {
-    writeConfig(rootA, { commanderScan: true, live: true, test: false, committeeEnabled: true, marginQuote: 15, leverage: 12, entryMode: 'MARKET' });
+    writeConfig(rootA, { geriCekilmeR: 0,  commanderScan: true, live: true, test: false, committeeEnabled: true, marginQuote: 15, leverage: 12, entryMode: 'MARKET' });
     let ordersA = [];
     const spA = createSpartacus({
       root: rootA, dataDir: path.join(rootA, 'data'), clock: () => nowA, autoTimers: false, testMode: () => false, armed: () => true,
@@ -151,7 +151,7 @@ test('R2544.264 (1) ESPORTSUSDT profit flip: unlocks 22:20 distribution SHORT, b
   const pxB = 0.009891;
   const rootB = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r263-espB-'));
   try {
-    writeConfig(rootB, { commanderScan: true, live: true, test: false, committeeEnabled: true, marginQuote: 15, leverage: 12, maxSpreadBps: 14, entryMode: 'SMART_LIMIT' });
+    writeConfig(rootB, { geriCekilmeR: 0,  commanderScan: true, live: true, test: false, committeeEnabled: true, marginQuote: 15, leverage: 12, maxSpreadBps: 14, entryMode: 'SMART_LIMIT' });
     let ordersB = 0;
     const spB = createSpartacus({
       root: rootB, dataDir: path.join(rootB, 'data'), clock: () => nowB, autoTimers: false, testMode: () => false, armed: () => true,
@@ -250,7 +250,7 @@ test('R2544.264 (2) 1000XECUSDT profit flip: captures 21:52 bottom @ 0.005043 an
   // Part A: 21:52 True Bottom @ 0.005043 -> p1R=0.56, conf=0.35, oppScore>=85 -> aPlusEdgeVerified + 0.0009 SMART_LIMIT fee OPENS LONG!
   const rootA = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r263-xecA-'));
   try {
-    writeConfig(rootA, { commanderScan: true, live: true, test: false, committeeEnabled: true, marginQuote: 15, leverage: 12, entryMode: 'MARKET' });
+    writeConfig(rootA, { geriCekilmeR: 0,  commanderScan: true, live: true, test: false, committeeEnabled: true, marginQuote: 15, leverage: 12, entryMode: 'MARKET' });
     let ordersA = 0;
     const spA = createSpartacus({
       root: rootA, dataDir: path.join(rootA, 'data'), clock: () => nowA, autoTimers: false, testMode: () => false, armed: () => true,
@@ -302,7 +302,7 @@ test('R2544.264 (2) 1000XECUSDT profit flip: captures 21:52 bottom @ 0.005043 an
   analysesB['15m'].breakOfStructure = null;
   const rootB = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r263-xecB-'));
   try {
-    writeConfig(rootB, { commanderScan: true, live: true, test: false, committeeEnabled: false, marginQuote: 15, leverage: 12, entryMode: 'SMART_LIMIT' });
+    writeConfig(rootB, { geriCekilmeR: 0,  commanderScan: true, live: true, test: false, committeeEnabled: false, marginQuote: 15, leverage: 12, entryMode: 'SMART_LIMIT' });
     let ordersB = 0;
     const spB = createSpartacus({
       root: rootB, dataDir: path.join(rootB, 'data'), clock: () => nowB, autoTimers: false, testMode: () => false, armed: () => true,
@@ -431,7 +431,7 @@ test('R2544.264 (5) MSTUUSDT profit-flicker shield holds +0.16R lot on healthy L
   const entryClosed15 = Math.floor(now / 900000) * 900000 - 1;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r263-mstu-'));
   try {
-    writeConfig(root, { enabled: true, test: true, live: false, jevEnabled: true, marginQuote: 15, leverage: 12, entryMode: 'MARKET' });
+    writeConfig(root, { geriCekilmeR: 0,  enabled: true, test: true, live: false, jevEnabled: true, marginQuote: 15, leverage: 12, entryMode: 'MARKET' });
     let l2Usd = 40000, closedOnExchange = false;
     const sp = createSpartacus({
       root, dataDir: path.join(root, 'data'), clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,

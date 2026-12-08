@@ -60,7 +60,7 @@ function makeDirectionalAnalyses(frames, overrides = {}) {
 }
 
 test('R2544.266 (1) Shield 2: blocks post-settlement funding unwind (ERA LONG 00:03:58Z -1.036%) & extreme pre-settlement receiving crowding (WOO LONG -0.457%) while keeping healthy funding passable', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.272-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.273-SPARTACUS');
 
   // ERAUSDT LONG at 00:03:58 UTC (3m 58s after 00:00Z settlement, receiving -1.036%)
   const eraPostSettle = evaluateSettlementAndRolloverRegime({
@@ -124,7 +124,7 @@ test('R2544.266 (2) Shield 3: pre-JEV GENIS_MAKAS_TICK_ENGELI blocks JCT sub-pen
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r266-tick-'));
   try {
-    writeConfig(root, { commanderScan: true, test: true, live: false, committeeEnabled: false, maxSpreadBps: 13 });
+    writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, committeeEnabled: false, maxSpreadBps: 13 });
     let jevCalls = 0, ordersSent = 0;
     const sp = createSpartacus({
       root, dataDir: path.join(root, 'data'), clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,
@@ -177,7 +177,7 @@ test('R2544.266 (3) Shield 1 & 4: blocks 5m=MIXED+15m=MIXED chop (even Top-3) & 
   async function runScenario({ sym, rank, tier, chg24, highPrice = null, frames, analyses, book, tickSize = 0.0001, deriv = null, microState = 'NEUTRAL', buyPct30 = 50, committee = null, snap30 = null, jevResp, top3 = false }) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r266-sim-'));
     try {
-      writeConfig(root, { commanderScan: true, top3IgnitionEnabled: false, test: true, live: false, committeeEnabled: true, entryMode: 'SMART_LIMIT', marginQuote: 16, leverage: 12, maxSpreadBps: 13 });
+      writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, top3IgnitionEnabled: false, test: true, live: false, committeeEnabled: true, entryMode: 'SMART_LIMIT', marginQuote: 16, leverage: 12, maxSpreadBps: 13 });
       let ordersSent = 0, lastSide = null;
       const midPx = (book.bid + book.ask) / 2;
       const sp = createSpartacus({

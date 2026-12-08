@@ -38,7 +38,7 @@ test('R2544.257 (1) retires TOP3_IGNITION_BREAKOUT chase by default, enforces SM
 
   let now = Date.parse('2026-12-06T12:30:00Z');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r257-retire-ign-'));
-  writeConfig(root, { commanderScan: true, test: true, live: false, committeeEnabled: false, entryMode: 'MARKET', marginQuote: 15, leverage: 15 });
+  writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, committeeEnabled: false, entryMode: 'MARKET', marginQuote: 15, leverage: 15 });
 
   // Evaluate pure ignition spike WITH cfg (default top3IgnitionEnabled=false): MUST NOT chase!
   const k15 = makeCandles(now, 900000, 64, 100, 0.10, 0.35);
@@ -130,7 +130,7 @@ test('R2544.257 (1) retires TOP3_IGNITION_BREAKOUT chase by default, enforces SM
 test('R2544.257 (2) seeds recent STOPs on startup and enforces 45m / 90m anti-chop cooldown (TESTERE_SOGUMA)', async () => {
   let now = Date.parse('2026-12-06T12:30:00Z');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r257-chop-'));
-  writeConfig(root, { commanderScan: true, test: true, live: false, committeeEnabled: false, marginQuote: 15, leverage: 15, cooldownMin: 15 });
+  writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, committeeEnabled: false, marginQuote: 15, leverage: 15, cooldownMin: 15 });
 
   // Seed 2 STOPs on STRKUSDT within 90 minutes before process startup
   // At initial T0: s1=-35m, s2=-20m -> 2 stops within 90m -> 45m chop cooldown.
@@ -194,7 +194,7 @@ test('R2544.257 (2) seeds recent STOPs on startup and enforces 45m / 90m anti-ch
 test('R2544.257 (3 & 4) tightens +0.60R YARI_KORUMA (-0.14R) / +0.66R BASABAS, clamps markPrice & closes profit on -2021', async () => {
   let now = Date.parse('2026-12-06T12:35:00Z');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r257-stopmove-'));
-  writeConfig(root, { commanderScan: true, test: true, live: false, jevEnabled: false, marginQuote: 15, leverage: 15 });
+  writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, jevEnabled: false, marginQuote: 15, leverage: 15 });
 
   let lastStopSent = null, stopBehavior = 'OK', closeOrders = 0, bookBid = 100.20, posAmtMock = '10';
   const sp = createSpartacus({
@@ -272,9 +272,9 @@ test('R2544.257 (5) version identity and root deploy script byte-parity', () => 
   assert.match(SPARTACUS_VERSION, /^R2544\.2[567]\d+-SPARTACUS$/);
   const rootDir = path.join(__dirname, '..');
   const outerRoot = path.join(rootDir, '..', '..');
-  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.272';/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.222-R2544\.272-JEV-Brain/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.272'/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.273';/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.223-R2544\.273-JEV-Brain/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.273'/);
   const html = fs.readFileSync(path.join(rootDir, 'office-dashboard', 'public', 'office.html'), 'utf8');
   assert.match(html, /TESTERE_SOGUMA/);
   assert.match(html, /\+0\.50R\/\+0\.66R/);
@@ -282,6 +282,6 @@ test('R2544.257 (5) version identity and root deploy script byte-parity', () => 
     const repoCopy = fs.readFileSync(path.join(rootDir, 'jev-brain', name), 'utf8');
     const diskCopy = fs.readFileSync(path.join(outerRoot, name), 'utf8');
     assert.equal(repoCopy, diskCopy, name + ' root copy must stay byte-identical to source copy');
-    assert.match(repoCopy, /R2544\.272/);
+    assert.match(repoCopy, /R2544\.273/);
   }
 });

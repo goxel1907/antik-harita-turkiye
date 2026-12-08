@@ -90,7 +90,7 @@ test('R2544.250 Whale/MM footprint blocks counter-whale SHORT & retail distribut
 
   // 4a: counter-whale block
   const rootA = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r250-whale-'));
-  writeConfig(rootA, { commanderScan: true, test: true, live: false, committeeEnabled: false, entryMode: 'MARKET', marginQuote: 35, leverage: 10, maxStopPct: 0.04 });
+  writeConfig(rootA, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, committeeEnabled: false, entryMode: 'MARKET', marginQuote: 35, leverage: 10, maxStopPct: 0.04 });
   let ordersA = 0;
   const spA = createSpartacus({
     root: rootA, dataDir: path.join(rootA, 'data'), clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,
@@ -112,7 +112,7 @@ test('R2544.250 Whale/MM footprint blocks counter-whale SHORT & retail distribut
 
   // 4b: confirmed MM reversal SHORT with UP trends AND thin/wide book -> fills via SMART_LIMIT IOC!
   const rootB = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r250-mmrev-'));
-  writeConfig(rootB, { commanderScan: true, test: true, live: false, committeeEnabled: false, entryMode: 'MARKET', marginQuote: 35, leverage: 10, maxStopPct: 0.04 });
+  writeConfig(rootB, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, committeeEnabled: false, entryMode: 'MARKET', marginQuote: 35, leverage: 10, maxStopPct: 0.04 });
   let orderTypeSent = null;
   const spB = createSpartacus({
     root: rootB, dataDir: path.join(rootB, 'data'), clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,
@@ -226,7 +226,7 @@ test('R2544.250 commanderFit ULTRA shrinks hyper-dense >52KB Commander payloads 
 test('R2544.250 YARI_KORUMA pulls stop at +0.50R, partialDone redirects duplicate PARTIAL_TP to TIGHTEN, and <75s 15m bar skips non-reversal', async () => {
   const nowBase = Date.parse('2026-12-05T14:20:00Z');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r250-mgmt-'));
-  writeConfig(root, { enabled: true, test: true, live: false, jevEnabled: false, marginQuote: 35, leverage: 10 });
+  writeConfig(root, { geriCekilmeR: 0,  enabled: true, test: true, live: false, jevEnabled: false, marginQuote: 35, leverage: 10 });
   let stopMovedTo = null;
   const sp = createSpartacus({
     root, dataDir: path.join(root, 'data'), clock: () => nowBase, autoTimers: false, testMode: () => true, armed: () => true,
@@ -287,7 +287,7 @@ test('R2544.250 YARI_KORUMA pulls stop at +0.50R, partialDone redirects duplicat
   let jevCallsEnd = 0;
   const endPx = endFrames['15m'].at(-1).close;
   const endRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r250-end15-'));
-  writeConfig(endRoot, { commanderScan: true, test: true, live: false, committeeEnabled: false, entryMode: 'MARKET', maxStopPct: 0.04 });
+  writeConfig(endRoot, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, committeeEnabled: false, entryMode: 'MARKET', maxStopPct: 0.04 });
   const spEnd = createSpartacus({
     root: endRoot, dataDir: path.join(endRoot, 'data'), clock: () => endNow, autoTimers: false, testMode: () => true, armed: () => true,
     fetchUniverse: async () => [{ symbol: 'STRKUSDT', quoteVolume: 50e6, priceChangePercent: 10 }],

@@ -69,12 +69,12 @@ test('R2544.217 SPARTACUS: defaults fail-closed and config clamps margin/leverag
   assert.equal(spLib.readConfig(root).jevConfMin, 0.38, 'an explicit write in the new schema is preserved');
   assert.equal(v2.evMinR, 0.08);
 
-  const saved = spLib.writeConfig(root, { marginQuote: 25, leverage: 80, maxPositions: 25, maxSpreadBps: 99, entryMode: 'MARKET', test: true });
+  const saved = spLib.writeConfig(root, { geriCekilmeR: 0,  marginQuote: 25, leverage: 80, maxPositions: 25, maxSpreadBps: 99, entryMode: 'MARKET', test: true });
   assert.equal(saved.marginQuote, 25);
   assert.equal(saved.leverage, 50, 'leverage clamped to 50');
   assert.equal(saved.maxPositions, 20, 'maxPositions clamped to 20');
   assert.equal(saved.maxSpreadBps, 25, 'maxSpreadBps clamped to 25');
-  const custom = spLib.writeConfig(root, { marginQuote: 120, leverage: 35, maxPositions: 8 });
+  const custom = spLib.writeConfig(root, { geriCekilmeR: 0,  marginQuote: 120, leverage: 35, maxPositions: 8 });
   assert.equal(custom.marginQuote, 120, 'user exact margin accepted');
   assert.equal(custom.leverage, 35, 'user custom leverage 1-50x accepted');
   assert.equal(custom.maxPositions, 8, 'user custom maxPositions 1-20 accepted');
@@ -161,7 +161,7 @@ test('R2544.217 SPARTACUS: openLot fixes avgPrice=0 via userTrades fill verifica
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-run-'));
   const dataDir = path.join(root, 'data');
   fs.mkdirSync(dataDir, { recursive: true });
-  spLib.writeConfig(root, { enabled: true, test: true, live: false, marginQuote: 20, leverage: 15, entryMode: 'MARKET' });
+  spLib.writeConfig(root, { geriCekilmeR: 0,  enabled: true, test: true, live: false, marginQuote: 20, leverage: 15, entryMode: 'MARKET' });
 
   const calls = [];
   let algoSeq = 100;
@@ -243,7 +243,7 @@ test('R2544.217 SPARTACUS: openLot fixes avgPrice=0 via userTrades fill verifica
 
 test('R2544.217 SPARTACUS: JEV REJECT blocks entry and sovereignSpartacusEntry / Manage keep packet < 48 kB', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-jev-'));
-  spLib.writeConfig(root, { enabled: true, test: true, live: false, jevEnabled: true, marginQuote: 20, leverage: 15 });
+  spLib.writeConfig(root, { geriCekilmeR: 0,  enabled: true, test: true, live: false, jevEnabled: true, marginQuote: 20, leverage: 15 });
 
   let opened = 0;
   const c5L = mkCandles(36, 100, 0.15, { sweep: 'LOW', volSpike: true });
@@ -306,7 +306,7 @@ test('R2544.217 SPARTACUS: JEV REJECT blocks entry and sovereignSpartacusEntry /
 
 test('SPARTACUS sends observed forming candles and market context through the actual JEV request', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-jev-observation-'));
-  spLib.writeConfig(root, { enabled: true, test: true, jevEnabled: true });
+  spLib.writeConfig(root, { geriCekilmeR: 0,  enabled: true, test: true, jevEnabled: true });
   fs.writeFileSync(path.join(root, 'config', 'jev.json'), JSON.stringify({ enabled: true }));
   const c15 = mkSweep15();
   const signal = c15.at(-1);
@@ -379,7 +379,7 @@ test('SPARTACUS sends observed forming candles and market context through the ac
 
 test('SPARTACUS waits for a missing quote without caching a strategic rejection', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-quote-retry-'));
-  spLib.writeConfig(root, { enabled: true, test: true, committeeEnabled: false });
+  spLib.writeConfig(root, { geriCekilmeR: 0,  enabled: true, test: true, committeeEnabled: false });
   const bars = mkSweep15();
   const px = bars.at(-1).close;
   const now = bars.at(-1).closeTime + 30_000;
@@ -427,7 +427,7 @@ test('SPARTACUS discards a 15m setup that expires before the JEV request or exch
   for (const delay of ['BOOK', 'JEV', 'LEVERAGE']) {
     await t.test(delay, async () => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-candle-boundary-'));
-      spLib.writeConfig(root, { enabled: true, test: true, committeeEnabled: false });
+      spLib.writeConfig(root, { geriCekilmeR: 0,  enabled: true, test: true, committeeEnabled: false });
       const bars = mkSweep15();
       const signal = bars.at(-1);
       const boundary = signal.closeTime + 900_001;
@@ -502,7 +502,7 @@ test('R2544.217 SPARTACUS: wiring in server.js, live-controller.js, office-serve
 test('SPARTACUS fail-closed: Committee can never authorize an entry during JEV outage; mobileStatus projects spartacus', async () => {
   const { mobileStatus } = require('../mobile-status');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-fc-'));
-  spLib.writeConfig(root, { enabled: true, test: true, live: false, jevEnabled: true, committeeEnabled: true, marginQuote: 20, leverage: 15, entryMode: 'MARKET' });
+  spLib.writeConfig(root, { geriCekilmeR: 0,  enabled: true, test: true, live: false, jevEnabled: true, committeeEnabled: true, marginQuote: 20, leverage: 15, entryMode: 'MARKET' });
 
   const c5L = mkCandles(36, 100, 0.15, { sweep: 'LOW', volSpike: true });
   const c15L = mkSweep15();
@@ -525,7 +525,7 @@ test('SPARTACUS fail-closed: Committee can never authorize an entry during JEV o
 
   // A committee approval remains advisory when JEV is unavailable.
   const root2 = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-fc2-'));
-  spLib.writeConfig(root2, { enabled: true, test: false, live: false, jevEnabled: true, committeeEnabled: true, marginQuote: 20, leverage: 15 });
+  spLib.writeConfig(root2, { geriCekilmeR: 0,  enabled: true, test: false, live: false, jevEnabled: true, committeeEnabled: true, marginQuote: 20, leverage: 15 });
   const spCommOk = spLib.createSpartacus({
     root: root2, dataDir: path.join(root2, 'data'),
     testMode: () => true, armed: () => true, autoTimers: false,
@@ -542,7 +542,7 @@ test('SPARTACUS fail-closed: Committee can never authorize an entry during JEV o
 
   // mobileStatus projects compact spartacus for Android APK
   const m = mobileStatus({ spartacus: st2 });
-  assert.equal(m.mobileFeatures, 'R2544.272');
+  assert.equal(m.mobileFeatures, 'R2544.273');
   assert.ok(m.spartacus && m.spartacus.cfg && m.spartacus.gears.length === 8);
   assert.ok(Array.isArray(m.spartacus.agents) && m.spartacus.agents.length >= 8, 'agents projected to APK');
   assert.ok(Array.isArray(m.spartacus.universe) && m.spartacus.universe.length === 1, 'universe projected to APK');
@@ -633,7 +633,7 @@ test('R2544.220 SPARTACUS: real engine/fibo field names (OB object, fibo top/bot
 
   // 2) scanTick warms universe symbols and forwards Binance derivatives to Committee & JEV
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r220-'));
-  spLib.writeConfig(root, { enabled: true, test: false, live: false, jevEnabled: true, committeeEnabled: true });
+  spLib.writeConfig(root, { geriCekilmeR: 0,  enabled: true, test: false, live: false, jevEnabled: true, committeeEnabled: true });
   const warmed = [];
   let commDeriv = null, jevDeriv = null;
   const c5 = mkCandles(36, 100, 0.15, { sweep: 'LOW', volSpike: true });
@@ -689,7 +689,7 @@ test('R2544.221 SPARTACUS V2: BREAK_RETEST_15M, Committee evidence, JEV p1R EV g
 
   // 2) Unanimous disagreement from committee, Goxel and L2 reaches JEV.
   const root1 = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v2-comm-'));
-  spLib.writeConfig(root1, { enabled: true, test: true, live: false, jevEnabled: true, committeeEnabled: true });
+  spLib.writeConfig(root1, { geriCekilmeR: 0,  enabled: true, test: true, live: false, jevEnabled: true, committeeEnabled: true });
   let jevCalled = 0;
   let sent;
   const spComm = spLib.createSpartacus({
@@ -712,7 +712,7 @@ test('R2544.221 SPARTACUS V2: BREAK_RETEST_15M, Committee evidence, JEV p1R EV g
 
   // 3) JEV Negative Expected Value (p1R = 0.45) blocks entry even when decision=APPROVE
   const root2 = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v2-ev-'));
-  spLib.writeConfig(root2, { enabled: true, test: true, live: false, jevEnabled: true, committeeEnabled: false, evMinR: 0.05 });
+  spLib.writeConfig(root2, { geriCekilmeR: 0,  enabled: true, test: true, live: false, jevEnabled: true, committeeEnabled: false, evMinR: 0.05 });
   const spEv = spLib.createSpartacus({
     root: root2, dataDir: path.join(root2, 'data'), testMode: () => true, armed: () => true, autoTimers: false,
     fetchUniverse: async () => [{ symbol: 'SOLUSDT', quoteVolume: 80e6, priceChangePercent: 5 }],
@@ -727,7 +727,7 @@ test('R2544.221 SPARTACUS V2: BREAK_RETEST_15M, Committee evidence, JEV p1R EV g
   // Reproduce the low-confidence approval using the exact legacy settings read path.
   const root224 = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v224-entry-'));
   fs.mkdirSync(path.join(root224, 'config'));
-  fs.writeFileSync(path.join(root224, 'config', 'spartacus.json'), JSON.stringify({
+  fs.writeFileSync(path.join(root224, 'config', 'spartacus.json'), JSON.stringify({ geriCekilmeR: 0, 
     live: true, committeeEnabled: false, jevConfMin: 0.38, marginQuote: 35, leverage: 10
   }));
   const entryOrders = [], protectiveStops = [];
@@ -778,7 +778,7 @@ test('R2544.221 SPARTACUS V2: BREAK_RETEST_15M, Committee evidence, JEV p1R EV g
   const shortCandidate = spLib.evaluateCandidate({ sym: 'ETHUSDT', frames: shortFrames }).best;
   assert.equal(shortCandidate?.side, 'SHORT');
   const shortRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v224-short-'));
-  spLib.writeConfig(shortRoot, { live: true, committeeEnabled: false, entryMode: 'MARKET' });
+  spLib.writeConfig(shortRoot, { geriCekilmeR: 0,  live: true, committeeEnabled: false, entryMode: 'MARKET' });
   const shortOrders = [], shortStops = [];
   let shortConfidence = 0.03;
   const shortLane = spLib.createSpartacus({
@@ -816,7 +816,7 @@ test('R2544.221 SPARTACUS V2: BREAK_RETEST_15M, Committee evidence, JEV p1R EV g
 
   // 4) Pre-order 30s price drift guard aborts chased entry (>25 bps jump after JEV approval)
   const root3 = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v2-drift-'));
-  spLib.writeConfig(root3, { enabled: true, test: true, live: false, jevEnabled: true, committeeEnabled: false, maxDriftBps: 25 });
+  spLib.writeConfig(root3, { geriCekilmeR: 0,  enabled: true, test: true, live: false, jevEnabled: true, committeeEnabled: false, maxDriftBps: 25 });
   let bookCalls = 0, ordersPlaced = 0;
   const basePx = k15.at(-1).close;
   const spDrift = spLib.createSpartacus({
@@ -864,7 +864,7 @@ test('R2544.222 SPARTACUS: high-vol L1 THIN_BOOK fix, live chartsBySym + derivat
 
   // 2) scanTick ALWAYS populates chartsBySym with live derivatives, micro, liq & skipReason (never wipes lastChart!)
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v222-'));
-  spLib.writeConfig(root, { enabled: true, test: false, live: false });
+  spLib.writeConfig(root, { geriCekilmeR: 0,  enabled: true, test: false, live: false });
   const k5Flat = mkCandles(36, 100, 0.01);
   const k15Flat = mkCandles(36, 100, 0.02);
   const sp = spLib.createSpartacus({
@@ -927,7 +927,7 @@ test('R2544.225 SPARTACUS leak fixes: JEV reject cooldown prevents nagging, earl
   k15[k15.length - 1] = { openTime: 35 * 900000, closeTime: 36 * 900000 - 1, open: p20Hi + 0.2, high: p20Hi + 1.1, low: p20Hi - 0.05, close: p20Hi + 0.95, volume: 1600 };
   const k5 = mkCandles(36, p20Hi, 0.05);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-v225-'));
-  spLib.writeConfig(root, { enabled: true, test: true, live: false, jevEnabled: true, committeeEnabled: false, cooldownMin: 15 });
+  spLib.writeConfig(root, { geriCekilmeR: 0,  enabled: true, test: true, live: false, jevEnabled: true, committeeEnabled: false, cooldownMin: 15 });
   let jevCalls = 0, nowMs = 1_700_000_000_000;
   const sp = spLib.createSpartacus({
     root, dataDir: path.join(root, 'data'), testMode: () => true, armed: () => true, autoTimers: false, clock: () => nowMs,

@@ -42,7 +42,7 @@ function makeCandles(now, tfMs, count, startPx, step, wickFn = null) {
 }
 
 test('R2544.264 (1) AVAAIUSDT staircase continuation + conf=0.34/p1R=0.53 live approval + 4x Top-3 leverage cap', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.272-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.273-SPARTACUS');
   const now = Date.parse('2026-12-06T22:45:10Z'); // well away from 00:00 UTC transition
 
   // Build 15m/1h uptrend where old 15m OB is far below (~25% lower), while 5m forms crisp higher lows!
@@ -88,7 +88,7 @@ test('R2544.264 (1) AVAAIUSDT staircase continuation + conf=0.34/p1R=0.53 live a
   // End-to-end LIVE simulation with p1R=0.53, conf=0.34 and 4x exchange bracket cap!
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r264-avaai-'));
   try {
-    writeConfig(root, { commanderScan: true, top3IgnitionEnabled: false, test: false, live: true, committeeEnabled: true, entryMode: 'MARKET', marginQuote: 16, leverage: 12 });
+    writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, top3IgnitionEnabled: false, test: false, live: true, committeeEnabled: true, entryMode: 'MARKET', marginQuote: 16, leverage: 12 });
     let placedOrder = null, ackedLev = null;
     const sp = createSpartacus({
       root, dataDir: path.join(root, 'data'), clock: () => now, autoTimers: false, testMode: () => false, armed: () => true,
@@ -146,7 +146,7 @@ test('R2544.264 (2) AVAAI post-partial runner breathing floor survives 30s dip t
   let now = Date.parse('2026-12-06T21:44:50Z');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r264-runner-'));
   try {
-    writeConfig(root, { commanderScan: true, test: true, live: false, jevEnabled: true, marginQuote: 15, leverage: 10 });
+    writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, jevEnabled: true, marginQuote: 15, leverage: 10 });
 
     // Light 30s sell burst (66% sell, 30 trades) then moderate reversal pressure
     let snapState = {
@@ -241,7 +241,7 @@ test('R2544.264 (3) POWERUSDT Top-3 trend leader clears Goxel overbought + windo
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r264-power-'));
   try {
-    writeConfig(root, { commanderScan: true, top3IgnitionEnabled: false, test: true, live: false, committeeEnabled: true, entryMode: 'SMART_LIMIT', marginQuote: 16, leverage: 12 });
+    writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, top3IgnitionEnabled: false, test: true, live: false, committeeEnabled: true, entryMode: 'SMART_LIMIT', marginQuote: 16, leverage: 12 });
     let ordersSent = 0;
     const sp = createSpartacus({
       root, dataDir: path.join(root, 'data'), clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,
@@ -343,7 +343,7 @@ test('R2544.264 (4) 03:00 TSI (00:00 UTC) daily rollover transition, funding set
   analyses['15m'].breakOfStructure = null;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r264-roll-'));
   try {
-    writeConfig(root, { commanderScan: true, test: true, live: false, committeeEnabled: false, entryMode: 'MARKET', marginQuote: 16, leverage: 10 });
+    writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, committeeEnabled: false, entryMode: 'MARKET', marginQuote: 16, leverage: 10 });
     let jevEntryCalls = 0, closedRollLots = 0;
     const sp = createSpartacus({
       root, dataDir: path.join(root, 'data'), clock: () => nowRoll, autoTimers: false, testMode: () => true, armed: () => true,
@@ -401,7 +401,7 @@ test('R2544.264 (5) jevQuote never prints (undefined) when shield blocks APPROVE
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r264-quote-'));
   try {
-    writeConfig(root, { commanderScan: true, test: true, live: false, committeeEnabled: false });
+    writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, committeeEnabled: false });
     let frameFetchCount = 0;
     const sp = createSpartacus({
       root, dataDir: path.join(root, 'data'), clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,
@@ -450,7 +450,7 @@ test('R2544.264 (5) jevQuote never prints (undefined) when shield blocks APPROVE
     try {
       let fetches = 0;
       let clk = Date.parse('2026-12-06T22:54:58Z');
-      writeConfig(root2, { commanderScan: true, test: true, live: false, committeeEnabled: false });
+      writeConfig(root2, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, committeeEnabled: false });
       const sp2 = createSpartacus({
         root: root2, dataDir: path.join(root2, 'data'), clock: () => clk, autoTimers: false, testMode: () => true, armed: () => true,
         fetchUniverse: async () => [{ symbol: 'AVAAIUSDT', tier: 'TOP6', rank: 1, quoteVolume: 100e6, priceChangePercent: 180 }],

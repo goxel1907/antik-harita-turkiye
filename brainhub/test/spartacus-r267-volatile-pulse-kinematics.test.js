@@ -63,7 +63,7 @@ function makeDirectionalAnalyses(frames, overrides = {}) {
 }
 
 test('R2544.267 (1) VPKE_V1 kinematics: distinguishes IGNITION_VACUUM_LONG, EXHAUSTION_REVERSAL_SHORT & ICNT counter-vacuum acceleration', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.272-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.273-SPARTACUS');
   const now = Date.parse('2026-12-07T08:15:00Z');
   const px = 1.0;
   const framesUp = {
@@ -181,7 +181,7 @@ test('R2544.267 (2) End-to-end simulation: blocks ICNT & PIEVERSE KARSI_VAKUM_TU
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r267-sim-'));
     let seenCmdOpts = null;
     try {
-      writeConfig(root, {
+      writeConfig(root, { geriCekilmeR: 0, 
         commanderScan: true, top3IgnitionEnabled: false, test: true, live: false,
         committeeEnabled: true, entryMode: 'SMART_LIMIT', marginQuote: 16, leverage: 12, maxSpreadBps: 13
       });
@@ -489,7 +489,7 @@ test('R2544.267 (3) PROMUSDT velocityDecayStall: triggers +0.84R stall partial T
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r267-mng-'));
   try {
-    writeConfig(root, { commanderScan: true, top3IgnitionEnabled: false, test: true, live: false, jevEnabled: true, marginQuote: 16, leverage: 12 });
+    writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, top3IgnitionEnabled: false, test: true, live: false, jevEnabled: true, marginQuote: 16, leverage: 12 });
     const dataDir = path.join(root, 'data');
     fs.mkdirSync(dataDir, { recursive: true });
     let managePayloadSeen = null;

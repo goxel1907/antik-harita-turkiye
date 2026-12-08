@@ -55,7 +55,7 @@ test('R2544.255 server spartacusFetchFrames pulls 1m klines, buildTop3ArenaPlans
 
   // top3ArenaTick with empty plans (wide >3.5% bars, no 1m) MUST NOT invoke jevCommander or committeeVote!
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r255-nojam-'));
-  writeConfig(root, { commanderScan: true, top3IgnitionEnabled: true, test: true, live: false, committeeEnabled: true, marginQuote: 15, leverage: 15 });
+  writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, top3IgnitionEnabled: true, test: true, live: false, committeeEnabled: true, marginQuote: 15, leverage: 15 });
   fs.mkdirSync(path.join(root, 'config'), { recursive: true });
   fs.writeFileSync(path.join(root, 'config', 'jev.json'), '{"enabled":true}');
   let jevCalled = 0, commCalled = 0, snapBuy = 0.72;
@@ -107,7 +107,7 @@ test('R2544.255 stops POWERUSDT TRAP_RISK_ELEVATED, XLMUSDT 5m+15m UP short, UNI
   const analysesUp = Object.fromEntries(Object.entries(framesUp).map(([tf, b]) => [tf, engine.structure(b, tf)]));
   const pxUp = k15.at(-1).close;
   const rootTrap = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r255-trap-'));
-  writeConfig(rootTrap, { commanderScan: true, test: true, live: false, committeeEnabled: false, entryMode: 'MARKET', marginQuote: 15, leverage: 15 });
+  writeConfig(rootTrap, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, committeeEnabled: false, entryMode: 'MARKET', marginQuote: 15, leverage: 15 });
   let trapOrders = 0;
   const spTrap = createSpartacus({
     root: rootTrap, dataDir: path.join(rootTrap, 'data'), clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,
@@ -128,7 +128,7 @@ test('R2544.255 stops POWERUSDT TRAP_RISK_ELEVATED, XLMUSDT 5m+15m UP short, UNI
 
   // 4) XLMUSDT replay: 5m=UP and 15m=UP (even if 1h=MIXED / 4h=DOWN) blocks SHORT via shortIntoRocket
   const rootXlm = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r255-xlm-'));
-  writeConfig(rootXlm, { commanderScan: true, test: true, live: false, committeeEnabled: false, entryMode: 'MARKET', marginQuote: 15, leverage: 15 });
+  writeConfig(rootXlm, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, committeeEnabled: false, entryMode: 'MARKET', marginQuote: 15, leverage: 15 });
   const k5Xlm = makeCandles(now, 300000, 64, 101.9, 0.12, 0.28); // aligned close ~109.53 == pxUp
   const framesXlm = { '5m': k5Xlm, '15m': k15, '1h': makeCandles(now, 3600000, 64, 100, 0, 0.5), '4h': makeCandles(now, 14400000, 64, 120, -0.1, 0.7) };
   const analysesXlm = Object.fromEntries(Object.entries(framesXlm).map(([tf, b]) => [tf, engine.structure(b, tf)]));
@@ -153,7 +153,7 @@ test('R2544.255 stops POWERUSDT TRAP_RISK_ELEVATED, XLMUSDT 5m+15m UP short, UNI
 
   // 6) Top-3 Pullback / Zone Structure chooses maker-first SMART_LIMIT
   const rootMaker = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r255-maker-'));
-  writeConfig(rootMaker, { commanderScan: true, test: true, live: false, committeeEnabled: false, entryMode: 'MARKET', marginQuote: 15, leverage: 15 });
+  writeConfig(rootMaker, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, committeeEnabled: false, entryMode: 'MARKET', marginQuote: 15, leverage: 15 });
   const framesDown = {
     '1m': makeCandles(now, 60000, 30, 101.45, -0.05, 0.18),
     '5m': makeCandles(now, 300000, 64, 106.30, -0.10, 0.28),

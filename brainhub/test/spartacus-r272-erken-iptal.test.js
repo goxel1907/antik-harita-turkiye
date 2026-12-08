@@ -49,7 +49,7 @@ const book = { bid: 99.99, ask: 100.01, bq: 500, aq: 500 };
 const lotOf = sp => [...sp._test.lots.values()].find(l => l.sym === 'XUSDT');
 
 test('R2544.272 sürüm ve sabit eşikler', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.272-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.273-SPARTACUS');
   assert.equal(ERKEN_IPTAL.cutR, 0.5); assert.equal(ERKEN_IPTAL.favR, 0.2); assert.equal(ERKEN_IPTAL.karneMs, 4 * 3600e3);
 });
 
@@ -136,6 +136,6 @@ test('R2544.272 Office: 6. Erken İptal kartı ve çıkış etiketi', () => {
   assert.match(html, /ERKEN_IPTAL:'erken iptal \(\+0,2R görmeden −0,5R\)'/);
   assert.match(html, /name:'6\. Erken İptal'/);
   assert.match(html, /stopOlacakti\?\?0\} stop \/ \$\{e\.hedefeGidecekti\?\?0\} hedef/);
-  assert.match(html, /6 dişli sırayla çalışır/);
-  assert.match(html, /\.sp-stage-track\{display:grid;grid-template-columns:repeat\(6,minmax\(0,1fr\)\)/);
+  assert.match(html, /7 dişli sırayla çalışır/);
+  assert.match(html, /\.sp-stage-track\{display:grid;grid-template-columns:repeat\(7,minmax\(0,1fr\)\)/);
 });

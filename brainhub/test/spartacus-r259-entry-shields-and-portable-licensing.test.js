@@ -95,7 +95,7 @@ test('R2544.259 (1) STRKUSDT SHORT shield blocks PULLBACK_SHORT in UP/non-bearis
   const px = analyses['15m'].close;
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r259-strk-'));
-  writeConfig(root, { commanderScan: true, test: true, live: false, committeeEnabled: false, marginQuote: 20, leverage: 11, entryMode: 'MARKET' });
+  writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, committeeEnabled: false, marginQuote: 20, leverage: 11, entryMode: 'MARKET' });
   let ordersSent = 0;
   const sp = createSpartacus({
     root, dataDir: path.join(root, 'data'), clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,
@@ -139,7 +139,7 @@ test('R2544.259 (2) AVAAIUSDT LONG shields: >=1.20% Top-3 min stop floor, nose-t
     const px = analyses['15m'].close;
     analyses['15m'].breakOfStructure = null;
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r259-avaai-'));
-    writeConfig(root, { commanderScan: true, test: true, live: false, committeeEnabled: true, marginQuote: 20, leverage: 10, entryMode: 'SMART_LIMIT' });
+    writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, committeeEnabled: true, marginQuote: 20, leverage: 10, entryMode: 'SMART_LIMIT' });
     let ordersSent = 0;
     const sp = createSpartacus({
       root, dataDir: path.join(root, 'data'), clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,
@@ -212,7 +212,7 @@ test('R2544.259 (3) ZKUSDT LONG shield blocks 5m+15m MIXED + micro=NEUTRAL + BTC
   const px = analyses['15m'].close;
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r259-zk-'));
-  writeConfig(root, { commanderScan: true, test: true, live: false, committeeEnabled: false, marginQuote: 20, leverage: 15, entryMode: 'SMART_LIMIT' });
+  writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, committeeEnabled: false, marginQuote: 20, leverage: 15, entryMode: 'SMART_LIMIT' });
   let ordersSent = 0;
   const sp = createSpartacus({
     root, dataDir: path.join(root, 'data'), clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,
@@ -297,7 +297,7 @@ test('R2544.259 (4) Portable C# Admin EXE interop, Legal Consent, Clock-Rollback
 
   // Step 2c: Open a Spartacus lot while license is active, then expire 31 days later ->
   // new entries BLOCKED, existing open lot STILL protected!
-  writeConfig(clientRoot, { commanderScan: true, test: true, live: false, jevEnabled: false, marginQuote: 15, leverage: 10 });
+  writeConfig(clientRoot, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, jevEnabled: false, marginQuote: 15, leverage: 10 });
   let stopMoved = false;
   const spClient = createSpartacus({
     root: clientRoot, dataDir: path.join(clientRoot, 'data'), clock: () => fakeNow, autoTimers: false,
@@ -343,7 +343,7 @@ test('R2544.259 (4) Portable C# Admin EXE interop, Legal Consent, Clock-Rollback
 });
 
 test('R2544.259 (5) Onboarding /kurulum HTML, version identity, LF line endings & built setup.exe verification', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.272-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.273-SPARTACUS');
   const rootDir = path.join(__dirname, '..');
   const setupHtml = fs.readFileSync(path.join(rootDir, 'office-dashboard', 'public', 'setup.html'), 'utf8');
   assert.match(setupHtml, /Minimum PC Gereksinimleri/);

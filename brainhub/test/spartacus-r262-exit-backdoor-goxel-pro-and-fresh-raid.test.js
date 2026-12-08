@@ -58,12 +58,12 @@ function makeMixedCandles(now, tfMs, count, base, amp = 0.004) {
 }
 
 test('R2544.262 (1) Replay METUSDT -0.07R: blocks unbacked EXIT_EXECUTION backdoor until real spread blowout', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.272-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.273-SPARTACUS');
   let now = Date.parse('2026-12-06T17:44:00Z');
   const entryClosed15 = Math.floor(now / 900000) * 900000 - 1;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r262-met-'));
   try {
-    writeConfig(root, { enabled: true, test: true, live: false, jevEnabled: true, marginQuote: 16, leverage: 15, entryMode: 'MARKET' });
+    writeConfig(root, { geriCekilmeR: 0,  enabled: true, test: true, live: false, jevEnabled: true, marginQuote: 16, leverage: 15, entryMode: 'MARKET' });
     let bookBid = 0.1533, bookAsk = 0.15332, closedOnExchange = false;
     const sp = createSpartacus({
       root, dataDir: path.join(root, 'data'), clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,
@@ -132,7 +132,7 @@ test('R2544.262 (2) Calibrated 9-screen Goxel allows trend-backed Top-3 ESPORTS 
 
   const rA = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r262-esports-'));
   try {
-    writeConfig(rA, { commanderScan: true, live: true, test: false, committeeEnabled: false, marginQuote: 16, leverage: 15, entryMode: 'SMART_LIMIT' });
+    writeConfig(rA, { geriCekilmeR: 0,  commanderScan: true, live: true, test: false, committeeEnabled: false, marginQuote: 16, leverage: 15, entryMode: 'SMART_LIMIT' });
     let ordersA = 0;
     const spA = createSpartacus({
       root: rA, dataDir: path.join(rA, 'data'), clock: () => now, autoTimers: false, testMode: () => false, armed: () => true,
@@ -181,7 +181,7 @@ test('R2544.262 (2) Calibrated 9-screen Goxel allows trend-backed Top-3 ESPORTS 
 
   const rB = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r262-vvv-'));
   try {
-    writeConfig(rB, { commanderScan: true, live: true, test: false, committeeEnabled: false, marginQuote: 16, leverage: 15, entryMode: 'SMART_LIMIT' });
+    writeConfig(rB, { geriCekilmeR: 0,  commanderScan: true, live: true, test: false, committeeEnabled: false, marginQuote: 16, leverage: 15, entryMode: 'SMART_LIMIT' });
     let ordersB = 0;
     const spB = createSpartacus({
       root: rB, dataDir: path.join(rB, 'data'), clock: () => now, autoTimers: false, testMode: () => false, armed: () => true,

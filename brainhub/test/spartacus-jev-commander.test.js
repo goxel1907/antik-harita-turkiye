@@ -156,7 +156,7 @@ test('SPARTACUS Commander reviews a chart without a legacy setup and only its se
     'MODE_AT_DISPATCH','LEVERAGE_REJECTED','UNSAFE_LEVERAGE','LIVE_MODE','LEGACY_MODE','PREFLIGHT_BLOCKED','WRONG_MARKET_SYMBOL']){
     await t.test(action,async()=>{
       const root=fs.mkdtempSync(path.join(os.tmpdir(),'sp-commander-scan-'));
-      writeConfig(root,{commanderScan:action!=='LEGACY_MODE',test:true,live:true,committeeEnabled:true,entryMode:'MARKET',
+      writeConfig(root, { geriCekilmeR: 0, commanderScan:action!=='LEGACY_MODE',test:true,live:true,committeeEnabled:true,entryMode:'MARKET',
         leverage:action==='UNSAFE_LEVERAGE'?50:10});
       fs.writeFileSync(path.join(root,'config','jev.json'),'{"enabled":true}');
       const legacy=evaluateCandidate({sym:'SOLUSDT',frames,cfg:readConfig(root),now,ticker:{lastPrice:100}});
@@ -169,7 +169,7 @@ test('SPARTACUS Commander reviews a chart without a legacy setup and only its se
           providerCalls++;
           wire=JSON.parse(init.body);
           symbol=wire.state.record.symbol;
-          if(action==='POLICY_CHANGED')writeConfig(root,{commanderScan:false});
+          if(action==='POLICY_CHANGED')writeConfig(root, { geriCekilmeR: 0, commanderScan:false});
           return new Response(JSON.stringify({answers:{ decision:{choice:orderAction,confidence:0.80},
             p_1r_long:{probability:0.80},p_1r_short:{probability:0.81},reason:{choice:'STRUCTURE'} }}));
         }
@@ -180,7 +180,7 @@ test('SPARTACUS Commander reviews a chart without a legacy setup and only its se
         fetchUniverse:async()=>['SOLUSDT','ETHUSDT'].map(symbol=>({symbol,quoteVolume:90e6})),
         fetchFrames:async()=>frames,
         fetchBook:async(_sym,opts)=>{
-          if(opts?.fresh&&++freshQuotes===2&&action==='POLICY_AFTER_QUOTE')writeConfig(root,{commanderScan:false});
+          if(opts?.fresh&&++freshQuotes===2&&action==='POLICY_AFTER_QUOTE')writeConfig(root, { geriCekilmeR: 0, commanderScan:false});
           return quote;
         },
         derivativesOf:async()=>({available:true,funding:{basisBps:7}}),

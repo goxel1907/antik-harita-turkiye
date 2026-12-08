@@ -31,7 +31,7 @@ function makeAnalyses(frames) {
 test('R2544.247 EV_WIN_R=1.25 allows p1R=0.52 Commander trade through evGate and aligns sovereignSpartacusCommander calibration text', async () => {
   const now = 1796464805000;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r247-ev-'));
-  writeConfig(root, { commanderScan: true, test: true, live: true, committeeEnabled: false, entryMode: 'MARKET', marginQuote: 35, leverage: 10, maxStopPct: 0.035 });
+  writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, test: true, live: true, committeeEnabled: false, entryMode: 'MARKET', marginQuote: 35, leverage: 10, maxStopPct: 0.035 });
   fs.writeFileSync(path.join(root, 'config', 'jev.json'), '{"enabled":true}');
   const frames = makeFrames(now, 1.0);
   const analyses = makeAnalyses(frames);
@@ -162,7 +162,7 @@ test('R2544.247 buildMarketMakerEvidence preserves L2 notionals and server spart
 test('R2544.247 scanTick prioritizes coins with executable LONG/SHORT plans before WAIT-only coins, and still evaluates plans=[] when none exist', async () => {
   const now = 1796464805000;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r247-prio-'));
-  writeConfig(root, { commanderScan: true, test: true, live: false, committeeEnabled: false, maxStopPct: 0.025, minStopPct: 0.0055, minLiqRoomR: 1.5 });
+  writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, committeeEnabled: false, maxStopPct: 0.025, minStopPct: 0.0055, minLiqRoomR: 1.5 });
   const emptyFrames = makeFrames(now, 4.0);
   const tradableFrames = makeFrames(now, 0.35);
   const reviewed = [];
