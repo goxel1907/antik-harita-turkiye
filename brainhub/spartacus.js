@@ -2616,7 +2616,7 @@ function createSpartacus({
   const erkenKarneFile = dataDir ? path.join(dataDir, 'spartacus', 'erken-iptal-karne.json') : null;
   if (erkenKarneFile) try { const j = JSON.parse(fs.readFileSync(erkenKarneFile, 'utf8')); if (Array.isArray(j.pending)) erkenKarne.pending = j.pending.slice(-50); if (Array.isArray(j.done)) erkenKarne.done = j.done.slice(-ERKEN_IPTAL.karneKeep); } catch {}
   // R2544.273 geri çekilme: bekleyen girişler (bellek; yeniden başlatmada düşer = sinyal atlanmış sayılır) + varyant karnesi (kalıcı)
-  const geriCekilme = { pending: new Map(), sayac: { kayit: 0, dolan: 0, dolmadi: 0, stopOnce: 0, engel: 0 }, karne: [], lastTickAt: -Infinity };
+  const geriCekilme = { pending: new Map(), sayac: { kayit: 0, dolan: 0, dolmadi: 0, stopOnce: 0, engel: 0, teyitsiz: 0 }, karne: [], lastTickAt: -Infinity };
   const gcKarneFile = dataDir ? path.join(dataDir, 'spartacus', 'geri-cekilme-karne.json') : null;
   if (gcKarneFile) try { const j = JSON.parse(fs.readFileSync(gcKarneFile, 'utf8')); if (Array.isArray(j.karne)) geriCekilme.karne = j.karne.slice(-GERI_CEKILME.karneKeep); if (j.sayac) Object.assign(geriCekilme.sayac, j.sayac); } catch {}
   function saveGcKarne() {
@@ -3977,8 +3977,15 @@ function createSpartacus({
       const bid = finite(snap?.bid), ask = finite(snap?.ask);
       if (bid > 0 && ask >= bid) {
         if (L ? bid <= p.stopAbs : ask >= p.stopAbs) { geriCekilme.pending.delete(p.sym); geriCekilme.sayac.stopOnce++; gcKarneCanli(p.id, { durum: 'STOP_ONCE', at: now }); continue; }
-        const px = L ? ask : bid;
+        let px = L ? ask : bid;
         if (L ? px <= p.lp : px >= p.lp) {
+          // R2544.273 düzeltme (TEST 04:23 BLESS): akış fiyatı tetik verdi ama taze defter 44 bps yukarıdaydı → kayma kalkanı girişi kesti, sinyal
+          // boşa gitti. Tetik artık taze emir defteriyle teyit edilir; teyit yoksa bekleme sürer.
+          const fb = typeof fetchBook === 'function' ? await fetchBook(p.sym, { fresh: true }).catch(() => null) : null;
+          const fbid = finite(fb?.bid), fask = finite(fb?.ask);
+          if (!(fbid > 0 && fask >= fbid)) continue;
+          px = L ? fask : fbid;
+          if (!(L ? px <= p.lp : px >= p.lp)) { geriCekilme.sayac.teyitsiz = (geriCekilme.sayac.teyitsiz || 0) + 1; continue; }
           geriCekilme.pending.delete(p.sym);
           const stopPct = Math.max(finite(cfg.minStopPct) || 0.0055, L ? (px - p.stopAbs) / px : (p.stopAbs - px) / px);
           const targetPct = L ? (p.targetAbs - px) / px : (px - p.targetAbs) / px;

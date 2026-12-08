@@ -18,7 +18,7 @@ function harness({ geriCekilmeR = 0.2, klines = null } = {}) {
     root, dataDir: path.join(root, 'data'), clock: () => box.now, autoTimers: false, testMode: () => true, armed: () => true,
     credentials: () => ({ apiKey: 'UYDURMA', apiSecret: 'UYDURMA' }), fetchUniverse: async () => [], fetchFrames: async () => null,
     fetchBook: async () => ({ bid: box.bid, ask: box.ask, bq: 500, aq: 500, receivedAt: box.now, exchangeAt: box.now - 20 }),
-    streamSnapshotOf: () => ({ available: true, bid: box.bid, ask: box.ask, ageMs: 100, asOf: box.now - 100 }),
+    streamSnapshotOf: () => ({ available: true, bid: box.sbid ?? box.bid, ask: box.sask ?? box.ask, ageMs: 100, asOf: box.now - 100 }),
     transport: {
       async _fetchJson(_m, ep, { params = {}, signed } = {}) {
         if (ep === '/fapi/v1/exchangeInfo') return { symbols: [{ symbol: 'XUSDT', filters: [{ filterType: 'LOT_SIZE', stepSize: '0.01', minQty: '0.01' }, { filterType: 'PRICE_FILTER', tickSize: '0.01' }, { filterType: 'MIN_NOTIONAL', notional: '5' }] }] };
@@ -72,6 +72,15 @@ test('R2544.273 5 dk’da gelmezse atlanır (DOLMADI); önce stop seviyesine ine
   const b = harness(); await approve(b.sp);
   b.box.now += 20e3; b.box.bid = 97.9; b.box.ask = 97.92; await b.sp._test.geriCekilmeTick(b.box.now);
   assert.equal(b.box.orders.length, 0, 'stop altına gap: girilmez'); assert.equal(b.sp._test.geriCekilme.sayac.stopOnce, 1);
+});
+
+test('R2544.273 düzeltme: akış tetik verse de taze defter limitin üstündeyse girilmez, bekleme sürer (TEST 04:23 BLESS)', async () => {
+  const { sp, box } = harness(); await approve(sp);
+  box.now += 20e3; box.sbid = 99.5; box.sask = 99.52; await sp._test.geriCekilmeTick(box.now); // akış: dip; taze defter: 99,99/100,01
+  assert.equal(box.orders.length, 0, 'teyitsiz tetikte emir yok'); assert.equal(sp._test.geriCekilme.pending.size, 1, 'bekleme sürüyor');
+  assert.equal(sp._test.geriCekilme.sayac.teyitsiz, 1); assert.equal(sp._test.geriCekilme.sayac.engel, 0);
+  box.now += 20e3; box.bid = 99.55; box.ask = 99.57; box.sbid = undefined; box.sask = undefined; await sp._test.geriCekilmeTick(box.now);
+  assert.ok(box.orders.length >= 1, 'taze defter de limitte: girildi'); assert.equal(sp._test.geriCekilme.sayac.dolan, 1);
 });
 
 test('R2544.273 ayar 0 → eski davranış (onaydan hemen sonra emir); SHORT da simetrik bekler', async () => {
