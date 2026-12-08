@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.226-R2544.276-JEV-Brain';
+const OFFICE_VERSION = '2.5.227-R2544.277-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -160,7 +160,7 @@ const CONTROL_BODY = {
     return out;
   },
   // R2544.275 SEPET: yalnız TEST/CANLI anahtarı, marj, kaldıraç ve gölge aç/kapa (bacak sayısı sabit 2)
-  '/api/control/sepet': b => { const e = b.exec && typeof b.exec === 'object' ? b.exec : null, ex = e ? Object.fromEntries(Object.entries(e).filter(([k, v]) => (['test', 'live'].includes(k) && typeof v === 'boolean') || (['marginQuote', 'leverage'].includes(k) && Number.isFinite(Number(v))))) : null;
+  '/api/control/sepet': b => { const e = b.exec && typeof b.exec === 'object' ? b.exec : null, ex = e ? Object.fromEntries(Object.entries(e).filter(([k, v]) => (['test', 'live'].includes(k) && typeof v === 'boolean') || (['marginQuote', 'leverage', 'liveLossLimitUsd'].includes(k) && Number.isFinite(Number(v))))) : null;
     return { ...(typeof b.enabled === 'boolean' ? { enabled: b.enabled } : {}), ...(ex && Object.keys(ex).length ? { exec: ex } : {}) }; },
   // R2544.200 ANLIK HAT (gölge): aç / kapa; R2544.202 yürütücü: yalnız bu alanlar (TEST/CANLI anahtarı, kapı, marj, en çok lot, kaldıraç)
   '/api/control/anlik': b => { const e = b.exec && typeof b.exec === 'object' ? b.exec : null, ex = e ? Object.fromEntries(Object.entries(e).filter(([k, v]) => (['test', 'live', 'autoLive'].includes(k) && typeof v === 'boolean') ||

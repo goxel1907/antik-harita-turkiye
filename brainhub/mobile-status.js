@@ -116,6 +116,6 @@ function mobileStatus(status={}){
     };
   }
   if(status.appUpdate&&typeof status.appUpdate==='object')out.appUpdate=status.appUpdate;
-  out.compact=true;out.mobileContract='R2544.78_PC_STATUS';out.mobileFeatures='R2544.276';return out;
+  out.compact=true;out.mobileContract='R2544.78_PC_STATUS';out.mobileFeatures='R2544.277';return out;
 }
 module.exports={mobileStatus};

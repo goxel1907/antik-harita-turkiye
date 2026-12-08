@@ -27,13 +27,13 @@ function fakeTx(box, known = ['AUSDT', 'BUSDT', 'CUSDT', 'DUSDT']) {
     async placeTakeProfit(a) { calls.push(['TP', a.symbol, a.side, a.triggerPrice]); return { ok: true, algoId: aid++ }; },
     async cancelAlgoOrder(a) { calls.push(['CANCEL', a.algoId]); return { ok: true }; } };
 }
-function harness({ testOn = true, armed = true, known } = {}) {
+function harness({ testOn = true, armed = true, known, live = false, onLossLimit = null } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sepet-r275-')), box = { now: Date.parse('2026-12-08T13:15:05Z'), px: { AUSDT: 100, BUSDT: 50, CUSDT: 20, DUSDT: 10 } };
-  S.writeConfig(root, { exec: { test: testOn, live: false, marginQuote: 40, leverage: 10 } });
+  S.writeConfig(root, { exec: { test: testOn, live, marginQuote: 40, leverage: 10, ...(live ? { liveAt: new Date(box.now - 60000).toISOString() } : {}) } });
   const tx = fakeTx(box, known), lessons = [];
-  const exec = createAnlikExecutor({ transport: tx, credentials: () => ({ apiKey: 'UYDURMA', apiSecret: 'UYDURMA' }), armed: () => armed, testMode: () => true,
+  const exec = createAnlikExecutor({ transport: tx, credentials: () => ({ apiKey: 'UYDURMA', apiSecret: 'UYDURMA' }), armed: () => armed, testMode: () => !live,
     readExec: () => S.readConfig(root).exec, clock: () => box.now, dataDir: path.join(root, 'data', 'sepet'), autoTimers: false, onLesson: r => lessons.push(r) });
-  const sep = S.createSepet({ root, executor: exec, clock: () => box.now, WebSocketImpl: null, fetchImpl: async () => ({ json: async () => [] }), autoTimers: false });
+  const sep = S.createSepet({ root, executor: exec, onLossLimit, clock: () => box.now, WebSocketImpl: null, fetchImpl: async () => ({ json: async () => [] }), autoTimers: false });
   return { root, box, tx, exec, sep, lessons };
 }
 const pick = (L, Sh) => ({ long: { sym: L, score: 0.3 }, short: { sym: Sh, score: -0.3 } });
@@ -113,7 +113,45 @@ test('R2544.276 açık bacağın anlık fiyatı: saniyelik işaret fiyatı yür�
   h.sep._test.onMarket([{ e: 'markPriceUpdate', s: 'AUSDT', p: '102', r: '0.0001' }, { e: 'markPriceUpdate', s: 'BUSDT', p: '49', r: '0.0001' }, { e: 'markPriceUpdate', s: 'ZZUSDT', p: '5', r: '0' }]);
   const o = h.exec.status().open, a = o.find(l => l.sym === 'AUSDT'), b = o.find(l => l.sym === 'BUSDT');
   assert.equal(a.curPx, 102); assert.equal(a.pnlPct, 2, 'AL 100 → 102 = +%2'); assert.equal(b.curPx, 49); assert.equal(b.pnlPct, 2, 'SAT 50 → 49 = +%2');
-  assert.equal(S.SEPET_VERSION, 'R2544.276-SEPET');
+  assert.equal(S.SEPET_VERSION, 'R2544.277-SEPET');
+});
+
+test('R2544.277 CANLI zarar sınırı (kullanıcı 08.12: "-30 dolar zararda kendisi dursun, teste geçsin"): sınırın üstünde hiçbir şey olmaz', async () => {
+  const calls = []; const h = harness({ live: true, onLossLimit: i => calls.push(i) });
+  let r = await h.sep.reconcile(pick('AUSDT', 'BUSDT'), snapOf(h.box), 'SEPET_YENILEME'); assert.equal(r.result, 'CIFT_ACIK');
+  assert.ok(h.exec.list().every(l => l.mode === 'LIVE'));
+  h.sep._test.onMarket([{ e: 'markPriceUpdate', s: 'AUSDT', p: '98', r: '0' }, { e: 'markPriceUpdate', s: 'BUSDT', p: '50.5', r: '0' }]); // AL -8 $, SAT -4 $ (+ ücret)
+  const L = await h.sep.lossCheck(); assert.ok(L.total < -12 && L.total > -13, 'şu an ' + L.total); assert.equal(L.openLegs, 2);
+  assert.equal(h.exec.list().length, 2); assert.equal(calls.length, 0); assert.equal(S.readConfig(h.root).exec.live, true);
+});
+test('R2544.277 CANLI zarar sınırı: -30 $ aşılınca CANLI bacaklar kapanır, SEPET CANLI kapanır (TEST açık), TEST e dönüş istenir', async () => {
+  const calls = []; const h = harness({ live: true, onLossLimit: i => calls.push(i) });
+  await h.sep.reconcile(pick('AUSDT', 'BUSDT'), snapOf(h.box), 'SEPET_YENILEME');
+  h.box.px.AUSDT = 95; h.box.px.BUSDT = 52.5; // AL -20 $, SAT -20 $
+  h.sep._test.onMarket([{ e: 'markPriceUpdate', s: 'AUSDT', p: '95', r: '0' }, { e: 'markPriceUpdate', s: 'BUSDT', p: '52.5', r: '0' }]);
+  const L = await h.sep.lossCheck();
+  assert.equal(L.hit, true); assert.ok(L.total <= -40, 'toplam ' + L.total); assert.equal(h.exec.list().length, 0, 'CANLI bacaklar kapandı');
+  const c = S.readConfig(h.root).exec; assert.equal(c.live, false); assert.equal(c.test, true); assert.ok(c.lossHitAt); assert.ok(c.lossHitUsd <= -40);
+  assert.equal(calls.length, 1, 'TEST e dönüş bir kez istendi'); assert.ok(h.lessons.every(x => x.why === 'SEPET_ZARAR_SINIRI'));
+  await h.sep.lossCheck(); assert.equal(calls.length, 1, 'ikinci kez tetiklenmez (CANLI kapalı)');
+});
+test('R2544.277 CANLI zarar sınırı: kapanmış CANLI bacakların zararı da sayılır (CANLI açıldığı andan beri, gerçek dolum kaydından)', async () => {
+  const calls = []; const h = harness({ live: true, onLossLimit: i => calls.push(i) });
+  await h.sep.reconcile(pick('AUSDT', 'BUSDT'), snapOf(h.box), 'SEPET_YENILEME');
+  h.box.px.AUSDT = 96; h.box.now += 15 * 60000; // AL -16 $ kapanır
+  await h.sep.reconcile(pick('CUSDT', 'BUSDT'), snapOf(h.box), 'SEPET_YENILEME');
+  let L = h.sep.liveLoss(); assert.equal(L.closedLegs, 1); assert.ok(L.realized < -16 && L.realized > -17, 'kapanan ' + L.realized);
+  h.box.px.CUSDT = 18.4; h.sep._test.onMarket([{ e: 'markPriceUpdate', s: 'CUSDT', p: '18.4', r: '0' }]); // AL C -32 $ açık
+  L = await h.sep.lossCheck(); assert.equal(L.hit, true); assert.equal(calls.length, 1); assert.equal(h.exec.list().length, 0);
+});
+
+test('R2544.277 tek bacak koruması: bir bacak borsada stopla kapanınca diğeri yenilemeyi beklemeden kapatılır (08.12 RIVER/SOXS)', async () => {
+  const h = harness(); await h.sep.reconcile(pick('AUSDT', 'BUSDT'), snapOf(h.box), 'SEPET_YENILEME'); assert.equal(h.exec.list().length, 2);
+  assert.equal(await h.sep.pairGuard(), null, 'iki bacak açıkken dokunmaz');
+  delete h.tx.pos.AUSDT; h.tx.trades.push({ symbol: 'AUSDT', side: 'SELL', qty: '4', price: '97', realizedPnl: '-12', commission: '0.19', time: h.box.now }); // borsadaki stop çalıştı
+  h.box.now += 5000; await h.exec.manage(); assert.equal(h.exec.list().length, 1, 'AL bacağı borsada kapandı');
+  const g = await h.sep.pairGuard(); assert.equal(g.result, 'TEK_BACAK_KAPATILDI'); assert.equal(h.exec.list().length, 0, 'SAT bacağı da kapandı');
+  assert.ok(h.lessons.some(x => x.why === 'SEPET_TEK_BACAK'));
 });
 
 test('R2544.275 tek bacak kalırsa kapatılır (çıplak yön bahsi yok); hedef yoksa bütün bacaklar kapanır', async () => {
@@ -195,8 +233,11 @@ test('R2544.275 bağlantılar: uç noktalar, ayrı yürütücü, çakışma koru
   assert.match(lc, /activeAnlikFor=symbol=>!!\(\(anlikExec&&anlikExec\.hasOpen\(symbol\)\)\|\|\(sepetExec&&sepetExec\.hasOpen\(symbol\)\)/, 'normal sistem SEPET lotunu yönetmez');
   assert.ok((lc.match(/\(sepetExec&&sepetExec\.hasOpen\(s\)\)/g) || []).length >= 2, 'ANLIK ve SPARTACUS SEPET coinine girmez');
   assert.match(osrv, /'\/live\/sepet', \/\/ R2544\.275/); assert.match(osrv, /'\/api\/control\/sepet': '\/live\/sepet'/);
-  assert.match(osrv, /\['test', 'live'\]\.includes\(k\) && typeof v === 'boolean'\) \|\| \(\['marginQuote', 'leverage'\]/);
+  assert.match(osrv, /\['test', 'live'\]\.includes\(k\) && typeof v === 'boolean'\) \|\| \(\['marginQuote', 'leverage'/);
   assert.match(html, /id="sepetCard"/); assert.match(html, /\['sepet',renderSepet\]/); assert.match(html, /wcPost\('\/api\/control\/sepet'/);
   assert.match(html, /Kenar kanıtlı mı\? HAYIR/, 'CANLI anahtarında dürüstlük penceresi');
+  assert.match(html, /CANLI ZARAR SINIRI: -\$\{ex\.liveLossLimitUsd\?\?30\} \$/); assert.match(html, /wcPost\('\/api\/control\/run',\{action:'GO_LIVE',confirm:'LIVE'\}\)/, 'tek düğme: SEPET CANLI + sistem CANLI');
+  assert.match(srv, /if\(ex\.live===true\)\{ex\.liveAt=new Date\(\)\.toISOString\(\);ex\.lossHitAt=null;/); assert.match(srv, /live\.runControl\(\{action:'GO_TEST'\}\)/); assert.match(srv, /live\.runControl\(\{action:'START_TEST'\}\)/);
+  assert.match(osrv, /\['marginQuote', 'leverage', 'liveLossLimitUsd'\]/);
   for (const f of ['manage.ps1', 'jev-brain/JEV-DEPLOY.ps1']) for (const js of ['sepet.js', 'alfa-motoru.js', 'alfa-formulleri.js', 'qlib158.js']) assert.ok(read(f).includes("'" + js + "'"), f + ' listesinde ' + js);
 });

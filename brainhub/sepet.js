@@ -12,15 +12,18 @@
 // Yürütme: anlik-yurutucu (TEST = kâğıt borsa, CANLI = Binance, AYNI çağrılar). TEST/CANLI anahtarları kullanıcıda (Office SEPET kartı), varsayılan KAPALI.
 // Koruma: borsada %3 stop (15 dk'lık olağan hareketin çok dışında; 10x'te tasfiye ~%9, stop önce gelir). Hedef emri %50 uzakta (fiilen yok).
 // 6 saatlik süre sınırı yalnız emniyet (motor durursa). Gölge karne (dakika kapanışı, kayma yok) TEST'ten AYRI ve etiketli tutulur.
+// R2544.277 CANLI ZARAR SINIRI (kullanıcı 08.12: "-30 dolar zararda kendisi dursun, teste geçsin"): CANLI açıldığı andan (liveAt) beri
+// kapanan CANLI bacakların ücret dahil neti + açık CANLI bacakların anlık K/Z'si (tahmini giriş/çıkış ücreti dahil) ≤ -sınır olunca:
+// CANLI bacaklar piyasa emriyle kapanır, SEPET CANLI anahtarı kapanır (TEST açık), sistem TEST'e döner ve TEST yeniden başlar. 5 sn'de bir kontrol.
 const fs = require('fs'), path = require('path');
 const QL = require('./qlib158'), AM = require('./alfa-motoru');
 
-const SEPET_VERSION = 'R2544.276-SEPET';
+const SEPET_VERSION = 'R2544.277-SEPET';
 const NG = 30, MIN_QV = 15e6, H = [5, 15, 60], REB = 15, PANEL_T = 300, SL_PCT = 0.03, TP_PCT = 0.5, MAX_MS = 6 * 3600e3, FEE = 0.0005;
 const W_MIN_N = 30, W_MIN_IC = 0.03, W_MIN_CONS = 0.6, W_WINDOW_MIN = 180;
 const BASE = ['GETIRI_1DK', 'GETIRI_5DK', 'GETIRI_15DK', 'GETIRI_60DK', 'AKIS_1DK', 'AKIS_5DK', 'AKIS_15DK', 'HACIM_PATLAMASI', 'SIKISMA', 'GUNLUK_KONUM',
   'FONLAMA_GUNLUK', 'LIKIDASYON_NET_5DK', 'ACIK_POZISYON_15DK', 'DEFTER_DENGESIZLIGI', 'OYNAKLIK_60DK', 'DEGISIM_24S'];
-const DEFAULT_CFG = { enabled: true, exec: { test: false, live: false, gate: 'SEPET', marginQuote: 40, leverage: 10, maxLeverage: 10, maxPositions: 2 } };
+const DEFAULT_CFG = { enabled: true, exec: { test: false, live: false, gate: 'SEPET', marginQuote: 40, leverage: 10, maxLeverage: 10, maxPositions: 2, liveLossLimitUsd: 30, liveAt: null, lossHitAt: null, lossHitUsd: null } };
 const finite = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 const r4 = v => (Number.isFinite(v) ? Number(v.toFixed(4)) : null);
 
@@ -30,7 +33,8 @@ function readConfig(root) {
   const e = raw.exec && typeof raw.exec === 'object' ? raw.exec : {};
   return { enabled: raw.enabled !== false, exec: { ...DEFAULT_CFG.exec, ...e, gate: 'SEPET', maxPositions: 2,
     test: e.test === true, live: e.live === true, marginQuote: finite(e.marginQuote) ?? DEFAULT_CFG.exec.marginQuote,
-    leverage: Math.max(10, Math.min(25, finite(e.leverage) ?? 10)), maxLeverage: Math.max(10, Math.min(25, finite(e.leverage) ?? 10)) } };
+    leverage: Math.max(10, Math.min(25, finite(e.leverage) ?? 10)), maxLeverage: Math.max(10, Math.min(25, finite(e.leverage) ?? 10)),
+    liveLossLimitUsd: Math.max(5, Math.min(1000, finite(e.liveLossLimitUsd) ?? DEFAULT_CFG.exec.liveLossLimitUsd)) } };
 }
 function writeConfig(root, patch = {}) {
   const cur = readConfig(root), next = { enabled: typeof patch.enabled === 'boolean' ? patch.enabled : cur.enabled, exec: { ...cur.exec, ...(patch.exec || {}) } };
@@ -72,7 +76,7 @@ function buildSepetLesson(rec, buildLesson) { const notional = (finite(rec.margi
   return { ...buildLesson(lot, { netPnl: rec.netUsd, rMultiple: risk > 0 ? Number((rec.netUsd / risk).toFixed(3)) : null, exitType: SEPET_XT[rec.why] || 'TOP3_SYSTEM_CLOSE' }, null),
     lane: 'SEPET', variant: rec.variant, gate: rec.gate, leverage: rec.leverage, marginQuote: rec.marginQuote, feeUsd: rec.feeUsd, why: rec.why, sec: rec.sec, screenFacts: rec.facts || null }; }
 
-function createSepet({ root, executor = null, isBusy = () => false, arena = () => [], journal = () => {}, log = () => {}, clock = () => Date.now(),
+function createSepet({ root, executor = null, isBusy = () => false, arena = () => [], onLossLimit = null, journal = () => {}, log = () => {}, clock = () => Date.now(),
   fetchImpl = globalThis.fetch, WebSocketImpl = globalThis.WebSocket, dataDir = null, autoTimers = true } = {}) {
   const ALFA = AM.loadFormulas(), FN = [...BASE, ...QL.NAMES.map(n => 'Q_' + n), ...ALFA.list.map(x => x.name)], NF = FN.length, NQ = BASE.length + QL.NAMES.length;
   const dir = dataDir || path.join(root, 'data', 'sepet'); try { fs.mkdirSync(dir, { recursive: true }); } catch {}
@@ -207,6 +211,45 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
     lastReb = out; return out;
   }
 
+  // ---- R2544.277 CANLI zarar sınırı ----
+  let lossBusy = false, lastLoss = null;
+  function liveLoss() {
+    const cfg = readConfig(root), since = Date.parse(cfg.exec.liveAt || ''); if (!cfg.exec.live || !Number.isFinite(since)) return null;
+    let realized = 0, n = 0; const adir = path.join(dir, 'anlik');
+    for (let t = since - 86400e3; t <= clock() + 86400e3; t += 86400e3) { const f = path.join(adir, 'gercek-' + new Date(t).toISOString().slice(0, 10) + '.jsonl'); if (!fs.existsSync(f)) continue;
+      for (const ln of fs.readFileSync(f, 'utf8').split(String.fromCharCode(10))) { if (!ln) continue; let r; try { r = JSON.parse(ln); } catch { continue; } if (r.mode !== 'LIVE' || !(Date.parse(r.exitAt) >= since)) continue; realized += finite(r.netUsd) || 0; n++; } }
+    let unreal = 0, open = 0; const ex = executor ? executor.status() : null;
+    for (const l of (ex && ex.open) || []) { if (l.mode !== 'LIVE') continue; const cur = finite(l.curPx) ?? finite(l.entry), q = finite(l.qty) || 0, e0 = finite(l.entry) || 0; if (!(cur > 0 && e0 > 0)) continue;
+      unreal += (l.side === 'LONG' ? cur - e0 : e0 - cur) * q - q * (e0 + cur) * FEE; open++; }
+    return { since: cfg.exec.liveAt, limit: cfg.exec.liveLossLimitUsd, realized: r4(realized), closedLegs: n, unrealized: r4(unreal), openLegs: open, total: r4(realized + unreal) };
+  }
+  async function lossCheck() {
+    const cfg = readConfig(root);
+    if (cfg.exec.lossHitAt && executor) { for (const l of executor.list()) if (l.mode === 'LIVE') await executor.closeId(l.id, 'SEPET_ZARAR_SINIRI'); } // kapatma başarısızsa her turda yeniden
+    const L = liveLoss(); lastLoss = L; if (!L || lossBusy || !(L.total <= -cfg.exec.liveLossLimitUsd)) return L;
+    lossBusy = true;
+    try {
+      writeConfig(root, { exec: { live: false, test: true, lossHitAt: new Date(clock()).toISOString(), lossHitUsd: L.total } });
+      const closed = [];
+      if (executor) for (const l of executor.list()) if (l.mode === 'LIVE') { const r = await executor.closeId(l.id, 'SEPET_ZARAR_SINIRI'); closed.push({ sym: l.sym, side: l.side, ok: !!r.ok, netUsd: r.netUsd ?? null }); }
+      journal('SEPET_ZARAR_SINIRI', null, { ...L, closed, action: 'CANLI_KAPANDI_TESTE_DONULUYOR' }); log('SEPET ZARAR SINIRI ' + L.total + ' $ (sınır -' + cfg.exec.liveLossLimitUsd + ') CANLI kapandı');
+      if (typeof onLossLimit === 'function') { try { await onLossLimit({ ...L, closed }); } catch (e) { err('lossLimit', e); } }
+      lastLoss = { ...L, hit: true, closed }; return lastLoss;
+    } finally { lossBusy = false; }
+  }
+
+  // R2544.277 tek bacak koruması: bir bacak borsadaki stopla (ya da dışarıdan) kapanırsa diğeri 15 dk'lık yenilemeyi beklemeden kapatılır
+  // (çıplak yön bahsi yok; 08.12 16:18 TEST: RIVER AL 3 dk'da stop, SOXS SAT 12 dk tek başına kaldı)
+  async function pairGuard() {
+    if (!executor || rebBusy || !lastReb || lastReb.result !== 'CIFT_ACIK') return null;
+    const open = executor.list(); if (open.length !== 1) return null;
+    rebBusy = true;
+    try { const l = open[0], r = await executor.closeId(l.id, 'SEPET_TEK_BACAK');
+      const out = { at: new Date(clock()).toISOString(), closed: [{ sym: l.sym, side: l.side, ok: !!r.ok, netUsd: r.netUsd ?? null, reason: 'TEK_BACAK' }], opened: [], skipped: [], result: r.ok ? 'TEK_BACAK_KAPATILDI' : 'CIFT_ACIK' };
+      journal('SEPET_TEK_BACAK', l.sym, out); if (r.ok) lastReb = out; return out; }
+    catch (e) { err('pairGuard', e); return null; } finally { rebBusy = false; }
+  }
+
   // ---- durum ----
   function st(a) { const n = a.length; if (!n) return null; const m = a.reduce((x, y) => x + y, 0) / n, sd = Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / n); return { n, m, t: n > 1 && sd > 0 ? m / (sd / Math.sqrt(n)) : null }; }
   function icTable(limit = 15) { const rows = [];
@@ -225,6 +268,7 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
       golgeKarne: { not: 'gölge: dakika kapanışı, kayma yok — TEST/CANLI karnesi değildir', donem: g.length, netUsd: r4(gNet), brutUsd: r4(g.reduce((s, x) => s + x.gross, 0)), ucretUsd: r4(g.reduce((s, x) => s + x.fee, 0)),
         enIyiHaric: g.length ? r4(gNet - Math.max(...g.map(x => x.net))) : null, yari1: r4(g.slice(0, gHalf).reduce((s, x) => s + x.net, 0)), yari2: r4(g.slice(gHalf).reduce((s, x) => s + x.net, 0)) },
       yurutucu: ex ? { mode: ex.mode, armed: ex.armed, activeNow: ex.activeNow, enabled: ex.enabled, marginQuote: ex.marginQuote, leverage: ex.leverage, open: ex.open, recent: (ex.recent || []).slice(0, 20), stats: ex.stats, skips: ex.skips, lastError: ex.lastError } : null,
+      zararSiniri: { limitUsd: readConfig(root).exec.liveLossLimitUsd, canliAcildi: readConfig(root).exec.liveAt, tetiklendi: readConfig(root).exec.lossHitAt, tetikUsd: readConfig(root).exec.lossHitUsd, simdi: lastLoss },
       icTablosu: icTable(), lastError };
   }
   async function start() {
@@ -235,12 +279,13 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
     if (autoTimers) {
       timers.push(setInterval(() => universe().catch(e => err('universe', e)), 5 * 60000)); // oyun alanı 5 dk'da bir yenilenir
       timers.push(setInterval(() => pollOI().catch(() => {}), 5 * 60000)); setTimeout(() => pollOI().catch(() => {}), 15000);
+      timers.push(setInterval(() => { lossCheck().then(() => pairGuard()).catch(e => err('lossCheck', e)); }, 5000)); // R2544.277 CANLI zarar sınırı + tek bacak koruması
       timers.push(setInterval(() => { try { const sec = new Date(clock()).getUTCSeconds(); if (sec >= 3 && sec <= 25) { const p = minute(); if (p && p.catch) p.catch(e => err('rebalance', e)); } } catch (e) { err('minute', e); } }, 2000));
       for (const t of timers) t.unref?.();
     }
   }
   function stop() { started = false; for (const t of timers) clearInterval(t); timers = []; try { mws?.close(); } catch {} try { pws?.close(); } catch {} }
-  return { start, stop, status, readConfig: () => readConfig(root), setConfig: p => writeConfig(root, p), minute, rebalance, reconcile,
+  return { start, stop, status, readConfig: () => readConfig(root), setConfig: p => writeConfig(root, p), minute, rebalance, reconcile, lossCheck, liveLoss, pairGuard,
     _test: { KL, snaps, ic, FN, golge, onKline, onMarket, feats, weightsAt, universe, setSyms: a => { syms = a; }, setCross: a => { cross = new Set(a); } } };
 }
 module.exports = { createSepet, readConfig, writeConfig, learnWeights, scoreSnap, pickPair, spearman, buildSepetLesson, SEPET_VERSION, SL_PCT, TP_PCT, MAX_MS };

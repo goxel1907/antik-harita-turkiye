@@ -2130,11 +2130,15 @@ const spartacus=createSpartacus({
 });
 live.registerSpartacus(spartacus);
 // R2544.275 SEPET: gölge hesap her zaman (öğrenme birikir); emir yalnız SEPET TEST/CANLI anahtarı açıkken ve sistem çalışırken (armed)
-const sepet=createSepet({root:ROOT,executor:live.sepetExec,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>u.sym),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
+// R2544.277 CANLI zarar sınırı tetiklenince (kullanıcı 08.12: "-30 dolar zararda kendisi dursun, teste geçsin"): sistem TEST'e döner ve TEST yeniden başlar
+const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO_TEST'});log('SEPET ZARAR SINIRI -> GO_TEST '+JSON.stringify({ok:a?.ok,reasons:a?.reasons||null,total:info?.total}));
+  for(let i=0;i<36;i++){await new Promise(r=>setTimeout(r,5000));if(live.tradingModeStatus()?.mode==='TEST'){const b=await live.runControl({action:'START_TEST'});log('SEPET ZARAR SINIRI -> START_TEST '+JSON.stringify({ok:b?.ok,reasons:b?.reasons||null}));return;}}
+  log('SEPET ZARAR SINIRI: 3 dk içinde TEST kipine geçilemedi (başka hattın açık gerçek pozisyonu olabilir); SEPET CANLI kapalı');}catch(e){log('SEPET ZARAR SINIRI HATA '+String(e?.message||e).slice(0,120));}};
+const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>u.sym),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.276',
-  currentOfficeVersion:'2.5.226-R2544.276-JEV-Brain',
+  currentRelease:'R2544.277',
+  currentOfficeVersion:'2.5.227-R2544.277-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -2220,11 +2224,12 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&u.pathname==='/live/sepet'){return send(res,200,sepet.status());}
     if(req.method==='POST'&&u.pathname==='/live/sepet'){
       let body;try{body=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
-      const ex=body?.exec&&typeof body.exec==='object'?Object.fromEntries(Object.entries(body.exec).filter(([k,v])=>(['test','live'].includes(k)&&typeof v==='boolean')||(['marginQuote','leverage'].includes(k)&&Number.isFinite(Number(v))))):null;
+      const ex=body?.exec&&typeof body.exec==='object'?Object.fromEntries(Object.entries(body.exec).filter(([k,v])=>(['test','live'].includes(k)&&typeof v==='boolean')||(['marginQuote','leverage','liveLossLimitUsd'].includes(k)&&Number.isFinite(Number(v))))):null;
       if(typeof body?.enabled!=='boolean'&&!(ex&&Object.keys(ex).length))return send(res,400,{ok:false,error:'enabled boolean or exec object required'});
-      if(ex){const bad=[];if('marginQuote' in ex&&!(Number(ex.marginQuote)>=5&&Number(ex.marginQuote)<=1000))bad.push('marj 5-1000 $');if('leverage' in ex&&!(Number.isInteger(Number(ex.leverage))&&Number(ex.leverage)>=10&&Number(ex.leverage)<=25))bad.push('kaldıraç 10-25x');
+      if(ex){const bad=[];if('liveLossLimitUsd' in ex&&!(Number(ex.liveLossLimitUsd)>=5&&Number(ex.liveLossLimitUsd)<=1000))bad.push('zarar sınırı 5-1000 $');if('marginQuote' in ex&&!(Number(ex.marginQuote)>=5&&Number(ex.marginQuote)<=1000))bad.push('marj 5-1000 $');if('leverage' in ex&&!(Number.isInteger(Number(ex.leverage))&&Number(ex.leverage)>=10&&Number(ex.leverage)<=25))bad.push('kaldıraç 10-25x');
         if(bad.length)return send(res,400,{ok:false,error:'SEPET_INVALID: '+bad.join(', ')});
-        for(const k of ['marginQuote','leverage'])if(k in ex)ex[k]=Number(ex[k]);
+        for(const k of ['marginQuote','leverage','liveLossLimitUsd'])if(k in ex)ex[k]=Number(ex[k]);
+        if(ex.live===true){ex.liveAt=new Date().toISOString();ex.lossHitAt=null;ex.lossHitUsd=null;} // R2544.277: zarar sınırı CANLI'nın açıldığı andan sayılır
         if(ex.live===true||ex.test===true){const lg=licenseGuard.canOpenNewTrades();if(!lg.ok)return send(res,403,{ok:false,error:lg.reason,reasons:[lg.reason],license:licenseGuard.status()});}}
       const before=sepet.readConfig();sepet.setConfig({...(typeof body?.enabled==='boolean'?{enabled:body.enabled}:{}),...(ex&&Object.keys(ex).length?{exec:ex}:{})});
       try{store.journal('SEPET_AYAR',null,{before,after:sepet.readConfig(),by:body?.source==='APK'?'APK':'OFFICE'});}catch{}
@@ -3288,7 +3293,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.276';
+const RUNTIME_RELEASE='R2544.277';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);
