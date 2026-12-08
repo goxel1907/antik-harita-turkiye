@@ -2420,6 +2420,53 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     const av=choiceValue(a.ask_committee),ai=/^C(\d{1,2})$/.exec(String(av||''));
     return {ok:true,called:true,plans,perms,posActions,ask:ai&&list[Number(ai[1])-1]?list[Number(ai[1])-1].s:null,model:cfg.model,durationMs:out.durationMs,costUsd:out.costUsd,budget:out.budget};
   }
+  // R2544.279 SEPET JEV'li mod (kullanıcı 09.12: "jevi devreye sok, yazı tura yerine veri ile dene, anlık verilerde önemli").
+  // JEV her 15 dk oyun alanındaki (SPARTACUS Top 6 + ADAY) coinlerin anlık verisini, ileriye dönük ölçülmüş ilişkileri ve karneleri görür;
+  // bir AL ve/veya bir SAT coini ya da hiçbirini seçer. Claude yönlendirmesi yok (kural 0.11): NONE / tek bacak / çift eşit; veri gider, karar JEV'in.
+  const SEPET_REASONS={TERS_DONUS:'Short-term reversal of the last minutes (measured relationship).',AKIS:'Taker order flow (buyers vs sellers).',HACIM:'Volume surge / participation.',
+    KONUMLANMA:'Positioning: open-interest change and funding.',LIKIDASYON:'Forced liquidations.',DEFTER:'Order-book imbalance.',GORELI_GUC:'Relative strength / trend across 15-60 min.',
+    KURAL_PUANI:'The statistical rule score.',BELIRSIZ:'No clear evidence (usually with NONE).'};
+  const SEPET_MAX_BYTES=46000; // kullanıcı 09.12: "jevin 46kb sınırı kesinlikle aşılmasın"
+  async function sovereignSepet({coins=[],openLegs=[],measured=[],karne=null,lesson=null,legUsd=300}={}){
+    if(!configured)return {ok:false,configured:false,called:false,reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
+    const list=(Array.isArray(coins)?coins:[]).filter(c=>/^[A-Z0-9]{1,28}USDT$/.test(String(c?.s||''))).slice(0,20);
+    if(list.length<2)return {ok:false,called:false,reason:'SEPET_NO_COINS'};
+    const open=(Array.isArray(openLegs)?openLegs:[]).filter(l=>l&&/^[A-Z0-9]{1,28}USDT$/.test(String(l.sym||''))&&['LONG','SHORT'].includes(l.side)).slice(0,2);
+    const leg=Number(legUsd)>0?Number(legUsd):300,feeLeg=(leg*0.001).toFixed(2);
+    const state={description:'JEV SEPET - relative-strength desk. You are the final decision maker. Every 15 minutes you may hold ONE long leg and/or ONE short leg among the coins in record.coins - the user\'s own playing field: Binance USDT-M futures that are now in SPARTACUS Top 6 (Top 3 included) or its Top-3 candidate list. '+
+      'Each leg is '+leg+' USD notional (the user\'s margin x 10x), protected by a 3% stop on the exchange, and held until your next decision in 15 minutes. Choosing a coin that is already open on the same side KEEPS that leg (no new fee); an open leg you do not choose again is closed at market. '+
+      'Fees: taker 0.05% each way, about '+feeLeg+' USD per leg round trip; every record you see is already after fees. A long + short pair is market-neutral (it earns when the long beats the short); a single leg is a directional bet. '+
+      'record.coins[] = live facts at this minute: r1/r5/r15/r60/r6 = returns in bps over 1/5/15/60/6 minutes, flow1/flow5/flow15 = taker buy-sell balance -1..+1, volSurge = last 5 min volume vs the 60-min average, oi15 = open-interest change % over 15 min, '+
+      'fundDay = daily funding %, liq5 = net forced liquidations in the last 5 min relative to a typical 5 min (positive = shorts liquidated), book = top-5 order-book imbalance -1..+1, vol60 = 60-min realized volatility in bps, chg24 = 24h change %, dayPos = position inside the 24h range 0..1, '+
+      'tier/rank/approach = its place in the SPARTACUS list, ruleScore = the statistical rule\'s cross-sectional score. Missing data is unknown. '+
+      'record.measured = forward-measured relationships on this field: ic = Spearman correlation between a feature\'s cross-sectional rank and the next h-minute return rank (negative = the ranking tends to reverse), t over non-overlapping samples, half1/half2 = the two halves. '+
+      'record.karne = after-fee results: rule = the statistical rule\'s own picks, you = YOUR picks so far (forward, never backfilled). record.openLegs = legs open now. '+
+      'record.lesson = YOUR picks vs the rule\'s picks in the same rounds, on the same minute-close prices (15-min hold, taker fees on both legs): who did better, by your reason family, '+
+      'factGapWhenYouWon / factGapWhenRuleWon = average (your coin minus the rule\'s coin) of each fact at decision time on that side, i.e. what the winner saw that the loser did not, and recentDecisive = the last clearly different rounds. '+
+      'NONE, a single leg and a pair are all valid answers; there is no quota - decide from the facts.',
+      record:{contract:'R2544.279_SEPET_JEV',legUsd:leg,fees:{takerPct:0.05,roundTripUsdPerLeg:Number(feeLeg)},coins:list,
+        measured:(Array.isArray(measured)?measured:[]).slice(0,12),karne:karne&&typeof karne==='object'?karne:null,lesson:lesson&&typeof lesson==='object'?lesson:null,...(open.length?{openLegs:open}:{})}};
+    const crit={NONE:'No leg on this side now.'};list.forEach((c,i)=>{crit['C'+(i+1)]=c.s;});
+    const questions={long:{type:'choice',instructions:'LONG leg for the next 15 minutes: which coin to buy, or NONE?',criteria:{...crit}},
+      short:{type:'choice',instructions:'SHORT leg for the next 15 minutes: which coin to sell, or NONE? It must be a different coin than the long leg.',criteria:{...crit}},
+      reason:{type:'choice',instructions:'Which evidence family decided your choice?',criteria:SEPET_REASONS}};
+    // 46 kB: gönderilmeden önce bayt bayt ölçülür; aşarsa önce eski dersler, sonra ölçüm satırları, sonra karne kırpılır; yine aşarsa JEV'e gitmez
+    const bytes=()=>Buffer.byteLength(JSON.stringify({model:cfg.model,state,questions}),'utf8');
+    const R=state.record;for(let i=0;i<40&&bytes()>SEPET_MAX_BYTES;i++){
+      if(R.lesson?.recentDecisive?.length){R.lesson.recentDecisive.pop();continue;}
+      if(R.measured.length>3){R.measured.pop();continue;}
+      if(R.lesson&&R.lesson.byYourReason){R.lesson={rounds:R.lesson.rounds,youBetter:R.lesson.youBetter,ruleBetter:R.lesson.ruleBetter,youNetUsd:R.lesson.youNetUsd,ruleNetUsd:R.lesson.ruleNetUsd};continue;}
+      if(R.karne){R.karne=null;continue;}break;}
+    const requestBytes=bytes();if(requestBytes>SEPET_MAX_BYTES)return {ok:false,called:false,reason:'SEPET_PAKET_46KB_ASILDI',requestBytes};
+    const out=await decisions({model:cfg.model,state,questions},{reserve:true});
+    if(!out.ok)return {ok:false,called:out.called!==false,reason:out.reason||'JEV_FAILED',budget:out.budget,requestBytes};
+    const a=out.data?.answers||{},pickOf=k=>{const v=choiceValue(a[k]);if(v==='NONE')return {sym:null};const m=/^C(\d{1,2})$/.exec(String(v||''));return m&&list[Number(m[1])-1]?{sym:list[Number(m[1])-1].s}:null;};
+    const L=pickOf('long'),S=pickOf('short');
+    if(!L||!S)return {ok:false,called:true,reason:'JEV_SEPET_SCHEMA_MISMATCH',budget:out.budget,requestBytes};
+    const why=String(choiceValue(a.reason)||'');
+    return {ok:true,called:true,long:L.sym,short:S.sym&&S.sym!==L.sym?S.sym:null,reason:Object.hasOwn(SEPET_REASONS,why)?why:null,
+      owner:out.decisionOwner||'JEV',model:out.model||cfg.model,durationMs:out.durationMs??null,costUsd:out.costUsd??null,budget:out.budget,requestBytes};
+  }
   // R2544.221 SPARTACUS V2 — Tek Ana Beyin giriş + TypeSafe p(+1R) olasılık/EV kapısı + canlı grafikli aktif pozisyon yönetimi (< 44 kB)
   async function sovereignSpartacusEntry({sym,candidate,book=null,goxel=null,microstructure=null,liquidations=null,derivatives=null,committee=null,brain=null,knowledge=[],userSettings=null,evCalibration=null,evidenceTiming=null}={}){
     if(!configured)return {ok:false,configured:false,called:false,reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
@@ -2909,6 +2956,6 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
   return {config:cfg,localStatus,remoteStatus,billingStatus,billingSnapshot,setCredentials,probe,judge,judgeExit,
     sovereignPass1:routed(sovereignPass1),sovereignFinal:routed(sovereignFinal),sovereignLesson,sovereignKnowledgeReview,
     sovereignBurstArm:routed(sovereignBurstArm),sovereignBurstExit:routed(sovereignBurstExit),sovereignTop3Gate,
-    sovereignPositionDesk,sovereignZirve5Gate,sovereignAnlikPreauth,sovereignAnlikDuayen,sovereignSpartacusEntry,sovereignSpartacusCommander,sovereignSpartacusManage,sovereignExit:routed(sovereignExit),budgetStatus};
+    sovereignPositionDesk,sovereignZirve5Gate,sovereignAnlikPreauth,sovereignAnlikDuayen,sovereignSepet,sovereignSpartacusEntry,sovereignSpartacusCommander,sovereignSpartacusManage,sovereignExit:routed(sovereignExit),budgetStatus};
 }
 module.exports={prepareDecisionRequest,rankKnowledgeByPacket,compactPass1Questions,compactMemoryForPass1Routing,compactPass2Questions,compactPass2Record,compactMemoryForPass2Final,compactPass2QuestionsResidual,compactPass2RecordResidual,compactMemoryForPass2Residual,MAX_DECISION_REQUEST_BYTES,PASS1_TARGET_BYTES,PASS2_TARGET_BYTES,OTHER_TARGET_BYTES,protectedCoreTruth,compactChartNarrative,compactCortexReference,compactMemoryForDecision,CHECKS,EXIT_CHECKS,SOVEREIGN_EVIDENCE,decisionQuestions,exitDecisionQuestions,DEFAULTS,normalizeConfig,sanitizedKeyMetadata,noulProbability,choiceValue,compactDecisionRecord,compactSovereignEvidence,compactExperienceMemory,compactSignature,dynamicKnowledgeReference,sovereignFinalConsistency,createJevClient};

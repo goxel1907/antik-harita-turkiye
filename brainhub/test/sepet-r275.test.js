@@ -113,7 +113,7 @@ test('R2544.276 açık bacağın anlık fiyatı: saniyelik işaret fiyatı yür�
   h.sep._test.onMarket([{ e: 'markPriceUpdate', s: 'AUSDT', p: '102', r: '0.0001' }, { e: 'markPriceUpdate', s: 'BUSDT', p: '49', r: '0.0001' }, { e: 'markPriceUpdate', s: 'ZZUSDT', p: '5', r: '0' }]);
   const o = h.exec.status().open, a = o.find(l => l.sym === 'AUSDT'), b = o.find(l => l.sym === 'BUSDT');
   assert.equal(a.curPx, 102); assert.equal(a.pnlPct, 2, 'AL 100 → 102 = +%2'); assert.equal(b.curPx, 49); assert.equal(b.pnlPct, 2, 'SAT 50 → 49 = +%2');
-  assert.equal(S.SEPET_VERSION, 'R2544.277-SEPET');
+  assert.equal(S.SEPET_VERSION, 'R2544.279-SEPET');
 });
 
 test('R2544.277 CANLI zarar sınırı (kullanıcı 08.12: "-30 dolar zararda kendisi dursun, teste geçsin"): sınırın üstünde hiçbir şey olmaz', async () => {
@@ -233,7 +233,7 @@ test('R2544.275 bağlantılar: uç noktalar, ayrı yürütücü, çakışma koru
   assert.match(lc, /activeAnlikFor=symbol=>!!\(\(anlikExec&&anlikExec\.hasOpen\(symbol\)\)\|\|\(sepetExec&&sepetExec\.hasOpen\(symbol\)\)/, 'normal sistem SEPET lotunu yönetmez');
   assert.ok((lc.match(/\(sepetExec&&sepetExec\.hasOpen\(s\)\)/g) || []).length >= 2, 'ANLIK ve SPARTACUS SEPET coinine girmez');
   assert.match(osrv, /'\/live\/sepet', \/\/ R2544\.275/); assert.match(osrv, /'\/api\/control\/sepet': '\/live\/sepet'/);
-  assert.match(osrv, /\['test', 'live'\]\.includes\(k\) && typeof v === 'boolean'\) \|\| \(\['marginQuote', 'leverage'/);
+  assert.match(osrv, /\['test', 'live'(, 'jev')?\]\.includes\(k\) && typeof v === 'boolean'\) \|\| \(\['marginQuote', 'leverage'/);
   assert.match(html, /id="sepetCard"/); assert.match(html, /\['sepet',renderSepet\]/); assert.match(html, /wcPost\('\/api\/control\/sepet'/);
   assert.match(html, /Kenar kanıtlı mı\? HAYIR/, 'CANLI anahtarında dürüstlük penceresi');
   assert.match(html, /CANLI ZARAR SINIRI: -\$\{ex\.liveLossLimitUsd\?\?30\} \$/); assert.match(html, /wcPost\('\/api\/control\/run',\{action:'GO_LIVE',confirm:'LIVE'\}\)/, 'tek düğme: SEPET CANLI + sistem CANLI');
