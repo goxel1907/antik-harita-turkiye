@@ -112,6 +112,7 @@ function erkenIptalGerekli(l, now = Date.now()) {
 // bütün varyantlar gölgede yarışır (geri-cekilme-karne.json), canlıyı yalnız ayar (cfg.geriCekilmeR / geriCekilmeBeklemeSn, varsayılan 0,20R / 300 sn) yürütür; 0 = eski hemen giriş.
 const GERI_CEKILME = { kR: 0.20, waitMs: 300e3, karneMs: 4 * 3600e3, karneCheckMs: 300e3, karneKeep: 400,
   varyantlar: [[0, 0], [0.10, 300e3], [0.15, 300e3], [0.20, 300e3], [0.25, 300e3], [0.30, 300e3], [0.20, 900e3], [0.30, 900e3]] };
+const GECICI_ENGEL = new Set(['SPARTACUS_SPREAD_TOO_WIDE', 'SPARTACUS_THIN_BOOK', 'SPARTACUS_FRESH_BOOK_MISSING', 'SPARTACUS_PRICE_DRIFT_STALE', 'SPARTACUS_LIMIT_UNFILLED']);
 const gcKey = (kR, waitMs) => kR === 0 ? 'HEMEN' : `${kR.toFixed(2)}R/${Math.round(waitMs / 60000)}dk`;
 function geriCekilmeFiyati(side, base, stopAbs, kR) {
   const b = finite(base), st = finite(stopAbs); if (!(b > 0 && st > 0)) return null;
@@ -2754,7 +2755,9 @@ function createSpartacus({
     const cdMs = sameSideStop ? 1800e3 : (oppSideStop ? 720e3 : (isTop3Cand ? 180e3 : (cfg.cooldownMin * 60e3)));
     return { lastAt, cdMs, chop: false, stops: stops3h, eskiKilit };
   }
+  const lastBlockBySym = new Map(); // R2544.273 düzeltme 3: geri çekilme tetiğinin neden düştüğünü okumak için
   const block = (reason, sym = null, detail = null) => {
+    if (sym) lastBlockBySym.set(sym, { reason, at: clock() });
     telemetry.blocked[reason] = (telemetry.blocked[reason] || 0) + 1;
     if (sym) pushDecision({ at: clock(), sym, action: 'SKIP', reason, detail });
     return { ok: false, reason };
@@ -3972,6 +3975,7 @@ function createSpartacus({
   function gcKarneCanli(id, canli) { const k = geriCekilme.karne.find(x => x.id === id); if (k) { k.canli = canli; saveGcKarne(); } }
   async function geriCekilmeTick(now = clock()) {
     for (const p of [...geriCekilme.pending.values()]) {
+      if (p.nextTryAt && now < p.nextTryAt && now < p.expiresAt) continue;
       if (p.mode !== modeNow() || !enabledNow(cfg) || !armed()) { geriCekilme.pending.delete(p.sym); geriCekilme.sayac.engel++; gcKarneCanli(p.id, { durum: 'IPTAL_ANAHTAR', at: now }); continue; }
       const L = p.side === 'LONG';
       let snap = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(p.sym) : null;
@@ -3994,11 +3998,18 @@ function createSpartacus({
           const cand = { ...p.args.cand, px, stopPct, targetPct, stopPx: p.stopAbs, targetPx: p.targetAbs,
             entryReasonTr: `${p.args.cand.entryReasonTr || 'JEV Komutan'} • geri çekilme ${p.kR}R (${Math.round((now - p.at) / 1000)} sn)`,
             geriCekilme: { kR: p.kR, base: p.base, lp: p.lp, tetikPx: px, beklemeSn: Math.round((now - p.at) / 1000), planStopPct: Math.abs(p.base - p.stopAbs) / p.base } };
-          const before = lots.size;
+          const before = lots.size, tAt = clock();
           await executeApprovedEntry({ ...p.args, sym: p.sym, cand, signalClosedAt: null, geriCekilmeTetik: true });
           const opened = [...lots.values()].find(l => l.sym === p.sym);
-          if (opened && lots.size >= before) { geriCekilme.sayac.dolan++; gcKarneCanli(p.id, { durum: 'DOLDU', at: now, px, lotId: opened.id }); }
-          else { geriCekilme.sayac.engel++; gcKarneCanli(p.id, { durum: 'TETIK_ENGEL', at: now, px, neden: p.args.uRow?.skipReason || null }); }
+          if (opened && lots.size >= before) { geriCekilme.sayac.dolan++; gcKarneCanli(p.id, { durum: 'DOLDU', at: now, px, lotId: opened.id, tekrar: p.tekrar || 0 }); continue; }
+          // R2544.273 düzeltme 3 (TEST 05:11 HANA): tetik anında geçici engel (geniş makas, ince defter, taze fiyat yok, kayma) → sinyal düşmez,
+          // bekleme süresi içinde 5 sn sonra yeniden denenir. Kalıcı engelde (kalkan, slot, kaldıraç…) sinyal düşer.
+          const lb = lastBlockBySym.get(p.sym), neden = lb && lb.at >= tAt ? lb.reason : (p.args.uRow?.skipReason || null);
+          if (GECICI_ENGEL.has(neden) && clock() < p.expiresAt && !hasOpen(p.sym)) {
+            p.tekrar = (p.tekrar || 0) + 1; p.nextTryAt = clock() + 5000; p.sonEngel = neden;
+            geriCekilme.pending.set(p.sym, p); geriCekilme.sayac.gecici = (geriCekilme.sayac.gecici || 0) + 1; continue;
+          }
+          geriCekilme.sayac.engel++; gcKarneCanli(p.id, { durum: 'TETIK_ENGEL', at: now, px, neden, tekrar: p.tekrar || 0 });
           continue;
         }
       }

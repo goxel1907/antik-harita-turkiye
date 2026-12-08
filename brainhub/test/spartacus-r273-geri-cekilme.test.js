@@ -94,6 +94,16 @@ test('R2544.273 düzeltme 2: Top-3 geri çekilme girişinde kaldıraç PLAN stop
   assert.ok(Math.abs(lot.geriCekilme.planStopPct - planStop) < 1e-9);
 });
 
+test('R2544.273 düzeltme 3: tetikte geçici engel (geniş makas) → sinyal düşmez, 5 sn sonra yeniden denenir; kalıcı değil (TEST 05:11 HANA)', async () => {
+  const { sp, box } = harness(); await approve(sp);
+  box.now += 20e3; box.bid = 99.4; box.ask = 99.6; await sp._test.geriCekilmeTick(box.now); // 20 bps makas > 8 bps
+  assert.equal(box.orders.length, 0); assert.equal(sp._test.geriCekilme.pending.size, 1, 'bekleme sürüyor'); assert.equal(sp._test.geriCekilme.sayac.gecici, 1); assert.equal(sp._test.geriCekilme.sayac.engel, 0);
+  box.now += 2e3; box.bid = 99.58; await sp._test.geriCekilmeTick(box.now); assert.equal(box.orders.length, 0, '5 sn dolmadan yeniden denenmez');
+  box.now += 4e3; await sp._test.geriCekilmeTick(box.now);
+  assert.ok(box.orders.length >= 1, 'makas daralınca girildi'); assert.equal(sp._test.geriCekilme.sayac.dolan, 1);
+  assert.equal(sp._test.geriCekilme.karne[0].canli.tekrar, 1);
+});
+
 test('R2544.273 ayar 0 → eski davranış (onaydan hemen sonra emir); SHORT da simetrik bekler', async () => {
   const z = harness({ geriCekilmeR: 0 }); await approve(z.sp);
   assert.ok(z.box.orders.length >= 1, 'geriCekilmeR=0 hemen girer'); assert.equal(z.sp._test.geriCekilme.pending.size, 0);
