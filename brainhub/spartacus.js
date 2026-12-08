@@ -3170,7 +3170,10 @@ function createSpartacus({
       if (isTop3Cand) {
         // R2544.273 düzeltme 2 (TEST 04:23/04:53 BB): geri çekilme stopu kısaltınca bu formül kaldıracı 10x→17-20x yükseltip pozisyonu ikiye
         // katlıyordu (komisyon 2x). Geri çekilme girişinde kaldıraç PLANDAKİ (bekleme öncesi) stop mesafesiyle hesaplanır: pozisyon plandaki gibi kalır.
-        const liqSafeCap = computeTop3MaxSafeLeverage(finite(cand.geriCekilme?.planStopPct) > 0 ? cand.geriCekilme.planStopPct : cand.stopPct);
+        // Düzeltme 2b (TEST 05:15 BB): plan stopu geniş olunca formül 9x verdi (< kullanıcının 10x tabanı). Kaldıraç = min(gerçek stopa göre güvenli üst,
+        // max(10, plan stopuna göre)) → pozisyon planı aşmaz, gerçek stop izin verdikçe 10x tabanı korunur.
+        const planCap = finite(cand.geriCekilme?.planStopPct) > 0 ? computeTop3MaxSafeLeverage(cand.geriCekilme.planStopPct) : null;
+        const liqSafeCap = planCap !== null ? Math.min(computeTop3MaxSafeLeverage(cand.stopPct), Math.max(10, planCap)) : computeTop3MaxSafeLeverage(cand.stopPct);
         if (!liqSafeCap) return block('SPARTACUS_STOP_LIQ_TOO_CLOSE', cand.sym);
         const brMax = await fetchSymbolMaxLeverage(cand.sym, cfg.marginQuote * liqSafeCap, creds);
         wantLev = brMax ? Math.min(liqSafeCap, brMax) : Math.min(liqSafeCap, finite(leverageWant) ?? liqSafeCap);

@@ -92,6 +92,13 @@ test('R2544.273 düzeltme 2: Top-3 geri çekilme girişinde kaldıraç PLAN stop
   assert.ok(computeTop3MaxSafeLeverage(newStop) > computeTop3MaxSafeLeverage(planStop), 'kısa stop formülde daha yüksek kaldıraç verirdi');
   assert.equal(lot.leverage, Math.min(computeTop3MaxSafeLeverage(planStop), 25), 'kaldıraç plan stopuyla');
   assert.ok(Math.abs(lot.geriCekilme.planStopPct - planStop) < 1e-9);
+  // düzeltme 2b: plan stopu genişse (formül < 10x) ama gerçek stop 10x'e izin veriyorsa 10x tabanı korunur (TEST 05:15 BB 9x)
+  const w = harness();
+  await w.sp._test.executeApprovedEntry({ sym: 'XUSDT', uRow: {}, cand: { ...cand(), lane: 'TOP3_ARENA', top3Arena: true, stopPx: 97.7, stopPct: 0.023 }, signalClosedAt: null, jev: null, evInfo: null, levWant: 10 });
+  w.box.now += 20e3; w.box.bid = 99.48; w.box.ask = 99.5; await w.sp._test.geriCekilmeTick(w.box.now);
+  const wl = [...w.sp._test.lots.values()][0]; assert.ok(wl, 'açıldı');
+  assert.ok(computeTop3MaxSafeLeverage((100.01 - 97.7) / 100.01) < 10, 'plan stopu formülde 10x altı');
+  assert.equal(wl.leverage, 10, '10x tabanı');
 });
 
 test('R2544.273 düzeltme 3: tetikte geçici engel (geniş makas) → sinyal düşmez, 5 sn sonra yeniden denenir; kalıcı değil (TEST 05:11 HANA)', async () => {
