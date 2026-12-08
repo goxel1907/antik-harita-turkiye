@@ -28,7 +28,7 @@ test('R2544.211 sağdaki çalışan korunur: kötü gitse bile işe alım turund
 
 test('R2544.211 çekirdek: ANLIK\'ın CANLI anahtarı açıksa ANLIK de bir hat sayılır (yalnız ANLIK ile CANLI\'ya geçilebilir); bakiye ANLIK marjından', () => {
   assert.match(lc, /anlikLive=ac\.enabled===true&&ac\.exec\?\.live===true;anlikMargin=finite\(ac\.exec\?\.marginQuote\);/);
-  assert.match(lc, /if\(!normalLive&&!t3Live&&!z5Live&&!sozLive&&!anlikLive\)return \{ok:false,reasons:\['LANES_NONE_SELECTED'\]\};/);
+  assert.match(lc, /if\(!normalLive&&!t3Live&&!z5Live&&!sozLive&&!anlikLive&&!sepetLive\)return \{ok:false,reasons:\['LANES_NONE_SELECTED'\]\};/);
   assert.match(lc, /\.\.\.\(anlikLive&&anlikMargin>0\?\[\{marginQuote:anlikMargin\}\]:\[\]\)\];/);
 });
 

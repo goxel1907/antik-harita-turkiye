@@ -3502,9 +3502,13 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     // R2544.211 (kullanıcı 01.12: sağ tarafı yalnız başına CANLI'ya alabilmek): ANLIK'ın CANLI anahtarı açıksa ANLIK de bir hattır; gereken bakiye ANLIK marjından
     let anlikLive=false,anlikMargin=null;try{const ac=anlikLib.readConfig(root);anlikLive=ac.enabled===true&&ac.exec?.live===true;anlikMargin=finite(ac.exec?.marginQuote);}catch{}
     let spLive=false,spMargin=null;try{const sc=spartacusLib.readConfig(root);if(sc.enabled===true&&sc.live===true){spLive=true;anlikLive=true;spMargin=finite(sc.marginQuote);}}catch{}
-    if(!normalLive&&!t3Live&&!z5Live&&!sozLive&&!anlikLive)return {ok:false,reasons:['LANES_NONE_SELECTED']};
+    // R2544.278 (08.12 19:41 SEPET CANLI düğmesi GO_LIVE'da LANES_NONE_SELECTED aldı; benim R277 eksiğim): SEPET'in CANLI anahtarı açıksa SEPET de bir hattır;
+    // iki bacak (1 AL + 1 SAT) aynı anda açıldığı için gereken bakiye iki bacağın marjıdır
+    let sepetLive=false,sepetMargin=null;try{const se=sepetLib.readConfig(root);if(se.enabled===true&&se.exec?.live===true){sepetLive=true;sepetMargin=finite(se.exec?.marginQuote);}}catch{}
+    if(!normalLive&&!t3Live&&!z5Live&&!sozLive&&!anlikLive&&!sepetLive)return {ok:false,reasons:['LANES_NONE_SELECTED']};
     const sizes=userSizingStatus(),selected=[...(normalLive?[sizes.normal]:[]),...(normalLive&&lanes.burst?[sizes.burst]:[]),...(t3Live?[sizes.top3]:[]),...(z5Live?[sizes.zirve5]:[]),...(sozLive?[sizes.kesif]:[]),...(anlikLive&&anlikMargin>0?[{marginQuote:anlikMargin}]:[])];
     if(spLive&&spMargin>0)selected.push({marginQuote:spMargin});
+    if(sepetLive&&sepetMargin>0)selected.push({marginQuote:2*sepetMargin});
     // Automatic lanes have no fixed margin; the entry still computes their actual size.
     const need=Math.max(0,...selected.filter(x=>finite(x.marginQuote)>0).map(x=>userSizing.balanceRequirement(x.marginQuote,0).requiredAvailable));
     let acc,rows;
