@@ -14,7 +14,7 @@ const preMoveLib = require('./premove');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 
-const SPARTACUS_VERSION = 'R2544.273-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.274-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -874,6 +874,16 @@ function computeTop3MaxSafeLeverage(stopPct, bracketMaxLev = null, { maxRiskFrac
   if (bMax !== null && bMax > 0) return Math.max(5, Math.min(cap, Math.floor(bMax)));
   return cap;
 }
+// R2544.274 — kullanıcı kuralı (CLAUDE.md 0.2): Top-3 kaldıracı EN AZ 10x. R2544.253'ün "1R ≤ marjın %21'i" tavanı yalnız 10x'in ÜSTÜNÜ sınırlar;
+// stop %2,1'den genişken kaldıracı 10x altına indirmez (08.12 ZETA 9x). 10x'te tasfiye stopa yakınsa (likidasyon tamponu %1,8 dahil) null → işlem açılmaz.
+const TOP3_LEV_FLOOR = 10;
+function top3FloorLeverage(stopPct) {
+  const sp = finite(stopPct);
+  if (!(sp > 0)) return null;
+  const liqOnly = computeTop3MaxSafeLeverage(sp, null, { maxRiskFrac: 0 });
+  if (!(liqOnly >= TOP3_LEV_FLOOR)) return null;
+  return Math.min(liqOnly, Math.max(TOP3_LEV_FLOOR, computeTop3MaxSafeLeverage(sp) || 0));
+}
 
 function detectTop3DistributionRegime({ uRow = null, px = null, humanChart = null, frames = null, now = Date.now() } = {}) {
   const high24 = finite(uRow?.high24 ?? uRow?.highPrice);
@@ -1327,7 +1337,7 @@ function buildTop3ArenaPlans({ sym, frames, timing1m = null, book, cfg, uRow = n
     if (!(px > 0 && rawRisk > 0)) return { ok: false, reason: 'INVALID_STOP_SIDE' };
     const stopPct = Math.max(rawRisk / px, atrFloor || 0, minStopFloor || top3MinStopPct);
     if (!(stopPct <= maxStopCap)) return { ok: false, reason: 'STOP_OUT_OF_LIMITS' };
-    const safeLev = computeTop3MaxSafeLeverage(stopPct);
+    const safeLev = top3FloorLeverage(stopPct); // R2544.274: 10x taban
     if (!safeLev) return { ok: false, reason: 'TOP3_LEVERAGE_UNSAFE_FOR_STOP' };
 
     const pool = paCore.nextLiquidity(k15, k15.length - 1, side, px);
@@ -3166,17 +3176,23 @@ function createSpartacus({
     if (commanderPermit) commanderInflight.add(cand.sym);
     const t0 = clock();
     try {
-      let wantLev;
+      let wantLev, levFloor = TOP3_LEV_FLOOR;
       if (isTop3Cand) {
         // R2544.273 düzeltme 2 (TEST 04:23/04:53 BB): geri çekilme stopu kısaltınca bu formül kaldıracı 10x→17-20x yükseltip pozisyonu ikiye
         // katlıyordu (komisyon 2x). Geri çekilme girişinde kaldıraç PLANDAKİ (bekleme öncesi) stop mesafesiyle hesaplanır: pozisyon plandaki gibi kalır.
         // Düzeltme 2b (TEST 05:15 BB): plan stopu geniş olunca formül 9x verdi (< kullanıcının 10x tabanı). Kaldıraç = min(gerçek stopa göre güvenli üst,
         // max(10, plan stopuna göre)) → pozisyon planı aşmaz, gerçek stop izin verdikçe 10x tabanı korunur.
-        const planCap = finite(cand.geriCekilme?.planStopPct) > 0 ? computeTop3MaxSafeLeverage(cand.geriCekilme.planStopPct) : null;
-        const liqSafeCap = planCap !== null ? Math.min(computeTop3MaxSafeLeverage(cand.stopPct), Math.max(10, planCap)) : computeTop3MaxSafeLeverage(cand.stopPct);
-        if (!liqSafeCap) return block('SPARTACUS_STOP_LIQ_TOO_CLOSE', cand.sym);
-        const brMax = await fetchSymbolMaxLeverage(cand.sym, cfg.marginQuote * liqSafeCap, creds);
-        wantLev = brMax ? Math.min(liqSafeCap, brMax) : Math.min(liqSafeCap, finite(leverageWant) ?? liqSafeCap);
+        // R2544.274: 2b de 10x'i garanti etmedi (08.12 08:04 ZETA 9x: gerçek stop %2,2'de %21 risk tavanı 9x verdi). Artık iki üst sınır da
+        // top3FloorLeverage ile 10x tabanlı; 10x'te tasfiye stopa yakınsa işlem açılmaz. 10x altını biz SEÇMEYİZ; yalnız coinin Binance üst sınırı
+        // 10x altındaysa (ör. AVAAI 4x) "Binance'in izni aşılmaz" kuralıyla o sınır uygulanır (sinyal düşmez).
+        const realCap = top3FloorLeverage(cand.stopPct);
+        if (!realCap) return block('SPARTACUS_STOP_LIQ_TOO_CLOSE', cand.sym);
+        const planCap = finite(cand.geriCekilme?.planStopPct) > 0 ? top3FloorLeverage(cand.geriCekilme.planStopPct) : null;
+        const liqSafeCap = planCap !== null ? Math.min(realCap, planCap) : realCap;
+        let brMax = await fetchSymbolMaxLeverage(cand.sym, cfg.marginQuote * liqSafeCap, creds);
+        if (brMax && brMax < TOP3_LEV_FLOOR) brMax = (await fetchSymbolMaxLeverage(cand.sym, cfg.marginQuote * TOP3_LEV_FLOOR, creds)) || brMax;
+        if (brMax && brMax < TOP3_LEV_FLOOR) levFloor = brMax;
+        wantLev = brMax ? Math.min(liqSafeCap, brMax) : Math.min(liqSafeCap, Math.max(TOP3_LEV_FLOOR, finite(leverageWant) ?? liqSafeCap));
       } else {
         wantLev = safeLeverage(finite(leverageWant) ?? cfg.leverage, cand.stopPct, cfg.leverage);
         if (!wantLev || (commanderPermit && wantLev !== commanderPermit.policy.leverage)) {
@@ -3189,7 +3205,7 @@ function createSpartacus({
         const positions = await signedOrderQuery('/fapi/v3/positionRisk', { symbol: cand.sym }, creds);
         if (!Array.isArray(positions) || positions.some(r => r?.symbol !== cand.sym || r.positionAmt == null
           || r.positionAmt === '' || Number(r.positionAmt) !== 0)) return block('SPARTACUS_COMMANDER_POSITION_UNCONFIRMED', cand.sym);
-        const trySteps = [...new Set([wantLev, 50, 35, 25, 20, 16, 15, 13, 12, 10, 8, 7, 6, 5, 4, 3])].filter(x => x <= wantLev && x >= 3);
+        const trySteps = [...new Set([wantLev, 50, 35, 25, 20, 16, 15, 13, 12, 10])].filter(x => x <= wantLev && x >= levFloor); // R2544.274: 10x altı denenmez (borsa sınırı hariç)
         for (const tryLev of trySteps) {
           const beforeLeverage = dispatchBlock();
           if (beforeLeverage) return block(beforeLeverage, cand.sym);
@@ -3197,7 +3213,7 @@ function createSpartacus({
           const afterLeverage = dispatchBlock();
           if (afterLeverage) return block(afterLeverage, cand.sym);
           const ackLev = finite(ack?.leverage);
-          if (ackLev !== null && ackLev >= 3 && ackLev <= wantLev) { lev = ackLev; break; }
+          if (ackLev !== null && ackLev >= levFloor && ackLev <= wantLev) { lev = ackLev; break; }
         }
       } else if (commanderPermit) {
         const positions = await signedOrderQuery('/fapi/v3/positionRisk', { symbol: cand.sym }, creds);
@@ -3210,6 +3226,7 @@ function createSpartacus({
         if (afterLeverage) return block(afterLeverage,cand.sym);
         if (finite(exact?.leverage) === wantLev) lev = wantLev;
       } else lev = await setLeverageSafe(cand.sym, wantLev);
+      if (isTop3Cand && lev && lev < levFloor) lev = null; // R2544.274: 10x (ya da coinin Binance sınırı) altına düşülmez
       if (!lev) return block('SPARTACUS_LEVERAGE_REJECTED', cand.sym);
       const notional = cfg.marginQuote * lev;
       const liqOk = liquidityCheck({ bid: book?.bid, ask: book?.ask, bq: book?.bq, aq: book?.aq, l2DepthUsd, notional, cfg });
@@ -5442,7 +5459,7 @@ function createSpartacus({
 
 module.exports = { GERI_CEKILME, geriCekilmeFiyati, geriCekilmeVaryantlari, ERKEN_IPTAL, erkenIptalGerekli, erkenIptalSonuc, spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
   parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext,
-  commanderChartNow, buildCommanderPlans, buildTop3ArenaPlans, computeTop3MaxSafeLeverage, detectTop3DistributionRegime, evaluateTop3ArenaSignal, scoreCommanderOpportunity, enrichCommanderGoxel,
+  commanderChartNow, buildCommanderPlans, buildTop3ArenaPlans, computeTop3MaxSafeLeverage, top3FloorLeverage, TOP3_LEV_FLOOR, detectTop3DistributionRegime, evaluateTop3ArenaSignal, scoreCommanderOpportunity, enrichCommanderGoxel,
   scoreEarlyTop3Ignition, detectPredatorCounterTrap, computeVolatilePulseKinematics, computeMicropriceSignal, computePositioningTrapMatrix, computeInstitutionalFootprint, computeThesisGuard, computeAdaptiveProfitGuard, evaluateSettlementAndRolloverRegime, createLiveTop3Feed, createShadowAndRegretStore,
   commanderEntryContext, managementMicroContext, spartacusBarrierEdge, committeeSupportForSide, createSpartacus, createSpartacusBrain, evaluateCandidate, extractHumanChart, liquidityCheck, loadCleanKnowledge,
   readConfig, writeConfig, normalizeConfig, DEFAULT_CFG, TRAIL, TOP3_TRAIL, SETUP_TYPES, SPARTACUS_VERSION

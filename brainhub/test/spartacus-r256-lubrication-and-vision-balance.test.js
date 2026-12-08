@@ -118,7 +118,8 @@ test('R2544.256 (3) buildTop3ArenaPlans unblinds 2.4% 1m and 2.6%-3.4% 5m/15m To
   });
   assert.ok(unlocked5m.length >= 1, '2.90% 5m Top-3 swing must unlock under 3.4% cap');
   assert.equal(unlocked5m[0].stopBasis, '5M_SWING_3BAR');
-  assert.ok(unlocked5m[0].safeLev >= 6 && unlocked5m[0].safeLev <= 8, 'safe leverage scales down to 6x..8x, got ' + unlocked5m[0].safeLev);
+  // R2544.274 (kullanıcı 08.12 "10x tabanı kur"): %21 risk tavanı artık 10x altına indirmez; geniş stopta kaldıraç 10x'te kalır.
+  assert.equal(unlocked5m[0].safeLev, 10, 'geniş stopta 10x taban, got ' + unlocked5m[0].safeLev);
 
   // 1m swing around 2.1% unlocks under 2.4% 1m cap
   const k1_21 = makeCandles(now, 60000, 30, 100, 0, 0.70);
@@ -289,9 +290,9 @@ test('R2544.256 (6) blocks STRK-like blowoff ceiling chase AND triggers markLagS
 test('R2544.256 version identity across core, Office, mobile and deploy scripts', () => {
   assert.match(SPARTACUS_VERSION, /^R2544\.2[567]\d+-SPARTACUS$/);
   const rootDir = path.join(__dirname, '..');
-  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.273';/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.223-R2544\.273-JEV-Brain/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.274';/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.224-R2544\.274-JEV-Brain/);
   assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'public', 'office.html'), 'utf8'), /ZIRVE_YORULMA_TUZAGI/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'jev-brain', 'JEV-DEPLOY.ps1'), 'utf8'), /\$EXPECTED_RELEASE = 'R2544\.273'/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'jev-brain', 'JEV-TEST-DEPLOY.ps1'), 'utf8'), /R2544\.273-SPARTACUS/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'jev-brain', 'JEV-DEPLOY.ps1'), 'utf8'), /\$EXPECTED_RELEASE = 'R2544\.274'/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'jev-brain', 'JEV-TEST-DEPLOY.ps1'), 'utf8'), /R2544\.274-SPARTACUS/);
 });

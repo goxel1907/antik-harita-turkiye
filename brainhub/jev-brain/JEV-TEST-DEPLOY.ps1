@@ -1,4 +1,4 @@
-# JEV-Brain TEST ve CANLI DEPLOY (R2544.273).
+# JEV-Brain TEST ve CANLI DEPLOY (R2544.274).
 #  1) TEST'in YENI GIRISLERI durdurulur (PAUSE_TEST). Acik sanal lotlar KAPATILMAZ: stop/TP emirleri sanal borsada kalir,
 #     yoneticileri calismaya devam eder, o anki durumlari beyne yazilir (kullanici 21.10: "acik pozlari beyine yaz, deploy
 #     sonrasi kapanacagindan garantiye alalim"). Restart boslugu 1 dk mumlardan islenir (kacan stop/TP o fiyattan dolar).
@@ -75,7 +75,7 @@ try {
     if ($wasArmed) {
       if ($enableCommander) {
         $sp = Core-Get '/live/spartacus'
-        if ($sp.version -ne 'R2544.273-SPARTACUS' -or $sp.mode -ne 'LIVE' -or $sp.armed -eq $true -or
+        if ($sp.version -ne 'R2544.274-SPARTACUS' -or $sp.mode -ne 'LIVE' -or $sp.armed -eq $true -or
             $sp.config.enabled -ne $true -or $sp.config.live -ne $true -or $sp.config.jevEnabled -ne $true -or
             $sp.commanderRecoveryBlocked -eq $true -or $sp.commanderInflight -gt 0 -or @($sp.commanderPending | Where-Object { $_ }).Count -gt 0) {
           throw 'SPARTACUS LIVE Komutan kurulumu dogrulanamadi; CANLI yeniden baslatilmadi.'
@@ -94,7 +94,7 @@ try {
         Write-Host "CANLI baslatma denemesi $i/6 olmadi ($why); tekrar denenecek"
       }
       $st = Core-Get '/live/status'
-      if ($st.runtimeRelease -ne 'R2544.273' -or $st.tradingMode.mode -ne 'LIVE' -or $st.armed -ne $true) {
+      if ($st.runtimeRelease -ne 'R2544.274' -or $st.tradingMode.mode -ne 'LIVE' -or $st.armed -ne $true) {
         throw "Yeni surum kuruldu ancak CANLI yeniden baslatma dogrulanamadi ($why). $restartHint"
       }
       Write-Host "JEV_TEST_DEPLOY_OK surum=$($st.runtimeRelease) mod=$($st.tradingMode.mode) baslatma=$($st.armed) CANLI_YENIDEN_BASLADI"

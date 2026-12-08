@@ -15,7 +15,7 @@ const {
   evaluateTop3ArenaSignal,
   detectPredatorCounterTrap,
   computeInstitutionalFootprint,
-  computeTop3MaxSafeLeverage,
+  computeTop3MaxSafeLeverage, top3FloorLeverage,
   SPARTACUS_VERSION
 } = require('../spartacus');
 
@@ -62,7 +62,7 @@ function makeMixedCandles(now, tfMs, count, base, amp = 0.004) {
 }
 
 test('R2544.264 (1) ESPORTSUSDT profit flip: unlocks 22:20 distribution SHORT, blocks 23:08 bottom SHORT, and allows V-bounce sweep LONG', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.273-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.274-SPARTACUS');
 
   // Leg A: 22:20 Early Distribution Top @ 0.010185 (WHALE_ALGO_TWAP_DISTRIBUTION_SHORT, gxAgainst=3 pro-clear, p1R=0.63, conf=0.36) -> OPENS SHORT!
   const nowA = Date.parse('2026-12-06T19:20:17Z');
@@ -404,7 +404,7 @@ test('R2544.264 (4) Top-3 dryPlanSkips anti-choke builds bounded 1m/15m plans wh
   });
   assert.ok(plans1m.length >= 1, 'bounded 1m vurkac <=3.3% must succeed even when prior 5m ATR is 4.6%');
   assert.ok(plans1m[0].stopPct <= 0.033);
-  assert.equal(plans1m[0].safeLev, computeTop3MaxSafeLeverage(plans1m[0].stopPct));
+  assert.equal(plans1m[0].safeLev, top3FloorLeverage(plans1m[0].stopPct)); // R2544.274: 10x taban
 
   // B: Without 1m, clean 15m OB zone (~2.6% <= 3.4%) succeeds via capped 15M_ZONE_STRUCTURE atr5Floor
   const plansZone = buildTop3ArenaPlans({

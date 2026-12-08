@@ -38,7 +38,7 @@ const cand = () => ({ sym: 'XUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', la
 const approve = (sp, uRow = {}) => sp._test.executeApprovedEntry({ sym: 'XUSDT', uRow, cand: cand(), signalClosedAt: null, jev: { decision: 'APPROVE', confidence: 0.5 }, evInfo: { p1R: 0.56, evR: 0.2, confidence: 0.5 }, levWant: 10 });
 
 test('R2544.273 sürüm, sabitler ve geri çekilme fiyatı', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.273-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.274-SPARTACUS');
   assert.equal(GERI_CEKILME.kR, 0.2); assert.equal(GERI_CEKILME.waitMs, 300e3); assert.equal(GERI_CEKILME.varyantlar.length, 8);
   assert.equal(geriCekilmeFiyati('LONG', 100, 98, 0.2), 99.6); assert.equal(geriCekilmeFiyati('SHORT', 100, 102, 0.25), 100.5);
   assert.equal(geriCekilmeFiyati('LONG', 0, 98, 0.2), null);
