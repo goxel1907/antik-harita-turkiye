@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.233-R2544.283-JEV-Brain';
+const OFFICE_VERSION = '2.5.234-R2544.284-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -155,7 +155,7 @@ const CONTROL_BODY = {
   '/api/control/spartacus': b => {
     const out = {};
     for (const k of ['enabled', 'test', 'live', 'longEnabled', 'shortEnabled', 'jevEnabled', 'commanderScan', 'committeeEnabled']) if (typeof b[k] === 'boolean') out[k] = b[k];
-    for (const k of ['marginQuote', 'leverage', 'maxPositions', 'maxSpreadBps']) if (b[k] != null && Number.isFinite(Number(b[k]))) out[k] = Number(b[k]);
+    for (const k of ['marginQuote', 'leverage', 'maxPositions', 'maxSpreadBps', 'liveLossLimitUsd']) if (b[k] != null && Number.isFinite(Number(b[k]))) out[k] = Number(b[k]); // R2544.284 tek CANLI zarar sınırı
     if (b.entryMode === 'SMART_LIMIT' || b.entryMode === 'MARKET') out.entryMode = b.entryMode;
     return out;
   },

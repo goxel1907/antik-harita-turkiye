@@ -37,7 +37,7 @@ test('R2544.283 kayıt klasörü yoksa ya da boşsa yürütücü sorunsuz açıl
 
 test('R2544.283 Office SEPET kartı saatleri Türkiye saatiyle gösterir; ilk 8 bacaktan sonrası "daha eski" altında', () => {
   const h = fs.readFileSync(path.join(__dirname, '..', 'office-dashboard', 'public', 'office.html'), 'utf8');
-  assert.match(h, /const seHm=s=>/); assert.match(h, /esc\(seHm\(r\.exitAt\)\)/); assert.match(h, /esc\(seHm\(z\.canliAcildi\)\)/); assert.match(h, /Son seçim \$\{esc\(seHm\(sc\.at\)\)\}/);
+  assert.match(h, /const seHm=s=>/); assert.match(h, /esc\(seHm\(r\.exitAt\)\)/); assert.match(h, /Göreli güç sırası \$\{esc\(seHm\(aj\.at\|\|sc\.at\)\)\}/); // R2544.284: SEPET zarar sınırı satırı SPARTACUS kartına taşındı (fmtTime)
   assert.doesNotMatch(h, /String\(r\.exitAt\|\|''\)\.slice\(11,16\)/, 'UTC kesimi kalmadı');
   assert.match(h, /daha eski \$\{recAll\.length-8\} bacak/);
   // seHm: bugün → yalnız saat; başka gün → gün.ay saat (yerel saat dilimi)

@@ -35,16 +35,15 @@ function fixture({mode='TEST',lanes=undefined,top3=null,realAvail=250,scanner=nu
 }
 
 
-test('R2544.278 SEPET CANLI anahtarı açık ve başka hat yokken GO_LIVE reddedilmez; sistem CANLI kipe geçer',async()=>{
+test('R2544.284 SEPET dosyada CANLI açık kalmış olsa da hat sayılmaz (SPARTACUS ajanı): başka hat yoksa GO_LIVE LANES_NONE_SELECTED, sistem CANLI kipe geçmez',async()=>{
   const f=fixture({lanes:{normal:false},top3:{enabled:false},realAvail:88.88});
   S.writeConfig(f.root,{exec:{test:true,live:true,marginQuote:30,leverage:10}});
   await f.controller.testSupervisorTick();
   const r=await f.controller.runControl({action:'GO_LIVE'});
-  assert.equal(r.ok,true,JSON.stringify(r.reasons||r.detail||null));
-  await f.settle(()=>readTradingMode(f.root).mode==='LIVE',12);
-  assert.equal(readTradingMode(f.root).mode,'LIVE','TEST bacakları kapandıktan sonra CANLI kip');
+  assert.equal(r.ok,false);assert.ok(JSON.stringify(r).includes('LANES_NONE_SELECTED'),JSON.stringify(r.reasons||r));
+  assert.notEqual(readTradingMode(f.root).mode,'LIVE');
 });
-test('R2544.278 SEPET için gereken bakiye iki bacağın marjı: 30 $ marj → 60 $ (+%5 pay); yetmezse reddedilir',async()=>{
+test('R2544.278 SEPET için gereken bakiye iki bacağın marjı: 30 $ marj → 60 $ (+%5 pay); yetmezse reddedilir', { skip: 'R2544.284 (kullanıcı 09.12 tek çatı): SEPET SPARTACUS ajanı oldu; kendi emri, kendi JEV çağrısı ve kendi zarar sınırı yok' }, async()=>{
   const f=fixture({lanes:{normal:false},top3:{enabled:false},realAvail:50});
   S.writeConfig(f.root,{exec:{test:true,live:true,marginQuote:30,leverage:10}});
   await f.controller.testSupervisorTick();

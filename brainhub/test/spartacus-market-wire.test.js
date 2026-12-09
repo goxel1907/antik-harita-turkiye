@@ -4,7 +4,7 @@ const engine=require('../engine'),{marketPacket}=require('../jev-market-packet')
 const {createSpartacus,writeConfig,commanderEntryContext}=require('../spartacus');
 const {createJevClient,protectedCoreTruth}=require('../jev-decision');
 const {expandMarketPacket}=require('../jev-wire-market');
-test('exchange identity and aligned BTC comparison reach the actual fetch and exact archived body',async()=>{
+test('exchange identity reaches the actual fetch and exact archived body; R2544.284: BTC comparison never does (arena coins do not follow BTC)',async()=>{
  const now=1796425808000,root=fs.mkdtempSync(path.join(os.tmpdir(),'sp-identity-wire-'));
  writeConfig(root,{commanderScan:true,test:true,committeeEnabled:false,entryMode:'MARKET',marginQuote:35,leverage:10,maxPositions:2});
  fs.writeFileSync(path.join(root,'config','jev.json'),'{"enabled":true}');
@@ -24,6 +24,7 @@ test('exchange identity and aligned BTC comparison reach the actual fetch and ex
   fetchBook:async()=>quote,commanderMarket:async symbol=>marketPacket({symbol,frames:analyses,livePrice:100,
    microstructure:{available:true,...quote},global:{btc:{available:true,asOf:now,frames:btc}}}),
   microstructureOf:async()=>({available:true,l2DepthUsd:30000}),jevCommander:client.sovereignSpartacusCommander,
+  sepetAgent:()=>({at:new Date(now-60000).toISOString(),by:'KURAL',long:'SOXSUSDT',short:'ETHUSDT',sira:[{sym:'SOXSUSDT',rank:1,score:0.31},{sym:'ETHUSDT',rank:2,score:-0.2}]}),
   transport:{async _fetchJson(method,endpoint){
    if(method!=='GET'){mutations++;throw Error('No mutations allowed in this test');}
    if(endpoint==='/fapi/v1/exchangeInfo'){requests++;return {symbols:[{symbol:'SOXSUSDT',contractType:'TRADIFI_PERPETUAL',underlyingType:'EQUITY',underlyingSubType:['TradFi'],baseAsset:'SOXS',quoteAsset:'USDT',marginAsset:'USDT',status:'TRADING',filters:[]}]};}
@@ -35,15 +36,19 @@ test('exchange identity and aligned BTC comparison reach the actual fetch and ex
  const evidence=expandMarketPacket(sent.state.record.evidence);
  assert.equal(evidence.instrument.underlyingType,'EQUITY');assert.equal(evidence.instrument.contractType,'TRADIFI_PERPETUAL');
  assert.equal(evidence.instrument.asOf,now);assert.equal(evidence.instrument.available,true);
- assert.equal(evidence.benchmarkComparison.frames['5m'].available,true);
- assert.equal(evidence.benchmarkComparison.frames['5m'].excessReturnPp,1);
+ assert.equal(evidence.benchmarkComparison,undefined,'R2544.284: BTC kıyası JEV paketine girmez');
+ assert.ok(!expandMarketPacket(sent.state.coreMarketPacket)?.global?.btc,'R2544.284: çekirdek pakette BTC çerçevesi yok');
+ // R2544.284 SEPET ajanı: göreli güç seçimi JEV'e kanıt olarak gider (emir değil)
+ assert.equal(evidence.agents.sepet.pick,'LONG');assert.equal(evidence.agents.sepet.rank,1);assert.equal(evidence.agents.sepet.of,2);
+ assert.match(sent.state.description,/record\.evidence\.agents\.sepet/);
+ assert.ok(!/benchmarkComparison|BTC is context/.test(JSON.stringify(sent.state.description)),'R2544.284: talimatta BTC kıyası yok');
  assert.equal(protectedCoreTruth(sent).entryGate.evidence.instrument.underlyingType,'EQUITY');
  const files=fs.readdirSync(path.join(root,'logs','entry-decisions'));
  const archive=JSON.parse(fs.readFileSync(path.join(root,'logs','entry-decisions',files.find(n=>n.endsWith('.json')))));
  assert.deepEqual(archive.body,sent);assert.equal(archive.bytes,Buffer.byteLength(JSON.stringify(sent)));
  assert.equal(requests,1);assert.equal(mutations,0);
  const entry=commanderEntryContext({cand:{side:'LONG',px:100,stopPx:99,targetPx:102},jev:{},evidence});
- assert.deepEqual(entry.instrument,evidence.instrument);assert.deepEqual(entry.benchmarkAtEntry,evidence.benchmarkComparison);
+ assert.deepEqual(entry.instrument,evidence.instrument);assert.equal(entry.benchmarkAtEntry,undefined);
  const deploy=fs.readFileSync(path.join(__dirname,'..','jev-brain','JEV-DEPLOY.ps1'),'utf8');
  assert.ok(deploy.includes("'spartacus-market-evidence.js'"),'new dependency must be hash-verified by deploy');
  const manage=fs.readFileSync(path.join(__dirname,'..','manage.ps1'),'utf8');

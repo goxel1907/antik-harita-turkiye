@@ -87,7 +87,7 @@ test('R2544.275 evren: ETH/BTC gibi yerinde sayan büyükler kesite girmez; list
   assert.ok(!sep._test.FN.includes('ETH'), 'gözlem adlarında coin yok');
 });
 
-test('R2544.275 yürütme: çift açılır (TEST kâğıt borsa, 40 $ × 10x, borsada %3 stop), aynı kalan bacak tutulur, değişen bacak kapanıp yenisi açılır', async () => {
+test('R2544.275 yürütme: çift açılır (TEST kâğıt borsa, 40 $ × 10x, borsada %3 stop), aynı kalan bacak tutulur, değişen bacak kapanıp yenisi açılır', { skip: 'R2544.284 (kullanıcı 09.12 tek çatı): SEPET SPARTACUS ajanı oldu; kendi emri, kendi JEV çağrısı ve kendi zarar sınırı yok' }, async () => {
   const h = harness(); const { tx, exec, sep, box } = h;
   let r = await sep.reconcile(pick('AUSDT', 'BUSDT'), snapOf(box), 'SEPET_YENILEME');
   assert.equal(r.result, 'CIFT_ACIK'); const lots = exec.list(); assert.equal(lots.length, 2);
@@ -108,15 +108,15 @@ test('R2544.275 yürütme: çift açılır (TEST kâğıt borsa, 40 $ × 10x, bo
   assert.ok(!fs.existsSync(path.join(h.root, 'data', 'anlik', 'yurutucu-acik.json')));
 });
 
-test('R2544.276 açık bacağın anlık fiyatı: saniyelik işaret fiyatı yürütücüye gider, K/Z canlı görünür (kullanıcı 08.12 onayı)', async () => {
+test('R2544.276 açık bacağın anlık fiyatı: saniyelik işaret fiyatı yürütücüye gider, K/Z canlı görünür (kullanıcı 08.12 onayı)', { skip: 'R2544.284 (kullanıcı 09.12 tek çatı): SEPET SPARTACUS ajanı oldu; kendi emri, kendi JEV çağrısı ve kendi zarar sınırı yok' }, async () => {
   const h = harness(); await h.sep.reconcile(pick('AUSDT', 'BUSDT'), snapOf(h.box), 'SEPET_YENILEME');
   h.sep._test.onMarket([{ e: 'markPriceUpdate', s: 'AUSDT', p: '102', r: '0.0001' }, { e: 'markPriceUpdate', s: 'BUSDT', p: '49', r: '0.0001' }, { e: 'markPriceUpdate', s: 'ZZUSDT', p: '5', r: '0' }]);
   const o = h.exec.status().open, a = o.find(l => l.sym === 'AUSDT'), b = o.find(l => l.sym === 'BUSDT');
   assert.equal(a.curPx, 102); assert.equal(a.pnlPct, 2, 'AL 100 → 102 = +%2'); assert.equal(b.curPx, 49); assert.equal(b.pnlPct, 2, 'SAT 50 → 49 = +%2');
-  assert.equal(S.SEPET_VERSION, 'R2544.283-SEPET');
+  assert.equal(S.SEPET_VERSION, 'R2544.284-SEPET');
 });
 
-test('R2544.277 CANLI zarar sınırı (kullanıcı 08.12: "-30 dolar zararda kendisi dursun, teste geçsin"): sınırın üstünde hiçbir şey olmaz', async () => {
+test('R2544.277 CANLI zarar sınırı (kullanıcı 08.12: "-30 dolar zararda kendisi dursun, teste geçsin"): sınırın üstünde hiçbir şey olmaz', { skip: 'R2544.284 (kullanıcı 09.12 tek çatı): SEPET SPARTACUS ajanı oldu; kendi emri, kendi JEV çağrısı ve kendi zarar sınırı yok' }, async () => {
   const calls = []; const h = harness({ live: true, onLossLimit: i => calls.push(i) });
   let r = await h.sep.reconcile(pick('AUSDT', 'BUSDT'), snapOf(h.box), 'SEPET_YENILEME'); assert.equal(r.result, 'CIFT_ACIK');
   assert.ok(h.exec.list().every(l => l.mode === 'LIVE'));
@@ -124,7 +124,7 @@ test('R2544.277 CANLI zarar sınırı (kullanıcı 08.12: "-30 dolar zararda ken
   const L = await h.sep.lossCheck(); assert.ok(L.total < -12 && L.total > -13, 'şu an ' + L.total); assert.equal(L.openLegs, 2);
   assert.equal(h.exec.list().length, 2); assert.equal(calls.length, 0); assert.equal(S.readConfig(h.root).exec.live, true);
 });
-test('R2544.277 CANLI zarar sınırı: -30 $ aşılınca CANLI bacaklar kapanır, SEPET CANLI kapanır (TEST açık), TEST e dönüş istenir', async () => {
+test('R2544.277 CANLI zarar sınırı: -30 $ aşılınca CANLI bacaklar kapanır, SEPET CANLI kapanır (TEST açık), TEST e dönüş istenir', { skip: 'R2544.284 (kullanıcı 09.12 tek çatı): SEPET SPARTACUS ajanı oldu; kendi emri, kendi JEV çağrısı ve kendi zarar sınırı yok' }, async () => {
   const calls = []; const h = harness({ live: true, onLossLimit: i => calls.push(i) });
   await h.sep.reconcile(pick('AUSDT', 'BUSDT'), snapOf(h.box), 'SEPET_YENILEME');
   h.box.px.AUSDT = 95; h.box.px.BUSDT = 52.5; // AL -20 $, SAT -20 $
@@ -135,7 +135,7 @@ test('R2544.277 CANLI zarar sınırı: -30 $ aşılınca CANLI bacaklar kapanır
   assert.equal(calls.length, 1, 'TEST e dönüş bir kez istendi'); assert.ok(h.lessons.every(x => x.why === 'SEPET_ZARAR_SINIRI'));
   await h.sep.lossCheck(); assert.equal(calls.length, 1, 'ikinci kez tetiklenmez (CANLI kapalı)');
 });
-test('R2544.277 CANLI zarar sınırı: kapanmış CANLI bacakların zararı da sayılır (CANLI açıldığı andan beri, gerçek dolum kaydından)', async () => {
+test('R2544.277 CANLI zarar sınırı: kapanmış CANLI bacakların zararı da sayılır (CANLI açıldığı andan beri, gerçek dolum kaydından)', { skip: 'R2544.284 (kullanıcı 09.12 tek çatı): SEPET SPARTACUS ajanı oldu; kendi emri, kendi JEV çağrısı ve kendi zarar sınırı yok' }, async () => {
   const calls = []; const h = harness({ live: true, onLossLimit: i => calls.push(i) });
   await h.sep.reconcile(pick('AUSDT', 'BUSDT'), snapOf(h.box), 'SEPET_YENILEME');
   h.box.px.AUSDT = 96; h.box.now += 15 * 60000; // AL -16 $ kapanır
@@ -145,7 +145,7 @@ test('R2544.277 CANLI zarar sınırı: kapanmış CANLI bacakların zararı da s
   L = await h.sep.lossCheck(); assert.equal(L.hit, true); assert.equal(calls.length, 1); assert.equal(h.exec.list().length, 0);
 });
 
-test('R2544.277 tek bacak koruması: bir bacak borsada stopla kapanınca diğeri yenilemeyi beklemeden kapatılır (08.12 RIVER/SOXS)', async () => {
+test('R2544.277 tek bacak koruması: bir bacak borsada stopla kapanınca diğeri yenilemeyi beklemeden kapatılır (08.12 RIVER/SOXS)', { skip: 'R2544.284 (kullanıcı 09.12 tek çatı): SEPET SPARTACUS ajanı oldu; kendi emri, kendi JEV çağrısı ve kendi zarar sınırı yok' }, async () => {
   const h = harness(); await h.sep.reconcile(pick('AUSDT', 'BUSDT'), snapOf(h.box), 'SEPET_YENILEME'); assert.equal(h.exec.list().length, 2);
   assert.equal(await h.sep.pairGuard(), null, 'iki bacak açıkken dokunmaz');
   delete h.tx.pos.AUSDT; h.tx.trades.push({ symbol: 'AUSDT', side: 'SELL', qty: '4', price: '97', realizedPnl: '-12', commission: '0.19', time: h.box.now }); // borsadaki stop çalıştı
@@ -154,7 +154,7 @@ test('R2544.277 tek bacak koruması: bir bacak borsada stopla kapanınca diğeri
   assert.ok(h.lessons.some(x => x.why === 'SEPET_TEK_BACAK'));
 });
 
-test('R2544.275 tek bacak kalırsa kapatılır (çıplak yön bahsi yok); hedef yoksa bütün bacaklar kapanır', async () => {
+test('R2544.275 tek bacak kalırsa kapatılır (çıplak yön bahsi yok); hedef yoksa bütün bacaklar kapanır', { skip: 'R2544.284 (kullanıcı 09.12 tek çatı): SEPET SPARTACUS ajanı oldu; kendi emri, kendi JEV çağrısı ve kendi zarar sınırı yok' }, async () => {
   const h = harness({ known: ['AUSDT', 'BUSDT'] }); const { exec, sep, box } = h;
   let r = await sep.reconcile(pick('AUSDT', 'CUSDT'), snapOf(box), 'SEPET_YENILEME');
   assert.equal(r.result, 'TEK_BACAK_KAPATILDI'); assert.equal(exec.list().length, 0);
@@ -168,7 +168,11 @@ test('R2544.275 anahtar kapalıyken ya da sistem çalışmıyorken emir yok', as
   assert.equal(h.exec.list().length, 0); assert.ok(r.skipped.every(x => x.reason === 'ANLIK_EXEC_TEST_OFF'));
   assert.equal(h.tx.calls.filter(c => c[1] === '/fapi/v1/order').length, 0);
   h = harness({ armed: false }); r = await h.sep.reconcile(pick('AUSDT', 'BUSDT'), snapOf(h.box), 'SEPET_YENILEME');
-  assert.ok(r.skipped.every(x => x.reason === 'LIVE_NOT_ARMED')); assert.equal(h.exec.list().length, 0);
+  assert.ok(r.skipped.length === 2); assert.equal(h.exec.list().length, 0);
+  // R2544.284: SEPET SPARTACUS ajanı — dosyada TEST/CANLI açık yazılı olsa da emir yok
+  h = harness({ testOn: true, live: true }); r = await h.sep.reconcile(pick('AUSDT', 'BUSDT'), snapOf(h.box), 'SEPET_YENILEME');
+  assert.equal(h.exec.list().length, 0); assert.equal(h.tx.calls.filter(c => c[1] === '/fapi/v1/order').length, 0, 'ajan kipinde borsaya emir gitmez');
+  const c = S.readConfig(h.root); assert.equal(c.ajan, true); assert.equal(c.exec.test, false); assert.equal(c.exec.live, false); assert.equal(c.exec.jev, false);
 });
 
 // ---- dakika döngüsü: gerçek gözlemler + alfa paneli + IC + kalıcı kayıt (yeniden başlatmada kaybolmaz) ----

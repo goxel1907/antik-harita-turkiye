@@ -24,7 +24,7 @@
 const fs = require('fs'), path = require('path');
 const QL = require('./qlib158'), AM = require('./alfa-motoru');
 
-const SEPET_VERSION = 'R2544.283-SEPET';
+const SEPET_VERSION = 'R2544.284-SEPET';
 const NG = 30, MIN_QV = 15e6, H = [5, 15, 60], REB = 15, PANEL_T = 300, SL_PCT = 0.03, TP_PCT = 0.5, MAX_MS = 6 * 3600e3, FEE = 0.0005;
 const W_MIN_N = 30, W_MIN_IC = 0.03, W_MIN_CONS = 0.6, W_WINDOW_MIN = 180;
 const BASE = ['GETIRI_1DK', 'GETIRI_5DK', 'GETIRI_15DK', 'GETIRI_60DK', 'AKIS_1DK', 'AKIS_5DK', 'AKIS_15DK', 'HACIM_PATLAMASI', 'SIKISMA', 'GUNLUK_KONUM',
@@ -37,10 +37,12 @@ function cfgPath(root) { return path.join(root, 'config', 'sepet.json'); }
 function readConfig(root) {
   let raw = {}; try { raw = JSON.parse(fs.readFileSync(cfgPath(root), 'utf8')) || {}; } catch {}
   const e = raw.exec && typeof raw.exec === 'object' ? raw.exec : {};
-  return { enabled: raw.enabled !== false, exec: { ...DEFAULT_CFG.exec, ...e, gate: 'SEPET', maxPositions: 2,
-    test: e.test === true, live: e.live === true, marginQuote: finite(e.marginQuote) ?? DEFAULT_CFG.exec.marginQuote,
+  // R2544.284 (kullanıcı 09.12: tek çatı SPARTACUS): SEPET artık SPARTACUS'un ajanıdır; kendi TEST/CANLI emri ve kendi JEV çağrısı yoktur.
+  // Anahtarlar dosyada açık kalmış olsa da kapalı okunur; emirleri yalnız SPARTACUS açar.
+  return { enabled: raw.enabled !== false, ajan: true, exec: { ...DEFAULT_CFG.exec, ...e, gate: 'SEPET', maxPositions: 2,
+    test: false, live: false, marginQuote: finite(e.marginQuote) ?? DEFAULT_CFG.exec.marginQuote,
     leverage: Math.max(10, Math.min(25, finite(e.leverage) ?? 10)), maxLeverage: Math.max(10, Math.min(25, finite(e.leverage) ?? 10)),
-    liveLossLimitUsd: Math.max(5, Math.min(1000, finite(e.liveLossLimitUsd) ?? DEFAULT_CFG.exec.liveLossLimitUsd)), jev: e.jev !== false } };
+    liveLossLimitUsd: Math.max(5, Math.min(1000, finite(e.liveLossLimitUsd) ?? DEFAULT_CFG.exec.liveLossLimitUsd)), jev: false } };
 }
 function writeConfig(root, patch = {}) {
   const cur = readConfig(root), next = { enabled: typeof patch.enabled === 'boolean' ? patch.enabled : cur.enabled, exec: { ...cur.exec, ...(patch.exec || {}) } };
@@ -89,7 +91,7 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
   const F = 'https://fapi.binance.com', MWS = 'wss://fstream.binance.com/market/ws', PWS = 'wss://fstream.binance.com/public/ws';
   const tick = new Map(), mark = new Map(), ivH = new Map(), KL = new Map(), liq = new Map(), oi = new Map(), book = new Map(), snaps = new Map(), ic = {};
   let syms = [], mws = null, pws = null, rid = 1, timers = [], started = false, lastError = null, alfaMs = null, alfaDolu = null, gapFilled = 0, lastMinute = null, icDay = null;
-  let lastW = null, lastPick = null, lastReb = null, rebBusy = false, cross = new Set(), lastArena = [];
+  let lastW = null, lastPick = null, lastReb = null, rebBusy = false, cross = new Set(), lastArena = [], lastSira = [];
   let arenaRows = new Map(), lastJev = null; const jevStats = { calls: 0, ok: 0, fail: 0, costUsd: 0 };
   const arenaNow = () => { try { const a = arena(), rows = new Map(); lastArena = (Array.isArray(a) ? a : []).map(x => { const sym = String((x && typeof x === 'object' ? x.sym : x) || '').toUpperCase(); if (x && typeof x === 'object') rows.set(sym, { tier: x.tier || null, rank: finite(x.rank), approach: x.approach || null, velocity: finite(x.velocity), shortGainPct: finite(x.shortGainPct), rankJump: finite(x.rankJump), ignitionScore: finite(x.ignitionScore), volM: finite(x.volM) }); return sym; })
     .filter(x => /^[A-Z0-9]{1,28}USDT$/.test(x) && x !== 'BTCUSDT'); arenaRows = rows; } catch (e) { err('arena', e); } return lastArena; };
@@ -302,6 +304,9 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
       return reconcile(jp.long || jp.short ? jp : null, snap, 'SEPET_YENILEME', r.owner === 'COMMITTEE' ? 'KURUL' : 'JEV');
     }
     lastPick = pick ? { at: new Date(m).toISOString(), by: 'KURAL', ...pick, weights: w.filter(x => x).length } : { at: new Date(m).toISOString(), by: 'KURAL', long: null, short: null, weights: w.filter(x => x).length, reason: !sc ? 'ISINIYOR' : (!allowed.size ? 'OYUN_ALANI_YOK' : 'CIFT_YOK') };
+    // R2544.284 SPARTACUS ajanı: oyun alanındaki her coinin göreli güç sırası (1 = en güçlü); emir yok, seçim SPARTACUS'a aday ve JEV'e kanıt olur
+    lastSira = sc ? [...sc.entries()].filter(([s, v]) => allowed.has(s) && Number.isFinite(v)).sort((a, b) => b[1] - a[1]).map(([s, v], i) => ({ sym: s, rank: i + 1, score: r4(v) })) : [];
+    if (readConfig(root).ajan) return lastReb;
     return reconcile(pick, snap, 'SEPET_YENILEME');
   }
   // yürütücüyle eşleştir: hedefte olmayan bacak kapanır; eksik bacak açılır; çift tamamlanamazsa tüm bacaklar kapanır
@@ -377,7 +382,7 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
     const cfg = readConfig(root), ex = executor ? executor.status() : null, w = lastW || [], wn = w.filter(x => x).length;
     const g = golge.recs, gNet = g.reduce((s, x) => s + x.net, 0), gHalf = Math.floor(g.length / 2);
     const icN = (ic[FN.indexOf('GETIRI_15DK') + '|15'] || []).filter(x => x.t >= clock() - W_WINDOW_MIN * 60000).length;
-    return { ok: true, version: SEPET_VERSION, enabled: cfg.enabled, running: started, exec: cfg.exec, gozlemSayisi: NF, formul: { hesaplanan: ALFA.list.length, disarida: ALFA.dropped.map(x => x.name + ': ' + x.why) },
+    return { ok: true, version: SEPET_VERSION, enabled: cfg.enabled, running: started, ajan: cfg.ajan === true, ajanGorunumu: agentView(), exec: cfg.exec, gozlemSayisi: NF, formul: { hesaplanan: ALFA.list.length, disarida: ALFA.dropped.map(x => x.name + ': ' + x.why) },
       evren: cross.size || syms.length, oyunAlani: lastArena, sonDakika: lastMinute ? new Date(lastMinute).toISOString() : null, alfaMs, alfaDoluPct: alfaDolu, kayipMumGeriCekilen: gapFilled,
       ogrenme: { durum: wn ? 'AGIRLIKLI' : 'ISINIYOR', son3saatIcOlcumu: icN, gereken: W_MIN_N, agirlikliGozlem: wn,
         enGucluAgirliklar: w.map((v, k) => [FN[k], v]).filter(x => x[1]).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 10).map(([n, v]) => ({ gozlem: n, agirlik: r4(v) })) },
@@ -404,7 +409,12 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
     }
   }
   function stop() { started = false; for (const t of timers) clearInterval(t); timers = []; try { mws?.close(); } catch {} try { pws?.close(); } catch {} }
-  return { start, stop, status, readConfig: () => readConfig(root), setConfig: p => writeConfig(root, p), minute, rebalance, reconcile, lossCheck, liveLoss, pairGuard, settleKiyas, lessonForJev,
+  // R2544.284: SPARTACUS'un okuduğu ajan görünümü (yalnız kural seçimi + sıra; JEV'e giden kanıt)
+  function agentView() {
+    if (!lastPick) return null;
+    return { at: lastPick.at, by: lastPick.by, long: lastPick.long?.sym || null, short: lastPick.short?.sym || null, weights: lastPick.weights ?? null, reason: lastPick.reason || null, sira: lastSira };
+  }
+  return { start, stop, status, agentView, readConfig: () => readConfig(root), setConfig: p => writeConfig(root, p), minute, rebalance, reconcile, lossCheck, liveLoss, pairGuard, settleKiyas, lessonForJev,
     _test: { kiyas: () => kiyas, KL, snaps, ic, FN, golge, onKline, onMarket, feats, weightsAt, universe, setSyms: a => { syms = a; }, setCross: a => { cross = new Set(a); } } };
 }
 module.exports = { createSepet, readConfig, writeConfig, learnWeights, scoreSnap, pickPair, spearman, buildSepetLesson, SEPET_VERSION, SL_PCT, TP_PCT, MAX_MS };

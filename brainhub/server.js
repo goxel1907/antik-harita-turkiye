@@ -2112,9 +2112,10 @@ const spartacus=createSpartacus({
     market.marketStream?.ensureLocalL2?.(sym,{priority:'BURST',leaseMs:45000});
     const l2Now=market.marketStream?.snapshot?.(sym)?.localL2;
     const needRestL2=!(Number(l2Now?.bidNotional)>0&&Number(l2Now?.askNotional)>0);
+    // R2544.284 (kullanıcı 09.12: "Top 3, Top 6 ve adaylar BTC'nin durumuna bakmaz"): SPARTACUS paketine BTC/ETH/hakimiyet bağlamı girmez
     const [symbol,global]=await Promise.all([
       market.symbolContext(sym, { forceFreshFrames: opts?.fresh === true }),
-      market.globalContext().catch(()=>null),
+      Promise.resolve(null),
       needRestL2&&typeof market.ensureRestL2Depth==='function'?market.ensureRestL2Depth(sym).catch(()=>null):Promise.resolve(null)
     ]);
     const micro=symbol.microstructure;
@@ -2126,7 +2127,8 @@ const spartacus=createSpartacus({
     githubRepos:CURATED_OPEN_SOURCE_REPOS.map(({repo,url,roles,reviewedCommit,authority})=>({repo,url,roles,reviewedCommit,authority}))
   }),
   committeeVote:spartacusCommitteeVote,committeeStatus:spartacusCommitteeStatus,jevEntry:jev.sovereignSpartacusEntry,
-  jevCommander:jev.sovereignSpartacusCommander,jevManage:jev.sovereignSpartacusManage,jevStatus:spartacusJevStatus,licenseGuard,log
+  jevCommander:jev.sovereignSpartacusCommander,jevManage:jev.sovereignSpartacusManage,jevStatus:spartacusJevStatus,licenseGuard,log,
+  sepetAgent:()=>{try{return sepet.agentView();}catch{return null;}} // R2544.284 SEPET = SPARTACUS ajanı (sepet aşağıda tanımlanır; çağrı çalışma anında)
 });
 live.registerSpartacus(spartacus);
 // R2544.275 SEPET: gölge hesap her zaman (öğrenme birikir); emir yalnız SEPET TEST/CANLI anahtarı açıkken ve sistem çalışırken (armed)
@@ -2137,8 +2139,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.283',
-  currentOfficeVersion:'2.5.233-R2544.283-JEV-Brain',
+  currentRelease:'R2544.284',
+  currentOfficeVersion:'2.5.234-R2544.284-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -2226,6 +2228,8 @@ const server=http.createServer(async(req,res)=>{
       let body;try{body=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
       const ex=body?.exec&&typeof body.exec==='object'?Object.fromEntries(Object.entries(body.exec).filter(([k,v])=>(['test','live','jev'].includes(k)&&typeof v==='boolean')||(['marginQuote','leverage','liveLossLimitUsd'].includes(k)&&Number.isFinite(Number(v))))):null;
       if(typeof body?.enabled!=='boolean'&&!(ex&&Object.keys(ex).length))return send(res,400,{ok:false,error:'enabled boolean or exec object required'});
+      // R2544.284 (kullanıcı 09.12: tek çatı SPARTACUS): SEPET SPARTACUS'un ajanıdır; kendi TEST/CANLI emri ve kendi JEV'i açılamaz
+      if(ex&&(ex.test===true||ex.live===true||ex.jev===true))return send(res,409,{ok:false,error:'SEPET_SPARTACUS_AJANI',reasons:['SEPET_SPARTACUS_AJANI'],message:'SEPET artık SPARTACUS ajanı: emirleri SPARTACUS açar (SPARTACUS kartı → CANLI BAŞLAT).'});
       if(ex){const bad=[];if('liveLossLimitUsd' in ex&&!(Number(ex.liveLossLimitUsd)>=5&&Number(ex.liveLossLimitUsd)<=1000))bad.push('zarar sınırı 5-1000 $');if('marginQuote' in ex&&!(Number(ex.marginQuote)>=5&&Number(ex.marginQuote)<=1000))bad.push('marj 5-1000 $');if('leverage' in ex&&!(Number.isInteger(Number(ex.leverage))&&Number(ex.leverage)>=10&&Number(ex.leverage)<=25))bad.push('kaldıraç 10-25x');
         if(bad.length)return send(res,400,{ok:false,error:'SEPET_INVALID: '+bad.join(', ')});
         for(const k of ['marginQuote','leverage','liveLossLimitUsd'])if(k in ex)ex[k]=Number(ex[k]);
@@ -2240,7 +2244,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&u.pathname==='/live/spartacus'){return send(res,200,spartacus.status());}
     if(req.method==='POST'&&u.pathname==='/live/spartacus'){
       let body;try{body=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
-      const allow=['enabled','test','live','longEnabled','shortEnabled','jevEnabled','commanderScan','committeeEnabled','marginQuote','leverage','maxPositions','entryMode','maxSpreadBps'];
+      const allow=['enabled','test','live','longEnabled','shortEnabled','jevEnabled','commanderScan','committeeEnabled','marginQuote','leverage','maxPositions','entryMode','maxSpreadBps','liveLossLimitUsd'];
       const p=body&&typeof body==='object'?Object.fromEntries(Object.entries(body).filter(([k])=>allow.includes(k))):{};
       if(!Object.keys(p).length)return send(res,400,{ok:false,error:'spartacus patch required'});
       const bad=[];
@@ -2248,6 +2252,7 @@ const server=http.createServer(async(req,res)=>{
       if('leverage' in p&&!(Number.isInteger(Number(p.leverage))&&Number(p.leverage)>=1&&Number(p.leverage)<=50))bad.push('kaldıraç 1-50x');
       if('maxPositions' in p&&!(Number.isInteger(Number(p.maxPositions))&&Number(p.maxPositions)>=1&&Number(p.maxPositions)<=20))bad.push('en çok lot 1-20');
       if('entryMode' in p&&!['SMART_LIMIT','MARKET'].includes(String(p.entryMode)))bad.push('giriş tipi');
+      if('liveLossLimitUsd' in p&&!(Number(p.liveLossLimitUsd)>=5&&Number(p.liveLossLimitUsd)<=1000))bad.push('CANLI zarar sınırı 5-1000 $'); // R2544.284
       if(bad.length)return send(res,400,{ok:false,error:'SPARTACUS_INVALID: '+bad.join(', ')});
       if(p.live===true||p.test===true){const lg=licenseGuard.canOpenNewTrades();if(!lg.ok)return send(res,403,{ok:false,error:lg.reason,reasons:[lg.reason],license:licenseGuard.status()});}
       const before=spartacus.readConfig(),after=spartacus.setConfig(p);
@@ -3293,7 +3298,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.283';
+const RUNTIME_RELEASE='R2544.284';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

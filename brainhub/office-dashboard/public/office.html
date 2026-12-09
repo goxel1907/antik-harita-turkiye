@@ -840,8 +840,8 @@ body.sp-studio-focus #spartacusCard{display:block!important}
     <h2>⚡ ANLIK HAT + SCALPER OFİSİ — ilk 10 yükselen, 10 sn - 5 dk <span class="hint">3078 çalışan (19 yöntem) aynı anda • veri → Goxel → JEV (lider; cevapsızsa kurul) → yürütücü • aynı sinyaller 6 kapıyla yan yana • GÖLGE: para yok, emir yok</span></h2>
     <div id="anlikHost" aria-live="polite">ANLIK hat verisi bekleniyor.</div>
   </section>
-  <section class="card se-card" id="sepetCard" aria-label="SEPET: göreli güç çifti, 1 AL + 1 SAT">
-    <h2>⚖️ SEPET — göreli güç çifti (1 AL + 1 SAT, 15 dk) <span class="hint">bacaklar YALNIZ SPARTACUS Top 6 (Top 3 dahil) + aday listesinden • öğrenme: bu liste + en çok yükselen 30 likit coin • 458 gözlem (Qlib158 + Alpha101 + GTJA191) • bilgi katsayısıyla öğrenir • TEST kâğıt borsa = CANLI ile aynı emir ve ücret • anahtarlar sende</span></h2>
+  <section class="card se-card" id="sepetCard" aria-label="SEPET: SPARTACUS ajanı, göreli güç sırası">
+    <h2>⚖️ SEPET — SPARTACUS ajanı (göreli güç sırası, 15 dk) <span class="hint">R2544.284 tek çatı: SEPET kendi emrini AÇMAZ • en güçlü (AL adayı) ve en zayıf (SAT adayı) coin SPARTACUS'un inceleme sırasında öne alınır, sıra JEV'e kanıt olarak gider • JEV her coinde LONG / SHORT / BEKLE seçer • emirleri yalnız SPARTACUS açar • 458 gözlem (Qlib158 + Alpha101 + GTJA191)</span></h2>
     <div id="sepetHost" aria-live="polite">SEPET verisi bekleniyor.</div>
   </section>
   <section class="cc" id="ccCard" aria-label="Komuta merkezi">
@@ -2221,14 +2221,14 @@ function renderSepet(s){
   const rec=recAll.slice(0,8).map(recRow).join('')+(recAll.length>8?`<tr><td colspan="6" style="text-align:left"><details${SE_OLD_OPEN?' open':''} ontoggle="SE_OLD_OPEN=this.open"><summary>daha eski ${recAll.length-8} bacak</summary><table>${recHead}${recAll.slice(8).map(recRow).join('')}</table></details></td></tr>`:'');
   const wts=(o.enGucluAgirliklar||[]).slice(0,8).map(w=>`${esc(w.gozlem)} ${Number(w.agirlik)>0?'+':''}${esc(w.agirlik)}`).join(' • ')||'henüz yok';
   const skipped=(rb.skipped||[]).map(x=>`${esc(x.side==='LONG'?'AL':'SAT')} ${esc(String(x.sym).replace('USDT',''))}: ${esc(seWhy(x.reason))}`).join(' • ');
-  el.innerHTML=`<div class="an-top"><span class="an-st">Kip: <b>${esc(mode)}</b> • ${act} • öğrenme: <b>${ogr}</b> • gözlem ${esc(p.gozlemSayisi)} • alfa ${esc(p.alfaMs)} ms, dolu %${esc(p.alfaDoluPct)}</span>${sw('jev','JEV')}${sw('test','TEST')}${sw('live','CANLI')}`
-    +`<label class="se-in">Marj $ <input id="seMargin" type="number" min="5" max="1000" step="1" value="${esc(ex.marginQuote)}"></label><label class="se-in">Kaldıraç <input id="seLev" type="number" min="10" max="25" step="1" value="${esc(ex.leverage)}"></label><button type="button" class="se-sw" data-se="save">Kaydet</button></div>`
-    +`<div class="se-mut">Kural (sabit): 15 dakikada bir en güçlü coin AL + en zayıf coin SAT • bacak ${esc(ex.marginQuote)} $ × ${esc(ex.leverage)}x = ${esc((ex.marginQuote||0)*(ex.leverage||0))} $ • borsada %${esc(p.kural?.stopPct)} stop • aynı kalan bacak tutulur • tek bacak kalırsa kapatılır. Kenar kanıtlı DEĞİL; amaç kanıt toplamak.</div>`
-    +(()=>{const z=p.zararSiniri||{},n=z.simdi||{};return `<div class="se-mut">CANLI zarar sınırı: <b>-${esc(z.limitUsd??30)} $</b>${z.canliAcildi?` • CANLI açıldı ${esc(seHm(z.canliAcildi))} • şu an ${seUsd(n.total)} (kapanan ${seUsd(n.realized)}, açık ${seUsd(n.unrealized)})`:''}${z.tetiklendi?` • <b class="se-bad">SINIR TETİKLENDİ ${esc(seHm(z.tetiklendi))} (${esc(z.tetikUsd)} $) — CANLI kapandı, TEST'e dönüldü</b>`:''}</div>`;})()
-    +`<div class="se-grid"><div class="se-box"><h3>Son seçim ${esc(seHm(sc.at))}</h3>${pair}${byLine}${rb.result?`<div class="se-mut">Son yenileme: ${esc(SE_RES[rb.result]||rb.result)}${skipped?' • açılamayan: '+skipped:''}</div>`:''}</div>`
+  // R2544.284 tek çatı SPARTACUS: SEPET ajanı emir açmaz; TEST/CANLI/JEV anahtarı ve marj yok (emir, marj ve zarar sınırı SPARTACUS kartında)
+  const aj=p.ajanGorunumu||{},sira=(aj.sira||[]).slice(0,10).map(r=>`${r.rank}. ${nm(r.sym)}${r.sym===aj.long?' <b class="se-ok">AL adayı</b>':r.sym===aj.short?' <b class="se-bad">SAT adayı</b>':''}`).join(' • ');
+  el.innerHTML=`<div class="an-top"><span class="an-st"><b>SPARTACUS AJANI</b> • emir açmaz • öğrenme: <b>${ogr}</b> • gözlem ${esc(p.gozlemSayisi)} • alfa ${esc(p.alfaMs)} ms, dolu %${esc(p.alfaDoluPct)}</span></div>`
+    +`<div class="se-mut">15 dakikada bir oyun alanındaki coinleri göreli güce göre sıralar. En güçlü (AL adayı) ve en zayıf (SAT adayı) coin SPARTACUS'un JEV incelemesinde öne alınır; sıra JEV'e kanıt olarak gider. Süzgeç değildir: JEV her coinde LONG / SHORT / BEKLE seçer. Ajanın karnesi SPARTACUS kartında "SEPET:" satırlarında (CANLI çıkışla gerçek dolar).</div>`
+    +`<div class="se-grid"><div class="se-box wide"><h3>Göreli güç sırası ${esc(seHm(aj.at||sc.at))}</h3>${sira||'<span class="se-mut">'+(sc.reason==='ISINIYOR'||!aj.at?'öğrenme ısınıyor (en az 30 ölçüm)':esc(seWhy(sc.reason||'')||'ilk yenileme bekleniyor'))+'</span>'}</div>`
     +`<div class="se-box wide"><h3>Açık bacaklar</h3>${open?`<table><tr><th>Kip</th><th>Bacak</th><th>Giriş</th><th>Şimdi</th><th>K/Z</th><th>Stop</th><th>Stop</th></tr>${open}</table>`:'<span class="se-mut">açık bacak yok</span>'}</div>`
-    +`<div class="se-box wide"><h3>Karne (R değil dolar; ücret dahil)</h3><table><tr><th>Kaynak</th><th>Adet</th><th>Kaz.</th><th>Brüt</th><th>Ücret $</th><th>Net</th></tr>${karne}</table><div class="se-mut">Gölge karne TEST/CANLI karnesi değildir; asıl ölçü TEST satırıdır.</div></div>`
-    +`<div class="se-box wide"><h3>Son kapanan bacaklar</h3>${rec?`<table><tr><th>Saat</th><th>Kip</th><th>Bacak</th><th>Süre</th><th>Neden</th><th>Net</th></tr>${rec}</table>`:'<span class="se-mut">henüz yok</span>'}</div>`
+    +`<div class="se-box wide"><h3>Eski SEPET karnesi (R2544.275–283, kendi emirleriyle; dolar, ücret dahil)</h3><table><tr><th>Kaynak</th><th>Adet</th><th>Kaz.</th><th>Brüt</th><th>Ücret $</th><th>Net</th></tr>${karne}</table><div class="se-mut">Arşiv: R2544.284'ten sonra SEPET emir açmaz; yeni işlemler SPARTACUS karnesine yazılır.</div></div>`
+    +`<div class="se-box wide"><h3>Son kapanan bacaklar (arşiv)</h3>${rec?`<table><tr><th>Saat</th><th>Kip</th><th>Bacak</th><th>Süre</th><th>Neden</th><th>Net</th></tr>${rec}</table>`:'<span class="se-mut">henüz yok</span>'}</div>`
     +`<div class="se-box"><h3>Oyun alanı (bacak yalnız buradan)</h3><span class="se-mut">${(p.oyunAlani||[]).map(x=>esc(String(x).replace('USDT',''))).join(' • ')||'SPARTACUS listesi bekleniyor'}</span></div>`
     +`<div class="se-box"><h3>En güçlü ağırlıklar (son 3 sa)</h3><span class="se-mut">${wts}</span></div></div>`;
   if(!el.dataset.bound){el.dataset.bound='1';el.addEventListener('click',e=>{const b=e.target.closest?.('button[data-se]');if(!b)return;const k=b.dataset.se,cur=last?.sepet?.exec||{};
@@ -2236,6 +2236,7 @@ function renderSepet(s){
     seExec({[k]:!(cur[k]===true)});});}
 }
 async function seExec(patch){
+  if(patch&&(patch.live===true||patch.test===true||patch.jev===true)){alert('SEPET artık SPARTACUS ajanı: emirleri SPARTACUS açar (SPARTACUS kartı → CANLI BAŞLAT).');return;} // R2544.284
   const p=last?.sepet||{},ex=p.exec||{},g=p.golgeKarne||{},t=(p.yurutucu?.stats||{}).TEST||{};
   if(patch.live===true){const m=ex.marginQuote??40,l=ex.leverage??10;
     if(!confirm(`SEPET CANLI anahtarını AÇMAK üzeresin (gerçek para, Binance).\n\nKenar kanıtlı mı? HAYIR. TEST: ${t.n??0} bacak, net ${t.netUsd??0} $. Gölge: ${g.donem??0} dönem, net ${g.netUsd??0} $ (gölge kayma içermez).\n\nBir bacak: ${m} $ × ${l}x = ${m*l} $; iki bacak aynı anda (1 AL + 1 SAT) → ${2*m} $ marj. %3 stop ≈ ${(m*l*0.03).toFixed(2)} $ + ücret ≈ ${(m*l*0.001).toFixed(2)} $ (bacak başına).\n\nCANLI ZARAR SINIRI: -${ex.liveLossLimitUsd??30} $ (açtığın andan itibaren, ücret dahil). Tutarsa SEPET CANLI bacakları kapanır, SEPET CANLI kapanır, sistem TEST'e döner ve TEST yeniden başlar.\n\nBu düğme sistemi de CANLI kipe alır; yalnız SEPET işlem açar (SPARTACUS ve diğer hatlar kapalı kalır).\n\nKarar senin. Açayım mı?`))return;}
@@ -2531,6 +2532,16 @@ function spCreatePositionCharts(env={}){
 /* SP_POSITION_CHARTS_END */
 const SP_POSITION_CHARTS=spCreatePositionCharts({formatPrice:spFmtPx});
 
+// R2544.284 tek çatı: CANLI zarar sınırı (-30 $) + SEPET ajanının son seçimi ve sırası
+const SP_SEPET_TR={SEPET_AYNI_YON:'SEPET aynı yönü seçmişti',SEPET_TERS_YON:'SEPET ters yönü seçmişti',SEPET_SECMEDI:'SEPET sırasında, seçmemişti',SEPET_YOKTU:'SEPET görüşü yoktu'};
+function spTekCati(sp){
+  const z=sp?.zararSiniri||{},n=z.simdi||{},a=sp?.sepetAjan,nm=x=>esc(String(x||'').replace(/USDT$/,''));
+  const usd=v=>v==null||!Number.isFinite(Number(v))?'—':`<b style="color:${Number(v)>=0?'#2bd67b':'#ff6b6b'}">${Number(v)>=0?'+':''}${Number(v).toFixed(2)} $</b>`;
+  const zl=`🛡️ CANLI zarar sınırı: <b>-${esc(z.limitUsd??30)} $</b>`+(z.canliAcildi?` • CANLI açıldı ${esc(seHm(z.canliAcildi))} • şu an ${usd(n.total)} (kapanan ${usd(n.realized)}, açık ${usd(n.unrealized)})`:' • CANLI açılınca sayılmaya başlar')+
+    (z.tetiklendi?` • <b style="color:#ff6b6b">SINIR TETİKLENDİ ${esc(seHm(z.tetiklendi))} (${esc(z.tetikUsd)} $): yeni giriş durdu, CANLI lotlar kapatıldı. Yeniden başlatmak senin kararın (CANLI BAŞLAT).</b>`:'');
+  const sl=a?`⚖️ SEPET ajanı ${esc(seHm(a.at))}: <b style="color:#2bd67b">AL adayı ${nm(a.long)||'—'}</b> • <b style="color:#ff6b6b">SAT adayı ${nm(a.short)||'—'}</b> • sıra: ${(a.sira||[]).slice(0,6).map(r=>r.rank+'. '+nm(r.sym)).join(' ')||'ısınıyor'} • JEV incelemesi ${esc(a.incelenen??0)}`:'⚖️ SEPET ajanı: bağlı değil';
+  return `<div class="an-mut" style="margin:6px 0;padding:6px 9px;border-radius:8px;background:rgba(43,214,123,.05);border:1px solid rgba(43,214,123,.25)">${zl}<br>${sl}</div>`;
+}
 function renderSpartacus(s){
   const el=document.getElementById('spartacusHost'),badge=document.getElementById('spBadge');if(!el)return;
   const sp=s?.spartacus;
@@ -2582,8 +2593,8 @@ function renderSpartacus(s){
     `<span>Kullanılabilir: <b>${binAvail!=null?Number(binAvail).toFixed(2)+' $':'—'}</b></span>`+
     `<span>Kip: <b>${esc(sp.mode||'?')}</b> ${sp.armed?'<b style="color:#2bd67b">● ÇALIŞIYOR</b>':'<b style="color:#f5b942">○ DURDURULDU</b>'}</span>`+
     (pm&&sp.mode==='TEST'?`<span>TEST Bakiye: <b>${Number(pm.equity||0).toFixed(2)} $</b></span>`:'')+
-    `<span>Diğer hatlardan bağımsız • yalnız SPARTACUS</span>`+
-    `</div><div class="sp-action-msg" id="spActionMsg"></div>`;
+    `<span>Tek çatı: bütün stratejiler SPARTACUS ajanı</span>`+
+    `</div>`+spTekCati(sp)+`<div class="sp-action-msg" id="spActionMsg"></div>`;
   const barHtml=`<div class="sp-bar" id="spBar" role="group" aria-label="SPARTACUS kontrolleri">`+
     `<button type="button" id="spBtnGoLive" class="go-live">${isLiveOn?'● CANLI ÇALIŞIYOR':'🚀 CANLI BAŞLAT (SPARTACUS)'}</button>`+
     `<button type="button" id="spBtnGoTest" class="go-test">${isTestOn?'● TEST ÇALIŞIYOR':'▶ TEST BAŞLAT'}</button>`+
@@ -2726,7 +2737,7 @@ function renderSpartacus(s){
   const activeSetups=['BREAK_RETEST_15M','BREAK_RETEST_5M','SWEEP_RECLAIM','FIBO_OB_SFP_CONFLUENCE'];
   const extraSetups=Object.keys(sp.bySetup||{}).filter(k=>!activeSetups.includes(k)&&(sp.bySetup[k]?.n||0)>0);
   const setupRows=[...activeSetups,...extraSetups].map(k=>{const x=sp.bySetup?.[k]||{n:0};return `<tr><td>${esc(SP_SETUP_TR[k]||k)}</td><td>${x.n??0}</td><td>${x.winPct!=null?'%'+x.winPct:'—'}</td><td>${spFmtUsd(x.netUsd??0)}</td><td>${spFmtR(x.avgR)}</td><td>${x.avgSlipBps!=null?Number(x.avgSlipBps).toFixed(1)+' bps':'—'}</td></tr>`;}).join('');
-  const extraPerf=[...Object.entries(sp.byStopBasis||{}).map(([k,x])=>({lbl:'Stop: '+k,x})),...Object.entries(sp.byAgent||{}).map(([k,x])=>({lbl:'Ajan: '+k,x}))].filter(z=>(z.x?.n||0)>0).slice(0,8).map(({lbl,x})=>`<tr><td>${esc(lbl)}</td><td>${x.n??0}</td><td>${x.winPct!=null?'%'+x.winPct:'—'}</td><td>${spFmtUsd(x.netUsd??0)}</td><td>${spFmtR(x.avgR)}</td><td>${x.avgSlipBps!=null?Number(x.avgSlipBps).toFixed(1)+' bps':'—'}</td></tr>`).join('');
+  const extraPerf=[...Object.entries(sp.byStopBasis||{}).map(([k,x])=>({lbl:'Stop: '+k,x})),...Object.entries(sp.byAgent||{}).map(([k,x])=>({lbl:'Ajan: '+k,x})),...Object.entries(sp.bySepet||{}).filter(([k])=>k!=='SEPET_YOKTU').map(([k,x])=>({lbl:'SEPET: '+(SP_SEPET_TR[k]||k),x}))].filter(z=>(z.x?.n||0)>0).slice(0,12).map(({lbl,x})=>`<tr><td>${esc(lbl)}</td><td>${x.n??0}</td><td>${x.winPct!=null?'%'+x.winPct:'—'}</td><td>${spFmtUsd(x.netUsd??0)}</td><td>${spFmtR(x.avgR)}</td><td>${x.avgSlipBps!=null?Number(x.avgSlipBps).toFixed(1)+' bps':'—'}</td></tr>`).join('');
   const advList=Array.isArray(sp.brainAdvisories)?sp.brainAdvisories:[];
   const brainTitle=sp.lastBrain?`Son JEV giriş bağlamı • ${sp.lastBrain.sym} ${sp.lastBrain.side} • ${fmtTime(sp.lastBrain.at)}`:'SPARTACUS otopsi önerileri';
   const advHtml=advList.length?`<div id="spBrainAdv" style="margin-top:8px;padding:7px 9px;border-radius:8px;background:rgba(245,185,66,.07);border:1px solid rgba(245,185,66,.32);font-size:11.5px"><div style="font-weight:800;color:#ffe299;margin-bottom:4px">${esc(brainTitle)}</div>`+advList.map(t=>`<div style="margin:2px 0;color:#e2e8f0">• ${esc(t)}</div>`).join('')+`</div>`:'';
@@ -2837,6 +2848,7 @@ async function spDirectStart(targetMode){
     if(!confirm(`⚔️ SPARTACUS CANLI BAŞLAT (GERÇEK PARA — Binance Futures)\n\n`+
       `Bu düğme diğer tüm eski hatları (Normal, İlk 3, ZİRVE-5, KEŞİF) kapatır ve YALNIZ SPARTACUS'u doğrudan CANLI'da başlatır.\n\n`+
       `Ayar: ${m} $ marj × ${lev}x = ${(m*lev).toFixed(0)} $ pozisyon • en çok ${mx} pozisyon • giriş: ${em}.\n`+
+      `CANLI ZARAR SINIRI: -${cfg.liveLossLimitUsd??30} $ (bu düğmeye bastığın andan itibaren, ücret dahil, açık lotların anlık sonucu dahil). Tutarsa yeni giriş durur ve CANLI lotlar kapatılır; TEST'e geçilmez.\n`+
       `Dürüstlük notu: İleriye dönük kârlılık garanti değildir; karar senin.\n\nCANLI başlatılsın mı?`))return;
   }
   spShowMsg(targetMode==='LIVE'?'SPARTACUS CANLI başlatılıyor (diğer hatlar kapatılıyor + Binance onayı)…':'SPARTACUS TEST başlatılıyor…');

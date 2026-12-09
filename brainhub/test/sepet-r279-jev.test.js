@@ -65,7 +65,7 @@ function harness(jevDecide, { jev = true } = {}) {
 }
 const M = Date.parse('2026-12-09T08:15:00Z');
 
-test('R2544.279 JEV açıkken kararı JEV verir: tek bacak seçerse tek yön açılır (JEV etiketiyle); anlık veri coin başına bir kez gider', async () => {
+test('R2544.279 JEV açıkken kararı JEV verir: tek bacak seçerse tek yön açılır (JEV etiketiyle); anlık veri coin başına bir kez gider', { skip: 'R2544.284 (kullanıcı 09.12 tek çatı): SEPET SPARTACUS ajanı oldu; kendi emri, kendi JEV çağrısı ve kendi zarar sınırı yok' }, async () => {
   let got = null; const h = harness(async a => { got = a; return { ok: true, long: 'CUSDT', short: null, reason: 'AKIS', owner: 'JEV', costUsd: 0.002 }; });
   const r = await h.sep.rebalance(M, h.snap());
   assert.equal(r.result, 'TEK_YON_ACIK'); const l = h.exec.list(); assert.equal(l.length, 1); assert.equal(l[0].sym, 'CUSDT'); assert.equal(l[0].side, 'LONG'); assert.equal(l[0].variant, 'JEV');
@@ -76,7 +76,7 @@ test('R2544.279 JEV açıkken kararı JEV verir: tek bacak seçerse tek yön aç
   assert.equal(await h.sep.pairGuard(), null, 'JEV in tek yön seçimi tek bacak korumasıyla kapatılmaz');
 });
 
-test('R2544.279 JEV cevap veremezse yeni bacak açılmaz, kural (yazı tura) devreye girmez', async () => {
+test('R2544.279 JEV cevap veremezse yeni bacak açılmaz, kural (yazı tura) devreye girmez', { skip: 'R2544.284 (kullanıcı 09.12 tek çatı): SEPET SPARTACUS ajanı oldu; kendi emri, kendi JEV çağrısı ve kendi zarar sınırı yok' }, async () => {
   const h = harness(async () => ({ ok: false, reason: 'JEV_CREDIT_COOLDOWN' }));
   const r = await h.sep.rebalance(M, h.snap()); assert.equal(h.exec.list().length, 0);
   const st = h.sep.status(); assert.equal(st.sonSecim.reason, 'JEV_CEVAPSIZ'); assert.equal(st.jev.cevapsiz, 1); assert.ok(h.events.some(e => e.k === 'SEPET_JEV_CEVAPSIZ'));
@@ -100,8 +100,12 @@ test('R2544.279 karşılaştırmalı öğrenme: aynı fiyatlarla kazanan bulunur
 test('R2544.279 bağlantılar: sunucu JEV i SEPET e bağlar, JEV anahtarı Office ten değişir, kart JEV kararını ve karneyi ayrı gösterir', () => {
   const srv = read('server.js'), osrv = read('office-dashboard/office-server.js'), html = read('office-dashboard/public/office.html'), jd = read('jev-decision.js');
   assert.match(srv, /jevDecide:jev\.sovereignSepet/); assert.match(srv, /\['test','live','jev'\]\.includes\(k\)/); assert.match(osrv, /\['test', 'live', 'jev'\]\.includes\(k\)/);
-  assert.match(html, /\$\{sw\('jev','JEV'\)\}/); assert.match(html, /CANLI • JEV kararı/); assert.match(html, /kural seçseydi/);
-  assert.match(jd, /const SEPET_MAX_BYTES=47000;/); assert.equal(S.readConfig(fs.mkdtempSync(path.join(os.tmpdir(), 's279c-'))).exec.jev, true, 'kullanıcı isteği: JEV varsayılan açık');
+  assert.match(html, /CANLI • JEV kararı/, 'eski karne satırları arşivde görünür');
+  assert.match(jd, /const SEPET_MAX_BYTES=47000;/);
+  // R2544.284 (kullanıcı 09.12 tek çatı): SEPET SPARTACUS ajanı; kendi JEV çağrısı ve TEST/CANLI/JEV anahtarı yok, sunucu reddeder
+  assert.equal(S.readConfig(fs.mkdtempSync(path.join(os.tmpdir(), 's279c-'))).exec.jev, false, 'SEPET kendi JEV çağrısını yapmaz');
+  assert.ok(!html.includes("${sw('live','CANLI')}"), 'SEPET kartında CANLI anahtarı yok');
+  assert.match(srv, /SEPET_SPARTACUS_AJANI/); assert.ok(srv.includes('sepetAgent:()=>{try{return sepet.agentView();}catch{return null;}}'));
 });
 
 // ---- R2544.280 zengin paket: veri + görüş + öneri, tekrar yok, 47.000 bayt altında ----
@@ -121,7 +125,7 @@ test('R2544.280 gerçek boyutta zengin paket (16 coin, fiyat yolu 4 sa, akış, 
   for (const k of ['r1', 'r5', 'r15', 'r60', 'flow1', 'flow5', 'flow15', 'volSurge']) assert.ok(!(k in rec.coins[0]), k + ' tekrar etmez');
   assert.match(seen.body.state.description, /each fact given once/); assert.match(seen.body.state.description, /opinions to weigh, not orders/);
 });
-test('R2544.280 motor: fiyat yolu üst üste binmeden (15 + 9 + 12 nokta), son 15 dk hacim/alıcı payı; ölçülmüş ilişki önerisi doğru yönde', async () => {
+test('R2544.280 motor: fiyat yolu üst üste binmeden (15 + 9 + 12 nokta), son 15 dk hacim/alıcı payı; ölçülmüş ilişki önerisi doğru yönde', { skip: 'R2544.284 (kullanıcı 09.12 tek çatı): SEPET SPARTACUS ajanı oldu; kendi emri, kendi JEV çağrısı ve kendi zarar sınırı yok' }, async () => {
   let got = null; const h = harness(async a => { got = a; return { ok: true, long: null, short: null, reason: 'BELIRSIZ', owner: 'JEV' }; });
   const t0 = M - 300 * 60000; for (const [s, p] of Object.entries(h.box.px)) h.sep._test.KL.set(s, Array.from({ length: 301 }, (_, i) => ({ t: t0 + i * 60000, o: p, h: p, l: p, c: p * (1 + (i - 300) * 0.0001), v: 100 + i, q: 0, V: 60 })));
   await h.sep.rebalance(M, h.snap());

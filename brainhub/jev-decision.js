@@ -2573,7 +2573,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       EVIDENCE:'Material current evidence is missing, stale or contradictory.'
     };
     const state={description:'Choose LONG, SHORT or WAIT. record.evidence.instrument is exchange product identity; EQUITY/TradFi is not a crypto altcoin. '+
-      'benchmarkComparison compares identical closed candles in percentage points, not correlation or a win probability. BTC is context, not an automatic direction veto. '+
+      'Top 3 / Top 6 / candidate coins move on their own flow: BTC and market-wide context are intentionally not supplied. record.evidence.agents.sepet, when present, is the SEPET relative-strength agent (rank among the arena, its own LONG/SHORT pick): evidence, not an order. '+
       'Read record.evidence.chartNow for trend conflicts, nearby levels and closed patterns. '+
       'Use binance.book for executable quotes and resting sizes. Use binance.takerFlow for actual buyers versus sellers now; compare 30s and 120s. Delta is buy minus sell. '+
       'Treat earlier flow as context and forming candles as timing. Consider WAIT when fresh evidence is missing or conflicts with structure. '+
