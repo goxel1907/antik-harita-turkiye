@@ -28,6 +28,7 @@ function filtersOf(si) {
   return { lotStep: finite(lot.stepSize), minQty: finite(lot.minQty) || 0, maxQty: finite(lot.maxQty), tickSize: finite(by('PRICE_FILTER').tickSize), minNotional: finite(by('MIN_NOTIONAL').notional) || 0 };
 }
 
+const RESTORE_MS = 48 * 3600000; // R2544.283: yeniden başlayınca son 48 saatin kapanışları listeye ve sayaca geri gelir
 function createAnlikExecutor({ transport, credentials = () => null, credentialsReady = c => !!c, armed = () => false, testMode = () => true, readExec = () => ({}), balance = () => null, lanes = () => null, onLesson = null,
   symbolBusy = () => false, topUp = async () => {}, journal = () => {}, log = () => {}, clock = () => Date.now(), dataDir = null, autoTimers = true } = {}) {
   const dir = dataDir ? path.join(dataDir, 'anlik') : null; if (dir) try { fs.mkdirSync(dir, { recursive: true }); } catch {}
@@ -36,6 +37,16 @@ function createAnlikExecutor({ transport, credentials = () => null, credentialsR
   const stats = { TEST: { n: 0, win: 0, gross: 0, fee: 0, net: 0 }, LIVE: { n: 0, win: 0, gross: 0, fee: 0, net: 0 } };
   let filters = { at: 0, map: null }, hedge = { at: 0, mode: null, v: false }, lastError = null, timers = [], managing = false, lastPosCheck = 0;
   if (openFile) try { const a = JSON.parse(fs.readFileSync(openFile, 'utf8')); if (Array.isArray(a)) for (const l of a) if (l && l.id && l.sym) lots.set(l.id, { ...l, status: 'OPEN' }); } catch {}
+  // R2544.283 (kullanıcı 09.12: "pc kapanmış, gece işlemlerini ofiste göremiyorum"): kapanan işlemler bellekteydi, yeniden başlayınca liste ve sayaç sıfırlanıyordu.
+  // Açılışta son 48 saatin kapanışları kendi gercek-*.jsonl dosyalarından geri yüklenir (liste + sayaç aynı kayıttan).
+  if (dir) try { const since = clock() - RESTORE_MS, rows = [];
+    for (const f of fs.readdirSync(dir).filter(x => /^gercek-\d{4}-\d{2}-\d{2}\.jsonl$/.test(x)).sort().slice(-4))
+      for (const line of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) { if (!line.trim()) continue; let r = null; try { r = JSON.parse(line); } catch { continue; }
+        const t = Date.parse(r?.exitAt || ''); if (r && r.id && r.mode && Number.isFinite(t) && t >= since && t <= clock() + 60000) rows.push([t, r]); }
+    const seen = new Set(); for (const [, r] of rows.sort((x, y) => x[0] - y[0])) { if (seen.has(r.id)) continue; seen.add(r.id);
+      const s = stats[r.mode] || (stats[r.mode] = { n: 0, win: 0, gross: 0, fee: 0, net: 0 }), net = finite(r.netUsd) || 0;
+      s.n++; if (net > 0) s.win++; s.gross += finite(r.grossUsd) || 0; s.fee += finite(r.feeUsd) || 0; s.net += net; recent.push(r); }
+    while (recent.length > 60) recent.shift(); } catch {}
   const save = () => { if (openFile) try { fs.writeFileSync(openFile, JSON.stringify([...lots.values()])); } catch {} };
   const skip = r => { skips[r] = (skips[r] || 0) + 1; return { ok: false, reason: r }; };
   const modeNow = () => (testMode() ? 'TEST' : 'LIVE');

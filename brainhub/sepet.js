@@ -24,7 +24,7 @@
 const fs = require('fs'), path = require('path');
 const QL = require('./qlib158'), AM = require('./alfa-motoru');
 
-const SEPET_VERSION = 'R2544.282-SEPET';
+const SEPET_VERSION = 'R2544.283-SEPET';
 const NG = 30, MIN_QV = 15e6, H = [5, 15, 60], REB = 15, PANEL_T = 300, SL_PCT = 0.03, TP_PCT = 0.5, MAX_MS = 6 * 3600e3, FEE = 0.0005;
 const W_MIN_N = 30, W_MIN_IC = 0.03, W_MIN_CONS = 0.6, W_WINDOW_MIN = 180;
 const BASE = ['GETIRI_1DK', 'GETIRI_5DK', 'GETIRI_15DK', 'GETIRI_60DK', 'AKIS_1DK', 'AKIS_5DK', 'AKIS_15DK', 'HACIM_PATLAMASI', 'SIKISMA', 'GUNLUK_KONUM',
