@@ -2540,7 +2540,11 @@ function spTekCati(sp){
   const zl=`🛡️ CANLI zarar sınırı: <b>-${esc(z.limitUsd??30)} $</b>`+(z.canliAcildi?` • CANLI açıldı ${esc(seHm(z.canliAcildi))} • şu an ${usd(n.total)} (kapanan ${usd(n.realized)}, açık ${usd(n.unrealized)})`:' • CANLI açılınca sayılmaya başlar')+
     (z.tetiklendi?` • <b style="color:#ff6b6b">SINIR TETİKLENDİ ${esc(seHm(z.tetiklendi))} (${esc(z.tetikUsd)} $): yeni giriş durdu, CANLI lotlar kapatıldı. Yeniden başlatmak senin kararın (CANLI BAŞLAT).</b>`:'');
   const sl=a?`⚖️ SEPET ajanı ${esc(seHm(a.at))}: <b style="color:#2bd67b">AL adayı ${nm(a.long)||'—'}</b> • <b style="color:#ff6b6b">SAT adayı ${nm(a.short)||'—'}</b> • sıra: ${(a.sira||[]).slice(0,6).map(r=>r.rank+'. '+nm(r.sym)).join(' ')||'ısınıyor'} • JEV incelemesi ${esc(a.incelenen??0)}`:'⚖️ SEPET ajanı: bağlı değil';
-  return `<div class="an-mut" style="margin:6px 0;padding:6px 9px;border-radius:8px;background:rgba(43,214,123,.05);border:1px solid rgba(43,214,123,.25)">${zl}<br>${sl}</div>`;
+  // R2544.285 LİDER: ajan karnesi (doğru bilene söz) + LİDER onaylı/karşı işlemlerin gerçek doları
+  const L=sp?.lider,bl=sp?.byLider||{},grp=k=>{const g=bl[k];return g&&g.n?`${esc(g.n)} işlem ${usd(g.netUsd)}`:'—';};
+  const ll=L?`🧭 LİDER ${L.isindi?'':'(ısınıyor '+esc(L.tur)+'/'+esc(L.sabitler?.warmRounds??30)+' sonuç) '}• ${esc(L.tur)} sonuçlanmış tahmin • `+((L.ajanlar||[]).slice(0,5).map(x=>`<b>${esc(x.id)}</b> ağırlık %${Math.round((x.w||0)*100)}`+(x.n?` (isabet %${esc(x.isabetPct)}, Brier ${esc(x.brier)}, n${esc(x.n)})`:'')).join(' • ')||'ajan bekleniyor')+
+    ` • birleşik Brier ${esc(L.birlesikBrier??'—')} • gerçek: LİDER onaylı ${grp('LIDER_ONAY')} / karşı ${grp('LIDER_KARSI')}`:'🧭 LİDER: veri yok';
+  return `<div class="an-mut" style="margin:6px 0;padding:6px 9px;border-radius:8px;background:rgba(43,214,123,.05);border:1px solid rgba(43,214,123,.25)">${zl}<br>${sl}<br>${ll}</div>`;
 }
 function renderSpartacus(s){
   const el=document.getElementById('spartacusHost'),badge=document.getElementById('spBadge');if(!el)return;

@@ -220,7 +220,7 @@ async function runLiveScenario({
 }
 
 test('R2544.270 (1) PULSE_VACUUM persistence & anti-blowoff chase: blocks ESP/SKYAI/CKB traps while keeping healthy SKYAI winner open', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.284-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.285-SPARTACUS');
   const now = Date.parse('2026-12-07T15:29:53Z');
   const curBucket15 = Math.floor(now / 900000) * 900000;
 

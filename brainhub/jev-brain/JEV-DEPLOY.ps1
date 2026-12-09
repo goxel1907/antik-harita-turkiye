@@ -5,8 +5,8 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 $SRC = Join-Path $PSScriptRoot 'source'
 $EXPECTED_FILE = Join-Path $PSScriptRoot 'BEKLENEN-SURUM.txt'
-$EXPECTED_RELEASE = 'R2544.284'
-$EXPECTED_OFFICE = '2.5.234-R2544.284-JEV-Brain'
+$EXPECTED_RELEASE = 'R2544.285'
+$EXPECTED_OFFICE = '2.5.235-R2544.285-JEV-Brain'
 $deployLogDir = Join-Path $PSScriptRoot 'logs'
 $ts = Get-Date -Format 'yyyyMMdd-HHmmss'
 New-Item -ItemType Directory -Force -Path $deployLogDir | Out-Null
@@ -113,7 +113,7 @@ try {
   }
   if (-not $officeOk) { throw "Office surum dogrulamasi basarisiz; beklenen $EXPECTED_OFFICE" }
   Write-Host "OFFICE_VERSION_OK $EXPECTED_OFFICE"
-  foreach ($f in 'user-sizing.js','server.js','live-controller.js','attention-priority.js','close-exit-evidence.js','office-performance.js','store.js','burst-scalp.js','burst-preparation.js','position-guard.js','engine.js','price-action.js','fvg-lifecycle.js','pipeline.js','market.js','binance-rate-limit.js','local-l2.js','market-maker-evidence.js','preentry-microstructure.js','jev-market-packet.js','jev-wire-market.js','jev-decision.js','spartacus-management-audit.js','spartacus-market-evidence.js','license-guard.js','client-updater.js','decision-failover.js','decision-advisors.js','case-memory.js','trade-lessons.js','chart-narrator.js','free-model-registry.js','openrouter-free-worker.js','plan-workers.js','worker-expertise.js','profit-budget.js','burst-reduction.js','learning-quality.js','mobile-status.js','review-scheduler.js','outcome-metrics.js','top3-hunter.js','fibo-zones.js','zirve5.js','pa-setups.js','pa-core.js','ind-info.js','trade-autopsy.js','position-desk.js','trader-brain.js','kesif.js','iz.js','model-committee.js','trader-exam.js','anlik-hat.js','anlik-ordu.js','anlik-yurutucu.js','anlik-cikis-lab.js','spartacus.js','sepet.js','alfa-motoru.js','alfa-formulleri.js','qlib158.js') {
+  foreach ($f in 'user-sizing.js','server.js','live-controller.js','attention-priority.js','close-exit-evidence.js','office-performance.js','store.js','burst-scalp.js','burst-preparation.js','position-guard.js','engine.js','price-action.js','fvg-lifecycle.js','pipeline.js','market.js','binance-rate-limit.js','local-l2.js','market-maker-evidence.js','preentry-microstructure.js','jev-market-packet.js','jev-wire-market.js','jev-decision.js','spartacus-management-audit.js','spartacus-market-evidence.js','spartacus-lider.js','license-guard.js','client-updater.js','decision-failover.js','decision-advisors.js','case-memory.js','trade-lessons.js','chart-narrator.js','free-model-registry.js','openrouter-free-worker.js','plan-workers.js','worker-expertise.js','profit-budget.js','burst-reduction.js','learning-quality.js','mobile-status.js','review-scheduler.js','outcome-metrics.js','top3-hunter.js','fibo-zones.js','zirve5.js','pa-setups.js','pa-core.js','ind-info.js','trade-autopsy.js','position-desk.js','trader-brain.js','kesif.js','iz.js','model-committee.js','trader-exam.js','anlik-hat.js','anlik-ordu.js','anlik-yurutucu.js','anlik-cikis-lab.js','spartacus.js','sepet.js','alfa-motoru.js','alfa-formulleri.js','qlib158.js') {
     Write-Host ("HASH $f " + (Get-FileHash (Join-Path "$RT\server" $f)).Hash)
   }
   Write-Host "JEV_DEPLOY_OK $h - $EXPECTED_RELEASE - LIVE restart ile KAPALI kalir; kullanici isterse sonradan uygulamadan acar."
