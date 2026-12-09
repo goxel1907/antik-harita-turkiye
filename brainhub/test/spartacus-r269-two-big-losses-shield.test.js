@@ -229,7 +229,7 @@ async function runLiveScenario({
 }
 
 test('R2544.269 (1) RIVERUSDT Replay: blocks 13:18 dump-into-fill LONG #2 (33.78% 30s buyers) while keeping 13:03 winner LONG #1 open', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.286-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.287-SPARTACUS');
   const now = Date.parse('2026-12-07T10:18:24Z');
   const pxRiver2 = 0.5688;
   const fRiver = {

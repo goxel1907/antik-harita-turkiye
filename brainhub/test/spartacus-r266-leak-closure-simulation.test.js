@@ -60,7 +60,7 @@ function makeDirectionalAnalyses(frames, overrides = {}) {
 }
 
 test('R2544.266 (1) Shield 2: blocks post-settlement funding unwind (ERA LONG 00:03:58Z -1.036%) & extreme pre-settlement receiving crowding (WOO LONG -0.457%) while keeping healthy funding passable', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.286-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.287-SPARTACUS');
 
   // ERAUSDT LONG at 00:03:58 UTC (3m 58s after 00:00Z settlement, receiving -1.036%)
   const eraPostSettle = evaluateSettlementAndRolloverRegime({

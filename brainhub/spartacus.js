@@ -15,7 +15,7 @@ const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider'); // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.286-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.287-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -2086,6 +2086,20 @@ function createShadowAndRegretStore({ dataDir = null, clock = () => Date.now(), 
     return added;
   }
 
+  // R2544.287: tahmini JEV'den sonra gelen ajan (KRONOS) satıra sonuç gelmeden eklenir; sonuçlanmış satıra eklenmez (geleceği görmez)
+  function addAgentP(sym, closedAt, agentId, pBySide) {
+    if (!sym || !agentId || !pBySide || typeof pBySide !== 'object') return 0;
+    let n = 0;
+    for (const side of ['LONG', 'SHORT']) {
+      const p = finite(pBySide[side]);
+      const row = shadows.find(x => x.id === `${sym}:${side}:${closedAt}`);
+      if (p === null || !row || row.resolved || !row.agentP) continue;
+      row.agentP = { ...row.agentP, [agentId]: r4(Math.min(0.99, Math.max(0.01, p))) }; n++;
+    }
+    if (n) writeList(shadowFile, shadows);
+    return n;
+  }
+
   function recordEarlyExit(rec) {
     if (!rec || rec.why !== 'JEV_CIK' || !rec.id) return false;
     if (regrets.some(x => x.id === rec.id)) return false;
@@ -2209,7 +2223,7 @@ function createShadowAndRegretStore({ dataDir = null, clock = () => Date.now(), 
     return { n: done.length, prematureCuts, savedExits, netRegretR };
   }
 
-  return { recordForecasts, recordEarlyExit, resolveWithBars, calibrationSummary, baseRate, calibrateApprovedP1R, regretSummary, _rows: () => ({ shadows, regrets }) };
+  return { recordForecasts, addAgentP, recordEarlyExit, resolveWithBars, calibrationSummary, baseRate, calibrateApprovedP1R, regretSummary, _rows: () => ({ shadows, regrets }) };
 }
 
 function scoreCommanderOpportunity({ plans = [], ev = null, uRow = null, micro = null, deriv = null, positioningMatrix = null, institutionalFootprint = null, predatorTrap = null, takerFlow = null, book = null, volatilePulse = null } = {}) {
@@ -2634,7 +2648,7 @@ function createSpartacus({
   jevEntry = null, jevCommander = null, commanderMarket = null, commanderResearch = null, commanderTradeFlow = null,
   commanderEntryAllowed = () => true,
   jevManage = null, jevStatus = null, balance = () => null,
-  licenseGuard = null, sepetAgent = null,
+  licenseGuard = null, sepetAgent = null, kronosAjan = null, // R2544.287 KRONOS ajanı (yerel yan servis; yoksa susar)
   journal = () => {}, recordLearning = () => {}, log = () => {}, clock = () => Date.now(), autoTimers = true
 } = {}) {
   function entryLicenseBlock() {
@@ -4452,6 +4466,10 @@ function createSpartacus({
       top3ArenaState.jevDispatches++;
       top3ArenaState.lastTriggerBySym.set(sym, { at: packedAt, side: arenaSignal?.side || null, agent: arenaSignal?.agent || 'SCAN', trigger: arenaSignal?.trigger || 'TOP3_SCAN', px: (liveBook.bid + liveBook.ask) / 2 });
     }
+    // R2544.287 KRONOS: JEV ile aynı anda başlar, JEV'i ve girişi beklemez; sonucu gelince gölge satıra LİDER ajanı olarak eklenir
+    const kronosIs = kronosAjan && typeof kronosAjan.tahmin === 'function'
+      ? Promise.resolve().then(() => kronosAjan.tahmin({ sym, plans: Object.fromEntries(plans.filter(p => p && p.px > 0 && p.stopPx > 0).map(p => [p.side, { px: p.px, stopPx: p.stopPx }])) })).catch(() => null)
+      : null;
     const jev = await available(jevCommander, {sym,plans,evidence,coreMarketPacket});
     let liderSnap = null;
     if (jev?.ok && jev.forecasts) {
@@ -4463,6 +4481,7 @@ function createSpartacus({
         liderAgents[side] = a;
       }
       alphaStore.recordForecasts({ sym, closedAt, packedAt, plans, forecasts: jev.forecasts, decision: jev.decision || 'WAIT', oppScore: opportunity.bestScore, agents: liderAgents });
+      if (kronosIs) kronosIs.then(r => { if (r) alphaStore.addAgentP(sym, closedAt, 'KRONOS', r); }).catch(() => {});
       liderSnap = { LONG: lider.forecast(liderAgents.LONG), SHORT: lider.forecast(liderAgents.SHORT), jev: { LONG: finite(jev.forecasts.LONG), SHORT: finite(jev.forecasts.SHORT) }, tur: lider.status().tur };
     }
     const preflightBlocked = jev?.entryTrace?.status === 'PREFLIGHT_BLOCKED';
@@ -5521,7 +5540,7 @@ function createSpartacus({
       recentTrades: brain.all().slice(-15).reverse(),
       stats: { TEST: testDig.total, LIVE: liveDig.total, ALL: allDig.total },
       legacy: allDig.legacy,
-      bySide: allDig.bySide, bySetup: allDig.bySetup, byStopBasis: allDig.byStopBasis, byAgent: allDig.byAgent, byExit: allDig.byExit, bySepet: allDig.bySepet, byLider: allDig.byLider, lider: lider.status(),
+      bySide: allDig.bySide, bySetup: allDig.bySetup, byStopBasis: allDig.byStopBasis, byAgent: allDig.byAgent, byExit: allDig.byExit, bySepet: allDig.bySepet, byLider: allDig.byLider, lider: lider.status(), kronos: kronosAjan && typeof kronosAjan.durum === 'function' ? kronosAjan.durum() : null,
       sepetAjan: (() => { const v = sepetView(); return v ? { at: v.at ?? null, long: v.long ?? null, short: v.short ?? null, by: v.by ?? null, sira: (v.sira || []).slice(0, 12), incelenen: telemetry.sepetAdayIncelendi || 0, karneCanli: liveDig.bySepet } : null; })(),
       zararSiniri: { limitUsd: cfg.liveLossLimitUsd, canliAcildi: cfg.liveAt, tetiklendi: cfg.lossHitAt, tetikUsd: cfg.lossHitUsd, simdi: lastLoss || liveLoss() },
       recentAutopsies: allDig.recentAutopsies, recentDecisions: recentDecisions.slice(-15).reverse(),
