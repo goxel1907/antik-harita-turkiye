@@ -69,7 +69,7 @@ test('R285 SEPET sırası olasılığa önceden sabit eşlemeyle çevrilir', () 
 test('R285 SPARTACUS bağlantısı: LİDER kanıt olarak JEV paketinde, engel değil; karne ve kapanış kaydında', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'spartacus.js'), 'utf8');
   assert.match(src, /require\('\.\/spartacus-lider'\)/);
-  assert.match(src, /lider:liderEvidence\}/);
+  assert.match(src, /lider:liderEvidence[,}]/); // R2544.289: ardından STOP karnesi gelebilir
   assert.match(src, /agents: liderAgents/);
   assert.match(src, /onResolve: row => \{ if \(row && row\.agentP\) lider\.update/);
   assert.match(src, /byLider: groupBy/);

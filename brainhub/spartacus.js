@@ -15,7 +15,7 @@ const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider'); // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.288-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.289-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -2075,7 +2075,8 @@ function createShadowAndRegretStore({ dataDir = null, clock = () => Date.now(), 
       shadows.push({
         id, sym, side, closedAt, at: packedAt, px: plan.px, stopPx: plan.stopPx, tp1R,
         p1R: r4(p1R), decision, oppScore, deadlineAt: packedAt + 4 * 3600e3, resolved: false, hit1R: null,
-        ...(agents && agents[side] && typeof agents[side] === 'object' ? { agentP: agents[side] } : {}) // R2544.285 LİDER: her ajanın bu yön için tahmini
+        ...(agents && agents[side] && typeof agents[side] === 'object' ? { agentP: agents[side] } : {}), // R2544.285 LİDER: her ajanın bu yön için tahmini
+        ...(plan.stopBasis ? { stopBasis: plan.stopBasis } : {}) // R2544.289 STOP ajanı: planın stop türü
       });
       added++;
     }
@@ -2169,6 +2170,13 @@ function createShadowAndRegretStore({ dataDir = null, clock = () => Date.now(), 
     if (arr.length < 8) return null;
     return r4((arr.filter(x => x.hit1R === true).length + 1) / (arr.length + 2));
   }
+  // R2544.289 STOP ajanı: aynı stop türündeki son 120 sonuçlanmış gölge tahminde +1R oranı (Laplace); 8'den azsa susar
+  function baseRateByStop(stopBasis) {
+    if (!stopBasis) return null;
+    const arr = shadows.filter(x => x.resolved === true && x.stopBasis === stopBasis).slice(-120);
+    if (arr.length < 8) return null;
+    return r4((arr.filter(x => x.hit1R === true).length + 1) / (arr.length + 2));
+  }
   function calibrationSummary() {
     const done = shadows.filter(x => x.resolved === true);
     if (done.length < 8) return null;
@@ -2225,7 +2233,7 @@ function createShadowAndRegretStore({ dataDir = null, clock = () => Date.now(), 
     return { n: done.length, prematureCuts, savedExits, netRegretR };
   }
 
-  return { recordForecasts, addAgentP, recordEarlyExit, resolveWithBars, calibrationSummary, baseRate, calibrateApprovedP1R, regretSummary, _rows: () => ({ shadows, regrets }) };
+  return { recordForecasts, addAgentP, recordEarlyExit, resolveWithBars, calibrationSummary, baseRate, baseRateByStop, calibrateApprovedP1R, regretSummary, _rows: () => ({ shadows, regrets }) };
 }
 
 function scoreCommanderOpportunity({ plans = [], ev = null, uRow = null, micro = null, deriv = null, positioningMatrix = null, institutionalFootprint = null, predatorTrap = null, takerFlow = null, book = null, volatilePulse = null } = {}) {
@@ -2665,6 +2673,15 @@ function createSpartacus({
   let cfg = readConfig(root);
   const brain = createSpartacusBrain({ dataDir, clock });
   const lider = createLider({ dataDir, clock }); // R2544.285
+  // R2544.289 STOP karnesi (kullanıcı onayı 09.12): planın stop türüyle açılmış GERÇEK CANLI işlemler, canlı çıkışla (kural 00). Kanıttır, süzgeç değildir.
+  let stopKarneCache = null;
+  const stopKarnesiOf = sb => {
+    if (!sb) return null;
+    const now = clock();
+    if (!stopKarneCache || now - stopKarneCache.at > 60e3) { try { stopKarneCache = { at: now, by: brain.digest('LIVE').byStopBasis || {} }; } catch { stopKarneCache = { at: now, by: {} }; } }
+    const v = stopKarneCache.by[sb];
+    return v && v.n ? { stopBasis: sb, n: v.n, winPct: v.winPct, netUsd: v.netUsd, medR: v.medR, exBestUsd: v.exBestUsd, h1Usd: v.h1Usd, h2Usd: v.h2Usd } : { stopBasis: sb, n: 0 };
+  };
   const alphaStore = createShadowAndRegretStore({ dataDir, clock, onResolve: row => { if (row && row.agentP) lider.update(row.agentP, row.hit1R === true ? 1 : 0, { sym: row.sym, side: row.side }); } });
   // R2544.272 erken iptal karnesi (kalıcı): bekleyen = sonucu henüz belli olmayan kesimler, biten = kesilmeseydi ne olacağı belli olanlar
   const erkenKarne = { pending: [], done: [], lastTickAt: -Infinity };
@@ -4375,6 +4392,7 @@ function createSpartacus({
         if (sp) a.SEPET = sp[side];
         const gp = goxelToP(side === 'LONG' ? gx?.L : gx?.S); if (gp !== null) a.GOXEL = gp;
         if (fonP) a.FONLAMA = fonP[side]; // R2544.286 FONLAMA SAATİ ajanı (pencere dışında susar)
+        const stP = alphaStore.baseRateByStop(plans.find(p => p?.side === side)?.stopBasis); if (stP !== null) a.STOP = stP; // R2544.289 STOP ajanı
         out[side] = a;
       }
       return out;
@@ -4455,7 +4473,8 @@ function createSpartacus({
       radar:{ tier:uRow.tier, rank:uRow.rank, approach:uRow.approach??null, change24Pct:uRow.chg24, volumeM:uRow.volM, velocity:uRow.velocity },
       binance:{book:liveBook, takerFlow, spreadBps:marketGate.spreadBps, derivatives:deriv,
         orderFlow:{LONG:longFlow,SHORT:shortFlow}, liquidations:latestLiq},
-      agents:{goxel:{LONG:goxelLong,SHORT:goxelShort},committee,...(sepetAjan?{sepet:sepetAjan}:{}),lider:liderEvidence},
+      agents:{goxel:{LONG:goxelLong,SHORT:goxelShort},committee,...(sepetAjan?{sepet:sepetAjan}:{}),lider:liderEvidence,
+        ...(()=>{const st={};for(const p of plans){if(p&&p.side&&!st[p.side]){const k=stopKarnesiOf(p.stopBasis);if(k)st[p.side]=k;}}return Object.keys(st).length?{stop:st}:{};})()}, // R2544.289 STOP karnesi
       verifiedResearch:coinResearch.verifiedResearch,
       githubReferences:coinResearch.githubReferences,
       localResearch:coinResearch.localResearch,

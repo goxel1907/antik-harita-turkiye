@@ -45,7 +45,7 @@ const book = { bid: 99.99, ask: 100.01, bq: 500, aq: 500 };
 const top3 = side => ({ sym: 'STRKUSDT', side, setup: 'JEV_COMMANDER_15M', lane: 'TOP3_ARENA', top3Arena: true, px: 100, stopPct: 0.015, targetPct: 0.06 });
 const std = side => ({ sym: 'STRKUSDT', side, setup: 'JEV_COMMANDER_15M', px: 100, stopPct: 0.015, targetPct: 0.06 });
 
-test('R2544.271 sürüm etiketi', () => { assert.equal(SPARTACUS_VERSION, 'R2544.288-SPARTACUS'); });
+test('R2544.271 sürüm etiketi', () => { assert.equal(SPARTACUS_VERSION, 'R2544.289-SPARTACUS'); });
 
 test('R2544.271 Top-3: 3 saatte 2 stop sonrası 3 saatlik kilit YOK; giriş açılır ve "eskiKilit" ölçüm etiketi lota ve derse yazılır', async () => {
   const { sp, orders } = harness({ stopsAgoMin: [80, 20] });
