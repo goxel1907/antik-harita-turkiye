@@ -15,7 +15,7 @@ const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider'); // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.287-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.288-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -2087,13 +2087,15 @@ function createShadowAndRegretStore({ dataDir = null, clock = () => Date.now(), 
   }
 
   // R2544.287: tahmini JEV'den sonra gelen ajan (KRONOS) satıra sonuç gelmeden eklenir; sonuçlanmış satıra eklenmez (geleceği görmez)
-  function addAgentP(sym, closedAt, agentId, pBySide) {
+  // R2544.288: yalnız aynı incelemede (at = packedAt) yazılan satıra; o ajanın ilk tahmini kalır (aynı 15 dk mumda ikinci inceleme üstüne yazmaz)
+  function addAgentP(sym, closedAt, agentId, pBySide, at = null) {
     if (!sym || !agentId || !pBySide || typeof pBySide !== 'object') return 0;
     let n = 0;
     for (const side of ['LONG', 'SHORT']) {
       const p = finite(pBySide[side]);
       const row = shadows.find(x => x.id === `${sym}:${side}:${closedAt}`);
       if (p === null || !row || row.resolved || !row.agentP) continue;
+      if ((at !== null && row.at !== at) || row.agentP[agentId] != null) continue;
       row.agentP = { ...row.agentP, [agentId]: r4(Math.min(0.99, Math.max(0.01, p))) }; n++;
     }
     if (n) writeList(shadowFile, shadows);
@@ -4481,7 +4483,7 @@ function createSpartacus({
         liderAgents[side] = a;
       }
       alphaStore.recordForecasts({ sym, closedAt, packedAt, plans, forecasts: jev.forecasts, decision: jev.decision || 'WAIT', oppScore: opportunity.bestScore, agents: liderAgents });
-      if (kronosIs) kronosIs.then(r => { if (r) alphaStore.addAgentP(sym, closedAt, 'KRONOS', r); }).catch(() => {});
+      if (kronosIs) { const rowAt = packedAt; kronosIs.then(r => { if (r) alphaStore.addAgentP(sym, closedAt, 'KRONOS', r, rowAt); }).catch(() => {}); }
       liderSnap = { LONG: lider.forecast(liderAgents.LONG), SHORT: lider.forecast(liderAgents.SHORT), jev: { LONG: finite(jev.forecasts.LONG), SHORT: finite(jev.forecasts.SHORT) }, tur: lider.status().tur };
     }
     const preflightBlocked = jev?.entryTrace?.status === 'PREFLIGHT_BLOCKED';

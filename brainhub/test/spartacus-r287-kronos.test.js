@@ -86,7 +86,7 @@ test('R287 SPARTACUS bağlantısı: JEV ile aynı anda başlar, beklenmez; hiçb
   const src = fs.readFileSync(path.join(__dirname, '..', 'spartacus.js'), 'utf8');
   const iBas = src.indexOf('const kronosIs = kronosAjan'), iJev = src.indexOf('const jev = await available(jevCommander');
   assert.ok(iBas > 0 && iBas < iJev, 'Kronos JEV çağrısından önce (paralel) başlamalı');
-  assert.match(src, /if \(kronosIs\) kronosIs\.then\(r => \{ if \(r\) alphaStore\.addAgentP\(sym, closedAt, 'KRONOS', r\); \}\)/);
+  assert.match(src, /if \(kronosIs\) \{ const rowAt = packedAt; kronosIs\.then\(r => \{ if \(r\) alphaStore\.addAgentP\(sym, closedAt, 'KRONOS', r, rowAt\); \}\)/);
   assert.doesNotMatch(src, /await kronosIs/);
   assert.doesNotMatch(src, /kronos[^\n]*(block\(|return false)/i);
   assert.match(src, /kronos: kronosAjan && typeof kronosAjan\.durum === 'function' \? kronosAjan\.durum\(\) : null/);
