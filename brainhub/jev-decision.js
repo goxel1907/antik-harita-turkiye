@@ -2423,9 +2423,12 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
   // R2544.279 SEPET JEV'li mod (kullanıcı 09.12: "jevi devreye sok, yazı tura yerine veri ile dene, anlık verilerde önemli").
   // JEV her 15 dk oyun alanındaki (SPARTACUS Top 6 + ADAY) coinlerin anlık verisini, ileriye dönük ölçülmüş ilişkileri ve karneleri görür;
   // bir AL ve/veya bir SAT coini ya da hiçbirini seçer. Claude yönlendirmesi yok (kural 0.11): NONE / tek bacak / çift eşit; veri gider, karar JEV'in.
-  const SEPET_REASONS={TERS_DONUS:'Short-term reversal of the last minutes (measured relationship).',AKIS:'Taker order flow (buyers vs sellers).',HACIM:'Volume surge / participation.',
-    KONUMLANMA:'Positioning: open-interest change and funding.',LIKIDASYON:'Forced liquidations.',DEFTER:'Order-book imbalance.',GORELI_GUC:'Relative strength / trend across 15-60 min.',
-    KURAL_PUANI:'The statistical rule score.',BELIRSIZ:'No clear evidence (usually with NONE).'};
+  // R2544.281 (kullanıcı 09.12: "gerekçe belirsiz olamaz, neden niçin olmalı"): her bacak için ayrı ve somut neden; 'belirsiz' seçeneği yok.
+  // Bacak seçilip nedeni söylenmezse soru bir kez daha sorulur; yine söylenmezse o bacak açılmaz (kendi cevabıyla çelişen cevap; R2544.28 tutarlılık ilkesi).
+  const SEPET_WHY={P1:'The price path of the last 15 minutes (p1).',P5:'The price path 20-60 minutes ago (p5).',P15:'The price path 75-240 minutes ago (p15).',VOL:'The minute volumes (vol).',
+    BUY:'The taker-buy share per minute (buy).',OI:'The open-interest change (oi15).',FUND:'Funding (fundDay).',LIQ:'Forced liquidations (liq5).',BOOK:'The order-book imbalance (book).',
+    VOLA:'Volatility (vol60).',DAY:'The 24h change / range position (chg24, dayPos).',SP:'SPARTACUS'+'\''+'s view of the coin (tier, rank, approach, sp).',RULE:'The rule'+'\''+'s score and its reasons (ruleScore, rv).',
+    MEASURED:'A measured relationship applied to this coin (measured + mv).',VIEW:'A suggestion in record.views.',LESSON:'record.lesson (your record vs the rule).',NO_LEG:'I chose NONE for this side.'};
   const SEPET_MAX_BYTES=47000; // kullanıcı 09.12: JEV tavanı 48 kB (MAX_DECISION_REQUEST_BYTES); SEPET 47.000 baytta kalır, pay bırakılır
   async function sovereignSepet({coins=[],openLegs=[],measured=[],karne=null,lesson=null,ruleFeatures=[],views=[],legUsd=300}={}){
     if(!configured)return {ok:false,configured:false,called:false,reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
@@ -2445,14 +2448,15 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       'record.karne = after-fee results: rule = the statistical rule\'s own picks, you = YOUR picks so far (forward, never backfilled). record.openLegs = legs open now. '+
       'record.lesson = YOUR picks vs the rule\'s picks in the same rounds, on the same minute-close prices (15-min hold, taker fees on both legs): who did better, by your reason family, '+
       'factGapWhenYouWon / factGapWhenRuleWon = average (your coin minus the rule\'s coin) of each fact at decision time on that side, i.e. what the winner saw that the loser did not, and recentDecisive = the last clearly different rounds. '+
-      'NONE, a single leg and a pair are all valid answers; there is no quota - decide from the facts.',
-      record:{contract:'R2544.280_SEPET_JEV',legUsd:leg,fees:{takerPct:0.05,roundTripUsdPerLeg:Number(feeLeg)},coins:list,
+      'NONE, a single leg and a pair are all valid answers; there is no quota - decide from the facts. For every leg you open, name the fact in record that decided it (long_why / short_why).',
+      record:{contract:'R2544.281_SEPET_JEV',legUsd:leg,fees:{takerPct:0.05,roundTripUsdPerLeg:Number(feeLeg)},coins:list,
         ruleFeatures:(Array.isArray(ruleFeatures)?ruleFeatures:[]).slice(0,80),views:(Array.isArray(views)?views:[]).slice(0,4),
         measured:(Array.isArray(measured)?measured:[]).slice(0,12),karne:karne&&typeof karne==='object'?karne:null,lesson:lesson&&typeof lesson==='object'?lesson:null,...(open.length?{openLegs:open}:{})}};
     const crit={NONE:'No leg on this side now.'};list.forEach((c,i)=>{crit['C'+(i+1)]=c.s;});
     const questions={long:{type:'choice',instructions:'LONG leg for the next 15 minutes: which coin to buy, or NONE?',criteria:{...crit}},
       short:{type:'choice',instructions:'SHORT leg for the next 15 minutes: which coin to sell, or NONE? It must be a different coin than the long leg.',criteria:{...crit}},
-      reason:{type:'choice',instructions:'Which evidence family decided your choice?',criteria:SEPET_REASONS}};
+      long_why:{type:'choice',instructions:'Which fact in record decided your LONG choice? Every leg you open needs its own decisive fact; answer NO_LEG only if long is NONE.',criteria:SEPET_WHY},
+      short_why:{type:'choice',instructions:'Which fact in record decided your SHORT choice? Every leg you open needs its own decisive fact; answer NO_LEG only if short is NONE.',criteria:SEPET_WHY}};
     // 46 kB: gönderilmeden önce bayt bayt ölçülür; aşarsa önce eski dersler, sonra ölçüm satırları, sonra karne kırpılır; yine aşarsa JEV'e gitmez
     const bytes=()=>Buffer.byteLength(JSON.stringify({model:cfg.model,state,questions}),'utf8');
     const R=state.record,strip=k=>{let hit=false;for(const c of R.coins)if(k in c){delete c[k];hit=true;}return hit;};for(let i=0;i<60&&bytes()>SEPET_MAX_BYTES;i++){
@@ -2463,13 +2467,19 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       if(R.lesson&&R.lesson.byYourReason){R.lesson={rounds:R.lesson.rounds,youBetter:R.lesson.youBetter,ruleBetter:R.lesson.ruleBetter,youNetUsd:R.lesson.youNetUsd,ruleNetUsd:R.lesson.ruleNetUsd};continue;}
       if(R.karne){R.karne=null;continue;}break;}
     const requestBytes=bytes();if(requestBytes>SEPET_MAX_BYTES)return {ok:false,called:false,reason:'SEPET_PAKET_46KB_ASILDI',requestBytes};
-    const out=await decisions({model:cfg.model,state,questions},{reserve:true});
+    let out=await decisions({model:cfg.model,state,questions},{reserve:true}),retried=false;
     if(!out.ok)return {ok:false,called:out.called!==false,reason:out.reason||'JEV_FAILED',budget:out.budget,requestBytes};
-    const a=out.data?.answers||{},pickOf=k=>{const v=choiceValue(a[k]);if(v==='NONE')return {sym:null};const m=/^C(\d{1,2})$/.exec(String(v||''));return m&&list[Number(m[1])-1]?{sym:list[Number(m[1])-1].s}:null;};
-    const L=pickOf('long'),S=pickOf('short');
-    if(!L||!S)return {ok:false,called:true,reason:'JEV_SEPET_SCHEMA_MISMATCH',budget:out.budget,requestBytes};
-    const why=String(choiceValue(a.reason)||'');
-    return {ok:true,called:true,long:L.sym,short:S.sym&&S.sym!==L.sym?S.sym:null,reason:Object.hasOwn(SEPET_REASONS,why)?why:null,
+    const parse=o=>{const a=o.data?.answers||{},pickOf=k=>{const v=choiceValue(a[k]);if(v==='NONE')return {sym:null};const m=/^C(\d{1,2})$/.exec(String(v||''));return m&&list[Number(m[1])-1]?{sym:list[Number(m[1])-1].s}:null;};
+      const L=pickOf('long'),S=pickOf('short'),wv=k=>{const v=String(choiceValue(a[k])||'');return Object.hasOwn(SEPET_WHY,v)?v:null;};
+      return {L,S,whyLong:wv('long_why'),whyShort:wv('short_why')};};
+    let P=parse(out);if(!P.L||!P.S)return {ok:false,called:true,reason:'JEV_SEPET_SCHEMA_MISMATCH',budget:out.budget,requestBytes};
+    const missing=p=>(p.L.sym&&(!p.whyLong||p.whyLong==='NO_LEG'))||(p.S.sym&&(!p.whyShort||p.whyShort==='NO_LEG'));
+    if(missing(P)){retried=true; // gerekçesiz bacak: bir kez daha sor
+      const st2={...state,description:state.description+' Your previous answer opened a leg without naming its decisive fact. Every leg you open must name the fact in record that decided it.'};
+      const o2=await decisions({model:cfg.model,state:st2,questions},{reserve:true});if(o2.ok){const p2=parse(o2);if(p2.L&&p2.S){out=o2;P=p2;}}}
+    const dropped=[];if(P.L.sym&&(!P.whyLong||P.whyLong==='NO_LEG')){dropped.push('LONG');P.L={sym:null};}if(P.S.sym&&(!P.whyShort||P.whyShort==='NO_LEG')){dropped.push('SHORT');P.S={sym:null};}
+    const long=P.L.sym,short=P.S.sym&&P.S.sym!==long?P.S.sym:null;
+    return {ok:true,called:true,long,short,whyLong:long?P.whyLong:null,whyShort:short?P.whyShort:null,reason:(long?P.whyLong:null)||(short?P.whyShort:null)||null,retried,dropped,
       owner:out.decisionOwner||'JEV',model:out.model||cfg.model,durationMs:out.durationMs??null,costUsd:out.costUsd??null,budget:out.budget,requestBytes};
   }
   // R2544.221 SPARTACUS V2 — Tek Ana Beyin giriş + TypeSafe p(+1R) olasılık/EV kapısı + canlı grafikli aktif pozisyon yönetimi (< 44 kB)

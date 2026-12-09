@@ -24,7 +24,7 @@
 const fs = require('fs'), path = require('path');
 const QL = require('./qlib158'), AM = require('./alfa-motoru');
 
-const SEPET_VERSION = 'R2544.280-SEPET';
+const SEPET_VERSION = 'R2544.281-SEPET';
 const NG = 30, MIN_QV = 15e6, H = [5, 15, 60], REB = 15, PANEL_T = 300, SL_PCT = 0.03, TP_PCT = 0.5, MAX_MS = 6 * 3600e3, FEE = 0.0005;
 const W_MIN_N = 30, W_MIN_IC = 0.03, W_MIN_CONS = 0.6, W_WINDOW_MIN = 180;
 const BASE = ['GETIRI_1DK', 'GETIRI_5DK', 'GETIRI_15DK', 'GETIRI_60DK', 'AKIS_1DK', 'AKIS_5DK', 'AKIS_15DK', 'HACIM_PATLAMASI', 'SIKISMA', 'GUNLUK_KONUM',
@@ -259,7 +259,7 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
     R.n++; R.jevNet += jn; R.ruleNet += rn; if (win === 'JEV') R.jevWins++; if (win === 'KURAL') R.ruleWins++;
     if (win !== 'BERABERE') for (const side of ['long', 'short']) { const js = P.jev[side], rs = P.rule[side]; if (!js || !rs || js === rs) continue; const fj = P.facts[js] || {}, fr = P.facts[rs] || {};
       for (const f of KF) { if (!Number.isFinite(fj[f]) || !Number.isFinite(fr[f])) continue; const a = kiyas.diff[win][side][f] || (kiyas.diff[win][side][f] = { n: 0, sum: 0 }); a.n++; a.sum += fj[f] - fr[f]; } }
-    if (Math.abs(d) >= 1) { kiyas.recent.unshift({ t: new Date(P.t).toISOString().slice(5, 16), win, you: { L: P.jev.long, S: P.jev.short, why: P.jev.reason }, rule: { L: P.rule.long, S: P.rule.short }, youUsd: r4(jn), ruleUsd: r4(rn) }); kiyas.recent = kiyas.recent.slice(0, 5); }
+    if (Math.abs(d) >= 1) { kiyas.recent.unshift({ t: new Date(P.t).toISOString().slice(5, 16), win, you: { L: P.jev.long, S: P.jev.short, whyL: P.jev.whyLong ?? P.jev.reason ?? null, whyS: P.jev.whyShort ?? null }, rule: { L: P.rule.long, S: P.rule.short }, youUsd: r4(jn), ruleUsd: r4(rn) }); kiyas.recent = kiyas.recent.slice(0, 5); }
     const res = { t: new Date(P.t).toISOString(), win, jevNet: r4(jn), ruleNet: r4(rn), jev: P.jev, rule: P.rule }; journal('SEPET_KIYAS', null, res); saveKiyas(); return res;
   }
   // JEV'e giden ders: toplamlar + gerekçe karnesi + kazananın seçtiği coinle kaybedeninki arasındaki ortalama veri farkı + son 5 belirgin tur (tekrar yok)
@@ -291,12 +291,13 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
         lastPick = { at: new Date(m).toISOString(), by: 'JEV', long: null, short: null, reason: 'JEV_CEVAPSIZ', jevReason: lastJev.reason };
         journal('SEPET_JEV_CEVAPSIZ', null, lastJev); return lastReb; } // yeni bacak yok; açık bacaklar borsadaki stopla kalır
       jevStats.ok++; jevStats.costUsd = r4(jevStats.costUsd + (finite(r.costUsd) || 0));
-      lastJev = { at: new Date(clock()).toISOString(), ok: true, long: r.long, short: r.short, reason: r.reason, owner: r.owner, durationMs: r.durationMs, costUsd: r.costUsd };
+      lastJev = { at: new Date(clock()).toISOString(), ok: true, long: r.long, short: r.short, reason: r.reason, whyLong: r.whyLong || null, whyShort: r.whyShort || null, retried: !!r.retried, dropped: r.dropped || [], owner: r.owner, durationMs: r.durationMs, costUsd: r.costUsd };
+      if (r.dropped && r.dropped.length) journal('SEPET_JEV_GEREKCESIZ', null, { dropped: r.dropped, at: lastJev.at }); // gerekçesiz bacak açılmadı
       const jp = { long: r.long ? { sym: r.long, score: sc && sc.has(r.long) ? r4(sc.get(r.long)) : null } : null, short: r.short ? { sym: r.short, score: sc && sc.has(r.short) ? r4(sc.get(r.short)) : null } : null };
-      lastPick = { at: new Date(m).toISOString(), by: r.owner === 'COMMITTEE' ? 'KURUL' : 'JEV', ...jp, jevReason: r.reason, rule: pick ? { long: pick.long.sym, short: pick.short.sym } : null };
+      lastPick = { at: new Date(m).toISOString(), by: r.owner === 'COMMITTEE' ? 'KURUL' : 'JEV', ...jp, jevReason: r.reason, jevWhyLong: r.whyLong || null, jevWhyShort: r.whyShort || null, jevDropped: r.dropped || [], rule: pick ? { long: pick.long.sym, short: pick.short.sym } : null };
       journal('SEPET_JEV_KARAR', null, { ...lastJev, rule: lastPick.rule, bytes: r.requestBytes ?? null });
       { const syms = [...new Set([r.long, r.short, pick?.long.sym, pick?.short.sym].filter(Boolean))], byS = new Map(coins.map(c => [c.s, c]));
-        kiyas.pending = { t: m, jev: { long: r.long || null, short: r.short || null, reason: r.reason || null }, rule: { long: pick?.long.sym || null, short: pick?.short.sym || null },
+        kiyas.pending = { t: m, jev: { long: r.long || null, short: r.short || null, reason: r.reason || null, whyLong: r.whyLong || null, whyShort: r.whyShort || null }, rule: { long: pick?.long.sym || null, short: pick?.short.sym || null },
           px: Object.fromEntries(syms.map(x => [x, snap.get(x)?.c ?? null])), facts: Object.fromEntries(syms.map(x => [x, factsOf(snap, x)])) }; saveKiyas(); }
       return reconcile(jp.long || jp.short ? jp : null, snap, 'SEPET_YENILEME', r.owner === 'COMMITTEE' ? 'KURUL' : 'JEV');
     }
@@ -314,7 +315,7 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
       for (const [sym, side] of target) { if (held.has(sym + '|' + side)) continue;
         const px = snap?.get(sym)?.c || null, score = side === 'LONG' ? pick.long?.score ?? null : pick.short?.score ?? null;
         const r = await executor.open({ key: 'SEPET|' + sym, sym, side, variant, gate: 'SEPET', tpPct: TP_PCT, slPct: SL_PCT, maxMs: MAX_MS, px,
-          facts: { puan: score, karar: variant, jevGerekce: variant !== 'OGRENEN' ? lastJev?.reason ?? null : null, agirlikliGozlem: lastPick?.weights ?? null, ciftKarsi: side === 'LONG' ? pick.short?.sym ?? null : pick.long?.sym ?? null } });
+          facts: { puan: score, karar: variant, jevGerekce: variant !== 'OGRENEN' ? (side === 'LONG' ? lastJev?.whyLong : lastJev?.whyShort) ?? null : null, agirlikliGozlem: lastPick?.weights ?? null, ciftKarsi: side === 'LONG' ? pick.short?.sym ?? null : pick.long?.sym ?? null } });
         (r.ok ? out.opened : out.skipped).push({ sym, side, ok: !!r.ok, reason: r.reason || null }); }
       const now = executor.list();
       if (target.size === 2 && now.length !== 2 && now.length > 0) { // çıplak yön bahsi yok: tek bacak kaldıysa kapat
