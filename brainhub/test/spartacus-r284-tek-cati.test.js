@@ -37,7 +37,7 @@ const lesson = (id, netUsd, minAgo, mode = 'LIVE') => ({ id, mode, sym: 'YUSDT',
   exitAt: new Date(T0 - minAgo * 60e3).toISOString(), fillsVerified: true, grossUsd: netUsd + 0.4, feeUsd: 0.4, netUsd, rMultiple: netUsd / 8, why: 'STOP' });
 
 test('R2544.284 sürüm ve tek zarar sınırı ayarı: varsayılan 30 $, 5-1000 $ arası; CANLI anahtarı açıldığı an sayım başlar, eski tetik silinir', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.285-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.286-SPARTACUS');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r284c-'));
   let c = readConfig(root); assert.equal(c.liveLossLimitUsd, 30); assert.equal(c.liveAt, null); assert.equal(c.lossHitAt, null);
   assert.equal(writeConfig(root, { liveLossLimitUsd: 2 }).liveLossLimitUsd, 5); assert.equal(writeConfig(root, { liveLossLimitUsd: 5000 }).liveLossLimitUsd, 1000);

@@ -63,7 +63,7 @@ function makeDirectionalAnalyses(frames, overrides = {}) {
 }
 
 test('R2544.267 (1) VPKE_V1 kinematics: distinguishes IGNITION_VACUUM_LONG, EXHAUSTION_REVERSAL_SHORT & ICNT counter-vacuum acceleration', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.285-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.286-SPARTACUS');
   const now = Date.parse('2026-12-07T08:15:00Z');
   const px = 1.0;
   const framesUp = {

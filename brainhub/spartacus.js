@@ -13,9 +13,9 @@ const top3Lib = require('./top3-hunter');
 const preMoveLib = require('./premove');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
-const {createLider,sepetToP}=require('./spartacus-lider'); // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
+const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider'); // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.285-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.286-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -4353,11 +4353,12 @@ function createSpartacus({
     const sepetAjan = sepetOpinion(sym);
     // R2544.285 LİDER: JEV'den önce bilinen ajanların tahmini (TABAN, SEPET, GOXEL); JEV'e yalnız kanıt olarak gider
     const liderPrior = (() => {
-      const sp = sepetToP(sepetAjan), out = {};
+      const sp = sepetToP(sepetAjan), fonP = fonlamaToP({ now: clock(), deriv }), out = {};
       for (const side of ['LONG', 'SHORT']) {
         const a = {}, tb = alphaStore.baseRate(side); if (tb !== null) a.TABAN = tb;
         if (sp) a.SEPET = sp[side];
         const gp = goxelToP(side === 'LONG' ? gx?.L : gx?.S); if (gp !== null) a.GOXEL = gp;
+        if (fonP) a.FONLAMA = fonP[side]; // R2544.286 FONLAMA SAATİ ajanı (pencere dışında susar)
         out[side] = a;
       }
       return out;

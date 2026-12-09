@@ -21,6 +21,25 @@ function sepetToP(op) {
   return { LONG: r4(pl), SHORT: r4(1 - pl) };
 }
 
+// R2544.286 FONLAMA SAATİ ajanı (kaynak: fonlama ödeme saatlerinde bilgili işlem ve fiyat farkı artıyor — afajof.org/management/viewp.php?n=169764;
+// R2544.266 gözlemi: ödeme sonrası boşaltma). Hipotezdir; LİDER karnesi ölçer. Sabitler önceden sabit:
+// pencere: sonraki ödemeye ≤30 dk ya da 00/08/16 UTC ödemesinden sonra ≤30 dk; |fonlama| ≥ %0,01; ödeyen taraf p = 0,5 − k, alan taraf 0,5 + k,
+// k = min(0,10; 0,05 × |fonlama %| / 0,05). Pencere dışında ya da fonlama küçükse ajan susar (null) — uyuyan uzman.
+const FONLAMA = Object.freeze({ windowMin: 30, minAbsPct: 0.01, kPer005: 0.05, kMax: 0.10 });
+function fonlamaToP({ now = Date.now(), deriv = null } = {}) {
+  const f = finite(deriv?.funding?.ratePct);
+  if (f === null || Math.abs(f) < FONLAMA.minAbsPct || !(now > 1.5e12)) return null;
+  const t = finite(deriv?.funding?.time), H8 = 8 * 3600e3, W = FONLAMA.windowMin * 60e3;
+  const nextAt = t !== null && t > now && t - now <= H8 ? t : Math.ceil(now / H8) * H8;
+  const toNext = nextAt - now, sinceStd = now - Math.floor(now / H8) * H8;
+  const pencere = toNext <= W ? 'ODEME_ONCESI' : (sinceStd <= W ? 'ODEME_SONRASI' : null);
+  if (!pencere) return null;
+  const k = Math.min(FONLAMA.kMax, FONLAMA.kPer005 * Math.abs(f) / 0.05);
+  const payer = f > 0 ? 'LONG' : 'SHORT';
+  const out = { LONG: r4(payer === 'LONG' ? 0.5 - k : 0.5 + k), SHORT: r4(payer === 'SHORT' ? 0.5 - k : 0.5 + k) };
+  return { ...out, pencere, fonlamaPct: f, dkSonraki: Math.round(toNext / 60e3), dkSonra: Math.round(sinceStd / 60e3) };
+}
+
 function createLider({ dataDir = null, clock = () => Date.now() } = {}) {
   const file = dataDir ? path.join(dataDir, 'spartacus', 'spartacus-lider.json') : null;
   let st = { w: {}, n: {}, loss: {}, hits: {}, rounds: 0, comb: { n: 0, loss: 0 }, recent: [] };
@@ -70,4 +89,4 @@ function createLider({ dataDir = null, clock = () => Date.now() } = {}) {
   }
   return { forecast, update, weights, status, forJev, isWarm: () => st.rounds >= LIDER.warmRounds };
 }
-module.exports = { createLider, sepetToP, LIDER };
+module.exports = { createLider, sepetToP, fonlamaToP, FONLAMA, LIDER };
