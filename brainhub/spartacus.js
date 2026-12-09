@@ -15,7 +15,7 @@ const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider'); // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.290-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.291-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -3508,10 +3508,25 @@ function createSpartacus({
       const tr = await call('GET', '/fapi/v1/userTrades', { symbol: l.sym, startTime: String(Math.floor(l.openedAt - 2000)), limit: '100' });
       fillHistoryComplete=Array.isArray(tr)&&tr.length<100;
       const exitSide = l.side === 'LONG' ? 'SELL' : 'BUY';
+      const sayilan = new Set();
       for (const t of Array.isArray(tr) ? tr : []) {
         if (finite(t.time) < l.openedAt - 2000) continue;
+        if (t.id != null) sayilan.add(String(t.id));
         gross += finite(t.realizedPnl) || 0; fee += finite(t.commission) || 0;
         if (String(t.side).toUpperCase() === exitSide) { exitQty += finite(t.qty) || 0; exitVal += (finite(t.qty) || 0) * (finite(t.price) || 0); exitFills.push({orderId:t.orderId??null,time:finite(t.time),qty:finite(t.qty),price:finite(t.price)}); }
+      }
+      // R2544.291: giriş dolumu açılış saatinden (emir cevabından sonra yazılır) 2 sn'den önceyse komisyonu sayılmıyordu.
+      // 09.12 ölçümü: 232 CANLI işlemin 56'sında giriş komisyonu eksikti (~10,6 $; kayıtlı net gerçeğinden iyi görünüyordu).
+      // Giriş emrinin dolumları emir kimliğiyle ayrıca çekilir; aynı dolum (id) iki kez sayılmaz. Çıkış dolumu sayımı değişmez.
+      if (/^\d+$/.test(String(l.entryOrderId ?? ''))) {
+        try {
+          const en = await call('GET', '/fapi/v1/userTrades', { symbol: l.sym, orderId: String(l.entryOrderId), limit: '1000' });
+          const entrySide = l.side === 'LONG' ? 'BUY' : 'SELL';
+          for (const t of Array.isArray(en) ? en : []) {
+            if (t.id == null || sayilan.has(String(t.id)) || String(t.orderId) !== String(l.entryOrderId) || String(t.side).toUpperCase() !== entrySide) continue;
+            sayilan.add(String(t.id)); gross += finite(t.realizedPnl) || 0; fee += finite(t.commission) || 0;
+          }
+        } catch (e) { lastError = 'spEntryTrades: ' + String(e?.message || e).slice(0, 80); }
       }
     } catch (e) { lastError = 'spUserTrades: ' + String(e?.message || e).slice(0, 80); }
     const exit = exitQty > 0 ? exitVal / exitQty : null, L = l.side === 'LONG';

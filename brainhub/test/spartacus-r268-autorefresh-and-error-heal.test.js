@@ -9,7 +9,7 @@ const path = require('node:path');
 const { createSpartacus, writeConfig, SPARTACUS_VERSION } = require('../spartacus');
 
 test('R2544.268 (1) sticky fetchUniverse: TIMEOUT clears automatically after subsequent healthy universe fetch', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.290-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.291-SPARTACUS');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r268-heal-'));
   try {
     writeConfig(root, { commanderScan: true, top3IgnitionEnabled: false, test: true, live: false, enabled: true, jevEnabled: false });
