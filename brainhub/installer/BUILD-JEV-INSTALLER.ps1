@@ -1,8 +1,8 @@
 ﻿param(
     [string]$SourceRoot = 'C:\JEV-Brain\source',
     [string]$OutRoot = 'C:\JEV-Brain\dist-installer',
-    [string]$ReleaseTag = 'R2544.281',
-    [string]$OfficeVersion = '2.5.231-R2544.281-JEV-Brain',
+    [string]$ReleaseTag = 'R2544.282',
+    [string]$OfficeVersion = '2.5.232-R2544.282-JEV-Brain',
     [string]$ApkVersion = '9.5.155',
     [string]$ApkSourceRoot = 'C:\JEV-Brain\apk-source'
 )

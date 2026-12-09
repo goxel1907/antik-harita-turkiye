@@ -272,9 +272,9 @@ test('R2544.257 (5) version identity and root deploy script byte-parity', () => 
   assert.match(SPARTACUS_VERSION, /^R2544\.2[567]\d+-SPARTACUS$/);
   const rootDir = path.join(__dirname, '..');
   const outerRoot = path.join(rootDir, '..', '..');
-  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.281';/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.231-R2544\.281-JEV-Brain/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.281'/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.282';/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.232-R2544\.282-JEV-Brain/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.282'/);
   const html = fs.readFileSync(path.join(rootDir, 'office-dashboard', 'public', 'office.html'), 'utf8');
   assert.match(html, /TESTERE_SOGUMA/);
   assert.match(html, /\+0\.50R\/\+0\.66R/);
@@ -282,6 +282,6 @@ test('R2544.257 (5) version identity and root deploy script byte-parity', () => 
     const repoCopy = fs.readFileSync(path.join(rootDir, 'jev-brain', name), 'utf8');
     const diskCopy = fs.readFileSync(path.join(outerRoot, name), 'utf8');
     assert.equal(repoCopy, diskCopy, name + ' root copy must stay byte-identical to source copy');
-    assert.match(repoCopy, /R2544\.281/);
+    assert.match(repoCopy, /R2544\.282/);
   }
 });

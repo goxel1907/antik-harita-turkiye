@@ -19,16 +19,17 @@ const lesson = k => ({ rounds: 12, youBetter: 7, ruleBetter: 4, ties: 1, youNetU
 
 test('R2544.279 JEV sorusu: her coin bir kez ve anlık verisiyle; AL / SAT / HİÇBİRİ eşit; ders gider; paket 46 kB altında; cevap bacaklara çevrilir', async () => {
   const coins = Array.from({ length: 16 }, (_, i) => coin(i + 1));
-  const { c, seen } = jevWith({ long: { choice: 'C3' }, short: { choice: 'C5' }, long_why: { choice: 'P1' }, short_why: { choice: 'BUY' } });
+  const { c, seen } = jevSeq([{ long: { choice: 'C3' }, short: { choice: 'C5' } }, { long_why: { choice: 'P1', probabilities: { P1: 0.43, BUY: 0.2 } }, short_why: { choice: 'BUY' } }]);
   const r = await c.sovereignSepet({ coins, openLegs: [{ sym: 'C1USDT', side: 'LONG', mode: 'TEST', pnlPct: 0.4, minutes: 7 }], measured: [{ feature: 'GT029', h: 5, n: 98, ic: -0.1, t: -5.2, half1: -0.1, half2: -0.12 }],
     karne: { rule: { canli: { n: 40, net: -9.53 } }, you: {} }, lesson: lesson(5), legUsd: 300 });
-  assert.equal(r.ok, true); assert.equal(r.long, 'C3USDT'); assert.equal(r.short, 'C5USDT'); assert.equal(r.whyLong, 'P1'); assert.equal(r.whyShort, 'BUY'); assert.equal(r.retried, false);
-  const q = seen.body.questions; assert.deepEqual(Object.keys(q.long.criteria), ['NONE', ...coins.map((_, i) => 'C' + (i + 1))]);
-  const rec = seen.body.state.record; assert.equal(new Set(rec.coins.map(x => x.s)).size, rec.coins.length, 'her coin bir kez'); assert.equal(rec.coins.length, 16);
-  assert.equal(rec.coins[0].r6, -15.2); assert.equal(rec.lesson.recentDecisive.length, 5); assert.equal(rec.contract, 'R2544.281_SEPET_JEV');
-  assert.ok(!('BELIRSIZ' in q.long_why.criteria) && !('reason' in q), 'R2544.281: belirsiz seçeneği yok, her bacağın kendi nedeni var');
-  assert.ok(Buffer.byteLength(seen.raw, 'utf8') <= 47000, 'gönderilen istek ' + Buffer.byteLength(seen.raw, 'utf8') + ' bayt'); assert.ok(r.requestBytes <= 47000);
-  const d = seen.body.state.description; assert.match(d, /no quota/); assert.doesNotMatch(d, /NONE is (correct|expected)|most of the time|usually NONE/i, 'JEV yönlendirilmez (kural 0.11)');
+  assert.equal(r.ok, true); assert.equal(r.long, 'C3USDT'); assert.equal(r.short, 'C5USDT'); assert.equal(r.whyLong, 'P1'); assert.equal(r.whyShort, 'BUY'); assert.equal(r.whyLongP, 0.43); assert.equal(r.retried, false); assert.equal(seen.n, 2); assert.equal(r.calls, 2);
+  const q = seen.bodies[0].questions; assert.deepEqual(Object.keys(q), ['long', 'short'], 'R2544.282: ilk turda yalnız coin seçimi'); assert.deepEqual(Object.keys(q.long.criteria), ['NONE', ...coins.map((_, i) => 'C' + (i + 1))]);
+  const rec = seen.bodies[0].state.record; assert.equal(new Set(rec.coins.map(x => x.s)).size, rec.coins.length, 'her coin bir kez'); assert.equal(rec.coins.length, 16);
+  assert.equal(rec.coins[0].r6, -15.2); assert.equal(rec.lesson.recentDecisive.length, 5); assert.equal(rec.contract, 'R2544.282_SEPET_JEV');
+  const q2 = seen.bodies[1].questions; assert.deepEqual(Object.keys(q2), ['long_why', 'short_why']); assert.ok(!('BELIRSIZ' in q2.long_why.criteria) && !('NO_LEG' in q2.long_why.criteria) && !('reason' in q2), 'belirsiz / bacak yok seçeneği yok');
+  assert.match(q2.long_why.instructions, /BUY C3USDT/); assert.match(q2.short_why.instructions, /SELL C5USDT/); assert.deepEqual(seen.bodies[1].state.record.yourChoice, { long: 'C3USDT', short: 'C5USDT' });
+  for (const b of seen.bodies) assert.ok(Buffer.byteLength(JSON.stringify(b), 'utf8') <= 47000, 'gönderilen istek ' + Buffer.byteLength(JSON.stringify(b), 'utf8') + ' bayt'); assert.ok(r.requestBytes <= 47000 && r.whyBytes <= 47000);
+  const d = seen.bodies[0].state.description; assert.match(d, /no quota/); assert.doesNotMatch(d, /NONE is (correct|expected)|most of the time|usually NONE/i, 'JEV yönlendirilmez (kural 0.11)');
 });
 
 test('R2544.279/280 sınır KESİN (47.000 bayt, sistem tavanı 48 kB): büyük ders kırpılır (önce eski dersler); kırpılamayan paket JEV e hiç gitmez', async () => {
@@ -128,23 +129,32 @@ test('R2544.280 motor: fiyat yolu üst üste binmeden (15 + 9 + 12 nokta), son 1
   assert.equal(c0.p1[14], -1, '1 dk önce fiyat 1 bps daha düşüktü'); assert.equal(c0.p5[0], -60); assert.equal(c0.p15[0], -240); assert.ok(Math.abs(c0.buy[14] - 60 / 400) < 0.01);
 });
 
-// ---- R2544.281 her bacağın nedeni (kullanıcı 09.12: "gerekçe belirsiz olamaz, neden niçin olmalı") ----
+// ---- R2544.281/282 her bacağın nedeni (kullanıcı 09.12: "gerekçe belirsiz olamaz, neden niçin olmalı") ----
+// R2544.282: JEV servisi her soruyu ayrı cevaplıyor; neden, seçilen coin adıyla ikinci turda sorulur (R281'de 04:00 turunda iki bacak NO_LEG ile düştü)
 function jevSeq(list) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jev281-')); fs.mkdirSync(path.join(root, 'config')); fs.writeFileSync(path.join(root, 'config', 'jev.json'), JSON.stringify({ enabled: true }));
   const seen = { n: 0, bodies: [] }; const c = createJevClient({ root, apiKey: 'sk-or-v1-' + 'x'.repeat(40), fetchImpl: async (u, o) => { const a = list[Math.min(seen.n, list.length - 1)]; seen.n++; seen.bodies.push(JSON.parse(o.body)); return { ok: true, status: 200, text: async () => JSON.stringify({ answers: a }) }; } });
   return { c, seen };
 }
-test('R2544.281 nedensiz bacak: soru bir kez daha sorulur, nedenli ikinci cevap kabul edilir', async () => {
+test('R2544.282 neden okunamazsa ikinci tur bir kez daha sorulur, nedenli cevap kabul edilir', async () => {
   const coins = Array.from({ length: 6 }, (_, i) => coin(i + 1));
-  const { c, seen } = jevSeq([{ long: { choice: 'C2' }, short: { choice: 'C4' }, long_why: { choice: 'NO_LEG' }, short_why: { choice: 'OI' } },
-    { long: { choice: 'C2' }, short: { choice: 'C4' }, long_why: { choice: 'BUY' }, short_why: { choice: 'OI' } }]);
+  const { c, seen } = jevSeq([{ long: { choice: 'C2' }, short: { choice: 'C4' } }, { long_why: { choice: 'NO_LEG' }, short_why: { choice: 'OI' } }, { long_why: { choice: 'BUY' }, short_why: { choice: 'FUND' } }]);
   const r = await c.sovereignSepet({ coins });
-  assert.equal(seen.n, 2, 'ikinci kez soruldu'); assert.match(seen.bodies[1].state.description, /without naming its decisive fact/);
-  assert.equal(r.ok, true); assert.equal(r.retried, true); assert.equal(r.long, 'C2USDT'); assert.equal(r.short, 'C4USDT'); assert.equal(r.whyLong, 'BUY'); assert.equal(r.whyShort, 'OI'); assert.deepEqual(r.dropped, []);
+  assert.equal(seen.n, 3, 'neden bir kez daha soruldu'); assert.equal(r.ok, true); assert.equal(r.retried, true); assert.equal(r.long, 'C2USDT'); assert.equal(r.short, 'C4USDT');
+  assert.equal(r.whyLong, 'BUY'); assert.equal(r.whyShort, 'OI', 'ilk geçerli neden korunur'); assert.deepEqual(r.dropped, []);
 });
-test('R2544.281 iki kez de nedensizse o bacak açılmaz; nedenli bacak açılır', async () => {
+test('R2544.282 iki kez de nedensizse o bacak açılmaz; nedenli bacak açılır', async () => {
   const coins = Array.from({ length: 6 }, (_, i) => coin(i + 1));
-  const bad = { long: { choice: 'C2' }, short: { choice: 'C4' }, long_why: { choice: 'NO_LEG' }, short_why: { choice: 'BOOK' } };
-  const { c, seen } = jevSeq([bad, bad]); const r = await c.sovereignSepet({ coins });
-  assert.equal(seen.n, 2); assert.equal(r.ok, true); assert.equal(r.long, null, 'nedensiz AL bacağı açılmaz'); assert.equal(r.short, 'C4USDT'); assert.equal(r.whyShort, 'BOOK'); assert.deepEqual(r.dropped, ['LONG']);
+  const { c, seen } = jevSeq([{ long: { choice: 'C2' }, short: { choice: 'C4' } }, { long_why: { choice: '' }, short_why: { choice: 'BOOK' } }]);
+  const r = await c.sovereignSepet({ coins });
+  assert.equal(seen.n, 3); assert.equal(r.ok, true); assert.equal(r.long, null, 'nedensiz AL bacağı açılmaz'); assert.equal(r.short, 'C4USDT'); assert.equal(r.whyShort, 'BOOK'); assert.deepEqual(r.dropped, ['LONG']);
+});
+test('R2544.282 tek bacak: yalnız onun nedeni sorulur; HİÇBİRİ cevabında ikinci tur yok', async () => {
+  const coins = Array.from({ length: 6 }, (_, i) => coin(i + 1));
+  let { c, seen } = jevSeq([{ long: { choice: 'NONE' }, short: { choice: 'C3' } }, { short_why: { choice: 'FUND', probabilities: { FUND: 0.61 } } }]);
+  let r = await c.sovereignSepet({ coins });
+  assert.equal(seen.n, 2); assert.deepEqual(Object.keys(seen.bodies[1].questions), ['short_why']); assert.equal(r.long, null); assert.equal(r.short, 'C3USDT'); assert.equal(r.whyShort, 'FUND'); assert.equal(r.whyShortP, 0.61); assert.deepEqual(r.dropped, []);
+  ({ c, seen } = jevSeq([{ long: { choice: 'NONE' }, short: { choice: 'NONE' } }]));
+  r = await c.sovereignSepet({ coins });
+  assert.equal(seen.n, 1, 'bacak yoksa neden sorulmaz'); assert.equal(r.ok, true); assert.equal(r.long, null); assert.equal(r.short, null); assert.deepEqual(r.dropped, []);
 });
