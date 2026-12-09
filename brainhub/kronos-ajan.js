@@ -5,6 +5,12 @@
 // gölge tahmin satırına (sonuçlanmadıysa) LİDER ajanı "KRONOS" olarak eklenir. Aynı anda tek istek; meşgulse atlanır.
 const fs = require('fs'), path = require('path'), http = require('http'), cp = require('child_process');
 const SURUM = 'R2544.287-KRONOS';
+// R2544.290 (kullanıcı onayı 09.12 "ok"): KRONOS KAPALI. 09.12 gölge karnesinin 49 satırı o anki mumlarla yeniden soruldu:
+// Brier 0,38 (yazı-tura 0,25, JEV 0,25); 4 saate uzatmak ya da yalnız sonuçlanan yolları saymak değiştirmedi (yolların %2'si
+// seviyeye değmiyor, sorun yön ve fazla özgüven). Ajan susar, işlemciyi meşgul etmez; çalışan eski Python servisi bir kez /kapat ile
+// kapatılır. Kurulu dosyalar (C:\JEV-Brain\kronos) silinmez; yeniden açmak için KRONOS_AKTIF = true + ileriye dönük karne.
+const KRONOS_AKTIF = false;
+const KAPALI_NEDEN = 'R2544.290: 49 gölge satırında bilgi taşımadı (Brier 0,38; yazı-tura 0,25)';
 const PY = String.raw`# R2544.287 KRONOS ajanı — yerel yan servis (127.0.0.1). Kullanıcı onayı 09.12: "Kronos: PyTorch ve modeli indir, kur".
 # Model: NeoQuasar/Kronos-small (MIT, rev 901c26c1) + Kronos-Tokenizer-base (MIT, rev 0e011738); kod shiyu-coder/Kronos @67b630e6 (MIT).
 # Ağa çıkmaz (HF_HUB_OFFLINE=1): ağırlıklar C:\JEV-Brain\kronos\models altından okunur.
@@ -107,9 +113,9 @@ async function varsayilanMum(sym, now) {
 }
 function createKronosAjan({ kok = 'C:/JEV-Brain/kronos', port = 8796, spawnFn = cp.spawn, clock = () => Date.now(), timeoutMs = 90000,
   getJson = (yol, ms) => httpJson('GET', port, yol, null, ms), postJson = (yol, body, ms) => httpJson('POST', port, yol, body, ms), kuruluFn = null,
-  fetchBars = varsayilanMum } = {}) {
+  fetchBars = varsayilanMum, aktif = KRONOS_AKTIF } = {}) {
   const py = path.join(kok, 'venv', 'Scripts', 'python.exe'), script = path.join(kok, 'kronos-ajan.py');
-  let child = null, kapaliUntil = 0, mesgul = false, son = null, hata = null, kuruluCache = null, cokus = 0;
+  let child = null, kapaliUntil = 0, mesgul = false, son = null, hata = aktif ? null : 'KAPALI', kuruluCache = null, cokus = 0, eskiKapatildi = false;
   const sayac = { istek: 0, ok: 0, hata: 0, atlandi: 0 };
   function kurulu() {
     if (typeof kuruluFn === 'function') return kuruluFn();
@@ -135,6 +141,10 @@ function createKronosAjan({ kok = 'C:/JEV-Brain/kronos', port = 8796, spawnFn = 
     return false;
   }
   async function tahmin({ sym = null, bars = null, plans = {} } = {}) {
+    if (!aktif) { // R2544.290: susar; önceki sürümden açık kalan yerel servis bir kez kapatılır
+      if (!eskiKapatildi) { eskiKapatildi = true; try { await postJson('/kapat', {}, 1500); } catch {} }
+      return null;
+    }
     sayac.istek++;
     if (mesgul) { sayac.atlandi++; return null; }
     mesgul = true;
@@ -147,8 +157,8 @@ function createKronosAjan({ kok = 'C:/JEV-Brain/kronos', port = 8796, spawnFn = 
       sayac.hata++; hata = (r && r.neden) || 'CEVAP_YOK'; return null;
     } catch { sayac.hata++; hata = 'BAGLANTI'; return null; } finally { mesgul = false; }
   }
-  function durum() { return { surum: SURUM, kok: path.resolve(kok), kurulu: kurulu(), calisiyor: !!child, son, hata, sayac: { ...sayac } }; }
+  function durum() { return { surum: SURUM, aktif, ...(aktif ? {} : { kapaliNeden: KAPALI_NEDEN }), kok: path.resolve(kok), kurulu: kurulu(), calisiyor: !!child, son, hata, sayac: { ...sayac } }; }
   function kapat() { try { if (child) child.kill(); } catch {} child = null; }
   return { tahmin, durum, kapat };
 }
-module.exports = { createKronosAjan, KRONOS_SURUM: SURUM, KRONOS_PY: PY };
+module.exports = { createKronosAjan, KRONOS_SURUM: SURUM, KRONOS_PY: PY, KRONOS_AKTIF, KRONOS_KAPALI_NEDEN: KAPALI_NEDEN };

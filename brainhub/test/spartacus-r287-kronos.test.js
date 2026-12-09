@@ -21,7 +21,7 @@ test('R287 varsayılan klasör C:\JEV-Brain\kronos (ters bölü kaybolmaz); kuru
 
 test('R287 kurulu değilse susar: servis başlatılmaz, null döner', async () => {
   let spawned = 0;
-  const k = createKronosAjan({ kuruluFn: () => false, spawnFn: () => { spawned++; }, getJson: async () => null, postJson: async () => null });
+  const k = createKronosAjan({ aktif: true, kuruluFn: () => false, spawnFn: () => { spawned++; }, getJson: async () => null, postJson: async () => null });
   assert.equal(await k.tahmin({ sym: 'AUSDT', bars: [], plans: {} }), null);
   assert.equal(spawned, 0);
   assert.equal(k.durum().hata, 'KURULU_DEGIL');
@@ -30,7 +30,7 @@ test('R287 kurulu değilse susar: servis başlatılmaz, null döner', async () =
 
 test('R287 servis açıkken tahmin döner; mumu kendisi getirir; plan fiyatları gider', async () => {
   const sent = [];
-  const k = createKronosAjan({ kuruluFn: () => true, spawnFn: () => { throw new Error('olmamalı'); },
+  const k = createKronosAjan({ aktif: true, kuruluFn: () => true, spawnFn: () => { throw new Error('olmamalı'); },
     getJson: async () => ({ ok: true, surum: KRONOS_SURUM }),
     postJson: async (yol, body) => { sent.push({ yol, body }); return { ok: true, ms: 12000, LONG: 0.41, SHORT: 0.33 }; },
     fetchBars: async sym => (assert.equal(sym, 'AUSDT'), Array.from({ length: 128 }, (_, i) => ({ openTime: i * 300e3, open: 1, high: 1.1, low: 0.9, close: 1, volume: 5, quoteVolume: 5 }))) });
@@ -42,7 +42,7 @@ test('R287 servis açıkken tahmin döner; mumu kendisi getirir; plan fiyatları
 
 test('R287 aynı anda tek istek: meşgulken gelen aday atlanır (kuyruk birikmez)', async () => {
   let release; const gate = new Promise(r => { release = r; });
-  const k = createKronosAjan({ kuruluFn: () => true, getJson: async () => ({ ok: true, surum: KRONOS_SURUM }),
+  const k = createKronosAjan({ aktif: true, kuruluFn: () => true, getJson: async () => ({ ok: true, surum: KRONOS_SURUM }),
     postJson: async () => { await gate; return { ok: true, ms: 1, LONG: 0.5, SHORT: 0.5 }; }, fetchBars: async () => [] });
   const a = k.tahmin({ sym: 'AUSDT' });
   await new Promise(r => setImmediate(r));
@@ -54,7 +54,7 @@ test('R287 aynı anda tek istek: meşgulken gelen aday atlanır (kuyruk birikmez
 test('R287 servis yoksa gömülü Python yazılır ve yerel servis başlatılır; eski sürüm kapatılır', async () => {
   const kok = fs.mkdtempSync(path.join(os.tmpdir(), 'kronos-'));
   const calls = [];
-  const k = createKronosAjan({ kok, kuruluFn: () => true, getJson: async () => null, postJson: async () => null,
+  const k = createKronosAjan({ aktif: true, kok, kuruluFn: () => true, getJson: async () => null, postJson: async () => null,
     spawnFn: (exe, args, opt) => { calls.push({ exe, args, opt }); return { on() {}, kill() {} }; } });
   assert.equal(await k.tahmin({ sym: 'AUSDT', bars: [] }), null);
   assert.equal(calls.length, 1);
@@ -63,7 +63,7 @@ test('R287 servis yoksa gömülü Python yazılır ve yerel servis başlatılır
   assert.equal(calls[0].opt.env.HF_HUB_OFFLINE, '1');
   assert.equal(fs.readFileSync(path.join(kok, 'kronos-ajan.py'), 'utf8'), KRONOS_PY);
   const kapat = [];
-  const k2 = createKronosAjan({ kok, kuruluFn: () => true, getJson: async () => ({ ok: true, surum: 'R2544.286-ESKI' }), postJson: async yol => { kapat.push(yol); return { ok: true }; } });
+  const k2 = createKronosAjan({ aktif: true, kok, kuruluFn: () => true, getJson: async () => ({ ok: true, surum: 'R2544.286-ESKI' }), postJson: async yol => { kapat.push(yol); return { ok: true }; } });
   assert.equal(await k2.tahmin({ sym: 'AUSDT', bars: [] }), null);
   assert.deepEqual(kapat, ['/kapat']);
 });

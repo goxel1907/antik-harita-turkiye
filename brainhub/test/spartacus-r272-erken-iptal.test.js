@@ -49,7 +49,7 @@ const book = { bid: 99.99, ask: 100.01, bq: 500, aq: 500 };
 const lotOf = sp => [...sp._test.lots.values()].find(l => l.sym === 'XUSDT');
 
 test('R2544.272 sürüm ve sabit eşikler', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.289-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.290-SPARTACUS');
   assert.equal(ERKEN_IPTAL.cutR, 0.5); assert.equal(ERKEN_IPTAL.favR, 0.2); assert.equal(ERKEN_IPTAL.karneMs, 4 * 3600e3);
 });
 

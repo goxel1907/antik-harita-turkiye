@@ -2546,7 +2546,7 @@ function spTekCati(sp){
     ` • birleşik Brier ${esc(L.birlesikBrier??'—')} • gerçek: LİDER onaylı ${grp('LIDER_ONAY')} / karşı ${grp('LIDER_KARSI')}`:'🧭 LİDER: veri yok';
   // R2544.287 KRONOS ajanı durumu (yerel yan servis)
   const K=sp?.kronos,kh={KURULU_DEGIL:'kurulu değil',BASLIYOR:'açılıyor',SERVIS_KAPANDI:'servis kapandı',BASLAMADI:'başlamadı',BAGLANTI:'bağlantı yok',AZ_MUM:'mum az',YAZILAMADI:'dosya yazılamadı',ESKI_SURUM_KAPATILDI:'eski sürüm kapatıldı'};
-  const kl=K?`🔮 KRONOS: ${K.kurulu?(K.son?`son tahmin ${esc(new Date(K.son.at).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'}))} (${esc(Math.round((K.son.ms||0)/1000))} sn) LONG ${esc(K.son.LONG??'—')} / SHORT ${esc(K.son.SHORT??'—')}`:'bekliyor'):'kurulu değil'}${K.hata?` • ${esc(kh[K.hata]||K.hata)}`:''} • ${esc(K.sayac?.ok??0)} tahmin, ${esc(K.sayac?.atlandi??0)} atlandı`:'';
+  const kl=K&&K.aktif===false?`🔮 KRONOS: KAPALI • ${esc(K.kapaliNeden||'')}`:K?`🔮 KRONOS: ${K.kurulu?(K.son?`son tahmin ${esc(new Date(K.son.at).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'}))} (${esc(Math.round((K.son.ms||0)/1000))} sn) LONG ${esc(K.son.LONG??'—')} / SHORT ${esc(K.son.SHORT??'—')}`:'bekliyor'):'kurulu değil'}${K.hata?` • ${esc(kh[K.hata]||K.hata)}`:''} • ${esc(K.sayac?.ok??0)} tahmin, ${esc(K.sayac?.atlandi??0)} atlandı`:'';
   return `<div class="an-mut" style="margin:6px 0;padding:6px 9px;border-radius:8px;background:rgba(43,214,123,.05);border:1px solid rgba(43,214,123,.25)">${zl}<br>${sl}<br>${ll}${kl?'<br>'+kl:''}</div>`;
 }
 function renderSpartacus(s){
