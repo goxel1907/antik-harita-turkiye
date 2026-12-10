@@ -47,7 +47,7 @@ async function enterZeta(h) {
 }
 
 test('R2544.274 sürüm ve top3FloorLeverage: 10x altı yok, dar stopta yüksek kaldıraç aynen, 10x\'te tasfiye yakınsa null', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.291-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.292-SPARTACUS');
   assert.equal(TOP3_LEV_FLOOR, 10);
   assert.equal(computeTop3MaxSafeLeverage(0.0222), 9, 'eski formül: ZETA gerçek stopu 9x');
   assert.equal(top3FloorLeverage(0.0222), 10, 'yeni: 10x');

@@ -1,4 +1,4 @@
-# JEV-Brain TEST ve CANLI DEPLOY (R2544.291).
+# JEV-Brain TEST ve CANLI DEPLOY (R2544.292).
 #  1) TEST'in YENI GIRISLERI durdurulur (PAUSE_TEST). Acik sanal lotlar KAPATILMAZ: stop/TP emirleri sanal borsada kalir,
 #     yoneticileri calismaya devam eder, o anki durumlari beyne yazilir (kullanici 21.10: "acik pozlari beyine yaz, deploy
 #     sonrasi kapanacagindan garantiye alalim"). Restart boslugu 1 dk mumlardan islenir (kacan stop/TP o fiyattan dolar).
@@ -87,7 +87,7 @@ try {
     if ($wasArmed) {
       if ($enableCommander) {
         $sp = Core-Get '/live/spartacus'
-        if ($sp.version -ne 'R2544.291-SPARTACUS' -or $sp.mode -ne 'LIVE' -or $sp.armed -eq $true -or
+        if ($sp.version -ne 'R2544.292-SPARTACUS' -or $sp.mode -ne 'LIVE' -or $sp.armed -eq $true -or
             $sp.config.enabled -ne $true -or $sp.config.live -ne $true -or $sp.config.jevEnabled -ne $true -or
             $sp.commanderRecoveryBlocked -eq $true -or $sp.commanderInflight -gt 0 -or @($sp.commanderPending | Where-Object { $_ }).Count -gt 0) {
           throw 'SPARTACUS LIVE Komutan kurulumu dogrulanamadi; CANLI yeniden baslatilmadi.'
@@ -98,7 +98,7 @@ try {
       }
       if ($startSpartacus) {
         $sp = Core-Get '/live/spartacus'
-        if ($sp.version -ne 'R2544.291-SPARTACUS' -or $sp.armed -eq $true -or $sp.commanderRecoveryBlocked -eq $true -or $sp.commanderInflight -gt 0) {
+        if ($sp.version -ne 'R2544.292-SPARTACUS' -or $sp.armed -eq $true -or $sp.commanderRecoveryBlocked -eq $true -or $sp.commanderInflight -gt 0) {
           throw 'SPARTACUS yeni surum dogrulanamadi; CANLI baslatilmadi (Office: CANLI BASLAT (SPARTACUS)).'
         }
         # kullanicinin yazili onayi (SPARTACUS): yalniz CANLI anahtari; marj, kaldirac, lot, JEV ayarina dokunulmaz
@@ -118,12 +118,12 @@ try {
       }
       $st = Core-Get '/live/status'
       if ($why -match 'LANES_NONE_SELECTED' -and -not ($r -and $r.ok -eq $true)) {
-        if ($st.runtimeRelease -ne 'R2544.291') { throw "Yeni surum dogrulanamadi (calisan $($st.runtimeRelease)). $restartHint" }
+        if ($st.runtimeRelease -ne 'R2544.292') { throw "Yeni surum dogrulanamadi (calisan $($st.runtimeRelease)). $restartHint" }
         Write-Host "JEV_TEST_DEPLOY_OK surum=$($st.runtimeRelease) mod=$($st.tradingMode.mode) baslatma=$($st.armed) CANLI_HAT_SECILMEDI"
         Write-Host "Kurulum tamam. CANLI hat secili degil (SEPET artik SPARTACUS ajani). Office'te SPARTACUS kartinda 'CANLI BASLAT (SPARTACUS)' dugmesine basin."
         return
       }
-      if ($st.runtimeRelease -ne 'R2544.291' -or $st.tradingMode.mode -ne 'LIVE' -or $st.armed -ne $true) {
+      if ($st.runtimeRelease -ne 'R2544.292' -or $st.tradingMode.mode -ne 'LIVE' -or $st.armed -ne $true) {
         throw "Yeni surum kuruldu ancak CANLI yeniden baslatma dogrulanamadi ($why). $restartHint"
       }
       Write-Host "JEV_TEST_DEPLOY_OK surum=$($st.runtimeRelease) mod=$($st.tradingMode.mode) baslatma=$($st.armed) CANLI_YENIDEN_BASLADI"

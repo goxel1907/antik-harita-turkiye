@@ -2310,13 +2310,14 @@ function spBuildVisualTheater(sp,binWallet){
   const cfg=sp.config||{},tel=sp.telemetry||{},open=Array.isArray(sp.open)?sp.open:[],uni=Array.isArray(sp.universe)?sp.universe:[];
   const t3=sp.top3Arena||{},activeT3=Array.isArray(t3.activeTop3)?t3.activeTop3:[],evg=tel.evGate||{};
   const blk=tel.blocked||{},running=sp.armed===true&&(cfg.live===true||cfg.test===true);
+  const gcAcik=Number(sp.geriCekilme?.ayar?.kR)>0; // R2544.292: geri çekilme girişi varsayılan KAPALI
   const shieldSaved=(tel.institutionalBlocks||0)+(blk.SPARTACUS_MICRO_TRAP_RISK||0)+(blk.SPARTACUS_INSTITUTIONAL_FLOW_CONFLICT||0)+(blk.SPARTACUS_SPREAD_TOO_WIDE||0)+(blk.SPARTACUS_THIN_BOOK||0)+(tel.chopCooldownSkips||0);
   const evBlocked=(evg.evOnly||0)+(evg.confidenceOnly||0)+(evg.both||0);
   const margin=Number(cfg.marginQuote)||15,lev=Number(cfg.leverage)||15;
   const top3Text=activeT3.length?activeT3.map(x=>`${String(x.sym||'').replace(/USDT$/,'')} (+${x.chg24??'?'}%)`).join(', '):'Top-3 hazırlanıyor';
   let story='';
   if(!running){
-    story=`Sistem şu an DURDURULMUŞ durumda. Başlattığınızda 7 dişli sırayla çalışır: önce 1 saniyede en hareketli coinleri bulur, tuzakları eler, yapay zekâ + matematik onayından geçirir, risk tavanına göre kaldıracı otomatik seçer, kâra geçen işlemde stopu kilitleyerek kazancı korur hiç kâr görmeden ters giden işlemi −0,5R'de keser ve girişi kovalamaz, 0,2R geri çekilmeyi bekler.`;
+    story=`Sistem şu an DURDURULMUŞ durumda. Başlattığınızda 7 dişli sırayla çalışır: önce 1 saniyede en hareketli coinleri bulur, tuzakları eler, yapay zekâ + matematik onayından geçirir, risk tavanına göre kaldıracı otomatik seçer, kâra geçen işlemde stopu kilitleyerek kazancı korur hiç kâr görmeden ters giden işlemi −0,5R'de keser ve ${gcAcik?'girişi kovalamaz, 0,2R geri çekilmeyi bekler':'JEV onaylayınca emri hemen gönderir (geri çekilme beklemesi kapalı)'}.`;
   }else if(open.length){
     const o=open[0],sym=String(o.sym||'').replace(/USDT$/,''),phaseTxt={KORUMA:'İlk Koruma Stopunda (ana para sigortalı)',YARI_KORUMA:'Yarı Korumada (zarar %60 azaltıldı)',BASABAS:'Başabaş Kilitli (zarar ihtimali sıfırlandığına yakın)',IZ_SUREN:'İz Süren Kâr Kilidinde (kâr adım adım korunuyor)'}[o.stopPhase||'KORUMA']||o.stopPhase;
     story=`Şu an ${sym} ${o.side} işlemi ${o.leverage??'—'}x kaldıraç ve ${o.marginQuote??margin}$ marjla (${((o.marginQuote||margin)*(o.leverage||lev)).toFixed(0)}$ büyüklük) açık. Pozisyon şu anda ${phaseTxt}; arkada 1 sn canlı tarama açık pozisyonları gözetliyor.`;
@@ -2342,8 +2343,8 @@ function spBuildVisualTheater(sp,binWallet){
     {id:'erken',name:'6. Erken İptal',role:'+0,2R görmeden −0,5R → kapat',color:'#ef4444',spin:'sp-spin-ccw',cls:running?'active guard':'idle',
       plain:'İşlem hiç +0,2R kâr görmeden −0,5R zarara inerse borsadaki −1R stopu beklemeden kapanır. Kesilen her işlemin "kesilmeseydi ne olurdu" karnesi tutulur.',
       stat:(()=>{const e=sp.erkenIptal||{};return `${e.kesilen??0} kesim • ${e.stopOlacakti??0} stop / ${e.hedefeGidecekti??0} hedef${e.bekleyen?` / ${e.bekleyen} bekliyor`:''} • net ${e.cozulen?((e.netEtkiUsd>=0?'+':'')+Number(e.netEtkiUsd||0).toFixed(2)+'$'):'—'}`;})()},
-    {id:'geri',name:'7. Geri Çekilme Girişi',role:'Kovalama yok: 0,2R daha iyi fiyat',color:'#22d3ee',spin:'sp-spin-cw',cls:(sp.geriCekilme?.bekleyen||[]).length?'active guard':(running?'active':'idle'),
-      plain:'JEV onaylasa da hemen girmez; fiyat 0,2R geri çekilirse girer, 5 dakikada gelmezse sinyali atlar. Stop ve hedef yerinde kalır. Her sinyalde 7 farklı ayar gölgede yarışır.',
+    {id:'geri',name:'7. Geri Çekilme Girişi',role:gcAcik?'Kovalama yok: 0,2R daha iyi fiyat':'KAPALI — onaydan sonra hemen giriş (R2544.292)',color:'#22d3ee',spin:'sp-spin-cw',cls:!gcAcik?'idle':((sp.geriCekilme?.bekleyen||[]).length?'active guard':(running?'active':'idle')),
+      plain:gcAcik?'JEV onaylasa da hemen girmez; fiyat 0,2R geri çekilirse girer, 5 dakikada gelmezse sinyali atlar. Stop ve hedef yerinde kalır. Her sinyalde 7 farklı ayar gölgede yarışır.':'Kapalı (kullanıcı kuralı "gecikme yok"): JEV onaylayınca emir hemen gider. 0,25R beklemesi CANLI 23 işlemde −21,94 $ yaptı. Aşağıdaki sayılar eski gölge karnesidir; yeni sinyal eklenmez.',
       stat:(()=>{const g=sp.geriCekilme||{},c=g.sayac||{},b=g.bekleyen||[],e=g.enIyi;return `${c.dolan??0}/${c.kayit??0} doldu${b.length?` • bekliyor: ${b.map(x=>String(x.sym||'').replace(/USDT$/,'')).join(', ')}`:''} • en iyi ayar ${e?`${e.varyant} ${(e.netUsd>=0?'+':'')+Number(e.netUsd).toFixed(2)}$`:'—'}`;})()}
   ];
   const stageHtml=stages.map(st=>`<div class="sp-stage-card ${st.cls}">`+

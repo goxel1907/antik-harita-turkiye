@@ -15,7 +15,7 @@ const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider'); // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.291-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.292-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -87,8 +87,11 @@ const DEFAULT_CFG = {
   scanEverySec: 30,
   manageEverySec: 15,
   cooldownMin: 15,
-  geriCekilmeR: 0.20, // R2544.273: 0 = eski davranış (JEV onayından sonra hemen giriş)
+  // R2544.292 (kullanıcı onayı 09.12, Sistem Kitabı): geri çekilme girişi KAPALI → JEV onayından sonra emir hemen gider.
+  // Neden: kullanıcı kuralı 3 "gecikme yok"; R273 0,25R CANLI 23 işlem −21,94 $ (−0,21R, genel −0,12R). >0 yazılırsa R273 yolu yine çalışır.
+  geriCekilmeR: 0,
   geriCekilmeBeklemeSn: 300,
+  geriCekilme292: true, // R2544.292 göç işareti: bu işaret olmayan (R292 öncesi) ayar dosyasındaki geriCekilmeR bir kez 0'a çekilir
   // R2544.284 (kullanıcı 09.12: tek çatı SPARTACUS): tek CANLI zarar sınırı; CANLI anahtarı açıldığı andan itibaren sayılır
   liveLossLimitUsd: 30, liveAt: null, lossHitAt: null, lossHitUsd: null
 };
@@ -112,7 +115,7 @@ function erkenIptalGerekli(l, now = Date.now()) {
 // girilmez; giriş fiyatından 0,2R daha iyi fiyata (LONG aşağı, SHORT yukarı) gelinirse girilir, 5 dk'da gelmezse sinyal atlanır.
 // Stop ve hedef MUTLAK fiyatlarında kalır (risk küçülür, hedef uzar). Ölçüm (210 gerçek işlem, giriş dakikası hariç 1 dk yol):
 // hemen −109,7 $ → 0,15R −48,6 / 0,20R +9,8 / 0,25R +18,8 / 0,30R −18,9 $ (5 dk); her üçte birde iyileşme. Örneklem içi → her sinyalde
-// bütün varyantlar gölgede yarışır (geri-cekilme-karne.json), canlıyı yalnız ayar (cfg.geriCekilmeR / geriCekilmeBeklemeSn, varsayılan 0,20R / 300 sn) yürütür; 0 = eski hemen giriş.
+// bütün varyantlar gölgede yarışır (geri-cekilme-karne.json), canlıyı yalnız ayar (cfg.geriCekilmeR / geriCekilmeBeklemeSn) yürütür; 0 = hemen giriş. R2544.292'den beri varsayılan 0 (KAPALI).
 const GERI_CEKILME = { kR: 0.20, waitMs: 300e3, karneMs: 4 * 3600e3, karneCheckMs: 300e3, karneKeep: 400,
   varyantlar: [[0, 0], [0.10, 300e3], [0.15, 300e3], [0.20, 300e3], [0.25, 300e3], [0.30, 300e3], [0.20, 900e3], [0.30, 900e3]] };
 const GECICI_ENGEL = new Set(['SPARTACUS_SPREAD_TOO_WIDE', 'SPARTACUS_THIN_BOOK', 'SPARTACUS_FRESH_BOOK_MISSING', 'SPARTACUS_PRICE_DRIFT_STALE', 'SPARTACUS_LIMIT_UNFILLED']);
@@ -241,8 +244,10 @@ function normalizeConfig(raw = {}) {
     scanEverySec: Math.round(clamp(finite(c.scanEverySec) ?? DEFAULT_CFG.scanEverySec, 15, 300)),
     manageEverySec: Math.round(clamp(finite(c.manageEverySec) ?? DEFAULT_CFG.manageEverySec, 5, 60)),
     cooldownMin: Math.round(clamp(finite(c.cooldownMin) ?? DEFAULT_CFG.cooldownMin, 1, 120)),
-    geriCekilmeR: Math.round(clamp(finite(c.geriCekilmeR) ?? DEFAULT_CFG.geriCekilmeR, 0, 0.5) * 100) / 100,
+    // R2544.292: R292 öncesi dosya (işaretsiz) → kayıtlı değer ne olursa olsun 0 (canlıda 0,25 idi); işaretli dosyada yazılan değer korunur
+    geriCekilmeR: c.geriCekilme292 === true ? Math.round(clamp(finite(c.geriCekilmeR) ?? DEFAULT_CFG.geriCekilmeR, 0, 0.5) * 100) / 100 : 0,
     geriCekilmeBeklemeSn: Math.round(clamp(finite(c.geriCekilmeBeklemeSn) ?? DEFAULT_CFG.geriCekilmeBeklemeSn, 30, 1800)),
+    geriCekilme292: true,
     liveLossLimitUsd: Math.round(clamp(finite(c.liveLossLimitUsd) ?? DEFAULT_CFG.liveLossLimitUsd, 5, 1000) * 100) / 100,
     liveAt: isoOrNull(c.liveAt), lossHitAt: isoOrNull(c.lossHitAt), lossHitUsd: c.lossHitUsd == null ? null : finite(c.lossHitUsd)
   };
@@ -2671,6 +2676,9 @@ function createSpartacus({
   const openFile = dir ? path.join(dir, 'spartacus-open.json') : null;
   const pendingFile = dir ? path.join(dir, 'commander-pending.json') : null;
   let cfg = readConfig(root);
+  // R2544.292: kurulumdan sonraki ilk açılışta R292 öncesi ayar dosyası (geriCekilmeR 0,25, işaretsiz) diske 0 + işaret olarak bir kez yazılır.
+  // Yalnız normalleştirilmiş mevcut ayar yazılır: CANLI/TEST anahtarı, marj, kaldıraç ve liveAt aynen kalır. Dosya yoksa oluşturulmaz.
+  try { const raw = JSON.parse(fs.readFileSync(cfgFile(root), 'utf8').replace(/^﻿/, '')); if (raw && typeof raw === 'object' && raw.geriCekilme292 !== true) cfg = writeConfig(root, {}); } catch {}
   const brain = createSpartacusBrain({ dataDir, clock });
   const lider = createLider({ dataDir, clock }); // R2544.285
   // R2544.289 STOP karnesi (kullanıcı onayı 09.12): planın stop türüyle açılmış GERÇEK CANLI işlemler, canlı çıkışla (kural 00). Kanıttır, süzgeç değildir.
