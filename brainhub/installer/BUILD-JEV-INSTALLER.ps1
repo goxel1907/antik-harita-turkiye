@@ -203,7 +203,9 @@ $sysTxt = Get-Content -LiteralPath (Join-Path $instDir 'PC-SISTEM-GEREKSINIMLERI
 $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
 if (-not (Test-Path -LiteralPath $iscc)) { throw "Inno Setup ISCC.exe bulunamadi: $iscc" }
 $iss = Join-Path $instDir 'jev-brain-setup.iss'
-& $iscc "/DReleaseTag=$ReleaseTag" "/DOutputDir=$clientOutDir" "/DStagingDir=$staging" "/DOutputExeName=JEV-Brain-Kurulum-$ReleaseTag" $iss
+if ($OfficeVersion -notmatch '^(\d+\.\d+\.\d+)-' -or $ReleaseTag -notmatch '^R\d+\.\d+$') { throw 'Installer version identity invalid' }
+$installerVersion = ([regex]::Match($OfficeVersion, '^\d+\.\d+\.\d+').Value) + '.' + ($ReleaseTag.Split('.')[-1])
+& $iscc "/DReleaseTag=$ReleaseTag" "/DAppVersion=$installerVersion" "/DOutputDir=$clientOutDir" "/DStagingDir=$staging" "/DOutputExeName=JEV-Brain-Kurulum-$ReleaseTag" $iss
 if ($LASTEXITCODE -ne 0) { throw "ISCC.exe derleme hatasi (exit $LASTEXITCODE)" }
 
 Remove-Item -LiteralPath (Join-Path $instDir 'stage-license-bom.txt'), (Join-Path $instDir 'stage-sysreq-bom.txt') -Force -ErrorAction SilentlyContinue
