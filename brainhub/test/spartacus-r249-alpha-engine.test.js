@@ -195,7 +195,7 @@ test('R2544.249 Cont-Stoikov Microprice sets 2..8 bps IOC cap and Shadow Barrier
       plans: [{ side: 'LONG', px: 100, stopPx: 99 }],
       forecasts: { LONG: 0.49 }, decision: 'WAIT', oppScore: 66
     });
-    store.resolveWithBars('SOLUSDT', [{ openTime: t0 + 1000, closeTime: t0 + 300000, open: 100, high: i < 5 ? 101.2 : 100.3, low: i < 5 ? 99.6 : 98.8, close: 100 }]);
+    store.resolveWithBars('SOLUSDT', [{ openTime: t0, closeTime: t0 + 299999, open: 100, high: i < 5 ? 101.2 : 100.3, low: i < 5 ? 99.6 : 98.8, close: 100 }]);
   }
   const cal = store.calibrationSummary();
   assert.equal(cal.samples, 8);

@@ -2257,6 +2257,7 @@ const SP_SKIP_TR={SPARTACUS_SPREAD_TOO_WIDE:'spread geniş',SPARTACUS_THIN_BOOK:
 function spSkipTr(s){if(!s)return '';const k=String(s);if(k.startsWith('DUVAR_YAKIN'))return k.replace('DUVAR_YAKIN','duvar yakın');return SP_SKIP_TR[k]||k;}
 function spDurTr(sec){const s=Math.max(0,Math.round(Number(sec)||0));if(s<60)return s+' sn';const m=Math.floor(s/60),r=s%60;if(m<60)return m+' dk'+(r?' '+r+' sn':'');return Math.floor(m/60)+' sa '+(m%60)+' dk';}
 function spFmtPx(v){const n=Number(v);if(!Number.isFinite(n)||n===0)return '—';const a=Math.abs(n);const d=a<0.01?6:a<1?5:a<10?4:a<1000?3:2;return Number(n.toFixed(d)).toString();}
+function formatConfidencePct(value){if(value==null||value==='')return '—';const n=Number(value);return Number.isFinite(n)?String(Math.round(n*100)):'—';}
 const SP_TV={sym:'',tf:'15m',mode:'annotated',z:1,x:0,y:0,lastUrl:'',loadedUrl:'',lastAt:0,loading:false,seq:0,userPicked:false};
 function spFmtUsd(v){if(v==null||v==='')return '—';const n=Number(v);if(!Number.isFinite(n))return '—';const c=n>0?'an-pos':n<0?'an-neg':'';return `<span class="${c}">${n>0?'+':''}${n.toFixed(2)} $</span>`;}
 function spFmtR(v){if(v==null||v==='')return '—';const n=Number(v);if(!Number.isFinite(n))return '—';const c=n>0?'an-pos':n<0?'an-neg':'';return `<span class="${c}">${n>0?'+':''}${n.toFixed(2)}R</span>`;}
@@ -2758,13 +2759,13 @@ function renderSpartacus(s){
     const detail=d.detail||{},side=d.side||detail.side,setup=d.setup||detail.setup,ev=d.evR??detail.evR;
     const gates=[];
     if(detail.evFail) gates.push('EV, '+evText(detail.minEv)+' eşiğinin altında');
-    if(detail.confFail) gates.push('JEV güven puanı %'+Math.round(detail.confidence*100)+' < %'+Math.round(detail.minConfidence*100));
+    if(detail.confFail) gates.push('JEV güven puanı %'+formatConfidencePct(detail.confidence)+' < %'+formatConfidencePct(detail.minConfidence));
     const reason=gates.length?gates.join(' • '):(detail.why||SP_SKIP_TR[d.reason]||d.reason||d.jev||'');
     const action=d.action==='SKIP'?'Elendi':d.action==='OPEN'?'Açıldı':d.action||'—';
     return `<tr><td>${esc(fmtTime(d.at))}</td><td><b>${esc(String(d.sym||'').replace(/USDT$/,''))}</b></td><td>${side?`<span class="pill ${esc(side)}">${esc(side)}</span>`:'—'}</td><td>${esc(SP_SETUP_TR[setup]||setup||'—')}</td><td><b>${esc(action)}</b>${ev!=null?`<br><span class="an-mut">EV ${esc(evText(ev))}</span>`:''}</td><td style="text-align:left;white-space:normal;overflow-wrap:anywhere">${esc(reason)}</td></tr>`;
   }).join('');
   const evGate=tel.evGate,edge=sp.evCalibration;
-  const evSummary=evGate&&edge?`<div class="an-mut">Kapalı 15 dk yapı • Stratejik karar JEV • Aktif EV tabanı ${esc(evText(edge.minEvR))} • Güven %${Math.round(edge.minConfidence*100)}<br>JEV giriş çağrısı ${tel.jevEntryCalls??'—'} • Kapıyı geçen ${evGate.passed} • Açılan ${tel.entriesOpened} • EV/güven engeli ${evGate.evOnly+evGate.confidenceOnly+evGate.both}</div>`:'';
+  const evSummary=evGate&&edge?`<div class="an-mut">Kapalı 15 dk yapı • Stratejik karar JEV • Aktif EV tabanı ${esc(evText(edge.minEvR))} • Güven %${formatConfidencePct(edge.minConfidence)}<br>JEV giriş çağrısı ${tel.jevEntryCalls??'—'} • Kapıyı geçen ${evGate.passed} • Açılan ${tel.entriesOpened} • EV/güven engeli ${evGate.evOnly+evGate.confidenceOnly+evGate.both}</div>`:'';
   const decBox=`<div class="an-box"><h4>🧭 Son Tarama, EV Kapısı &amp; JEV Kararları</h4>${evSummary}<table><tr><th>saat</th><th>coin</th><th>yön</th><th>kurulum</th><th>karar</th><th style="text-align:left">neden / gerekçe</th></tr>${decs||'<tr><td colspan="6" class="an-mut">Henüz karar yok.</td></tr>'}</table></div>`;
   const autos=(sp.recentAutopsies||[]).slice(0,8).map(a=>`<tr><td>${esc(fmtTime(Date.parse(a.at)))}</td><td><b>${esc(String(a.sym||'').replace(/USDT$/,''))}</b></td><td><span class="pill ${esc(a.side)}">${esc(a.side)}</span></td><td>${esc(a.mode||'')}</td><td>${esc(SP_WHY_TR[a.why]||a.why||'')}</td><td>${spFmtUsd(a.netUsd)} (${spFmtR(a.rMultiple)})</td><td style="text-align:left">${esc(a.autopsyTr||'')}</td></tr>`).join('');
   const autoBox=`<div class="an-box sp-full"><h4>🔬 Birleşik Beyin Otopsileri — Her Kapanan İşlemden Çıkan Ders</h4><table><tr><th>saat</th><th>coin</th><th>yön</th><th>kip</th><th>çıkış</th><th>sonuç</th><th style="text-align:left">otopsi dersi</th></tr>${autos||'<tr><td colspan="7" class="an-mut">Henüz kapanan SPARTACUS işlemi yok — ilk kapanışta otopsi burada oluşur.</td></tr>'}</table></div>`;

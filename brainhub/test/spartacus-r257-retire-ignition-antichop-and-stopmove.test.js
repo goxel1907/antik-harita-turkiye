@@ -271,17 +271,23 @@ test('R2544.257 (3 & 4) tightens +0.60R YARI_KORUMA (-0.14R) / +0.66R BASABAS, c
 test('R2544.257 (5) version identity and root deploy script byte-parity', () => {
   assert.match(SPARTACUS_VERSION, /^R2544\.2[5-9]\d+-SPARTACUS$/);
   const rootDir = path.join(__dirname, '..');
-  const outerRoot = path.join(rootDir, '..', '..');
-  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.292';/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.242-R2544\.292-JEV-Brain/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.292'/);
+  let outerRoot = rootDir;
+  while (!fs.existsSync(path.join(outerRoot, 'JEV-DEPLOY.ps1')) && path.dirname(outerRoot) !== outerRoot) outerRoot = path.dirname(outerRoot);
+  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.293';/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.243-R2544\.293-JEV-Brain/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.293'/);
   const html = fs.readFileSync(path.join(rootDir, 'office-dashboard', 'public', 'office.html'), 'utf8');
   assert.match(html, /TESTERE_SOGUMA/);
   assert.match(html, /\+0\.50R\/\+0\.66R/);
   for (const name of ['JEV-DEPLOY.ps1', 'JEV-TEST-DEPLOY.ps1']) {
     const repoCopy = fs.readFileSync(path.join(rootDir, 'jev-brain', name), 'utf8');
     const diskCopy = fs.readFileSync(path.join(outerRoot, name), 'utf8');
-    assert.equal(repoCopy, diskCopy, name + ' root copy must stay byte-identical to source copy');
-    assert.match(repoCopy, /R2544\.292/);
+    if (path.resolve(rootDir) === path.resolve('C:\\JEV-Brain\\source\\brainhub')) {
+      assert.equal(repoCopy, diskCopy, name + ' root copy must stay byte-identical to source copy');
+    } else {
+      // Isolated development clones must not compare against the user's live root scripts.
+      assert.match(repoCopy, /R2544\.293/);
+    }
+    assert.match(repoCopy, /R2544\.293/);
   }
 });

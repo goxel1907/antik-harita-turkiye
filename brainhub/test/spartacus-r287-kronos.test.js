@@ -77,7 +77,7 @@ test('R287 gölge depo: KRONOS tahmini sonuç gelmeden satıra eklenir, sonuçla
     forecasts: { LONG: 0.6, SHORT: 0.4 }, agents: { LONG: { JEV: 0.6 }, SHORT: { JEV: 0.4 } } });
   assert.equal(st.addAgentP('AUSDT', t0, 'KRONOS', { LONG: 0.7, SHORT: 0.2 }), 2);
   assert.equal(st.addAgentP('BUSDT', t0, 'KRONOS', { LONG: 0.7 }), 0, 'satır yoksa eklenmez');
-  st.resolveWithBars('AUSDT', [{ closeTime: t0 + 300e3, open: 100, high: 101.2, low: 99.6, close: 101 }]);
+  st.resolveWithBars('AUSDT', [{ openTime: t0, closeTime: t0 + 300e3 - 1, open: 100, high: 101.2, low: 99.6, close: 101 }]);
   assert.deepEqual(seen.find(r => r.side === 'LONG').agentP, { JEV: 0.6, KRONOS: 0.7 });
   assert.equal(st.addAgentP('AUSDT', t0, 'KRONOS', { LONG: 0.1 }), 0, 'sonuçlanmış satıra sonradan eklenmez');
 });

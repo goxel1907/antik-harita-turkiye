@@ -569,14 +569,20 @@ function entryGateEvidence(features={},signal={}){
 const ENTRY_INFERENCE_NOTE='record.entryFeatures carries the computed entry observations actually available for THIS signal: ind = volume/liquidity indicators, entryContext = entry-time candle/BTC context, experience = measured lane inference, similar = matched past entries, brain = nearest measured cases, ruleFlags = warnings from the configured rule. Null or ok=false means unavailable, never confirmation. These are advisory evidence, not additional rules. record.proposedPlan gives the numerical plan at the stated reference price, not a promised fill; execution later recalculates at the current quote and enforces exchange safety. laneExperience is measured history, not the current market. Judge the current signal and chart; neither historical losses nor a 24h rise alone proves this particular entry is late.';
 // Local audit only: the exact prepared entry body, never HTTP headers or credentials.
 // Each distinct prepared entry body has its own identity. Prepared/blocked/attempted states stay separate. No model calls or orders are made here.
-function saveEntryTrace(root,prepared,{trace=null,at,reply=null,parentId,status,attempts=0}={}){
+function saveEntryTrace(root,prepared,{trace=null,at,reply=null,parentId,status,attempts=0,auditTiming=null}={}){
   const record=prepared?.body?.state?.record;
   if(record?.contract==='R2544.232_SPARTACUS_MANAGE')return saveManagementTrace(root,prepared,{trace,at,reply,parentId,status,attempts});
   if(!ENTRY_GATE_CONTRACTS.has(record?.contract))return null;
   const requestId=trace?.requestId||crypto.randomUUID(),relativeFile=path.join('logs','entry-decisions',requestId+'.json');
+  const timingSource=auditTiming??trace?.auditTiming;
+  const safeTiming=timingSource&&typeof timingSource==='object'?Object.fromEntries(
+    ['marketFetchMs','candidateBuildMs','optionalEvidenceMs','queueToJevMs','freshEvidenceMs','packMs','providerMs']
+      .filter(k=>Number.isFinite(timingSource[k])&&timingSource[k]>=0&&timingSource[k]<=600000)
+      .map(k=>[k,Math.round(timingSource[k])])):null;
   const meta={requestId,requestHash:crypto.createHash('sha256').update(prepared.serialized).digest('hex'),
     symbol:record.symbol,contract:record.contract,bytes:prepared.diagnostics.bytes,relativeFile,recorded:false,
-    at:trace?.at||at,parentId:parentId??trace?.parentId??null,status:status||trace?.status||(!prepared.ok?'PREFLIGHT_BLOCKED':'PREPARED')};
+    at:trace?.at||at,parentId:parentId??trace?.parentId??null,status:status||trace?.status||(!prepared.ok?'PREFLIGHT_BLOCKED':'PREPARED'),
+    ...(safeTiming?{auditTiming:safeTiming}:{})};
   try{
     const file=path.join(root,relativeFile);fs.mkdirSync(path.dirname(file),{recursive:true});
     const doc={version:'R2544.194_ENTRY_WIRE',...meta,recorded:true,attempts,
@@ -1660,7 +1666,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       return {...localStatus(),reachable:false,reason:'OPENROUTER_KEY_CHECK_ERROR',detail:String(e?.message||e).slice(0,240)};
     }
   }
-  async function primaryDecisions(body,{reserve=true}={}){
+  async function primaryDecisions(body,{reserve=true,auditTiming=null}={}){
     if(!configured)return {ok:false,configured:false,required:false,reason:'OPENROUTER_NOT_CONFIGURED'};
     if(creditBlockedUntil>clock())return {ok:false,configured:true,required:true,called:false,attempted:false,
       reason:'JEV_CREDIT_COOLDOWN',httpStatus:402,budget:budgetStatus()};
@@ -1670,7 +1676,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     const originalBody=body;
     let prepared=prepareDecisionRequest(body);
     let requestSize=prepared.diagnostics;
-    let entryTrace=saveEntryTrace(root,prepared,{at:new Date(clock()).toISOString()});
+    let entryTrace=saveEntryTrace(root,prepared,{at:new Date(clock()).toISOString(),auditTiming});
     // Metadata only: no market payload, account details, keys or response text.
     try{fs.mkdirSync(path.join(root,'logs'),{recursive:true});
       fs.appendFileSync(path.join(root,'logs','jev-request-size.log'),JSON.stringify({at:new Date(clock()).toISOString(),...requestSize,blocked:!prepared.ok})+'\n','utf8');
@@ -1718,7 +1724,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
           if(!r)throw lastError||new Error('JEV_DECISION_NO_RESPONSE');
         }
       }
-      if(entryTrace)entryTrace=saveEntryTrace(root,prepared,{trace:entryTrace,status:'REPLIED',attempts,reply:{ok:r.ok,httpStatus:r.status,at:new Date(clock()).toISOString(),answers:r.ok?(r.data?.answers||null):null}});
+      if(entryTrace)entryTrace=saveEntryTrace(root,prepared,{trace:entryTrace,status:'REPLIED',attempts,reply:{ok:r.ok,httpStatus:r.status,at:new Date(clock()).toISOString(),answers:r.ok?(r.data?.answers||null):null},auditTiming:{...entryTrace.auditTiming,providerMs:clock()-started}});
       if(!r.ok){
         if(reserve)settleBudget(reservation,Number(r.status)===402?0:cfg.reservePerCallUsd);
         const pe=noteProviderError(r.status,r.data);
@@ -2500,6 +2506,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
   }
   // R2544.221 SPARTACUS V2 — Tek Ana Beyin giriş + TypeSafe p(+1R) olasılık/EV kapısı + canlı grafikli aktif pozisyon yönetimi (< 44 kB)
   async function sovereignSpartacusEntry({sym,candidate,book=null,goxel=null,microstructure=null,liquidations=null,derivatives=null,committee=null,brain=null,knowledge=[],userSettings=null,evCalibration=null,evidenceTiming=null}={}){
+    const packStartedAt=clock();
     if(!configured)return {ok:false,configured:false,called:false,reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
     if(!sym||!candidate||!['LONG','SHORT'].includes(candidate.side))return {ok:false,called:false,reason:'SPARTACUS_INPUT_INVALID'};
     const L=candidate.side==='LONG';
@@ -2515,6 +2522,9 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       calibration:'Estimate p_1r honestly for touching +1R before the structural stop within 4 hours. The engine enforces its own fee-adjusted EV and confidence floors.'+
         (evCalibration?' EV = p_1r * '+evCalibration.winR+' - (1 - p_1r) - feeR. Minimum EV: '+evCalibration.minEvR+'R. Minimum decision confidence: '+evCalibration.minConfidence+'.':'')
     };
+    const auditTiming=evidenceTiming?.auditTiming??null;
+    const modelEvidenceTiming=evidenceTiming&&typeof evidenceTiming==='object'?{...evidenceTiming}:{};
+    delete modelEvidenceTiming.auditTiming;
     const state={description:'JEV SPARTACUS: you are the sole strategic decision maker for '+sym+' '+candidate.side+' '+candidate.setup+'. Primary timeframe is the last closed 15m candle. '+
       'Read the chart, 15m candle/range/stop, opposing liquidity, 5m/15m relative volume, fresh bid/ask, derivatives, L2/order flow and actual liquidations. Goxel and committee votes are observational input even when unanimous. Daily rank is discovery metadata. '+
       'Use evidenceTiming.frames to check the latest closed candle against the expected close. A forming candle is a timestamped observation for timing and risk, never a closed 15m confirmation. Use probabilityAnchor for the prospective execution geometry and candidate.px for the original scan reference. The candidate stop and levels describe the structure observed at scan time. '+
@@ -2522,7 +2532,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       'APPROVE only when current 15m structure, price, room and fee-adjusted probability justify entry. REJECT on concrete invalidation, execution risk, unresolved evidence or negative EV. '+
       'CRITICAL: Missing/warming optional telemetry (microstructure warming, 0 recent observed liquidation prints, empty brain history n=0, or null committee) is NEUTRAL — NEVER reject solely because optional fields are warming. Public L2 heuristics do not prove market-maker identity. '+
       'Respect userSettings.entryMode and userSettings.leverage unless structure clearly favors the other option. Never widen stop.',
-      record:{contract:'R2544.232_SPARTACUS_ENTRY',ownerTF:'15m',sym,candidate,tp1R,probabilityAnchor,edgeGuide,evidenceTiming,book,derivatives,goxel,microstructure,liquidations,committee,brain,knowledge:(Array.isArray(knowledge)?knowledge:[]).slice(0,6),userSettings}};
+      record:{contract:'R2544.232_SPARTACUS_ENTRY',ownerTF:'15m',sym,candidate,tp1R,probabilityAnchor,edgeGuide,evidenceTiming:modelEvidenceTiming,book,derivatives,goxel,microstructure,liquidations,committee,brain,knowledge:(Array.isArray(knowledge)?knowledge:[]).slice(0,6),userSettings}};
     const questions={
       decision:{type:'choice',instructions:sym+' '+candidate.side+' ('+candidate.setup+', stop '+((candidate.stopPct||0)*100).toFixed(2)+'%, nextLiq '+(candidate.nextLiqR!=null?candidate.nextLiqR+'R':'open')+', bias 15m='+candidate.bias?.m15+' 1h='+candidate.bias?.h1+'): APPROVE or REJECT?',
         criteria:{APPROVE:'Approve entry: clean structural setup with positive EV after fees and no concrete disqualifier.',REJECT:'Reject entry: concrete structural contradiction, trap risk, severe HTF opposition, or negative EV.'}},
@@ -2533,7 +2543,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       leverage:{type:'choice',instructions:'If approved, leverage (bounded by userSettings.leverage and liquidation safety)?',
         criteria:{LEV_USER:'Use user configured leverage (bounded by liquidation safety).',LEV_10:'10x',LEV_15:'15x',LEV_20:'20x',LEV_25:'25x'}}
     };
-    const out=await decisions({model:cfg.model,state,questions},{reserve:true});
+    const out=await decisions({model:cfg.model,state,questions},{reserve:true,auditTiming:{...(auditTiming||{}),packMs:Math.max(0,clock()-packStartedAt)}});
     const requestBytes=out.requestSize?.bytes??null;
     if(!out.ok)return {ok:false,called:out.called!==false,reason:out.reason||'JEV_FAILED',requestBytes,budget:out.budget};
     const a=out.data?.answers||{},dec=String(choiceValue(a.decision)||'').toUpperCase();
@@ -2546,7 +2556,8 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     const defaultStyle=userSettings?.entryMode==='MARKET'?'MARKET_NOW':'SMART_LIMIT';
     return {ok:true,called:true,decision:dec,p1R,confidence,entryStyle:['SMART_LIMIT','MARKET_NOW'].includes(stChoice)?stChoice:defaultStyle,leverage:lv?Number(lv[1]):null,requestBytes,costUsd:out.costUsd,durationMs:out.durationMs,budget:out.budget};
   }
-  async function sovereignSpartacusCommander({sym,plans=[],evidence=null,coreMarketPacket=null}={}){
+  async function sovereignSpartacusCommander({sym,plans=[],evidence=null,coreMarketPacket=null,auditTiming=null}={}){
+    const packStartedAt=clock();
     if(!configured)return {ok:false,called:false,reason:cfg.enabled?'JEV_KEY_UNAVAILABLE':'OPENROUTER_NOT_CONFIGURED'};
     const choices={WAIT:'Wait if the current market offers no justified entry. Give the main evidence family.'};
     const questions={};
@@ -2584,7 +2595,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       model:cfg.model,state,
       questions:{decision:{type:'choice',instructions:'Select the best action now for '+sym+'.',criteria:choices},
         ...questions,reason:{type:'choice',instructions:'What is the decisive evidence family?',criteria:reasons}}
-    },{reserve:true});
+    },{reserve:true,auditTiming:{...(auditTiming||{}),packMs:Math.max(0,clock()-packStartedAt)}});
     const result={called:out.called!==false,requestBytes:out.requestSize?.bytes??null,entryTrace:out.entryTrace??null};
     if(!out.ok||out.decisionOwner==='COMMITTEE')return {...result,ok:false,reason:out.reason||'SPARTACUS_COMMANDER_NO_JEV'};
     const a=out.data?.answers||{};

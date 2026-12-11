@@ -15,7 +15,7 @@ const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider'); // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.292-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.293-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -2080,6 +2080,7 @@ function createShadowAndRegretStore({ dataDir = null, clock = () => Date.now(), 
       shadows.push({
         id, sym, side, closedAt, at: packedAt, px: plan.px, stopPx: plan.stopPx, tp1R,
         p1R: r4(p1R), decision, oppScore, deadlineAt: packedAt + 4 * 3600e3, resolved: false, hit1R: null,
+        labelVersion: 2, labelStatus: 'PENDING',
         ...(agents && agents[side] && typeof agents[side] === 'object' ? { agentP: agents[side] } : {}), // R2544.285 LİDER: her ajanın bu yön için tahmini
         ...(plan.stopBasis ? { stopBasis: plan.stopBasis } : {}) // R2544.289 STOP ajanı: planın stop türü
       });
@@ -2130,18 +2131,44 @@ function createShadowAndRegretStore({ dataDir = null, clock = () => Date.now(), 
     const latestClose = finite(bars.at(-1)?.closeTime) || 0;
     let sChanged = 0, rChanged = 0;
     for (const row of shadows) {
-      if (row.resolved || row.sym !== s) continue;
+      if (row.resolved || row.sym !== s || row.labelVersion !== 2) continue;
       const long = row.side === 'LONG';
-      let done = false, hit1R = false;
-      for (const c of bars) {
-        if (!(c?.closeTime > row.at && c.closeTime <= row.deadlineAt)) continue;
+      let status = null, hit1R = null, previousOpen = null;
+      const first = bars.findIndex(c => Number.isFinite(c?.openTime) && Number.isFinite(c?.closeTime)
+        && c.openTime <= row.at && c.closeTime >= row.at);
+      if (first < 0) continue;
+      for (let i = first; i < bars.length; i++) {
+        const c = bars[i];
+        if (!Number.isFinite(c?.openTime) || !Number.isFinite(c?.closeTime)) { status = 'UNKNOWN_BAD_BAR'; break; }
+        if (c.openTime > row.deadlineAt) break;
+        if (previousOpen !== null && c.openTime !== previousOpen + 300000) { status = 'UNKNOWN_DATA_GAP'; break; }
+        previousOpen = c.openTime;
+        if (i === first && c.openTime < row.at) {
+          const partialStop = long ? c.low <= row.stopPx : c.high >= row.stopPx;
+          const partialTarget = long ? c.high >= row.tp1R : c.low <= row.tp1R;
+          if (partialStop || partialTarget) { status = 'UNKNOWN_PARTIAL_CANDLE'; break; }
+          continue;
+        }
+        if (c.closeTime <= row.at || c.openTime >= row.deadlineAt) continue;
+        // The 4h boundary may cut through a 5m bar. If that bar touches either
+        // barrier, OHLC cannot prove whether it happened before the horizon.
+        if (c.openTime < row.deadlineAt && c.closeTime > row.deadlineAt) {
+          const horizonStop = long ? c.low <= row.stopPx : c.high >= row.stopPx;
+          const horizonTarget = long ? c.high >= row.tp1R : c.low <= row.tp1R;
+          if (horizonStop || horizonTarget) { status = 'UNKNOWN_PARTIAL_HORIZON'; break; }
+          continue;
+        }
         const hitStop = long ? c.low <= row.stopPx : c.high >= row.stopPx;
         const hitTarget = long ? c.high >= row.tp1R : c.low <= row.tp1R;
-        if (hitStop) { done = true; hit1R = false; break; }
-        if (hitTarget) { done = true; hit1R = true; break; }
+        if (hitStop && hitTarget) { status = 'UNKNOWN_INTRABAR_ORDER'; break; }
+        if (hitStop) { status = 'STOP'; hit1R = false; break; }
+        if (hitTarget) { status = 'TARGET'; hit1R = true; break; }
       }
-      if (!done && latestClose >= row.deadlineAt) { done = true; hit1R = false; }
-      if (done) { row.resolved = true; row.hit1R = hit1R; sChanged++; if (typeof onResolve === 'function') { try { onResolve(row); } catch {} } }
+      if (!status && latestClose >= row.deadlineAt && bars.at(-1)?.closeTime >= row.deadlineAt) { status = 'HORIZON'; hit1R = false; }
+      if (status) {
+        row.resolved = true; row.labelStatus = status; row.hit1R = hit1R; sChanged++;
+        if (['STOP', 'TARGET', 'HORIZON'].includes(status) && typeof onResolve === 'function') { try { onResolve(row); } catch {} }
+      }
     }
     for (const row of regrets) {
       if (row.resolved || row.sym !== s) continue;
@@ -2171,19 +2198,19 @@ function createShadowAndRegretStore({ dataDir = null, clock = () => Date.now(), 
 
   // R2544.285 TABAN ajanı: bu yönün son 120 sonuçlanmış tahminindeki +1R oranı (Laplace düzeltmeli); en az 8 sonuç
   function baseRate(side) {
-    const arr = shadows.filter(x => x.resolved === true && x.side === side).slice(-120);
+    const arr = shadows.filter(x => x.labelVersion === 2 && ['STOP', 'TARGET', 'HORIZON'].includes(x.labelStatus) && x.side === side).slice(-120);
     if (arr.length < 8) return null;
     return r4((arr.filter(x => x.hit1R === true).length + 1) / (arr.length + 2));
   }
   // R2544.289 STOP ajanı: aynı stop türündeki son 120 sonuçlanmış gölge tahminde +1R oranı (Laplace); 8'den azsa susar
   function baseRateByStop(stopBasis) {
     if (!stopBasis) return null;
-    const arr = shadows.filter(x => x.resolved === true && x.stopBasis === stopBasis).slice(-120);
+    const arr = shadows.filter(x => x.labelVersion === 2 && ['STOP', 'TARGET', 'HORIZON'].includes(x.labelStatus) && x.stopBasis === stopBasis).slice(-120);
     if (arr.length < 8) return null;
     return r4((arr.filter(x => x.hit1R === true).length + 1) / (arr.length + 2));
   }
   function calibrationSummary() {
-    const done = shadows.filter(x => x.resolved === true);
+    const done = shadows.filter(x => x.labelVersion === 2 && ['STOP', 'TARGET', 'HORIZON'].includes(x.labelStatus));
     if (done.length < 8) return null;
     const meanPred = done.reduce((a, x) => a + (x.p1R || 0), 0) / done.length;
     const hits = done.filter(x => x.hit1R === true).length;
@@ -4246,7 +4273,8 @@ function createSpartacus({
     if (order.reason === 'SPARTACUS_COMMANDER_POLICY_CHANGED') uRow.skipReason = 'JEV_AYAR_DEGISTI';
   }
 
-  async function reviewWithCommander({ sym, uRow, ev, frames, book, candidateAt, deriv, liq, top3Arena = false, arenaSignal = null }) {
+  async function reviewWithCommander({ sym, uRow, ev, frames, book, candidateAt, deriv, liq, stageTiming = null, top3Arena = false, arenaSignal = null }) {
+    const reviewStartedAt = clock();
     if (commanderBusy) return false;
     const slotGate = canUsePositionSlot(top3Arena);
     if (!slotGate.ok) {
@@ -4327,6 +4355,7 @@ function createSpartacus({
     const fallbackLiqPx = book?.bid > 0 && book?.ask >= book.bid
       ? (book.bid + book.ask) / 2
       : (finite(core15?.close) ?? finite(ev?.humanChart?.fiboOte?.equilibrium));
+    const freshEvidenceStartedAt = clock();
     const [liveBook, longFlow, shortFlow, latestLiq, tradeFlow] = await Promise.all([
       available(fetchBook, sym, { fresh:true }),
       available(microstructureOf, sym, 'LONG', deriv),
@@ -4334,6 +4363,7 @@ function createSpartacus({
       available(liquidationsOf, sym, fallbackLiqPx),
       available(commanderTradeFlow, sym, clock())
     ]);
+    const freshEvidenceReadyAt = clock();
     let packedAt = clock();
     if (closedAt !== expectedFrameClose('15m', packedAt)) {
       uRow.skipReason = '15M_MUM_YENILENDI';
@@ -4514,7 +4544,15 @@ function createSpartacus({
     const kronosIs = kronosAjan && typeof kronosAjan.tahmin === 'function'
       ? Promise.resolve().then(() => kronosAjan.tahmin({ sym, plans: Object.fromEntries(plans.filter(p => p && p.px > 0 && p.stopPx > 0).map(p => [p.side, { px: p.px, stopPx: p.stopPx }])) })).catch(() => null)
       : null;
-    const jev = await available(jevCommander, {sym,plans,evidence,coreMarketPacket});
+    const evidencePackedAt = clock();
+    const jev = await available(jevCommander, {sym,plans,evidence,coreMarketPacket,auditTiming:{
+      marketFetchMs:stageTiming?.marketFetchMs,
+      candidateBuildMs:stageTiming?.candidateBuildMs,
+      optionalEvidenceMs:stageTiming?.optionalEvidenceMs,
+      queueToJevMs:Math.max(0,reviewStartedAt-(stageTiming?.candidateReadyAt??reviewStartedAt)),
+      freshEvidenceMs:Math.max(0,freshEvidenceReadyAt-freshEvidenceStartedAt),
+      packMs:Math.max(0,evidencePackedAt-freshEvidenceReadyAt)
+    }});
     let liderSnap = null;
     if (jev?.ok && jev.forecasts) {
       // R2544.285 LİDER: her ajanın bu yön için "+1R stoptan önce" olasılığı; sonuç gerçek mumla kapanınca ağırlıklar güncellenir
@@ -5016,8 +5054,10 @@ function createSpartacus({
           continue;
         }
 
+        const symbolStartedAt = clock();
         const book = typeof fetchBook === 'function' ? await fetchBook(sym).catch(() => null) : null;
         const snapMicro0 = typeof microstructureOf === 'function' ? await Promise.resolve().then(() => microstructureOf(sym, 'LONG', null)).catch(() => null) : null;
+        const framesStartedAt = clock();
         const l2DepthUsd = finite(snapMicro0?.l2DepthUsd);
         if (book) {
           const lc = liquidityCheck({ bid: book.bid, ask: book.ask, bq: book.bq, aq: book.aq, quoteVolume: finite(item?.quoteVolume), l2DepthUsd, notional: cfg.marginQuote * cfg.leverage, cfg });
@@ -5035,16 +5075,25 @@ function createSpartacus({
           fetchFrames(sym).catch(() => null),
           needEarlyDeriv ? getDerivCached(sym) : Promise.resolve(derivCache.get(sym)?.val || null)
         ]);
+        const framesReadyAt = clock();
         if (frames) alphaStore.resolveWithBars(sym, normCandles(frames['5m']));
         const livePx = book?.bid > 0 && book?.ask >= book.bid ? (book.bid + book.ask) / 2 : item?.lastPrice;
         const candidateAt = clock();
         const ev = evaluateCandidate({ sym, frames, ticker: { ...item, lastPrice: livePx }, cfg, now: candidateAt });
+        const candidateEvaluatedAt = clock();
         const pxNow = finite(ev?.best?.px) || finite(item?.lastPrice) || finite(book?.bid);
         const liq0 = typeof liquidationsOf === 'function' ? await Promise.resolve().then(() => liquidationsOf(sym, pxNow)).catch(() => null) : null;
         // R2544.222 FIX: ilk 6 coin + kurulum çıkan her coin için 60sn önbellekli Binance Türev (OI/Funding/Taker/TopL/S)
         // + anlık in-memory L2 & 24s Likidasyon her taramada canlı beslenir; lastChart asla türevsiz ezilmez!
         const deriv0 = (derivEarly || ev.ok) ? (derivEarly || await getDerivCached(sym)) : null;
         const micro0 = ev.ok ? null : snapMicro0;
+        const candidateReadyAt = clock();
+        const stageTiming = {
+          marketFetchMs: Math.max(0, framesReadyAt - symbolStartedAt),
+          candidateBuildMs: Math.max(0, candidateEvaluatedAt - framesReadyAt),
+          optionalEvidenceMs: Math.max(0, candidateReadyAt - candidateEvaluatedAt),
+          candidateReadyAt
+        };
         if (ev?.humanChart) {
           uRow.formations = (ev.humanChart.formations || []).length;
           const chartRec = {
@@ -5080,7 +5129,7 @@ function createSpartacus({
             const hasExecutablePlan = candidatePlans.length > 0;
             const scanPosMatrix = deriv0 ? computePositioningTrapMatrix({ deriv: deriv0, longFlow: snapMicro0, shortFlow: snapMicro0 }) : null;
             const opportunity = scoreCommanderOpportunity({ plans: candidatePlans, ev, uRow, micro: snapMicro0, deriv: deriv0, positioningMatrix: scanPosMatrix, book });
-            commanderCandidates.push({ idx, sym, uRow, ev, frames, book, candidateAt, deriv0, liq0, hasExecutablePlan, top3Arena: top3Cand, arenaSignal: arenaSigForCand, opportunity });
+            commanderCandidates.push({ idx, sym, uRow, ev, frames, book, candidateAt, deriv0, liq0, hasExecutablePlan, top3Arena: top3Cand, arenaSigForCand, opportunity, stageTiming });
           }
           continue;
         }
@@ -5134,11 +5183,13 @@ function createSpartacus({
           const brainCtx = brain.jevContext(sym, cand.side, cand.setup, modeNow());
           const kbSlice = knowledge.entries.slice(0, 6);
           try {
-            const [latestBook, latestMicro, latestLiq] = await Promise.all([
+          const freshEvidenceStartedAt = clock();
+          const [latestBook, latestMicro, latestLiq] = await Promise.all([
               typeof fetchBook === 'function' ? Promise.resolve().then(() => fetchBook(sym, { fresh: true })).catch(() => null) : null,
               typeof microstructureOf === 'function' ? Promise.resolve().then(() => microstructureOf(sym, cand.side, deriv)).catch(() => null) : null,
               typeof liquidationsOf === 'function' ? Promise.resolve().then(() => liquidationsOf(sym, cand.px)).catch(() => null) : null
             ]);
+          const freshEvidenceReadyAt = clock();
             const packedAt = clock();
             if (signalClosedAt !== null && signalClosedAt !== expectedFrameClose('15m', packedAt)) {
               uRow.skipReason = '15M_MUM_YENILENDI';
@@ -5159,7 +5210,14 @@ function createSpartacus({
               evidenceTiming: {
                 packedAt, candidateAt,
                 frames: spartacusFrameContext(frames, packedAt),
-                derivativesAt: derivCache.get(sym)?.at ?? null
+                derivativesAt: derivCache.get(sym)?.at ?? null,
+                auditTiming: {
+                  marketFetchMs:stageTiming.marketFetchMs,
+                  candidateBuildMs:stageTiming.candidateBuildMs,
+                  optionalEvidenceMs:stageTiming.optionalEvidenceMs,
+                  queueToJevMs:Math.max(0,freshEvidenceStartedAt-candidateReadyAt),
+                  freshEvidenceMs:Math.max(0,freshEvidenceReadyAt-freshEvidenceStartedAt)
+                }
               },
               userSettings: { marginQuote: cfg.marginQuote, leverage: cfg.leverage, entryMode: cfg.entryMode },
               evCalibration: { winR: EV_WIN_R, minEvR: cfg.evMinR, minConfidence: cfg.jevConfMin }
@@ -5231,7 +5289,7 @@ function createSpartacus({
           const deriv = c.deriv0 || await getDerivCached(c.sym);
           reviewedThisScan = await reviewWithCommander({
             sym: c.sym, uRow: c.uRow, ev: c.ev, frames: c.frames,
-            book: c.book, candidateAt: c.candidateAt, deriv, liq: c.liq0,
+            book: c.book, candidateAt: c.candidateAt, deriv, liq: c.liq0, stageTiming:c.stageTiming,
             top3Arena: c.top3Arena, arenaSignal: c.arenaSignal || null
           });
           if (reviewedThisScan) {

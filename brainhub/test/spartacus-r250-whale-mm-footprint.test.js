@@ -157,7 +157,7 @@ test('R2544.250 Empirical Bayes Shadow Calibration lifts underpredicted LONG p1R
       forecasts: { LONG: 0.45 }, decision: 'WAIT', oppScore: 80
     });
     store.resolveWithBars('TESTLONGUSDT', [{
-      openTime: t0 + 1000, closeTime: t0 + 300000, open: 100,
+      openTime: t0, closeTime: t0 + 299999, open: 100,
       high: i < 12 ? 101.8 : 100.5, low: i < 12 ? 99.5 : 98.2, close: 100
     }]);
 
@@ -167,7 +167,7 @@ test('R2544.250 Empirical Bayes Shadow Calibration lifts underpredicted LONG p1R
       forecasts: { SHORT: 0.48 }, decision: 'WAIT', oppScore: 55
     });
     store.resolveWithBars('TESTSHORTUSDT', [{
-      openTime: t0 + 1000, closeTime: t0 + 300000, open: 100,
+      openTime: t0, closeTime: t0 + 299999, open: 100,
       high: i < 3 ? 100.5 : 101.8, low: i < 3 ? 98.0 : 99.5, close: 100
     }]);
   }

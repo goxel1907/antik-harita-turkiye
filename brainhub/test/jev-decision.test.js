@@ -20,6 +20,22 @@ function response(status,obj){return {ok:status>=200&&status<300,status,async te
 const completeAnswers=()=>Object.fromEntries(Object.keys(decisionQuestions()).map(k=>[k,{noul:0.01}]));
 const key='sk-or-v1-test_key_12345678901234567890';
 
+test('R293 stores dispatch latency beside the exact paid request without adding it to JEV context',async t=>{
+  const root=rootWithConfig(), sent=[];t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const client=createJevClient({root,apiKey:key,fetchImpl:async(_url,opts)=>{
+    sent.push(JSON.parse(opts.body));
+    return response(200,{answers:{decision:{choice:'WAIT'},reason:{choice:'EVIDENCE'},p_1r_long:{noul:0.5}},usage:{cost:0.0001}});
+  }});
+  const result=await client.sovereignSpartacusCommander({sym:'TESTUSDT',plans:[{side:'LONG',px:100,stopPx:99}],evidence:{},auditTiming:{marketFetchMs:120,candidateBuildMs:30,queueToJevMs:50,freshEvidenceMs:90,packMs:10}});
+  assert.equal(result.ok,true);
+  assert.equal(sent.length,1);
+  assert.equal(JSON.stringify(sent[0]).includes('marketFetchMs'),false);
+  const trace=JSON.parse(fs.readFileSync(path.join(root,result.entryTrace.relativeFile),'utf8'));
+  for(const [name,value] of Object.entries({marketFetchMs:120,candidateBuildMs:30,queueToJevMs:50,freshEvidenceMs:90}))assert.equal(trace.auditTiming[name],value);
+  assert.ok(Number.isFinite(trace.auditTiming.packMs));
+  assert.ok(Number.isFinite(trace.auditTiming.providerMs));
+});
+
 test('noul probability parser accepts numeric Jev shape and rejects missing values',()=>{
   assert.equal(noulProbability({noul:0.82}),0.82);
   assert.equal(noulProbability({noul:2}),null);

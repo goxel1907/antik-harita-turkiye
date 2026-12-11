@@ -15,7 +15,7 @@ test('R289 gölge satır stop türünü taşır; STOP ajanı aynı stop türün�
     const c = t0 + i * 900e3;
     st.recordForecasts({ sym: 'S' + i + 'USDT', closedAt: c, packedAt: c, plans: [{ side: 'LONG', px: 100, stopPx: 99, stopBasis: '15M_ZONE_STRUCTURE' }], forecasts: { LONG: 0.5 }, agents: { LONG: { JEV: 0.5 } } });
     if (i < 7) assert.equal(st.baseRateByStop('15M_ZONE_STRUCTURE'), null);
-    st.resolveWithBars('S' + i + 'USDT', [{ closeTime: c + 300e3, open: 100, high: i % 3 === 0 ? 101.2 : 100.2, low: i % 3 === 0 ? 99.8 : 98.9, close: 100 }]);
+    st.resolveWithBars('S' + i + 'USDT', [{ openTime: c, closeTime: c + 300e3 - 1, open: 100, high: i % 3 === 0 ? 101.2 : 100.2, low: i % 3 === 0 ? 99.8 : 98.9, close: 100 }]);
   }
   assert.equal(st._rows().shadows[0].stopBasis, '15M_ZONE_STRUCTURE');
   assert.equal(st.baseRateByStop('15M_ZONE_STRUCTURE'), Number(((3 + 1) / (9 + 2)).toFixed(4)));

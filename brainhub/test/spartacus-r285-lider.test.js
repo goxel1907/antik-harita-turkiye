@@ -90,7 +90,7 @@ test('R285 gölge tahmin deposu: ajan tahminleri kaydedilir, gerçek mumla kapan
   const t0 = Date.UTC(2026, 11, 9, 10, 0, 0);
   st.recordForecasts({ sym: 'AUSDT', closedAt: t0, packedAt: t0, plans: [{ side: 'LONG', px: 100, stopPx: 99 }, { side: 'SHORT', px: 100, stopPx: 101 }],
     forecasts: { LONG: 0.6, SHORT: 0.4 }, agents: { LONG: { JEV: 0.6, SEPET: 0.6 }, SHORT: { JEV: 0.4 } } });
-  st.resolveWithBars('AUSDT', [{ closeTime: t0 + 300e3, open: 100, high: 101.2, low: 99.6, close: 101 }]);
+  st.resolveWithBars('AUSDT', [{ openTime: t0, closeTime: t0 + 300e3 - 1, open: 100, high: 101.2, low: 99.6, close: 101 }]);
   assert.equal(seen.length, 2);
   const L = seen.find(r => r.side === 'LONG');
   assert.equal(L.hit1R, true); assert.deepEqual(L.agentP, { JEV: 0.6, SEPET: 0.6 });
