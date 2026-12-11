@@ -50,7 +50,7 @@ const cand = () => ({ sym: 'XUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', la
 const approve = (sp, uRow = {}) => sp._test.executeApprovedEntry({ sym: 'XUSDT', uRow, cand: cand(), signalClosedAt: null, jev: { decision: 'APPROVE', confidence: 0.5 }, evInfo: { p1R: 0.56, evR: 0.2, confidence: 0.5 }, levWant: 10 });
 
 test('R2544.292 sürüm etiketi ve varsayılan: geri çekilme KAPALI (0), dosya yoksa da 0', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.293-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.294-SPARTACUS');
   assert.equal(DEFAULT_CFG.geriCekilmeR, 0);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r292-yok-'));
   assert.equal(readConfig(root).geriCekilmeR, 0);
@@ -60,7 +60,8 @@ test('R2544.292 R292 öncesi dosyadaki 0,25 okunurken 0 olur; başka hiçbir aya
   const root = eskiKok();
   const c = readConfig(root);
   assert.equal(c.geriCekilmeR, 0);
-  for (const k of Object.keys(ESKI)) if (k !== 'geriCekilmeR') assert.deepEqual(c[k], ESKI[k], `${k} aynı kalmalı`);
+  assert.equal(c.manageEverySec, 10);
+  for (const k of Object.keys(ESKI)) if (!['geriCekilmeR', 'manageEverySec'].includes(k)) assert.deepEqual(c[k], ESKI[k], `${k} aynı kalmalı`);
 });
 
 test('R2544.292 kurulumdan sonraki ilk açılış dosyayı 0 + işaretle bir kez yazar; CANLI/TEST, marj, kaldıraç, liveAt aynen kalır', () => {
@@ -69,7 +70,8 @@ test('R2544.292 kurulumdan sonraki ilk açılış dosyayı 0 + işaretle bir kez
   harness(root);
   const f = ham(root);
   assert.equal(f.geriCekilmeR, 0); assert.equal(f.geriCekilme292, true);
-  for (const k of Object.keys(ESKI)) if (k !== 'geriCekilmeR') assert.deepEqual(f[k], ESKI[k], `${k} diskte aynı kalmalı`);
+  assert.equal(f.manageEverySec, 10);
+  for (const k of Object.keys(ESKI)) if (!['geriCekilmeR', 'manageEverySec'].includes(k)) assert.deepEqual(f[k], ESKI[k], `${k} diskte aynı kalmalı`);
   // ikinci açılış dosyayı yeniden yazmaz (içerik aynı)
   const once = fs.readFileSync(path.join(root, 'config', 'spartacus.json'), 'utf8');
   harness(root);

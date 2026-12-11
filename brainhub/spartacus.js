@@ -15,7 +15,7 @@ const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider'); // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.293-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.294-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -85,7 +85,7 @@ const DEFAULT_CFG = {
   jevEdgeVersion: JEV_EDGE_VERSION,
   maxDriftBps: 25,
   scanEverySec: 30,
-  manageEverySec: 15,
+  manageEverySec: 10,
   cooldownMin: 15,
   // R2544.292 (kullanıcı onayı 09.12, Sistem Kitabı): geri çekilme girişi KAPALI → JEV onayından sonra emir hemen gider.
   // Neden: kullanıcı kuralı 3 "gecikme yok"; R273 0,25R CANLI 23 işlem −21,94 $ (−0,21R, genel −0,12R). >0 yazılırsa R273 yolu yine çalışır.
@@ -97,6 +97,16 @@ const DEFAULT_CFG = {
 };
 const TRAIL = { beAtR: 0.78, beFeeBuf: 0.0022, beSlFrac: 0.12, autoPartialAtR: 1.20, trailStartR: 1.50, trailGapR: 0.50, tightAtR: 2.20, tightGapR: 0.35, jevTightGapR: 0.50, jevTightMinR: 0.55, jevTightMinPct: 0.0035, minStepR: 0.15, curRoomPct: 0.0006, moveCoolMs: 3000, partialFrac: 0.40 };
 const TOP3_TRAIL = { beAtR: 0.66, beFeeBuf: 0.0022, beSlFrac: 0.12, autoPartialAtR: 1.35, partialFrac: 0.35, yariKorumaBestR: 0.55, yariKorumaTightBestR: 0.60, yariKorumaCurR: 0.25, yariKorumaLvlFrac: -0.30, yariKorumaTightLvlFrac: -0.14, trailStartR: 1.60, midAtR: 3.00, climaxAtR: 6.00 };
+const JEV_POSITION_REVIEW = { routineMs: 30_000, urgentMs: 15_000, givebackMfeR: 0.95, givebackR: 0.25, adversePulse: 0.40 };
+function jevPositionReviewDue(l, now, adversePulse = 0) {
+  if (!l || l.status !== 'OPEN') return false;
+  const elapsed = now - Math.max(l.lastJev?.at || 0, l.lastJevAttemptAt || 0);
+  if (elapsed >= JEV_POSITION_REVIEW.routineMs) return true;
+  if (elapsed < JEV_POSITION_REVIEW.urgentMs || !(l.slPct > 0)) return false;
+  const curR = (l.curPct || 0) / l.slPct, bestR = (l.bestPct || 0) / l.slPct;
+  if (bestR >= JEV_POSITION_REVIEW.givebackMfeR && bestR - curR >= JEV_POSITION_REVIEW.givebackR) return true;
+  return (curR >= 0.75 || curR <= -0.45) && adversePulse >= JEV_POSITION_REVIEW.adversePulse;
+}
 const SETUP_TYPES = ['BREAK_RETEST_15M', 'SWEEP_RECLAIM', 'FIBO_OB_SFP_CONFLUENCE'];
 const STUB_RE = STUB_KNOWLEDGE_RE;
 
@@ -242,7 +252,7 @@ function normalizeConfig(raw = {}) {
     jevEdgeVersion: JEV_EDGE_VERSION,
     maxDriftBps: clamp(finite(c.maxDriftBps) ?? DEFAULT_CFG.maxDriftBps, 8, 80),
     scanEverySec: Math.round(clamp(finite(c.scanEverySec) ?? DEFAULT_CFG.scanEverySec, 15, 300)),
-    manageEverySec: Math.round(clamp(finite(c.manageEverySec) ?? DEFAULT_CFG.manageEverySec, 5, 60)),
+    manageEverySec: Math.round(clamp(finite(c.manageEverySec) ?? DEFAULT_CFG.manageEverySec, 5, 10)), // R2544.294: açık pozisyon taraması en çok 10 sn
     cooldownMin: Math.round(clamp(finite(c.cooldownMin) ?? DEFAULT_CFG.cooldownMin, 1, 120)),
     // R2544.292: R292 öncesi dosya (işaretsiz) → kayıtlı değer ne olursa olsun 0 (canlıda 0,25 idi); işaretli dosyada yazılan değer korunur
     geriCekilmeR: c.geriCekilme292 === true ? Math.round(clamp(finite(c.geriCekilmeR) ?? DEFAULT_CFG.geriCekilmeR, 0, 0.5) * 100) / 100 : 0,
@@ -1876,11 +1886,14 @@ function computeThesisGuard(lot, chartPulse, microContext = null) {
   const tr15 = String(chartPulse?.m15Trend || '').toUpperCase();
   const bos15 = String(chartPulse?.m15Bos || '').toUpperCase();
   const swEv = String(chartPulse?.levels?.swingStructure?.event || '').toUpperCase();
+  // engine.structure uses BOS_UP/DOWN and CHOCH_UP/DOWN, not only BULL/BEAR.
+  const breakAgainst = event => event.includes(oppBos) || event === 'BOS_' + oppTrend || event === 'CHOCH_' + oppTrend;
+  const structuralBreakAgainst = breakAgainst(bos15) || breakAgainst(swEv);
   const entryTrend15 = lot?.entryContext?.trends?.['15m'] ? String(lot.entryContext.trends['15m']).toUpperCase() : null;
   const trendFlippedAgainst = tr15.includes(oppTrend) && (entryTrend15 === null ? true : entryTrend15 !== oppTrend);
   const ageSec = Number.isFinite(lot?.openedAt) && Number.isFinite(lot?.priceAt) && lot.priceAt >= lot.openedAt ? (lot.priceAt - lot.openedAt) / 1000 : null;
-  const freshEntryGrace = ageSec !== null && ageSec < 180 && curR > -0.60 && !bos15.includes(oppBos) && !swEv.includes(oppBos);
-  const closed15mBrokeAgainst = Boolean(newClosed15mSinceEntry && !freshEntryGrace && (bos15.includes(oppBos) || swEv.includes(oppBos) || trendFlippedAgainst));
+  const freshEntryGrace = ageSec !== null && ageSec < 180 && curR > -0.60 && !structuralBreakAgainst;
+  const closed15mBrokeAgainst = Boolean(newClosed15mSinceEntry && !freshEntryGrace && (structuralBreakAgainst || trendFlippedAgainst));
   const inNormalPullbackBand = curR > -0.78 && bestR < 0.85;
   const mSpr = finite(microContext?.l2?.spreadBps);
   const mDepth = finite(microContext?.l2?.depthUsd);
@@ -2439,6 +2452,24 @@ function commanderChartNow(context, book, timing) {
 
 // ÇARK 4 — Birleşik Kalıcı Otopsi Beyni: tüm gerçek/TEST Spartacus derslerini diske yazar,
 // yeniden başlatmada asla silinmez; kurulum/yön/coin/kayma karnesi çıkarır ve her kapanışta otopsi yazar.
+function filledEntryRisk(lot) {
+  const positive=v=>typeof v==='number'&&Number.isFinite(v)&&v>0?v:null;
+  const initialQty=positive(lot.origQty) ?? (lot.partialDone ? null : positive(lot.qty));
+  const entry=positive(lot.entryPrice ?? lot.entry), slPct=positive(lot.slPct);
+  const riskUsd=initialQty&&entry&&slPct ? initialQty*entry*slPct : null;
+  return {riskUsd: Number.isFinite(riskUsd)&&riskUsd>0?riskUsd:null,initialQty,
+    riskBasis:'INITIAL_FILLED_QTY_ENTRY_PRICE_SL_PCT',riskVersion:1};
+}
+
+function correctLessonRisk(rec) {
+  if(rec.riskVersion===1 || rec.fillsVerified!==true || rec.exitQuantityComplete!==true || !Number.isFinite(rec.netUsd))return rec;
+  // Closed records store the ORIGINAL executed size in qty, including partial exits.
+  const risk=filledEntryRisk({...rec,origQty:rec.qty,entryPrice:rec.entry});
+  if(!(risk.riskUsd>0))return rec;
+  return {...rec,...risk,rMultiple:r4(rec.netUsd/risk.riskUsd),
+    riskAudit:{previousR:rec.rMultiple??null,previousRiskUsd:rec.riskUsd??null,source:'VERIFIED_CLOSED_ORIGINAL_QUANTITY',historicalReadCorrection:true}};
+}
+
 function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {}) {
   const dir = dataDir ? path.join(dataDir, 'spartacus') : null;
   const lessonsFile = dir ? path.join(dir, 'spartacus-lessons.json') : null;
@@ -2518,7 +2549,7 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
       ...(x.stopBasis ? { stopBasis: x.stopBasis } : {}), ...(x.top3Agent ? { top3Agent: x.top3Agent } : {}),
       stopMoves: x.stopMoves ?? null, partialDone: x.partialDone ?? null
     };
-    const riskUsd = Number(x.marginQuote) * Number(x.leverage) * Number(x.slPct);
+    const riskUsd = x.riskVersion===1 ? x.riskUsd : filledEntryRisk({...x,origQty:x.qty,entryPrice:x.entry}).riskUsd;
     if (x.netUsd < 0 && x.mfeR >= 0.5 && riskUsd > 0 && Number.isFinite(x.feeUsd)) {
       observed.hypothesis = {
         observedThresholdR: 0.5,
@@ -2529,7 +2560,7 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
     return observed;
   }
   function learningRows(mode) {
-    return lessons.filter(x => x.mode === mode && x.fillsVerified !== false && Number.isFinite(x.netUsd));
+    return lessonViews().filter(x => x.mode === mode && x.fillsVerified !== false && Number.isFinite(x.netUsd));
   }
   function buildAdvisories({ mode = 'LIVE', rows = learningRows(mode) } = {}) {
     const adv = [];
@@ -2573,7 +2604,7 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
     return row;
   }
   function statsOf(arr) {
-    const total=arr.length;arr=arr.filter(x=>x.fillsVerified!==false&&Number.isFinite(x.netUsd));
+    const total=arr.length;arr=arr.map(correctLessonRisk).filter(x=>x.fillsVerified!==false&&Number.isFinite(x.netUsd));
     const n = arr.length; if (!n) return { n: 0,unverified:total, winPct: null, grossUsd: 0, feeUsd: 0, netUsd: 0, sumR: 0, avgR: null, medR: null, exBestUsd: 0, h1Usd: 0, h2Usd: 0, avgSlipBps: null };
     const nets = arr.map(x => x.netUsd), rs = arr.map(x => x.rMultiple==null?null:finite(x.rMultiple)).filter(v => v !== null);
     const slips = arr.map(x => finite(x.slippageBps)).filter(v => v !== null);
@@ -2587,7 +2618,8 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
     };
   }
   function digest(mode = null) {
-    const arr = mode ? lessons.filter(x => x.mode === mode) : lessons;
+    const views=lessonViews();
+    const arr = mode ? views.filter(x => x.mode === mode) : views;
     const groupBy = fn => {
       const m = {}; for (const x of arr) { const k = fn(x) || 'DIGER'; (m[k] || (m[k] = [])).push(x); }
       return Object.fromEntries(Object.entries(m).map(([k, v]) => [k, statsOf(v)]));
@@ -2630,7 +2662,9 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
     const arch = loadArchive();
     return { counts: arch.counts, liveOverall: archiveStats(arch.rows.filter(x => x.mode === 'LIVE')) };
   }
-  return { record, digest, jevContext, buildAdvisories, archiveSummary, all: () => lessons, statsOf };
+  function lessonViews(){return lessons.map(raw=>{const x=correctLessonRisk(raw);if(x===raw)return raw;
+    const auto=buildAutopsy(x);return {...x,verdict:auto.verdict,diagnosis:auto.diagnosis,autopsyTr:auto.lineTr};});}
+  return { record, digest, jevContext, buildAdvisories, archiveSummary, all: lessonViews, statsOf };
 }
 
 // R235: display evidence only; never changes order direction, quantity or risk policy.
@@ -3506,7 +3540,7 @@ function createSpartacus({
       });
       partialOrder={orderId:ack?.orderId??null,clientOrderId:ack?.clientOrderId||'SPP'+l.id,status:ack?.status??null,executedQty:ack?.executedQty??null,avgPrice:ack?.avgPrice??null,updateTime:ack?.updateTime??null};
     } catch (e) { return { ok: false, reason: String(e?.message || e).slice(0, 100) }; }
-    l.partialOrder={...partialOrder,requestedQty:partQty,recordedAt:clock()};
+    l.partialOrder={...partialOrder,reason,requestedQty:partQty,recordedAt:clock()};
     l.qty = remQty; l.partialDone = true; telemetry.partialTps++;
     saveOpen(); // Preserve the exact partial order before any stop update/restart.
     // Kalan miktar için güvenli başa baş stop güncelle (volatilite tamponlu)
@@ -3583,7 +3617,8 @@ function createSpartacus({
     }
     if (l.stopAlgoId !== null && l.stopAlgoId !== undefined) await transport.cancelAlgoOrder({ algoId: l.stopAlgoId, credentials: credentials() }).catch(() => null);
     const fillsVerified=fillHistoryComplete&&exitQuantityComplete&&exitQty>0;
-    const net = gross - fee, riskUsd = (l.marginQuote * l.leverage) * (l.slPct || 0.01);
+    const risk=filledEntryRisk(l);
+    const net = gross - fee, riskUsd = risk.riskUsd;
     const rMult = riskUsd > 0 ? r4(net / riskUsd) : null;
     const now = clock();
     const rec = {
@@ -3593,7 +3628,14 @@ function createSpartacus({
       sec: Math.round((now - l.openedAt) / 100) / 10, entry: l.entryPrice,exitExact:fillsVerified?exit:null, exit: fillsVerified?rPx(exit):null,
       initialStop: l.initialStopPx ?? l.stopPx, finalStop: l.stopPx, target: l.targetPx ?? null,
       stopPhase: l.stopPhase || 'KORUMA', stopMoves: l.stopMoves || 0, partialDone: l.partialDone === true,
-      qty: l.origQty || l.qty, leverage: l.leverage, marginQuote: l.marginQuote, slPct: l.slPct,
+      partialExecution: l.partialDone ? {
+        reason: l.partialOrder?.reason ?? null, orderId: l.partialOrder?.orderId ?? null,
+        clientOrderId: l.partialOrder?.clientOrderId ?? null, requestedQty: finite(l.partialOrder?.requestedQty),
+        executedQty: finite(l.partialOrder?.executedQty), status: l.partialOrder?.status ?? null,
+        avgPrice: finite(l.partialOrder?.avgPrice), updateTime: finite(l.partialOrder?.updateTime),
+        recordedAt: finite(l.partialOrder?.recordedAt), realized: l.partialRealized ?? null
+      } : null,
+      qty: l.origQty || l.qty, leverage: l.leverage, marginQuote: l.marginQuote, slPct: l.slPct,...risk,
       slippageBps: l.slippageBps, driftBps: l.driftBps ?? null, spreadBps: l.spreadBps, goxelAgainst: l.goxelAgainst,
       nextLiqR: l.nextLiqR ?? null, p1R: l.p1R ?? null, evR: l.evR ?? null, jevConf: l.jevConf ?? null,
       committeeSummary: l.committeeSummary || null, microState: l.microState || null,
@@ -3918,26 +3960,19 @@ function createSpartacus({
         }
       }
       schedulePartialEvidence();
-      // JEV açık pozisyon yönetimi (sakin piyasada 55 sn; sert kinematik akış değişiminde 20 sn hızlı uyanma!)
+      // R2544.294: normal inceleme 30 sn; +0.25R kâr geri verişi veya sert akışta en erken 15 sn.
       cfg = readConfig(root);
       if (cfg.jevEnabled && typeof jevManage === 'function' && lots.size) {
         const due = [...lots.values()].filter(l => {
-          if (l.status !== 'OPEN') return false;
+          if (jevPositionReviewDue(l, now)) return true;
           const elapsed = now - Math.max(l.lastJev?.at || 0, l.lastJevAttemptAt || 0);
-          if (elapsed >= 55e3) return true;
-          if (elapsed >= 20e3 && l.slPct > 0) {
-            const curRL = (l.curPct || 0) / l.slPct;
-            if (curRL >= 0.75 || curRL <= -0.45) {
-              const pgFast = computeAdaptiveProfitGuard({
-                lot: l,
-                runtime: lotRuntime.get(l.id) || null,
-                snap: typeof streamSnapshotOf === 'function' ? streamSnapshotOf(l.sym) : null,
-                now
-              });
-              if (pgFast.adversePulse >= 0.40) return true;
-            }
-          }
-          return false;
+          const curRL = l.slPct > 0 ? (l.curPct || 0) / l.slPct : null;
+          if (l.status !== 'OPEN' || elapsed < JEV_POSITION_REVIEW.urgentMs || !(curRL >= 0.75 || curRL <= -0.45)) return false;
+          const pgFast = computeAdaptiveProfitGuard({
+            lot: l, runtime: lotRuntime.get(l.id) || null,
+            snap: typeof streamSnapshotOf === 'function' ? streamSnapshotOf(l.sym) : null, now
+          });
+          return jevPositionReviewDue(l, now, pgFast.adversePulse);
         });
         if (due.length) {
           const framesByLot = new Map();
@@ -5665,7 +5700,7 @@ function createSpartacus({
   };
 }
 
-module.exports = { createShadowAndRegretStore, GERI_CEKILME, geriCekilmeFiyati, geriCekilmeVaryantlari, ERKEN_IPTAL, erkenIptalGerekli, erkenIptalSonuc, spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
+module.exports = { filledEntryRisk, correctLessonRisk, createShadowAndRegretStore, GERI_CEKILME, geriCekilmeFiyati, geriCekilmeVaryantlari, ERKEN_IPTAL, erkenIptalGerekli, erkenIptalSonuc, jevPositionReviewDue, spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
   parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext,
   commanderChartNow, buildCommanderPlans, buildTop3ArenaPlans, computeTop3MaxSafeLeverage, top3FloorLeverage, TOP3_LEV_FLOOR, detectTop3DistributionRegime, evaluateTop3ArenaSignal, scoreCommanderOpportunity, enrichCommanderGoxel,
   scoreEarlyTop3Ignition, detectPredatorCounterTrap, computeVolatilePulseKinematics, computeMicropriceSignal, computePositioningTrapMatrix, computeInstitutionalFootprint, computeThesisGuard, computeAdaptiveProfitGuard, evaluateSettlementAndRolloverRegime, createLiveTop3Feed, createShadowAndRegretStore,

@@ -16,7 +16,7 @@ function directory(root){
   return dir;
 }
 function saveManagementTrace(root,prepared,{trace=null,at,reply=null,parentId,status,attempts=0}={}){
-  const rawRecord=prepared?.body?.state?.record;if(rawRecord?.contract!==CONTRACT)return null;
+  const rawRecord=prepared?.contextRecord||prepared?.body?.state?.record;if(rawRecord?.contract!==CONTRACT)return null;
   const requestId=trace?.requestId||crypto.randomUUID();
   const meta={requestId,requestHash:crypto.createHash('sha256').update(prepared.serialized).digest('hex'),relativeFile:path.join('logs','management-decisions',requestId+'.json'),at:trace?.at||at,parentId:parentId??trace?.parentId??null};
   try{

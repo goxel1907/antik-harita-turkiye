@@ -48,7 +48,10 @@ test('the real open and manage loop keeps entry identity and reports unavailable
   },async placeRunnerStop(){return {ok:true,algoId:1}}}
  });
  const lot=await sp.openLot({cand:{sym:'SOLUSDT',side:'LONG',setup:'SWEEP_RECLAIM',px:100,stopPx:98,targetPx:104,stopPct:.02,targetPct:.04,rr:2,entryContext},book:{bid:99.99,ask:100,bq:50,aq:50},entryStyle:'MARKET',leverageWant:10});
- assert.equal(lot.ok,true,JSON.stringify(lot));now+=61000;await sp.manageTick();
+ assert.equal(lot.ok,true,JSON.stringify(lot));
+ sp._test.lots.get(lot.id).lastJev={action:'APPROVE',at:now};
+ now+=29999;await sp.manageTick();assert.equal(f.sent,undefined,'routine recheck must wait for the 30-second interval');
+ now+=1;await sp.manageTick();
  const sent=f.sent.state.record.openPositions[0];assert.equal(sent.entryContext.entryRequestId,'entry-321');assert.equal(sent.microContext.reason,'WS_GAP');
  assert.equal(sent.microContext.ageMs,60000);assert.equal(sent.microContext.flow.cvd.quote,null);
  const saved=JSON.parse(fs.readFileSync(path.join(root,'data/spartacus/spartacus-open.json')));

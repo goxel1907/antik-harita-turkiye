@@ -542,7 +542,7 @@ test('SPARTACUS fail-closed: Committee can never authorize an entry during JEV o
 
   // mobileStatus projects compact spartacus for Android APK
   const m = mobileStatus({ spartacus: st2 });
-  assert.equal(m.mobileFeatures, 'R2544.293');
+  assert.equal(m.mobileFeatures, 'R2544.294');
   assert.ok(m.spartacus && m.spartacus.cfg && m.spartacus.gears.length === 8);
   assert.ok(Array.isArray(m.spartacus.agents) && m.spartacus.agents.length >= 8, 'agents projected to APK');
   assert.ok(Array.isArray(m.spartacus.universe) && m.spartacus.universe.length === 1, 'universe projected to APK');
@@ -979,7 +979,7 @@ test('R2544.226 SPARTACUS Unified Brain Advisor: reads historical archive lesson
   ]));
   const brain = spLib.createSpartacusBrain({ dataDir: tmpData });
   const setup = 'SWEEP_RECLAIM';
-  brain.record({ id: 'space', sym: 'SPACEUSDT', side: 'LONG', setup, mode: 'LIVE', netUsd: -3.3473, rMultiple: -0.8453, mfeR: 0.54, maeR: -0.95, feeUsd: 0.30, marginQuote: 30, leverage: 10, slPct: 0.0132, why: 'JEV_CIK' });
+  brain.record({ id: 'space', sym: 'SPACEUSDT', side: 'LONG', setup, mode: 'LIVE', netUsd: -3.3473, rMultiple: -0.8453, mfeR: 0.54, maeR: -0.95, feeUsd: 0.30, qty: 3, entry: 100, marginQuote: 30, leverage: 10, slPct: 0.0132, why: 'JEV_CIK' });
   brain.record({ id: 'aria', sym: 'ARIAUSDT', side: 'SHORT', setup: 'FIBO_OB_SFP_CONFLUENCE', mode: 'LIVE', netUsd: 1.1841, rMultiple: 0.3326, mfeR: 0.55, feeUsd: 0.40, why: 'STOP' });
   brain.record({ id: 'paper', sym: 'WEAKUSDT', side: 'LONG', setup, mode: 'TEST', netUsd: 100, rMultiple: 10 });
   brain.record({ id: 'missing-fill', sym: 'WEAKUSDT', side: 'LONG', setup, mode: 'LIVE', netUsd: 0, fillsVerified: false });

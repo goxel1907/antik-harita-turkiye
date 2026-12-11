@@ -1,4 +1,5 @@
 const {saveManagementTrace}=require('./spartacus-management-audit');
+const {prepareCompleteDecisionRequest,expandDecisionState,LONG_CONTEXT_HEADERS}=require('./jev-complete-context');
 const fs=require('fs');
 const jevEdge=require('./jev-edge'); // R2544.55: narrow +1R-before-stop questions + kept probabilities/confidence
 const path=require('path');
@@ -570,7 +571,7 @@ const ENTRY_INFERENCE_NOTE='record.entryFeatures carries the computed entry obse
 // Local audit only: the exact prepared entry body, never HTTP headers or credentials.
 // Each distinct prepared entry body has its own identity. Prepared/blocked/attempted states stay separate. No model calls or orders are made here.
 function saveEntryTrace(root,prepared,{trace=null,at,reply=null,parentId,status,attempts=0,auditTiming=null}={}){
-  const record=prepared?.body?.state?.record;
+  const record=prepared?.contextRecord||prepared?.body?.state?.record;
   if(record?.contract==='R2544.232_SPARTACUS_MANAGE')return saveManagementTrace(root,prepared,{trace,at,reply,parentId,status,attempts});
   if(!ENTRY_GATE_CONTRACTS.has(record?.contract))return null;
   const requestId=trace?.requestId||crypto.randomUUID(),relativeFile=path.join('logs','entry-decisions',requestId+'.json');
@@ -1508,6 +1509,15 @@ function prepareDecisionRequest(input,opts={}){
   return {ok:bytes<=hardCap&&coreTruthProtected,body,serialized,diagnostics};
 }
 
+// Active SPARTACUS entry and management never use the historical lossy fitter.
+function prepareTransportRequest(body,opts={}){
+  let state;try{state=expandDecisionState(body?.state);}catch{return prepareCompleteDecisionRequest(body,opts);}
+  const contract=state?.record?.contract;
+  if(contract==='SPARTACUS_COMMANDER_V1'||contract==='R2544.232_SPARTACUS_MANAGE')
+    return prepareCompleteDecisionRequest(body,{...opts,revalidateCoreFrames:true});
+  return prepareDecisionRequest(body,opts);
+}
+
 function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.fetch,clock=()=>Date.now(),committeeFallback=null,decisionAdvisors=null,advisoryTimeoutMs=2500}={}){
   if(!root)throw new Error('root required');
   if(typeof fetchImpl!=='function')throw new Error('fetch implementation required');
@@ -1520,6 +1530,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
   let billingCache={at:0,value:null};
   const invocation=new AsyncLocalStorage();
   let creditBlockedUntil=0,lastDecisionRoute=null;
+  let fullContextCompressionPreferred=false;
   // Provider access failures are operational state, not a trading verdict. Keep a tiny,
   // sanitized status so Office can distinguish an upstream 401/403 from a strategic WAIT.
   let providerState={lastError:null,lastOkAt:null,consecutiveAuthFailures:0,blockedUntil:0};
@@ -1674,7 +1685,8 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       reason:'JEV_PROVIDER_AUTH_COOLDOWN',httpStatus:providerState.lastError?.httpStatus||null,
       provider:providerStatus(),budget:budgetStatus()};
     const originalBody=body;
-    let prepared=prepareDecisionRequest(body);
+    const fullContract=['SPARTACUS_COMMANDER_V1','R2544.232_SPARTACUS_MANAGE'].includes(body?.state?.record?.contract);
+    let prepared=prepareTransportRequest(body,fullContract&&fullContextCompressionPreferred?{targetBytes:44000}:{});
     let requestSize=prepared.diagnostics;
     let entryTrace=saveEntryTrace(root,prepared,{at:new Date(clock()).toISOString(),auditTiming});
     // Metadata only: no market payload, account details, keys or response text.
@@ -1698,7 +1710,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       for(attempts=1;attempts<=2;attempts++){
         if(entryTrace)entryTrace=saveEntryTrace(root,prepared,{trace:entryTrace,status:'ATTEMPTED',attempts});
         try{
-          r=await fetchJson(fetchImpl,cfg.decisionsUrl,{method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:prepared.serialized},cfg.timeoutMs);
+          r=await fetchJson(fetchImpl,cfg.decisionsUrl,{method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json',...(requestSize.policy==='JEV_FULL_STATE_V1'?LONG_CONTEXT_HEADERS:{})},body:prepared.serialized},cfg.timeoutMs);
           if(r.ok||!transientHttp.has(Number(r.status))||attempts>=2)break;
         }catch(e){
           lastError=e;
@@ -1712,15 +1724,16 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
         throw new Error('JEV_DECISION_NO_RESPONSE');
       }
       // CLAUDE_R2544_7_CONTEXT_RETRY: 29.09 03:20 OP pozisyon incelemesi 51.635 baytta 400 max_tokens_exceeded aldı; JEV stoptan
-      // 1 dk önce karar veremedi. Bu yanıtta paket 44.000 bayta budanıp BİR kez yeniden gönderilir (emir değil, karar çağrısı).
-      if(!r.ok&&Number(r.status)===400&&requestSize.bytes>44000&&JSON.stringify(r.data||'').includes('max_tokens_exceeded')){
-        const smaller=prepareDecisionRequest(originalBody,{maxBytes:44000,targetBytes:42000});
+      // 1 dk önce karar veremedi. SPARTACUS retries preserve the full input; no lossy retry is allowed.
+      if(!r.ok&&requestSize.bytes>44000&&((Number(r.status)===400&&JSON.stringify(r.data||'').includes('max_tokens_exceeded'))||Number(r.status)===413)){
+        const smaller=prepareTransportRequest(originalBody,fullContract?{targetBytes:44000}:{maxBytes:44000,targetBytes:42000});
         if(smaller.ok&&smaller.diagnostics.bytes<requestSize.bytes){
+          if(fullContract)fullContextCompressionPreferred=true;
           try{fs.appendFileSync(path.join(root,'logs','jev-request-size.log'),JSON.stringify({at:new Date(clock()).toISOString(),...smaller.diagnostics,retryAfter:'MAX_TOKENS_EXCEEDED',blocked:false})+'\n','utf8');}catch{}
           if(entryTrace)saveEntryTrace(root,prepared,{trace:entryTrace,status:'REPLIED',attempts,reply:{ok:false,httpStatus:r.status}});
           prepared=smaller;requestSize={...smaller.diagnostics,contextRetry:true};body=prepared.body;attempts+=1;
           entryTrace=saveEntryTrace(root,prepared,{at:new Date(clock()).toISOString(),parentId:entryTrace?.requestId||null,status:'ATTEMPTED',attempts:1});
-          try{r=await fetchJson(fetchImpl,cfg.decisionsUrl,{method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:prepared.serialized},cfg.timeoutMs);}catch(e){lastError=e;}
+          try{r=await fetchJson(fetchImpl,cfg.decisionsUrl,{method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json',...(requestSize.policy==='JEV_FULL_STATE_V1'?LONG_CONTEXT_HEADERS:{})},body:prepared.serialized},cfg.timeoutMs);}catch(e){lastError=e;}
           if(!r)throw lastError||new Error('JEV_DECISION_NO_RESPONSE');
         }
       }
@@ -1742,7 +1755,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
         at:new Date(clock()).toISOString(),pass:requestSize.pass,bytes:requestSize.bytes,
         httpStatus:r.status,inputTokens:r.data?.usage?.input_tokens??r.data?.usage?.prompt_tokens??null})+'\n','utf8');}catch{}
       if(reserve)settleBudget(reservation,cost);
-      const sentPacket=JSON.parse(prepared.serialized)?.state?.coreMarketPacket;
+      const sentPacket=prepared.contextMarket||JSON.parse(prepared.serialized)?.state?.coreMarketPacket;
       return {ok:true,configured:true,required:true,data:r.data,jevSeen:sentPacket?mirrorDigest(sentPacket):null,requestSize,attempts,durationMs:clock()-started,costUsd:cost,budget:budgetStatus(),...(entryTrace?{entryTrace}: {})};
     }catch(e){
       if(entryTrace)entryTrace=saveEntryTrace(root,prepared,{trace:entryTrace,status:'NO_RESPONSE',attempts});
@@ -3000,4 +3013,4 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     sovereignBurstArm:routed(sovereignBurstArm),sovereignBurstExit:routed(sovereignBurstExit),sovereignTop3Gate,
     sovereignPositionDesk,sovereignZirve5Gate,sovereignAnlikPreauth,sovereignAnlikDuayen,sovereignSepet,sovereignSpartacusEntry,sovereignSpartacusCommander,sovereignSpartacusManage,sovereignExit:routed(sovereignExit),budgetStatus};
 }
-module.exports={prepareDecisionRequest,rankKnowledgeByPacket,compactPass1Questions,compactMemoryForPass1Routing,compactPass2Questions,compactPass2Record,compactMemoryForPass2Final,compactPass2QuestionsResidual,compactPass2RecordResidual,compactMemoryForPass2Residual,MAX_DECISION_REQUEST_BYTES,PASS1_TARGET_BYTES,PASS2_TARGET_BYTES,OTHER_TARGET_BYTES,protectedCoreTruth,compactChartNarrative,compactCortexReference,compactMemoryForDecision,CHECKS,EXIT_CHECKS,SOVEREIGN_EVIDENCE,decisionQuestions,exitDecisionQuestions,DEFAULTS,normalizeConfig,sanitizedKeyMetadata,noulProbability,choiceValue,compactDecisionRecord,compactSovereignEvidence,compactExperienceMemory,compactSignature,dynamicKnowledgeReference,sovereignFinalConsistency,createJevClient};
+module.exports={prepareTransportRequest,prepareDecisionRequest,rankKnowledgeByPacket,compactPass1Questions,compactMemoryForPass1Routing,compactPass2Questions,compactPass2Record,compactMemoryForPass2Final,compactPass2QuestionsResidual,compactPass2RecordResidual,compactMemoryForPass2Residual,MAX_DECISION_REQUEST_BYTES,PASS1_TARGET_BYTES,PASS2_TARGET_BYTES,OTHER_TARGET_BYTES,protectedCoreTruth,compactChartNarrative,compactCortexReference,compactMemoryForDecision,CHECKS,EXIT_CHECKS,SOVEREIGN_EVIDENCE,decisionQuestions,exitDecisionQuestions,DEFAULTS,normalizeConfig,sanitizedKeyMetadata,noulProbability,choiceValue,compactDecisionRecord,compactSovereignEvidence,compactExperienceMemory,compactSignature,dynamicKnowledgeReference,sovereignFinalConsistency,createJevClient};
