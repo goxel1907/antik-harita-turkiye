@@ -23,6 +23,7 @@ test('exchange identity reaches the actual fetch and exact archived body; R2544.
   fetchUniverse:async()=>[{symbol:'SOXSUSDT',quoteVolume:90e6},{symbol:'ETHUSDT',quoteVolume:90e6}],fetchFrames:async()=>frames,
   fetchBook:async()=>quote,commanderMarket:async symbol=>marketPacket({symbol,frames:analyses,livePrice:100,
    microstructure:{available:true,...quote},global:{btc:{available:true,asOf:now,frames:btc}}}),
+  streamSnapshotOf:symbol=>({symbol,available:true,asOf:now,bookAsOf:now,cvdAsOf:now,spreadBps:1,orderFlow:{windows:{'30s':{buyRatio:.7,priceMoveBps:12,trades:50,coverageMs:29999}}}}),
   microstructureOf:async()=>({available:true,l2DepthUsd:30000}),jevCommander:client.sovereignSpartacusCommander,
   sepetAgent:()=>({at:new Date(now-60000).toISOString(),by:'KURAL',long:'SOXSUSDT',short:'ETHUSDT',sira:[{sym:'SOXSUSDT',rank:1,score:0.31},{sym:'ETHUSDT',rank:2,score:-0.2}]}),
   transport:{async _fetchJson(method,endpoint){
@@ -34,6 +35,10 @@ test('exchange identity reaches the actual fetch and exact archived body; R2544.
  assert.equal((await scanner.scanTick()).ok,true);
  assert.ok(sent,'actual JEV adapter fetch must receive the packet');
  const evidence=expandMarketPacket(sent.state.record.evidence);
+ assert.equal(evidence.kartalGoz.windows['30s'].valid,true);
+ assert.ok(evidence.kartalGoz.theses.LONG.support.includes('30s:BUY_PRICE_PROGRESS'));
+ assert.equal(evidence.kartalGoz.canVeto,false);assert.match(sent.state.description,/record.evidence.kartalGoz/);
+ assert.ok(!sent.state.description.includes('reject counter-trend knife-catch LONGs'));
  assert.equal(evidence.instrument.underlyingType,'EQUITY');assert.equal(evidence.instrument.contractType,'TRADIFI_PERPETUAL');
  assert.equal(evidence.instrument.asOf,now);assert.equal(evidence.instrument.available,true);
  assert.ok(evidence.executionContexts.length>0);assert.equal(evidence.executionContexts[0].closed1m.candles.length,64);
@@ -51,10 +56,13 @@ test('exchange identity reaches the actual fetch and exact archived body; R2544.
  assert.deepEqual(archive.body,sent);assert.equal(archive.bytes,Buffer.byteLength(JSON.stringify(sent)));
  assert.equal(requests,1);assert.equal(mutations,0);
  const entry=commanderEntryContext({cand:{side:'LONG',px:100,stopPx:99,targetPx:102},jev:{},evidence});
+ assert.deepEqual(entry.kartalGoz,evidence.kartalGoz);
  assert.deepEqual(entry.instrument,evidence.instrument);assert.equal(entry.benchmarkAtEntry,undefined);
  const deploy=fs.readFileSync(path.join(__dirname,'..','jev-brain','JEV-DEPLOY.ps1'),'utf8');
+ assert.ok(deploy.includes("'kartal-goz.js'"));
  assert.ok(deploy.includes("'spartacus-market-evidence.js'"),'new dependency must be hash-verified by deploy');
  const manage=fs.readFileSync(path.join(__dirname,'..','manage.ps1'),'utf8');
+ assert.ok(manage.includes("'kartal-goz.js'"));
  assert.ok(manage.includes("'spartacus-market-evidence.js'"),'new dependency must be copied by manage.ps1');
 });
 

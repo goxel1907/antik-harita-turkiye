@@ -10,12 +10,13 @@ const fs = require('node:fs'), path = require('node:path'), crypto = require('no
 const engine = require('./engine'), chartReadoutLib = require('./chart-readout'), fiboLib = require('./fibo-zones'), paCore = require('./pa-core');
 const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
 const top3Lib = require('./top3-hunter');
+const {createKartalGoz}=require('./kartal-goz');
 const preMoveLib = require('./premove');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider'); // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.295-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.296-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -90,6 +91,7 @@ function commanderEntryContext({cand,jev,evidence}){
     nearestBelow:c.below??null,nearestAbove:c.above??null,
     formations:(evidence?.chart?.formations||[]).slice(0,9).map(x=>({tf:x.tf??null,name:x.name??null,side:x.side??null,status:x.status??null})),
     flow:evidence?.binance?.takerFlow??null,microState:evidence?.binance?.orderFlow?.[cand.side]?.state??null,
+    kartalGoz:evidence?.kartalGoz??null,
     instrument:evidence?.instrument??null,sepetAjan:cand?.sepetAjan??null};
 }
 function managementMicroContext(m,now){
@@ -2808,6 +2810,7 @@ function createSpartacus({
   // Yalnız normalleştirilmiş mevcut ayar yazılır: CANLI/TEST anahtarı, marj, kaldıraç ve liveAt aynen kalır. Dosya yoksa oluşturulmaz.
   try { const raw = JSON.parse(fs.readFileSync(cfgFile(root), 'utf8').replace(/^﻿/, '')); if (raw && typeof raw === 'object' && raw.geriCekilme292 !== true) cfg = writeConfig(root, {}); } catch {}
   const brain = createSpartacusBrain({ dataDir, clock });
+  const kartalGoz = createKartalGoz();
   const lider = createLider({ dataDir, clock }); // R2544.285
   // R2544.289 STOP karnesi (kullanıcı onayı 09.12): planın stop türüyle açılmış GERÇEK CANLI işlemler, canlı çıkışla (kural 00). Kanıttır, süzgeç değildir.
   let stopKarneCache = null;
@@ -4089,6 +4092,7 @@ function createSpartacus({
             const pgPulse = lotSnapNow ? computeVolatilePulseKinematics({ snap: lotSnapNow, frames: framesByLot.get(l.id) || null, deriv: derivCache.get(l.sym)?.val || null, now: clock() }) : null;
             return {
               id: l.id, sym: l.sym, side: l.side, setup: l.setup, ...executionIdentity(l), lane: l.lane || 'STANDARD', top3Arena: l.top3Arena === true, entryContext:l.entryContext?{...l.entryContext,...executionIdentity(l)}:{available:false,reason:'ENTRY_CONTEXT_NOT_RECORDED'},microContext,
+              kartalGoz:kartalGoz({symbol:l.sym,now:clock(),stream:lotSnapNow,frames:framesByLot.get(l.id)}),
               executionContext:executionContextEvidence(l,framesByLot.get(l.id),microContext,clock()),ageSec: Math.round((now - l.openedAt) / 1000),
               entry: l.entryPrice, curPx: l.curPx, stopPx: l.stopPx, targetPx: l.targetPx ?? null,
               stopPhase: l.stopPhase, partialDone: l.partialDone,
@@ -4616,6 +4620,7 @@ function createSpartacus({
     const evidence = {
       snapshotId:sym+':'+closedAt+':'+packedAt, source:'SPARTACUS_WINDOWS_PC',
       instrument,
+      kartalGoz:kartalGoz({symbol:sym,now:clock(),rank:uRow.rank,tier:uRow.tier,stream:liveSnapForPulse,frames}),
       unavailableSides,
       timing,
       chart:ev.humanChart,
@@ -5313,6 +5318,7 @@ function createSpartacus({
             jev = await jevEntry({
               sym, candidate: cand, book: latestBook, goxel: gx, microstructure: latestMicro, liquidations: latestLiq, derivatives: deriv,
               committee: comm, brain: brainCtx, knowledge: kbSlice,
+              kartalGoz:kartalGoz({symbol:sym,now:clock(),rank:uRow.rank,tier:uRow.tier,frames,stream:typeof streamSnapshotOf==='function'?streamSnapshotOf(sym):null}),
               evidenceTiming: {
                 packedAt, candidateAt,
                 frames: spartacusFrameContext(frames, packedAt),
@@ -5417,6 +5423,11 @@ function createSpartacus({
       cfg = readConfig(root);
       const now = clock();
       top3ArenaState.lastTickAt = now;
+      // R296: bounded local observations for EVERY radar coin, not only a winning candidate.
+      // No REST/model call, no new timer, no entry condition. Existing arena tick supplies cadence.
+      if (typeof streamSnapshotOf === 'function') for (const u of lastUniverse.slice(0,64)) {
+        try { kartalGoz({symbol:u.sym,now:clock(),rank:u.rank,tier:u.tier,stream:streamSnapshotOf(u.sym)}); } catch {}
+      }
       try { await erkenKarneTick(now); } catch {} // R2544.272
       try { await geriCekilmeTick(now); } catch (e) { lastError = 'spGeriCekilme: ' + String(e?.message || e).slice(0, 80); } // R2544.273
       try { await gcKarneTick(now); } catch {} // R2544.273

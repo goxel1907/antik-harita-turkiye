@@ -38,6 +38,7 @@ test('the real open and manage loop keeps entry identity and reports unavailable
   credentials:()=>({apiKey:'TESTKEY',apiSecret:'TESTSECRET'}),credentialsReady:()=>true,
   fetchFrames:async()=>({'1m':bars(60000),'5m':bars(300000),'15m':bars(900000),observations:{'1m':{observedAt:now}}}),
   fetchBook:async()=>({bid:100,ask:100.01,bq:50,aq:50}),microstructureOf:async()=>({available:false,reason:'WS_GAP',source:'BINANCE_WS',asOf:now-60000}),
+  streamSnapshotOf:symbol=>({symbol,available:true,asOf:now,bookAsOf:now,cvdAsOf:now,spreadBps:1,orderFlow:{windows:{'30s':{buyRatio:.3,priceMoveBps:-12,trades:50,coverageMs:29999}}}}),
   jevManage:f.client.sovereignSpartacusManage,
   transport:{async _fetchJson(method,url,{params={}}={}){
    if(url.endsWith('exchangeInfo'))return {symbols:[{symbol:'SOLUSDT',filters:[{filterType:'LOT_SIZE',stepSize:'.01',minQty:'.01'},{filterType:'PRICE_FILTER',tickSize:'.01'},{filterType:'MIN_NOTIONAL',notional:'5'}]}]};
@@ -54,6 +55,7 @@ test('the real open and manage loop keeps entry identity and reports unavailable
  now+=1;await sp.manageTick();
  const sent=f.sent.state.record.openPositions[0];assert.equal(sent.entryContext.entryRequestId,'entry-321');assert.equal(sent.microContext.reason,'WS_GAP');
  assert.equal(sent.microContext.ageMs,60000);assert.equal(sent.microContext.flow.cvd.quote,null);
+ assert.equal(sent.kartalGoz.windows['30s'].valid,true);assert.ok(sent.kartalGoz.theses.SHORT.support.includes('30s:SELL_PRICE_PROGRESS'));
  assert.equal(sent.ownerTF,'1m');assert.equal(sent.entryContext.ownerTF,'1m');assert.equal(sent.stopBasis,'1M_VURKAC_SWING');
  assert.equal(sent.top3Agent,'TOP3_PULLBACK_CONTINUATION');assert.equal(sent.executionContext.closed1m.status,'CURRENT');
  assert.equal(sent.executionContext.closed1m.candles.length,64);assert.equal(sent.executionContext.advisoryOnly,true);

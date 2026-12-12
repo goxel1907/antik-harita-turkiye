@@ -655,6 +655,7 @@ class StreamingMarket {
       websocketAvailable:Boolean(this.WebSocketImpl),
       connected,
       asOf:lastAt || null,
+      bookAsOf:state.book?.at || null, // R296: quote freshness is independent of the latest trade.
       ageMs,
       bid:round(bid),
       ask:round(ask),
