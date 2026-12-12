@@ -33,10 +33,10 @@ test('the real open and manage loop keeps entry identity and reports unavailable
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'sp-context-loop-'));
  spLib.writeConfig(root,{enabled:true,test:false,live:true,marginQuote:20,leverage:10,entryMode:'MARKET'});
  const bars=ms=>Array.from({length:64},(_,i)=>{const at=Math.floor(now/ms)*ms-(64-i)*ms;return {openTime:at,closeTime:at+ms-1,open:100,high:100.2,low:99.8,close:100,volume:1000}});
- const entryContext={version:'SP_ENTRY_CONTEXT_V1',entryRequestId:'entry-321',nearestBelow:{price:99.7},trendAgainst:['1h']};
+ const entryContext={version:'SP_ENTRY_CONTEXT_V1',ownerTF:'15m',entryRequestId:'entry-321',nearestBelow:{price:99.7},trendAgainst:['1h']};
  const sp=spLib.createSpartacus({root,dataDir:path.join(root,'data'),clock:()=>now,autoTimers:false,testMode:()=>false,armed:()=>true,
   credentials:()=>({apiKey:'TESTKEY',apiSecret:'TESTSECRET'}),credentialsReady:()=>true,
-  fetchFrames:async()=>({'5m':bars(300000),'15m':bars(900000)}),
+  fetchFrames:async()=>({'1m':bars(60000),'5m':bars(300000),'15m':bars(900000),observations:{'1m':{observedAt:now}}}),
   fetchBook:async()=>({bid:100,ask:100.01,bq:50,aq:50}),microstructureOf:async()=>({available:false,reason:'WS_GAP',source:'BINANCE_WS',asOf:now-60000}),
   jevManage:f.client.sovereignSpartacusManage,
   transport:{async _fetchJson(method,url,{params={}}={}){
@@ -47,13 +47,16 @@ test('the real open and manage loop keeps entry identity and reports unavailable
    return [];
   },async placeRunnerStop(){return {ok:true,algoId:1}}}
  });
- const lot=await sp.openLot({cand:{sym:'SOLUSDT',side:'LONG',setup:'SWEEP_RECLAIM',px:100,stopPx:98,targetPx:104,stopPct:.02,targetPct:.04,rr:2,entryContext},book:{bid:99.99,ask:100,bq:50,aq:50},entryStyle:'MARKET',leverageWant:10});
+ const lot=await sp.openLot({cand:{sym:'SOLUSDT',side:'LONG',setup:'SWEEP_RECLAIM',stopBasis:'1M_VURKAC_SWING',top3Agent:'TOP3_PULLBACK_CONTINUATION',px:100,stopPx:98,targetPx:104,stopPct:.02,targetPct:.04,rr:2,entryContext},book:{bid:99.99,ask:100,bq:50,aq:50},entryStyle:'MARKET',leverageWant:10});
  assert.equal(lot.ok,true,JSON.stringify(lot));
  sp._test.lots.get(lot.id).lastJev={action:'APPROVE',at:now};
  now+=29999;await sp.manageTick();assert.equal(f.sent,undefined,'routine recheck must wait for the 30-second interval');
  now+=1;await sp.manageTick();
  const sent=f.sent.state.record.openPositions[0];assert.equal(sent.entryContext.entryRequestId,'entry-321');assert.equal(sent.microContext.reason,'WS_GAP');
  assert.equal(sent.microContext.ageMs,60000);assert.equal(sent.microContext.flow.cvd.quote,null);
+ assert.equal(sent.ownerTF,'1m');assert.equal(sent.entryContext.ownerTF,'1m');assert.equal(sent.stopBasis,'1M_VURKAC_SWING');
+ assert.equal(sent.top3Agent,'TOP3_PULLBACK_CONTINUATION');assert.equal(sent.executionContext.closed1m.status,'CURRENT');
+ assert.equal(sent.executionContext.closed1m.candles.length,64);assert.equal(sent.executionContext.advisoryOnly,true);
  const saved=JSON.parse(fs.readFileSync(path.join(root,'data/spartacus/spartacus-open.json')));
  assert.equal(saved[0].entryContext.entryRequestId,'entry-321');assert.equal(saved[0].lastJev.decision.choice,'HOLD_UNCERTAIN');
 });

@@ -15,7 +15,7 @@ const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider'); // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.294-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.295-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -33,11 +33,56 @@ function committeeSupportForSide(comm, side) {
   const majority = comm.majority || '?';
   return { voters, forSide, againstSide, majority, summary: `${majority} (${forSide}/${voters})` };
 }
+function executionIdentity(lot) {
+  const basis=lot?.stopBasis??lot?.entryContext?.stopBasis??null;
+  const supplied=lot?.ownerTF??lot?.entryContext?.ownerTF??null;
+  const ownerTF=basis==='1M_VURKAC_SWING'?'1m':basis==='5M_SWING_3BAR'?'5m':(supplied||'15m');
+  return {ownerTF,thesisTF:'15m',stopBasis:basis,top3Agent:lot?.top3Agent??lot?.entryContext?.top3Agent??null,
+    top3Trigger:lot?.top3Trigger??lot?.entryContext?.top3Trigger??null,ownerLabelCorrected:!!supplied&&supplied!==ownerTF};
+}
+function shortFrameEvidence(frames,tf,now) {
+  const obs=frames?.observations?.[tf],at=Number.isFinite(obs?.observedAt)?obs.observedAt:null;
+  const future=at!==null&&at>now,expected=expectedFrameClose(tf,now);
+  const candles=(normCandles(frames?.[tf])||[]).filter(c=>Number.isFinite(c.closeTime)&&c.closeTime<now);
+  const last=candles.at(-1),forming=obs?.forming;
+  return {observedAt:at,observationAgeMs:at!==null&&!future?now-at:null,
+    status:future?'FUTURE':!last?'MISSING':last.closeTime===expected?'CURRENT':'STALE',
+    lastClosedAt:last?.closeTime??null,expectedClosedAt:expected,candles,
+    structure:candles.length>=20&&!future?engine.structure(candles,tf):null,
+    forming:!future&&forming&&forming.openTime<=now&&now<=forming.closeTime?forming:null};
+}
+function executionContextEvidence(lot,frames,micro,now) {
+  const identity=executionIdentity(lot),observed=frames?.observations?.['1m'];
+  const observedAt=Number.isFinite(observed?.observedAt)?observed.observedAt:null;
+  const future=observedAt!==null&&observedAt>now;
+  const candles=(normCandles(frames?.['1m'])||[]).filter(c=>Number.isFinite(c.closeTime)&&c.closeTime<now);
+  const last=candles.at(-1),expected=Math.floor(now/60000)*60000-1;
+  const current=!!last&&last.closeTime===expected&&!future;
+  const atr=candles.length>=15?fiboLib.atrSeries(candles,14).at(-1):null;
+  const atrPct=atr>0&&last?.close>0?atr/last.close*100:null;
+  const spread=finite(micro?.l2?.spreadBps),ratio=w=>{
+    const n=finite(micro?.flow?.[w]?.buyRatio);return n!==null&&n>=0&&n<=1?n:null;
+  },b30=ratio('window30s'),b120=ratio('window120s');
+  const forming=observed?.forming;
+  return {version:'SP_EXECUTION_EVIDENCE_V1',advisoryOnly:true,...identity,
+    source:'SUPPLIED_BINANCE_FRAMES_AND_MICROSTRUCTURE',observedAt,
+    observationAgeMs:observedAt!==null&&!future?now-observedAt:null,
+    observationState:future?'FUTURE':observedAt===null?'UNKNOWN':'OBSERVED',
+    timeframes:{'3m':shortFrameEvidence(frames,'3m',now),'5m':shortFrameEvidence(frames,'5m',now)},
+    closed1m:{available:!!last&&!future,status:future?'FUTURE':!last?'MISSING':current?'CURRENT':'STALE',
+      lastClosedAt:last?.closeTime??null,expectedClosedAt:expected,candles,
+      structure:candles.length>=20&&!future?engine.structure(candles,'1m'):null},
+    forming1m:!future&&forming&&forming.openTime<=now&&now<=forming.closeTime?forming:null,
+    noise:{atr14Pct:atrPct,spreadBps:spread,spreadToAtr:atrPct>0&&spread!==null?spread/(atrPct*100):null,
+      semantics:'MEASUREMENTS_NOT_STABILITY_OR_PARTICIPANT_INTENT_PROOF'},
+    flow:{buyRatio30s:b30,buyRatio120s:b120,windowConflict:b30===null||b120===null?null:(b30-.5)*(b120-.5)<0},
+    semantics:'1m execution geometry and 15m thesis are distinct; forming candles are unconfirmed; no automatic action or veto.'};
+}
 function commanderEntryContext({cand,jev,evidence}){
   const c=evidence?.chartNow||{};
   return {version:'SP_ENTRY_CONTEXT_V1',source:'SUPPLIED_ENTRY_EVIDENCE',snapshotId:evidence?.snapshotId??null,
     entryRequestId:jev?.entryTrace?.requestId??null,at:evidence?.timing?.packedAt??null,
-    ownerTF:'15m',lane:cand?.lane||'STANDARD',top3Arena:cand?.top3Arena===true,side:cand.side,plannedEntry:cand.px,plannedTarget:cand.targetPx,
+    ...executionIdentity(cand),lane:cand?.lane||'STANDARD',top3Arena:cand?.top3Arena===true,side:cand.side,plannedEntry:cand.px,plannedTarget:cand.targetPx,
     invalidation:{price:cand.stopPx,basis:'OFFERED_PLAN_RISK_STOP',structuralThesisVerified:false},
     modelForecast:{p1R:jev?.p1R??null,confidence:jev?.confidence??null},
     independentReasonFamily:jev?.reason??null,reasonIsConditionalExplanation:false,
@@ -52,12 +97,15 @@ function managementMicroContext(m,now){
   return {available,source:m?.source??null,asOf,ageMs:asOf!==null&&now>=asOf?now-asOf:null,
     reason:available?null:(m?.reason||m?.note||'MICRO_OBSERVATION_UNAVAILABLE'),
     state:m?.state??null,trapReason:m?.trapReason??null,
+    preEntry:m?.preEntry??null,possibleLiquidityPulls:m?.possibleLiquidityPulls??null,replenishment:m?.replenishment??null,
+    wallPressure:m?.wallPressure??null,micropriceBps:m?.micropriceBps??null,liqCascade:m?.liqCascade??null,
+    semantics:m?.semantics??'PUBLIC_MARKET_OBSERVATIONS_NOT_PARTICIPANT_IDENTITY',
     flow:{cvd:{quote:m?.cvdQuote120s??null,trades:m?.cvdTrades120s??null,asOf:m?.cvdAsOf??null,
       ageMs:m?.cvdAgeMs??null,coverageMs:m?.cvdCoverageMs??null,complete:m?.cvdComplete??null},
       window30s:m?.flow30s??null,window120s:m?.flow120s??null},
     l2:{available:!!m?.localL2,summary:m?.localL2??null,depthUsd:m?.l2DepthUsd??null,
       depthAsOf:m?.depthAsOf??null,spreadBps:m?.spreadBps??null,imbalance:m?.depth20Imbalance??null,
-      absorption:m?.absorption??null,bidWalls:(m?.bidWalls||[]).slice(0,2),askWalls:(m?.askWalls||[]).slice(0,2)}};
+      absorption:m?.absorption??null,bidWalls:m?.bidWalls??null,askWalls:m?.askWalls??null}};
 }
 const JEV_EDGE_VERSION = 2;
 const DEFAULT_CFG = {
@@ -252,7 +300,7 @@ function normalizeConfig(raw = {}) {
     jevEdgeVersion: JEV_EDGE_VERSION,
     maxDriftBps: clamp(finite(c.maxDriftBps) ?? DEFAULT_CFG.maxDriftBps, 8, 80),
     scanEverySec: Math.round(clamp(finite(c.scanEverySec) ?? DEFAULT_CFG.scanEverySec, 15, 300)),
-    manageEverySec: Math.round(clamp(finite(c.manageEverySec) ?? DEFAULT_CFG.manageEverySec, 5, 10)), // R2544.294: açık pozisyon taraması en çok 10 sn
+    manageEverySec: Math.round(clamp(finite(c.manageEverySec) ?? DEFAULT_CFG.manageEverySec, 5, 10)), // R2544.295: açık pozisyon taraması en çok 10 sn
     cooldownMin: Math.round(clamp(finite(c.cooldownMin) ?? DEFAULT_CFG.cooldownMin, 1, 120)),
     // R2544.292: R292 öncesi dosya (işaretsiz) → kayıtlı değer ne olursa olsun 0 (canlıda 0,25 idi); işaretli dosyada yazılan değer korunur
     geriCekilmeR: c.geriCekilme292 === true ? Math.round(clamp(finite(c.geriCekilmeR) ?? DEFAULT_CFG.geriCekilmeR, 0, 0.5) * 100) / 100 : 0,
@@ -536,7 +584,7 @@ function parseSpartacusBookTicker(row, sym, receivedAt) {
 const FRAME_MS = { '5m': 300_000, '15m': 900_000, '1h': 3_600_000, '4h': 14_400_000 };
 
 function expectedFrameClose(tf, now) {
-  const interval = FRAME_MS[tf];
+  const interval = ({'1m':60000,'3m':180000})[tf] || FRAME_MS[tf];
   return Math.floor(now / interval) * interval - 1;
 }
 
@@ -2419,9 +2467,9 @@ function commanderCaseDigest(memory) {
   ].filter(Boolean))];
   return {
     mode:memory.mode, overall:metrics(memory.overall), thisSetupSide:metrics(memory.thisSetupSide),
-    thisCoin:metrics(memory.thisCoin),
-    cases:examples.map(({sym,side,setup,stopBasis,top3Agent,at,why,netR,mfeR,maeR,feeUsd,entryReason,hypothesis})=>({
-      sym,side,setup,at,why,netR,mfeR,maeR,feeUsd,entryReason:entryReason?.slice(0,140)??null,
+    thisCoin:metrics(memory.thisCoin),exitLearning:memory.exitLearning,
+    cases:examples.map(({sym,side,setup,stopBasis,top3Agent,at,why,netR,mfeR,maeR,feeUsd,entryReason,hypothesis,exitAttribution})=>({
+      sym,side,setup,at,why,netR,mfeR,maeR,feeUsd,exitAttribution,entryReason:entryReason?.slice(0,140)??null,
       ...(stopBasis?{stopBasis}:{}), ...(top3Agent?{top3Agent}:{}),
       ...(hypothesis?{hypothesis}: {})
     })),
@@ -2470,6 +2518,18 @@ function correctLessonRisk(rec) {
     riskAudit:{previousR:rec.rMultiple??null,previousRiskUsd:rec.riskUsd??null,source:'VERIFIED_CLOSED_ORIGINAL_QUANTITY',historicalReadCorrection:true}};
 }
 
+function spartacusExitAttribution(rec) {
+  const why=String(rec?.why??rec?.exitType??'').toUpperCase();
+  const authority=['USER_MANUAL','MANUAL','MANUAL_CLOSE'].includes(why)?'USER':
+    why==='JEV_PARTIAL_THEN_EXTERNAL_CLOSE'?'PARTIAL_JEV_FINAL_UNKNOWN':
+    why==='EXTERNAL_ACTOR_CLOSE'?'EXTERNAL':
+    !why||why.includes('EXTERNAL')||['BORSA','OTHER_CLOSE','UNKNOWN_CLOSE'].includes(why)?'UNKNOWN':
+    ['JEV_CIK','JEV_EXIT_NOW'].includes(why)?'JEV':
+    ['STOP','KAR_STOPU','BASABAS','IZ_SUREN','JEV_SIKI','NO_STOP_CLOSE','ERKEN_IPTAL','STOP_LOSS','TAKE_PROFIT','TRAILING_STOP','GUARD_CLOSE','ZARAR_SINIRI'].includes(why)?'SYSTEM':'UNKNOWN';
+  return {authority,authorityBasis:rec?.exitEvidence?.matched===true?'MATCHED_EXCHANGE_EXIT':'RECORDED_EXIT_REASON',
+    exitLearningEligible:['JEV','SYSTEM'].includes(authority)&&rec?.fillsVerified!==false,
+    semantics:'All verified PnL remains in account results. User/external/unknown final exits do not establish bot exit skill.'};
+}
 function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {}) {
   const dir = dataDir ? path.join(dataDir, 'spartacus') : null;
   const lessonsFile = dir ? path.join(dir, 'spartacus-lessons.json') : null;
@@ -2542,7 +2602,7 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
   }
   function caseEvidence(x) {
     const observed = {
-      sym: x.sym, side: x.side, setup: x.setup, mode: x.mode, at: x.exitAt, why: x.why,
+      sym: x.sym, side: x.side, setup: x.setup, mode: x.mode, at: x.exitAt, why: x.why,exitAttribution:spartacusExitAttribution(x),
       netR: x.rMultiple ?? null, netUsd: x.netUsd ?? null, feeUsd: x.feeUsd ?? null,
       mfeR: x.mfeR ?? null, maeR: x.maeR ?? null, slippageBps: x.slippageBps ?? null,
       entryReason: x.entryReasonTr ?? null, microState: x.microState ?? null, p1R: x.p1R ?? null,
@@ -2550,7 +2610,7 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
       stopMoves: x.stopMoves ?? null, partialDone: x.partialDone ?? null
     };
     const riskUsd = x.riskVersion===1 ? x.riskUsd : filledEntryRisk({...x,origQty:x.qty,entryPrice:x.entry}).riskUsd;
-    if (x.netUsd < 0 && x.mfeR >= 0.5 && riskUsd > 0 && Number.isFinite(x.feeUsd)) {
+    if (observed.exitAttribution.exitLearningEligible && x.netUsd < 0 && x.mfeR >= 0.5 && riskUsd > 0 && Number.isFinite(x.feeUsd)) {
       observed.hypothesis = {
         observedThresholdR: 0.5,
         estimatedNetRAtThreshold: r4(0.5 - x.feeUsd / riskUsd),
@@ -2564,8 +2624,9 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
   }
   function buildAdvisories({ mode = 'LIVE', rows = learningRows(mode) } = {}) {
     const adv = [];
-    const gaveBack = rows.filter(x => x.netUsd < 0 && x.mfeR >= 0.5);
-    const wins = rows.filter(x => x.netUsd > 0);
+    const exitRows=rows.filter(x=>spartacusExitAttribution(x).exitLearningEligible);
+    const gaveBack = exitRows.filter(x => x.netUsd < 0 && x.mfeR >= 0.5);
+    const wins = exitRows.filter(x => x.netUsd > 0);
     const slipped = rows.filter(x => x.netUsd < 0 && x.slippageBps >= 12);
     if (gaveBack.length) {
       adv.push(`${gaveBack.length} SPARTACUS ${mode} işlemi +0,5R veya üzerini gördükten sonra zararla kapandı. 15m karşı seviye, zayıflama ve ücret sonrası kısmi kâr seçeneğini tart.`);
@@ -2584,6 +2645,9 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
     const verdict = rec.fillsVerified === false ? 'UNVERIFIED' : rec.netUsd > 0 ? 'WIN' : rec.netUsd < 0 ? 'LOSS' : 'FLAT';
     let diagnosis = 'Normal sonuç';
     if (verdict === 'UNVERIFIED') diagnosis = rec.fillHistoryComplete===false?'İşlem geçmişi eksik; net sonuç doğrulanamadı':'Borsa dolumu doğrulanamadı';
+    else if (!spartacusExitAttribution(rec).exitLearningEligible) diagnosis =
+      spartacusExitAttribution(rec).authority==='USER'?'Kullanıcı kapanışı; net sonuç kaydedildi, bot çıkış dersi değildir':
+      'Son kapanış yetkisi doğrulanmadı; net sonuç kaydedildi, bot çıkış dersi değildir';
     else if (verdict === 'FLAT') diagnosis = 'Net sıfır kapanış';
     else if (verdict === 'LOSS' && mfe >= 0.5) diagnosis = `Kârdan zarara döndü (en iyi +${mfe.toFixed(2)}R görüldü; kâr kilidi gecikmiş olabilir)`;
     else if (verdict === 'LOSS' && Math.abs(slip) >= 12) diagnosis = `Giriş kayması yüksek (${slip.toFixed(1)} bps) — likidite/limit eşiği sıkılaştırılmalı`;
@@ -2597,7 +2661,7 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
   function record(rec) {
     if (!rec || !rec.id || lessons.some(x => x.id === rec.id)) return null;
     const auto = buildAutopsy(rec);
-    const row = { ...rec, verdict: auto.verdict, diagnosis: auto.diagnosis, autopsyTr: auto.lineTr, recordedAt: clock() };
+    const row = { ...rec, exitAttribution:spartacusExitAttribution(rec),verdict: auto.verdict, diagnosis: auto.diagnosis, autopsyTr: auto.lineTr, recordedAt: clock() };
     lessons.push(row);
     if (lessons.length > 1000) lessons.splice(0, lessons.length - 1000);
     save();
@@ -2653,6 +2717,9 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
       .slice(-2).map(x => ({ source: x.src, mode: x.mode, note: x.lessonTr.slice(0, 160) }));
     return {
       mode, overall: statsOf(rows), thisSetupSide: statsOf(setupRows), thisCoin: statsOf(coinRows.slice(-10)),
+      exitLearning:{eligible:statsOf(rows.filter(x=>spartacusExitAttribution(x).exitLearningEligible)),
+        excluded:statsOf(rows.filter(x=>!spartacusExitAttribution(x).exitLearningEligible)),
+        semantics:'Overall includes all verified outcomes; evaluate bot exit skill only on eligible exits. Never infer user intent from unknown exits.'},
       cases: cases.map(caseEvidence),
       archive: { counts: arch.counts, coinLessons },
       advisories: buildAdvisories({ mode, rows })
@@ -2662,8 +2729,8 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
     const arch = loadArchive();
     return { counts: arch.counts, liveOverall: archiveStats(arch.rows.filter(x => x.mode === 'LIVE')) };
   }
-  function lessonViews(){return lessons.map(raw=>{const x=correctLessonRisk(raw);if(x===raw)return raw;
-    const auto=buildAutopsy(x);return {...x,verdict:auto.verdict,diagnosis:auto.diagnosis,autopsyTr:auto.lineTr};});}
+  function lessonViews(){return lessons.map(raw=>{const x=correctLessonRisk(raw);
+    const auto=buildAutopsy(x);return {...x,exitAttribution:spartacusExitAttribution(x),verdict:auto.verdict,diagnosis:auto.diagnosis,autopsyTr:auto.lineTr};});}
   return { record, digest, jevContext, buildAdvisories, archiveSummary, all: lessonViews, statsOf };
 }
 
@@ -3960,7 +4027,7 @@ function createSpartacus({
         }
       }
       schedulePartialEvidence();
-      // R2544.294: normal inceleme 30 sn; +0.25R kâr geri verişi veya sert akışta en erken 15 sn.
+      // R2544.295: normal inceleme 30 sn; +0.25R kâr geri verişi veya sert akışta en erken 15 sn.
       cfg = readConfig(root);
       if (cfg.jevEnabled && typeof jevManage === 'function' && lots.size) {
         const due = [...lots.values()].filter(l => {
@@ -4021,7 +4088,8 @@ function createSpartacus({
             });
             const pgPulse = lotSnapNow ? computeVolatilePulseKinematics({ snap: lotSnapNow, frames: framesByLot.get(l.id) || null, deriv: derivCache.get(l.sym)?.val || null, now: clock() }) : null;
             return {
-              id: l.id, sym: l.sym, side: l.side, setup: l.setup, lane: l.lane || 'STANDARD', top3Arena: l.top3Arena === true, entryContext:l.entryContext??{available:false,reason:'ENTRY_CONTEXT_NOT_RECORDED'},microContext, ageSec: Math.round((now - l.openedAt) / 1000),
+              id: l.id, sym: l.sym, side: l.side, setup: l.setup, ...executionIdentity(l), lane: l.lane || 'STANDARD', top3Arena: l.top3Arena === true, entryContext:l.entryContext?{...l.entryContext,...executionIdentity(l)}:{available:false,reason:'ENTRY_CONTEXT_NOT_RECORDED'},microContext,
+              executionContext:executionContextEvidence(l,framesByLot.get(l.id),microContext,clock()),ageSec: Math.round((now - l.openedAt) / 1000),
               entry: l.entryPrice, curPx: l.curPx, stopPx: l.stopPx, targetPx: l.targetPx ?? null,
               stopPhase: l.stopPhase, partialDone: l.partialDone,
               pnlPct: r2((l.curPct || 0) * 100), pnlR: r2((l.curPct || 0) / l.slPct), mfeR: r2((l.bestPct || 0) / l.slPct),
@@ -4391,13 +4459,15 @@ function createSpartacus({
       ? (book.bid + book.ask) / 2
       : (finite(core15?.close) ?? finite(ev?.humanChart?.fiboOte?.equilibrium));
     const freshEvidenceStartedAt = clock();
-    const [liveBook, longFlow, shortFlow, latestLiq, tradeFlow] = await Promise.all([
+    const [liveBook, longFlow, shortFlow, latestLiq, tradeFlow, refreshedTimingFrames] = await Promise.all([
       available(fetchBook, sym, { fresh:true }),
       available(microstructureOf, sym, 'LONG', deriv),
       available(microstructureOf, sym, 'SHORT', deriv),
       available(liquidationsOf, sym, fallbackLiqPx),
-      available(commanderTradeFlow, sym, clock())
+      available(commanderTradeFlow, sym, clock()),
+      available(fetchFrames, sym, { fresh:true })
     ]);
+    if(refreshedTimingFrames) frames=refreshedTimingFrames;
     const freshEvidenceReadyAt = clock();
     let packedAt = clock();
     if (closedAt !== expectedFrameClose('15m', packedAt)) {
@@ -4553,6 +4623,7 @@ function createSpartacus({
       strategies:(ev.all || []).map(({ side,setup,readout,structure15m,relativeVolume })=>({
         side,setup,readout,structure15m,relativeVolume
       })),
+      executionContexts:plans.map(plan=>executionContextEvidence(plan,frames,managementMicroContext(plan.side==='LONG'?longFlow:shortFlow,packedAt),packedAt)),
       positioningMatrix,
       institutionalFootprint,
       volatilePulse: volatilePulse.wire,
@@ -5704,6 +5775,6 @@ module.exports = { filledEntryRisk, correctLessonRisk, createShadowAndRegretStor
   parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext,
   commanderChartNow, buildCommanderPlans, buildTop3ArenaPlans, computeTop3MaxSafeLeverage, top3FloorLeverage, TOP3_LEV_FLOOR, detectTop3DistributionRegime, evaluateTop3ArenaSignal, scoreCommanderOpportunity, enrichCommanderGoxel,
   scoreEarlyTop3Ignition, detectPredatorCounterTrap, computeVolatilePulseKinematics, computeMicropriceSignal, computePositioningTrapMatrix, computeInstitutionalFootprint, computeThesisGuard, computeAdaptiveProfitGuard, evaluateSettlementAndRolloverRegime, createLiveTop3Feed, createShadowAndRegretStore,
-  commanderEntryContext, managementMicroContext, spartacusBarrierEdge, committeeSupportForSide, createSpartacus, createSpartacusBrain, evaluateCandidate, extractHumanChart, liquidityCheck, loadCleanKnowledge,
+  commanderEntryContext, executionContextEvidence, commanderCaseDigest, spartacusExitAttribution, managementMicroContext, spartacusBarrierEdge, committeeSupportForSide, createSpartacus, createSpartacusBrain, evaluateCandidate, extractHumanChart, liquidityCheck, loadCleanKnowledge,
   readConfig, writeConfig, normalizeConfig, DEFAULT_CFG, TRAIL, TOP3_TRAIL, SETUP_TYPES, SPARTACUS_VERSION
 };

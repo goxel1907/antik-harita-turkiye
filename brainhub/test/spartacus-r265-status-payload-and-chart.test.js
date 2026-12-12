@@ -34,7 +34,7 @@ function makeCandles(now, tfMs, count, startPx, step) {
 }
 
 test('R2544.265 (1) spartacus.status() strips raw frames from chartsBySym/lastChart while keeping top3Arena cache warm', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.294-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.295-SPARTACUS');
   const now = Date.parse('2026-12-06T23:10:00Z');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r265-payload-'));
   try {

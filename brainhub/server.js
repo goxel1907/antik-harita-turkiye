@@ -1925,10 +1925,10 @@ async function spartacusFetchBook(sym,{fresh=false}={}){
 }
 async function spartacusFetchFrames(sym, { fresh = false } = {}){
   const now=Date.now(),c=spFrameCache.get(sym);
-  if(!fresh&&c&&now-c.at<12000&&['1m','5m','15m'].every(tf=>!c.frames[tf]||c.frames[tf]?.at(-1)?.closeTime===expectedFrameClose(tf,now)))return c.frames;
+  if(!fresh&&c&&now-c.at<12000&&['1m','3m','5m','15m'].every(tf=>!c.frames[tf]||c.frames[tf]?.at(-1)?.closeTime===expectedFrameClose(tf,now)))return c.frames;
   const out={observations:{}};
   const htf=spHtfCache.get(sym),htfFresh=htf&&now-htf.at<180000;
-  const wantTfs=htfFresh?['1m','5m','15m']:['1m','5m','15m','1h','4h'];
+  const wantTfs=htfFresh?['1m','3m','5m','15m']:['1m','3m','5m','15m','1h','4h'];
   if(htfFresh){out['1h']=htf.h1;out['4h']=htf.h4;Object.assign(out.observations,htf.observations);}
   await Promise.all(wantTfs.map(async tf=>{
     const requestAt=Date.now();
@@ -2141,8 +2141,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.294',
-  currentOfficeVersion:'2.5.244-R2544.294-JEV-Brain',
+  currentRelease:'R2544.295',
+  currentOfficeVersion:'2.5.245-R2544.295-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -3300,7 +3300,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.294';
+const RUNTIME_RELEASE='R2544.295';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

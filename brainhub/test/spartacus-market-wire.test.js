@@ -8,7 +8,7 @@ test('exchange identity reaches the actual fetch and exact archived body; R2544.
  const now=1796425808000,root=fs.mkdtempSync(path.join(os.tmpdir(),'sp-identity-wire-'));
  writeConfig(root,{commanderScan:true,test:true,committeeEnabled:false,entryMode:'MARKET',marginQuote:35,leverage:10,maxPositions:2});
  fs.writeFileSync(path.join(root,'config','jev.json'),'{"enabled":true}');
- const frames=Object.fromEntries([['5m',300000],['15m',900000]].map(([tf,ms])=>[tf,Array.from({length:64},(_,i)=>({
+ const frames=Object.fromEntries([['1m',60000],['3m',180000],['5m',300000],['15m',900000]].map(([tf,ms])=>[tf,Array.from({length:64},(_,i)=>({
   openTime:Math.floor(now/ms)*ms-(64-i)*ms,closeTime:Math.floor(now/ms)*ms-(63-i)*ms-1,
   open:100,high:100.6,low:99.4,close:100,volume:10000
  }))]));
@@ -36,6 +36,9 @@ test('exchange identity reaches the actual fetch and exact archived body; R2544.
  const evidence=expandMarketPacket(sent.state.record.evidence);
  assert.equal(evidence.instrument.underlyingType,'EQUITY');assert.equal(evidence.instrument.contractType,'TRADIFI_PERPETUAL');
  assert.equal(evidence.instrument.asOf,now);assert.equal(evidence.instrument.available,true);
+ assert.ok(evidence.executionContexts.length>0);assert.equal(evidence.executionContexts[0].closed1m.candles.length,64);
+ for(const tf of ['3m','5m']){assert.equal(evidence.executionContexts[0].timeframes[tf].candles.length,64);assert.equal(evidence.executionContexts[0].timeframes[tf].status,'CURRENT');}
+ assert.equal(evidence.executionContexts[0].closed1m.status,'CURRENT');assert.equal(evidence.executionContexts[0].advisoryOnly,true);
  assert.equal(evidence.benchmarkComparison,undefined,'R2544.284: BTC kıyası JEV paketine girmez');
  assert.ok(!expandMarketPacket(sent.state.coreMarketPacket)?.global?.btc,'R2544.284: çekirdek pakette BTC çerçevesi yok');
  // R2544.284 SEPET ajanı: göreli güç seçimi JEV'e kanıt olarak gider (emir değil)

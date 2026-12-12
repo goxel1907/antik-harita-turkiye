@@ -50,7 +50,7 @@ const cand = () => ({ sym: 'XUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', la
 const approve = (sp, uRow = {}) => sp._test.executeApprovedEntry({ sym: 'XUSDT', uRow, cand: cand(), signalClosedAt: null, jev: { decision: 'APPROVE', confidence: 0.5 }, evInfo: { p1R: 0.56, evR: 0.2, confidence: 0.5 }, levWant: 10 });
 
 test('R2544.292 sürüm etiketi ve varsayılan: geri çekilme KAPALI (0), dosya yoksa da 0', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.294-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.295-SPARTACUS');
   assert.equal(DEFAULT_CFG.geriCekilmeR, 0);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r292-yok-'));
   assert.equal(readConfig(root).geriCekilmeR, 0);
