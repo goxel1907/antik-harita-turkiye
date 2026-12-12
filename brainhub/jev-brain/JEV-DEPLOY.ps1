@@ -1,4 +1,4 @@
-﻿# JEV-Brain DEPLOY R2544.58 - Ilk 3 Avcisi v2: 5 dk mumda erken LONG (gun/hafta/ay tepesi kirilimi + geri test, kovalamaz) ve tepe SHORT (5 dk yapi kirilimi), likidasyon bolgesi gardi, risk bazli lot; includes R2544.57 hat anahtarlari, R2544.56 Ilk 3 Avcisi and R2544.55 JEV edge.
+# JEV-Brain DEPLOY R2544.58 - Ilk 3 Avcisi v2: 5 dk mumda erken LONG (gun/hafta/ay tepesi kirilimi + geri test, kovalamaz) ve tepe SHORT (5 dk yapi kirilimi), likidasyon bolgesi gardi, risk bazli lot; includes R2544.57 hat anahtarlari, R2544.56 Ilk 3 Avcisi and R2544.55 JEV edge.
 # Kaynak: bu teslim paketindeki .\source. Hedef: C:\JEV-Brain\runtime.
 # R2544.29 guvenlik ilkesi: LIVE KAPALI + ACIK POZISYON 0 olmadan deploy YAPMAZ; restart sonrasi LIVE kapali kalir.
 $ErrorActionPreference = 'Stop'

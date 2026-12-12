@@ -1,0 +1,203 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  executionContextEvidence,
+  compute1mFormationAndSweep,
+  evaluateFastManageTrigger,
+  jevPositionReviewDue,
+  JEV_POSITION_REVIEW,
+  spartacusExitAttribution,
+  createSpartacusBrain,
+  commanderCaseDigest
+} = require('../spartacus');
+
+function make1mBars(n, fn) {
+  return Array.from({ length: n }, (_, i) => {
+    const base = { openTime: i * 60000, closeTime: (i + 1) * 60000 - 1, open: 100, high: 101, low: 99.5, close: 100.5, volume: 100 };
+    return fn ? fn(base, i) : base;
+  });
+}
+
+test('1m MM trap defense detects upper-wick sweep + BID wall pull + flow contradiction without veto', () => {
+  const bars = make1mBars(20, (b, i) => {
+    if (i === 19) return { ...b, open: 100.2, high: 103.5, low: 100.0, close: 100.4 }; // sweeps prior 101 high, closes back inside with huge upper wick
+    return b;
+  });
+  const now = 20 * 60000 + 500;
+  const frames = { '1m': bars, observations: { '1m': { observedAt: now - 100 } } };
+  const micro = {
+    state: 'TRAP_RISK_HIGH',
+    preEntry: { trapRiskIndex: 0.78 },
+    possibleLiquidityPulls: [{ side: 'BID', usd: 250000 }],
+    flow: { window30s: { buyRatio: 0.36 }, window120s: { buyRatio: 0.62 }, cvd: { quote: -45000 } },
+    l2: { spreadBps: 3 }
+  };
+  const kartal = {
+    windows: { '30s': { valid: true, state: 'BUY_PRESSURE_WITHOUT_PROGRESS' } },
+    structure: { '3m': { valid: true, state: 'HIGH_SWEEP_REJECT' }, '5m': { valid: true, state: 'INSIDE_PRIOR_RANGE' } },
+    theses: { LONG: { support: [], oppose: ['30s:BUY_PRESSURE_WITHOUT_PROGRESS', '3m:HIGH_SWEEP_REJECT'] } },
+    displayedLiquidity: { valid: true, pulls: 'BID', replenishment: null }
+  };
+  const ev = executionContextEvidence(
+    { side: 'LONG', ownerTF: '1m', stopBasis: '1M_VURKAC_SWING' },
+    frames, micro, now,
+    { kartalGoz: kartal, higherTrends: { '5m': 'DOWN', '15m': 'DOWN' } }
+  );
+  assert.equal(ev.formationEvidence.tf1m.sweep, 'HIGH_SWEEP_REJECT');
+  assert.equal(ev.formationEvidence.tf1m.pattern, 'PIN_BAR_REJECT_HIGH');
+  assert.equal(ev.mmTrapRisk.level, 'HIGH');
+  assert.ok(ev.mmTrapRisk.score >= 0.60);
+  assert.equal(ev.mmTrapRisk.supportWallPulled, true);
+  assert.equal(ev.mmTrapRisk.advisoryOnly, true);
+  assert.equal(ev.mmTrapRisk.canVeto, false);
+  assert.equal(ev.flowContradiction.active, true);
+  assert.ok(ev.flowContradiction.reasons.includes('WINDOW_30S_120S_CONFLICT'));
+  assert.equal(ev.multiAgentConsensus.alignment, 'OPPOSED');
+  assert.equal(ev.multiAgentConsensus.higherTfAligned, false);
+  assert.equal(ev.action, undefined);
+  assert.equal(ev.block, undefined);
+});
+
+test('1m clean breakout + aligned flow/HTF produces LOW mmTrapRisk and ALIGNED consensus', () => {
+  const bars = make1mBars(20, (b, i) => {
+    if (i === 19) return { ...b, open: 100.5, high: 102.2, low: 100.4, close: 102.0 };
+    return b;
+  });
+  const now = 20 * 60000 + 500;
+  const form = compute1mFormationAndSweep(bars, 'LONG');
+  assert.equal(form.pattern, 'BREAKOUT_BAR_UP');
+  assert.equal(form.sweep, 'NONE');
+  const ev = executionContextEvidence(
+    { side: 'LONG', ownerTF: '1m' },
+    { '1m': bars, observations: { '1m': { observedAt: now - 100 } } },
+    { state: 'CLEAN_SUPPORT', flow: { window30s: { buyRatio: 0.68 }, window120s: { buyRatio: 0.61 } }, l2: { spreadBps: 2 } },
+    now,
+    {
+      kartalGoz: { windows: { '30s': { valid: true, state: 'BUY_PRICE_PROGRESS' } }, theses: { LONG: { support: ['30s:BUY_PRICE_PROGRESS'], oppose: [] } } },
+      higherTrends: { '5m': 'UP', '15m': 'UP' }
+    }
+  );
+  assert.equal(ev.mmTrapRisk.level, 'LOW');
+  assert.equal(ev.flowContradiction.active, false);
+  assert.equal(ev.multiAgentConsensus.alignment, 'ALIGNED');
+  assert.equal(ev.multiAgentConsensus.higherTfAligned, true);
+});
+
+test('omitCandles deduplicates shared short-TF candles across dual-side plans without losing metrics', () => {
+  const bars = make1mBars(79);
+  const now = 79 * 60000 + 500;
+  const frames = { '1m': bars, '3m': bars, '5m': bars, observations: { '1m': { observedAt: now - 100 } } };
+  const full = executionContextEvidence({ side: 'LONG', ownerTF: '1m' }, frames, {}, now, { omitCandles: false });
+  const compact = executionContextEvidence({ side: 'SHORT', ownerTF: '1m' }, frames, {}, now, { omitCandles: true });
+  assert.equal(full.closed1m.candles.length, 79);
+  assert.equal(compact.closed1m.candles, undefined);
+  assert.equal(compact.closed1m.candleCount, 79);
+  assert.equal(compact.closed1m.candlesSharedRef, 'executionContexts[0]');
+  const fullBytes = Buffer.byteLength(JSON.stringify(full));
+  const compactBytes = Buffer.byteLength(JSON.stringify(compact));
+  assert.ok(fullBytes - compactBytes >= 15000, `expected >=15KB saved, got ${fullBytes - compactBytes}`);
+  assert.ok(compactBytes < fullBytes * 0.55);
+});
+
+test('event-driven fast management trigger closes 40s gap while preserving 6s cooldown', () => {
+  const baseLot = { status: 'OPEN', side: 'LONG', slPct: 0.01, curPct: 0.001, bestPct: 0.002, lastJev: { at: 100000 } };
+  // Cooldown guard (< 6s)
+  const cool = evaluateFastManageTrigger({ ...baseLot, curPct: -0.004 }, { now: 105000 });
+  assert.equal(cool.due, false);
+  assert.equal(cool.reason, 'COOLDOWN');
+  // Calm position at 7s waits
+  assert.equal(evaluateFastManageTrigger(baseLot, { now: 107000 }).due, false);
+  // Stop proximity at 7s triggers immediately
+  const stopProx = evaluateFastManageTrigger({ ...baseLot, curPct: -0.0038 }, { now: 107000 });
+  assert.equal(stopProx.due, true);
+  assert.equal(stopProx.reason, 'EVENT_STOP_PROXIMITY');
+  // PREDICT-like fast giveback (+0.57R -> +0.18R) at 7s triggers immediately
+  const giveback = evaluateFastManageTrigger({ ...baseLot, bestPct: 0.0057, curPct: 0.0018 }, { now: 107000 });
+  assert.equal(giveback.due, true);
+  assert.equal(giveback.reason, 'EVENT_FAST_GIVEBACK');
+  // Flow reversal at 7s triggers immediately
+  const flowRev = evaluateFastManageTrigger(baseLot, { now: 107000, snap: { orderFlow: { windows: { '30s': { buyRatio: 0.37 }, '120s': { buyRatio: 0.56 } } } } });
+  assert.equal(flowRev.due, true);
+  assert.equal(flowRev.reason, 'EVENT_FLOW_REVERSAL');
+  // Support wall pull at 7s triggers immediately
+  const wallPull = evaluateFastManageTrigger(baseLot, { now: 107000, snap: { localL2: { available: true, sequenceHealthy: true, liquidityPull: { side: 'BID' } } } });
+  assert.equal(wallPull.due, true);
+  assert.equal(wallPull.reason, 'EVENT_WALL_PULL_OR_TRAP');
+  // Closed structure break at 7s triggers immediately
+  const brk = evaluateFastManageTrigger(baseLot, { now: 107000, kartal: { structure: { '1m': { valid: true, observations: ['BREAK_DOWN'] } } } });
+  assert.equal(brk.due, true);
+  assert.equal(brk.reason, 'EVENT_STRUCTURE_BREAK');
+  // Routine at 30s
+  const routine = evaluateFastManageTrigger(baseLot, { now: 100000 + JEV_POSITION_REVIEW.routineMs });
+  assert.equal(routine.due, true);
+  assert.equal(routine.reason, 'ROUTINE');
+  assert.equal(jevPositionReviewDue(baseLot, 100000 + JEV_POSITION_REVIEW.routineMs), true);
+});
+
+test('learning memory separates entryQuality, managementFlow, exitOwnership and prioritizes eligible exits in win/loss', () => {
+  assert.equal(spartacusExitAttribution({ why: 'JEV_CIK' }).category, 'JEV_EXIT');
+  assert.equal(spartacusExitAttribution({ why: 'KAR_STOPU' }).category, 'BOT_TP');
+  assert.equal(spartacusExitAttribution({ why: 'STOP' }).category, 'BOT_SL');
+  assert.equal(spartacusExitAttribution({ why: 'USER_MANUAL' }).category, 'MANUAL');
+  assert.equal(spartacusExitAttribution({ why: 'EXTERNAL_UNKNOWN' }).category, 'EXTERNAL_UNKNOWN');
+
+  const b = createSpartacusBrain();
+  b.record({ id: '1', sym: 'BTCUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', mode: 'LIVE', exitAt: 1, why: 'KAR_STOPU', netUsd: 4, rMultiple: 1.1, mfeR: 1.4, feeUsd: 0.2, fillsVerified: true, stopBasis: '1M_VURKAC_SWING', top3Agent: 'TOP3_PULLBACK_CONTINUATION', mmTrapRisk: { level: 'LOW', score: 0 } });
+  b.record({ id: '2', sym: 'BTCUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', mode: 'LIVE', exitAt: 2, why: 'STOP', netUsd: -2, rMultiple: -0.9, mfeR: 0.6, feeUsd: 0.2, fillsVerified: true, mmTrapRisk: { level: 'HIGH', score: 0.75 } });
+  // Newer manual win and external unknown loss must stay in overall money but not overwrite eligible bot exit examples
+  b.record({ id: '3', sym: 'ETHUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', mode: 'LIVE', exitAt: 3, why: 'USER_MANUAL', netUsd: 10, rMultiple: 2.5, mfeR: 2.5, feeUsd: 0.2, fillsVerified: true });
+  b.record({ id: '4', sym: 'ETHUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', mode: 'LIVE', exitAt: 4, why: 'EXTERNAL_UNKNOWN', netUsd: -5, rMultiple: -1.5, mfeR: 0.1, feeUsd: 0.2, fillsVerified: true });
+
+  const ctx = b.jevContext('SOLUSDT', 'LONG', 'JEV_COMMANDER_15M', 'LIVE');
+  assert.equal(ctx.overall.n, 4);
+  assert.equal(ctx.overall.netUsd, 7);
+  assert.equal(ctx.exitLearning.eligible.n, 2);
+  assert.equal(ctx.exitLearning.excluded.n, 2);
+  assert.ok(ctx.cases.every(c => c.exitAttribution.exitLearningEligible));
+  assert.ok(ctx.cases.every(c => c.entryQuality && c.managementFlow));
+  const wire = commanderCaseDigest(ctx);
+  assert.ok(wire.cases.some(c => c.why === 'KAR_STOPU' && c.exitAttribution.category === 'BOT_TP'));
+  assert.ok(wire.cases.some(c => c.why === 'STOP' && c.exitAttribution.category === 'BOT_SL' && c.managementFlow.mmTrapRisk.level === 'HIGH'));
+});
+
+test('Kartal Goz computes CKS L1-OFI, Kyle Lambda absorption vs thin-book squeeze, and runner exit timing', () => {
+  const { createKartalGoz } = require('../kartal-goz');
+  const kg = createKartalGoz();
+  const now = 600000;
+  // Case A: Heavy buying ($50k net) with near-zero price progress (1 bps) -> Kyle's Lambda ABSORPTION_CONFIRMED for LONG
+  const absObs = kg({
+    symbol: 'TOP1USDT', now, rank: 1, tier: 'TOP3',
+    stream: {
+      symbol: 'TOP1USDT', available: true, asOf: now - 200, bookAsOf: now - 150, cvdAsOf: now - 100, spreadBps: 2,
+      orderFlow: { windows: { '30s': { buyRatio: 0.78, priceMoveBps: 1.0, trades: 120, coverageMs: 28000, buyQuote: 70000, sellQuote: 20000 } } },
+      level1Ofi: { windows: { '5s': { available: true, normalizedOfi: -0.62 }, '15s': { available: true, normalizedOfi: -0.45 } } }
+    }
+  });
+  assert.equal(absObs.kyleLambda.valid, true);
+  assert.equal(absObs.kyleLambda.regime, 'ABSORPTION_CONFIRMED');
+  assert.equal(absObs.subMinute.l1Ofi.ofi5s, -0.62);
+  assert.equal(absObs.runnerExitEvidence.LONG.state, 'TOXIC_REVERSAL_ALERT');
+  assert.ok(absObs.theses.SHORT.support.includes('5s_15s:L1_OFI_SELL_PRESSURE'));
+  // Fast manage trigger fires immediately at 7s on second-level toxic OFI
+  const trigToxic = evaluateFastManageTrigger(
+    { status: 'OPEN', side: 'LONG', slPct: 0.01, curPct: 0.004, bestPct: 0.005, lastJev: { at: now - 7000 } },
+    { now, kartal: absObs }
+  );
+  assert.equal(trigToxic.due, true);
+  assert.equal(trigToxic.reason, 'EVENT_SECOND_OFI_REVERSAL');
+
+  // Case B: Aligned L1-OFI + 30s price progress + thin-book impulse -> STRONG_CONTINUATION (carry runner, do not cut early)
+  const contObs = kg({
+    symbol: 'TOP2USDT', now, rank: 2, tier: 'TOP3',
+    stream: {
+      symbol: 'TOP2USDT', available: true, asOf: now - 100, bookAsOf: now - 100, cvdAsOf: now - 100, spreadBps: 2,
+      orderFlow: { windows: { '30s': { buyRatio: 0.72, priceMoveBps: 24, trades: 90, coverageMs: 29000, buyQuote: 20000, sellQuote: 8000 } } },
+      level1Ofi: { windows: { '5s': { available: true, normalizedOfi: 0.58 }, '15s': { available: true, normalizedOfi: 0.44 } } }
+    }
+  });
+  assert.equal(contObs.kyleLambda.regime, 'THIN_BOOK_IMPULSE');
+  assert.equal(contObs.runnerExitEvidence.LONG.state, 'STRONG_CONTINUATION');
+  assert.equal(contObs.canVeto, false);
+});
+
