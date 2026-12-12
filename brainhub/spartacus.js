@@ -4266,7 +4266,7 @@ function createSpartacus({
           if (l.status !== 'OPEN') return false;
           const snapNow = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(l.sym) : null;
           const pgFast = computeAdaptiveProfitGuard({ lot: l, runtime: lotRuntime.get(l.id) || null, snap: snapNow, now });
-          const kgPreview = snapNow ? kartalGoz({ symbol: l.sym, now, stream: snapNow }) : null;
+          const kgPreview = snapNow ? kartalGoz({ symbol: l.sym, now, stream: snapNow, deriv: derivCache.get(l.sym)?.val || null }) : null;
           const trig = evaluateFastManageTrigger(l, { now, adversePulse: pgFast.adversePulse, snap: snapNow, kartal: kgPreview });
           if (trig.due) { triggerByLot.set(l.id, trig); return true; }
           return false;
@@ -4317,7 +4317,7 @@ function createSpartacus({
               now: clock()
             });
             const pgPulse = lotSnapNow ? computeVolatilePulseKinematics({ snap: lotSnapNow, frames: framesByLot.get(l.id) || null, deriv: derivCache.get(l.sym)?.val || null, now: clock() }) : null;
-            const kgLot = kartalGoz({symbol:l.sym,now:clock(),stream:lotSnapNow,frames:framesByLot.get(l.id)});
+            const kgLot = kartalGoz({symbol:l.sym,now:clock(),stream:lotSnapNow,frames:framesByLot.get(l.id),deriv:derivCache.get(l.sym)?.val || null});
             const execCtx = executionContextEvidence(l,framesByLot.get(l.id),microContext,clock(),{
               kartalGoz: kgLot,
               higherTrends: chartPulse ? { '5m': chartPulse.m5Trend, '15m': chartPulse.m15Trend } : null
@@ -4853,7 +4853,7 @@ function createSpartacus({
       distributionRegime: arenaDist?.postBlowoffDistribution ? 'POST_BLOWOFF_DISTRIBUTION' : 'ACTIVE_MOMENTUM',
       drawdownFromHigh24Pct: arenaDist ? r2((arenaDist.drawdownFromHigh24 || 0) * 100) : null
     } : null;
-    const evidenceKartalGoz = kartalGoz({symbol:sym,now:clock(),rank:uRow.rank,tier:uRow.tier,stream:liveSnapForPulse,frames});
+    const evidenceKartalGoz = kartalGoz({symbol:sym,now:clock(),rank:uRow.rank,tier:uRow.tier,stream:liveSnapForPulse,frames,deriv});
     const evidence = {
       snapshotId:sym+':'+closedAt+':'+packedAt, source:'SPARTACUS_WINDOWS_PC',
       instrument,
@@ -5555,7 +5555,7 @@ function createSpartacus({
             jev = await jevEntry({
               sym, candidate: cand, book: latestBook, goxel: gx, microstructure: latestMicro, liquidations: latestLiq, derivatives: deriv,
               committee: comm, brain: brainCtx, knowledge: kbSlice,
-              kartalGoz:kartalGoz({symbol:sym,now:clock(),rank:uRow.rank,tier:uRow.tier,frames,stream:typeof streamSnapshotOf==='function'?streamSnapshotOf(sym):null}),
+              kartalGoz:kartalGoz({symbol:sym,now:clock(),rank:uRow.rank,tier:uRow.tier,frames,deriv,stream:typeof streamSnapshotOf==='function'?streamSnapshotOf(sym):null}),
               evidenceTiming: {
                 packedAt, candidateAt,
                 frames: spartacusFrameContext(frames, packedAt),

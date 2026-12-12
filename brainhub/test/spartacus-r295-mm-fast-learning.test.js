@@ -201,3 +201,49 @@ test('Kartal Goz computes CKS L1-OFI, Kyle Lambda absorption vs thin-book squeez
   assert.equal(contObs.canVeto, false);
 });
 
+test('Kartal Goz computes VPIN burst, L1-L20 divergence, OI/Funding squeeze, and quiet-quote Kyle Lambda (JOEUSDT case)', () => {
+  const { createKartalGoz } = require('../kartal-goz');
+  const kg = createKartalGoz();
+  const now = 900000;
+  // Case A: JOEUSDT-style quiet book (quote 10.3s old) + fresh trade stream (3.8s old) + 15s/30s trades >= 15s coverage
+  // Plus OI +2.2%, Funding -0.04%, VPIN toxic buy burst -> SHORT_SQUEEZE_FUEL + valid kyleLambda even though windows['30s'].valid stays false
+  const squeezeObs = kg({
+    symbol: 'JOEUSDT', now, rank: 5, tier: 'TOP6',
+    deriv: { oiDelta5mPct: 2.2, fundingRate: -0.0004, funding: { markPrice: 0.02185, indexPrice: 0.02181 } },
+    stream: {
+      symbol: 'JOEUSDT', available: true, asOf: now - 3800, bookAsOf: now - 10374, cvdAsOf: now - 3800, spreadBps: 4.5,
+      orderFlow: {
+        windows: {
+          '5s': { buyQuote: 9000, sellQuote: 1000, trades: 12, coverageMs: 4000 },
+          '15s': { buyQuote: 11000, sellQuote: 1500, trades: 22, coverageMs: 14000 },
+          '30s': { buyRatio: 0.805, priceMoveBps: 46, trades: 50, coverageMs: 27288, buyQuote: 11632, sellQuote: 2812 }
+        }
+      }
+    }
+  });
+  assert.equal(squeezeObs.windows['30s'].valid, false); // strict 5s book contract untouched
+  assert.equal(squeezeObs.kyleLambda.valid, true);
+  assert.equal(squeezeObs.kyleLambda.regime, 'THIN_BOOK_IMPULSE');
+  assert.equal(squeezeObs.vpinBurst.valid, true);
+  assert.equal(squeezeObs.vpinBurst.toxicBurst, true);
+  assert.equal(squeezeObs.derivativesRegime.regime, 'SHORT_SQUEEZE_FUEL');
+  assert.ok(squeezeObs.theses.LONG.support.includes('DERIV:SHORT_SQUEEZE_FUEL'));
+  assert.ok(squeezeObs.theses.LONG.support.includes('5s_15s:VPIN_TOXIC_BURST_BUY'));
+
+  // Case B: Fresh book with L1 buy surge (+0.60) but L20 heavy ask wall (-0.40) -> L1_L20_DIVERGENCE trap warning
+  const divObs = kg({
+    symbol: 'TRAPUSDT', now,
+    deriv: { oiDelta5mPct: -1.4, fundingRate: 0.0001 },
+    stream: {
+      symbol: 'TRAPUSDT', available: true, asOf: now - 100, bookAsOf: now - 100, cvdAsOf: now - 100, spreadBps: 2,
+      depth20Imbalance: -0.40,
+      observedLiquidations: { available: true, asOf: now - 200, shortLiquidatedQuote: 12000, longLiquidatedQuote: 500 },
+      level1Ofi: { windows: { '5s': { available: true, normalizedOfi: 0.60, micropriceBps: -1.2 }, '15s': { available: true, normalizedOfi: 0.35 } } }
+    }
+  });
+  assert.equal(divObs.multiLevelBook.alignment, 'L1_L20_DIVERGENCE');
+  assert.equal(divObs.derivativesRegime.regime, 'FORCED_SHORT_LIQ_EXHAUSTION');
+  assert.equal(divObs.runnerExitEvidence.LONG.state, 'ABSORPTION_EXHAUSTION');
+});
+
+
