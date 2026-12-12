@@ -9,7 +9,7 @@ test('frame cache refreshes at 5m boundary even when 15m remains current',async(
  const scope={Date:{now:()=>now},spFrameCache:new Map([['OUSDT',{at:now-20000,frames:old}]]),spHtfCache:new Map([['OUSDT',{at:now,h1:[],h4:[],observations:{}}]]),expectedFrameClose,
   fetch:async url=>{calls.push(url);return {ok:true,json:async()=>[]}},AbortSignal,parseSpartacusFrame:()=>({candles:[{closeTime:1796369099999}],observation:{observedAt:now}})};
  vm.runInNewContext(code+';this.run=spartacusFetchFrames;',scope);await scope.run('OUSDT');
- assert.equal(calls.length,3,'1m, 5m and 15m refreshed rather than returning old 5m');
+ assert.equal(calls.length,4,'1m, 3m, 5m and 15m refreshed rather than returning old 5m');
 });
 test('derivative projection uses one timestamped canonical packet and rejects expired data as fresh',()=>{
  const {commanderDerivatives}=require('../spartacus');

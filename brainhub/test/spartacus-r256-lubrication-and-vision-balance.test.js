@@ -54,7 +54,7 @@ test('R2544.256 (1) server spartacusFetchFrames refreshes at 1m candle boundary 
   };
   vm.runInNewContext(code + ';this.run=spartacusFetchFrames;', scope);
   await scope.run('STRKUSDT');
-  assert.equal(calls.length, 3, 'stale 1m frame inside 12s cache window must trigger refresh instead of serving stale 1m');
+  assert.equal(calls.length, 4, 'stale 1m frame inside 12s cache window must trigger refresh instead of serving stale 1m');
 });
 
 test('R2544.256 (2) top3ArenaTick prevents 2.5s REST dry-spin on no-plan symbols and wakes up on 35+ bps price move', async () => {

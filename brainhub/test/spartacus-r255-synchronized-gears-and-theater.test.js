@@ -29,7 +29,7 @@ function makeCandles(now, ms, count = 64, base = 100, step = 0.08, spread = 0.35
 
 test('R2544.255 server spartacusFetchFrames pulls 1m klines, buildTop3ArenaPlans drops raw 15M_CANDLE, and empty-plan skips JEV/committee at 0ms', async () => {
   const srvSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  assert.match(srvSrc, /wantTfs=htfFresh\?\['1m','5m','15m'\]:\['1m','5m','15m','1h','4h'\]/, 'spartacusFetchFrames must include 1m klines');
+  assert.match(srvSrc, /wantTfs=htfFresh\?\['1m','3m','5m','15m'\]:\['1m','3m','5m','15m','1h','4h'\]/, 'spartacusFetchFrames must include 1m klines');
 
   const now = Date.parse('2026-12-06T00:10:00Z');
   // Wide 5m and 15m (>2.5%), NO 1m bars -> buildTop3ArenaPlans MUST return [] instead of falling back to 15M_CANDLE!

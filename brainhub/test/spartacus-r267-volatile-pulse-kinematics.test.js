@@ -170,7 +170,7 @@ test('R2544.267 (1) VPKE_V1 kinematics: distinguishes IGNITION_VACUUM_LONG, EXHA
   assert.equal(icntPulse.askAbsorb, false);
 });
 
-test('R2544.267 (2) End-to-end simulation: blocks ICNT & PIEVERSE KARSI_VAKUM_TUZAGI, captures ESP reversal & #5 volatile coin, and keeps JEV wire <= 48000B lossless', async () => {
+test('R2544.267 (2) End-to-end simulation: blocks ICNT & PIEVERSE KARSI_VAKUM_TUZAGI, captures ESP reversal & #5 volatile coin, and keeps JEV wire within active full-context ceiling lossless', async () => {
   const now = Date.parse('2026-12-07T08:20:10Z');
 
   async function runScenario({
@@ -393,7 +393,7 @@ test('R2544.267 (2) End-to-end simulation: blocks ICNT & PIEVERSE KARSI_VAKUM_TU
     }).catch(() => null);
     assert.ok(capturedWireBody, 'sovereignSpartacusCommander must send request payload');
     const wireBytes = Buffer.byteLength(JSON.stringify(capturedWireBody), 'utf8');
-    assert.ok(wireBytes <= 48000, `JEV commander payload ${wireBytes} exceeded 48000`);
+    assert.ok(wireBytes <= require('../jev-complete-context').MAX_BYTES, `JEV commander payload ${wireBytes} exceeded active SPARTACUS full-context ceiling`);
     const expanded = expandMarketPacket(capturedWireBody.state.record.evidence);
     assert.ok(expanded.volatilePulse, 'expanded evidence retains volatilePulse losslessly');
   } finally {
