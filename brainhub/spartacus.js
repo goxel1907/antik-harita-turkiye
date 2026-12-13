@@ -1729,6 +1729,51 @@ function buildTop3ArenaPlans({ sym, frames, timing1m = null, book, cfg, uRow = n
   return plans;
 }
 
+function scoreInstantVolatility({ ticker, histRows = [], now = Date.now() } = {}) {
+  const pxNow = finite(ticker?.lastPrice);
+  const qvNow = finite(ticker?.quoteVolume);
+  const rngPct = finite(ticker?.rngPct) ?? (() => {
+    const h = finite(ticker?.highPrice), l = finite(ticker?.lowPrice);
+    return h > 0 && l > 0 && h >= l ? ((h - l) / l) * 100 : null;
+  })();
+  const validRows = (Array.isArray(histRows) ? histRows : [])
+    .filter(r => r && finite(r.at) !== null && r.at <= now && now - r.at <= 900000 && finite(r.px) > 0)
+    .sort((a, b) => a.at - b.at);
+  const pickRef = (targetAgeMs, minAgeMs, maxAgeMs) => {
+    let best = null, bestDist = Infinity;
+    for (const r of validRows) {
+      const age = now - r.at;
+      if (age < minAgeMs || age > maxAgeMs) continue;
+      const dist = Math.abs(age - targetAgeMs);
+      if (dist < bestDist) { best = r; bestDist = dist; }
+    }
+    return best;
+  };
+  const pctMove = (ref) => (ref && ref.px > 0 && pxNow > 0) ? ((pxNow - ref.px) / ref.px) * 100 : null;
+  const r1m = pickRef(60000, 30000, 120000);
+  const r5m = pickRef(300000, 150000, 450000) || (validRows.length && now - validRows[0].at >= 90000 ? validRows[0] : null);
+  const r15m = pickRef(900000, 480000, 900000) || (validRows.length && now - validRows[0].at >= 180000 ? validRows[0] : null);
+  const signedMove1mPct = pctMove(r1m) !== null ? r2(pctMove(r1m)) : null;
+  const signedMove5mPct = pctMove(r5m) !== null ? r2(pctMove(r5m)) : null;
+  const signedMove15mPct = pctMove(r15m) !== null ? r2(pctMove(r15m)) : null;
+  const move1mPct = signedMove1mPct !== null ? Math.abs(signedMove1mPct) : null;
+  const move5mPct = signedMove5mPct !== null ? Math.abs(signedMove5mPct) : null;
+  const move15mPct = signedMove15mPct !== null ? Math.abs(signedMove15mPct) : null;
+  let volAccel = null;
+  const volRef = r5m || r1m;
+  if (volRef && finite(volRef.qv) !== null && qvNow !== null && qvNow >= volRef.qv && qvNow > 0) {
+    const dtMin = Math.max(0.5, (now - volRef.at) / 60000);
+    const qvPerMinNow = (qvNow - volRef.qv) / dtMin;
+    const qvPerMin24h = qvNow / 1440;
+    if (qvPerMin24h > 0) volAccel = r2(qvPerMinNow / qvPerMin24h);
+  }
+  const hasInstant = move1mPct !== null || move5mPct !== null || move15mPct !== null;
+  const instantScore = hasInstant
+    ? r2((move1mPct || 0) * 3.0 + (move5mPct || 0) * 2.0 + (move15mPct || 0) * 1.0 + Math.min(volAccel || 0, 10) * 1.2 + Math.min(rngPct || 0, 30) * 0.10)
+    : r2(rngPct || 0);
+  return { hasInstant, instantScore, move1mPct, move5mPct, move15mPct, signedMove5mPct, volAccel, rngPct: rngPct !== null ? r2(rngPct) : null };
+}
+
 function scoreEarlyTop3Ignition({ ticker, histRows = [], scanData = null, preMoveHit = null } = {}) {
   const sym = String(ticker?.symbol || '').toUpperCase();
   const chg24 = finite(ticker?.priceChangePercent);
@@ -2169,7 +2214,8 @@ function computeThesisGuard(lot, chartPulse, microContext = null) {
   const profitFlickerProtected = !newClosed15mSinceEntry && curR >= 0.05 && bestR < 0.85
     && (mSpr === null || mSpr < 10) && (mDepth === null || mDepth >= 4000) && !severeAdverseFlow30;
   const executionEmergency = String(microContext?.state || '').toUpperCase() === 'TRAP_RISK_HIGH' && !profitFlickerProtected;
-  const barrierHoldRecommended = lot?.setup === 'JEV_COMMANDER_15M' && inNormalPullbackBand && !closed15mBrokeAgainst && !executionEmergency;
+  const ownerTF = executionIdentity(lot).ownerTF;
+  const barrierHoldRecommended = ownerTF === '15m' && lot?.setup === 'JEV_COMMANDER_15M' && inNormalPullbackBand && !closed15mBrokeAgainst && !executionEmergency;
   return { entry15mCloseAt, latest15mCloseAt, newClosed15mSinceEntry, closed15mBrokeAgainst, inNormalPullbackBand, executionEmergency, barrierHoldRecommended };
 }
 
@@ -4415,7 +4461,9 @@ function createSpartacus({
                 );
                 const allowExecExitBypass = act.decision?.choice === 'EXIT_EXECUTION'
                   && (realExecutionEmergency || curRLot <= -0.32);
+                const ownerTF = lot ? executionIdentity(lot).ownerTF : null;
                 const lockHold = act.action === 'EXIT_NOW'
+                  && ownerTF === '15m'
                   && lot?.setup === 'JEV_COMMANDER_15M'
                   && posRow?.thesisGuard?.barrierHoldRecommended === true
                   && !allowExecExitBypass;
@@ -6059,7 +6107,7 @@ function createSpartacus({
 module.exports = { filledEntryRisk, correctLessonRisk, createShadowAndRegretStore, GERI_CEKILME, geriCekilmeFiyati, geriCekilmeVaryantlari, ERKEN_IPTAL, erkenIptalGerekli, erkenIptalSonuc, JEV_POSITION_REVIEW, evaluateFastManageTrigger, jevPositionReviewDue, compute1mFormationAndSweep, computeMmTrapAndConsensus, spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
   parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext,
   commanderChartNow, buildCommanderPlans, buildTop3ArenaPlans, computeTop3MaxSafeLeverage, top3FloorLeverage, TOP3_LEV_FLOOR, detectTop3DistributionRegime, evaluateTop3ArenaSignal, scoreCommanderOpportunity, enrichCommanderGoxel,
-  scoreEarlyTop3Ignition, detectPredatorCounterTrap, computeVolatilePulseKinematics, computeMicropriceSignal, computePositioningTrapMatrix, computeInstitutionalFootprint, computeThesisGuard, computeAdaptiveProfitGuard, evaluateSettlementAndRolloverRegime, createLiveTop3Feed, createShadowAndRegretStore,
+  scoreEarlyTop3Ignition, scoreInstantVolatility, detectPredatorCounterTrap, computeVolatilePulseKinematics, computeMicropriceSignal, computePositioningTrapMatrix, computeInstitutionalFootprint, computeThesisGuard, computeAdaptiveProfitGuard, evaluateSettlementAndRolloverRegime, createLiveTop3Feed, createShadowAndRegretStore,
   commanderEntryContext, executionContextEvidence, commanderCaseDigest, spartacusExitAttribution, managementMicroContext, spartacusBarrierEdge, committeeSupportForSide, createSpartacus, createSpartacusBrain, evaluateCandidate, extractHumanChart, liquidityCheck, loadCleanKnowledge,
   readConfig, writeConfig, normalizeConfig, DEFAULT_CFG, TRAIL, TOP3_TRAIL, SETUP_TYPES, SPARTACUS_VERSION
 };

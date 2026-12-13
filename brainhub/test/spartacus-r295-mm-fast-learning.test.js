@@ -306,5 +306,95 @@ test('management loop forwards live 30m/1h/4h formations, OBs and trends in char
   assert.ok(pos.executionContext.multiAgentConsensus.supportingAgents.some(x => x.includes('1h') && x.includes('4h')));
 });
 
+test('1m/5m plans bypass 15m barrier thesis lock so JEV EXIT_NOW executes immediately', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const spLib = require('../spartacus');
+  const { createJevClient } = require('../jev-decision');
+  let now = Date.parse('2026-12-13T00:10:00Z');
+  const entryClosed15 = Math.floor(now / 900000) * 900000 - 1;
+  // Direct computeThesisGuard check: 5m and 1m plans must NEVER set barrierHoldRecommended=true; 15m still does
+  const g5 = spLib.computeThesisGuard(
+    { setup: 'JEV_COMMANDER_15M', stopBasis: '5M_SWING_3BAR', side: 'SHORT', slPct: 0.01, curPct: -0.0061, bestPct: 0.003, openedAt: now - 120000, priceAt: now, entryContext: { closed15m: { at: entryClosed15 } } },
+    { m15Closed: { at: entryClosed15 }, m15Trend: 'DOWN' }, { state: 'NEUTRAL' }
+  );
+  assert.equal(g5.barrierHoldRecommended, false);
+  const g1 = spLib.computeThesisGuard(
+    { setup: 'JEV_COMMANDER_15M', stopBasis: '1M_VURKAC_SWING', side: 'LONG', slPct: 0.01, curPct: -0.0061, bestPct: 0.003, openedAt: now - 120000, priceAt: now, entryContext: { closed15m: { at: entryClosed15 } } },
+    { m15Closed: { at: entryClosed15 }, m15Trend: 'UP' }, { state: 'NEUTRAL' }
+  );
+  assert.equal(g1.barrierHoldRecommended, false);
+
+  // Full manageTick integration (EDENUSDT-like): 5M_SWING_3BAR at -0.61R with JEV EXIT_FLOW closes immediately
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-5m-exit-now-'));
+  fs.mkdirSync(path.join(root, 'config'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'config/jev.json'), '{"enabled":true}');
+  spLib.writeConfig(root, { enabled: true, test: false, live: true, marginQuote: 20, leverage: 10, entryMode: 'MARKET' });
+  const mkBars = (ms, n = 64) => Array.from({ length: n }, (_, i) => {
+    const at = Math.floor(now / ms) * ms - (n - i) * ms;
+    return { openTime: at, closeTime: at + ms - 1, open: 100, high: 100.3, low: 99.7, close: 100, volume: 1000 };
+  });
+  let closedOrderSent = false;
+  const client = createJevClient({
+    root, apiKey: 'sk-or-v1-' + 'x'.repeat(40),
+    fetchImpl: async () => new Response(JSON.stringify({ answers: { pos_1: { choice: 'EXIT_FLOW', confidence: 0.72 } } }))
+  });
+  const sp = spLib.createSpartacus({
+    root, dataDir: path.join(root, 'data'), clock: () => now, autoTimers: false, testMode: () => false, armed: () => true,
+    credentials: () => ({ apiKey: 'TESTKEY', apiSecret: 'TESTSECRET' }), credentialsReady: () => true,
+    fetchFrames: async () => ({ '1m': mkBars(60000), '5m': mkBars(300000), '15m': mkBars(900000), observations: { '1m': { observedAt: now } } }),
+    fetchBook: async () => ({ bid: 100.61, ask: 100.62, bq: 50, aq: 50 }),
+    microstructureOf: async () => ({ available: true, asOf: now, state: 'ADVERSE_FLOW' }),
+    jevManage: client.sovereignSpartacusManage,
+    transport: {
+      async _fetchJson(_m, url, { params = {} } = {}) {
+        if (url.endsWith('exchangeInfo')) return { symbols: [{ symbol: 'EDENUSDT', filters: [{ filterType: 'LOT_SIZE', stepSize: '.01', minQty: '.01' }, { filterType: 'PRICE_FILTER', tickSize: '.01' }, { filterType: 'MIN_NOTIONAL', notional: '5' }] }] };
+        if (url.endsWith('leverage')) return { leverage: 10 };
+        if (url.endsWith('positionRisk')) return [{ symbol: 'EDENUSDT', positionAmt: '-2' }];
+        if (url.endsWith('order')) { if (params.reduceOnly === 'true') closedOrderSent = true; return { orderId: 2, status: 'FILLED', executedQty: params.quantity, avgPrice: '100.61' }; }
+        return [];
+      },
+      async placeRunnerStop() { return { ok: true, algoId: 1 }; },
+      async cancelAlgo() { return { ok: true }; }
+    }
+  });
+  const lot = await sp.openLot({
+    cand: { sym: 'EDENUSDT', side: 'SHORT', setup: 'JEV_COMMANDER_15M', stopBasis: '5M_SWING_3BAR', px: 100, stopPx: 101, targetPx: 98, stopPct: 0.01, targetPct: 0.02, rr: 2 },
+    book: { bid: 100, ask: 100.01, bq: 50, aq: 50 }, entryStyle: 'MARKET', leverageWant: 10
+  });
+  sp.onPrice('EDENUSDT', 100.61, 100.62, now);
+  sp._test.lots.get(lot.id).lastJev = { action: 'APPROVE', at: now - 31000 };
+  await sp.manageTick();
+  assert.equal(closedOrderSent, true);
+  assert.equal(sp._test.telemetry.barrierLocks, 0);
+});
+
+test('scoreInstantVolatility ranks live 1m/5m/15m speed + volume burst above stale 24h range coins', () => {
+  const { scoreInstantVolatility } = require('../spartacus');
+  const now = 1_000_000_000;
+  const staleCoin = scoreInstantVolatility({
+    ticker: { symbol: 'STALE24USDT', lastPrice: 100, highPrice: 120, lowPrice: 95, quoteVolume: 144_000_000 },
+    histRows: [
+      { at: now - 840000, px: 100.0, qv: 143_920_000 },
+      { at: now - 300000, px: 100.1, qv: 143_970_000 },
+      { at: now - 60000, px: 100.05, qv: 143_990_000 }
+    ],
+    now
+  });
+  const liveBurstCoin = scoreInstantVolatility({
+    ticker: { symbol: 'BURST1MUSDT', lastPrice: 104.5, highPrice: 105, lowPrice: 99, quoteVolume: 144_000_000 },
+    histRows: [
+      { at: now - 840000, px: 99.5, qv: 140_000_000 },
+      { at: now - 300000, px: 100.5, qv: 141_500_000 },
+      { at: now - 60000, px: 102.0, qv: 143_200_000 }
+    ],
+    now
+  });
+  assert.equal(liveBurstCoin.hasInstant, true);
+  assert.ok(liveBurstCoin.move1mPct >= 2.4 && liveBurstCoin.move5mPct >= 3.9 && liveBurstCoin.move15mPct >= 5.0);
+  assert.ok(liveBurstCoin.volAccel >= 4.0);
+  assert.ok(liveBurstCoin.instantScore > staleCoin.instantScore * 5);
+});
+
+
 
 

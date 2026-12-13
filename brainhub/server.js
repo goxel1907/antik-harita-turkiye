@@ -12,7 +12,7 @@ const {openStore}=require('./store');
 const {createLiveController}=require('./live-controller');
 const {createAnlikLane}=require('./anlik-hat'); // R2544.198 ANLIK HAT (gölge, emir yok)
 const { createKronosAjan } = require('./kronos-ajan'); // R2544.287
-const { createSpartacus, createLiveTop3Feed, parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, scoreEarlyTop3Ignition } = require('./spartacus'); // R2544.217 SPARTACUS tek ana strateji & beyin
+const { createSpartacus, createLiveTop3Feed, parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, scoreEarlyTop3Ignition, scoreInstantVolatility } = require('./spartacus'); // R2544.217 SPARTACUS tek ana strateji & beyin
 const {createSepet}=require('./sepet'); // R2544.275 SEPET (göreli güç çifti; Alpha101 + GTJA191 + Qlib158; TEST/CANLI anahtarı kullanıcıda)
 const {createJevClient}=require('./jev-decision');
 const {createCommitteeFallback}=require('./decision-failover');
@@ -1846,7 +1846,7 @@ async function spartacusFetchUniverse(c){
     let arr=spUniverseHistory.get(x.symbol);
     if(!arr){arr=[];spUniverseHistory.set(x.symbol,arr);}
     if(!arr.length||now-arr[arr.length-1].at>=20000)arr.push({at:now,rank:i+1,px,qv});
-    while(arr.length&&(now-arr[0].at>900000||arr.length>12))arr.shift();
+    while(arr.length&&(now-arr[0].at>900000||arr.length>48))arr.shift();
   }
   if(spUniverseHistory.size>600){for(const k of [...spUniverseHistory.keys()].slice(0,100))if(!bySym.has(k))spUniverseHistory.delete(k);}
   const scanData=scanner.lastScan?.()||null;
@@ -1889,14 +1889,19 @@ async function spartacusFetchUniverse(c){
   for(let i=6;i<Math.min(28,sorted.length)&&out.length<14;i++){
     const x=sorted[i]; if(Number(x.priceChangePercent)>0)addAday(x.symbol,{rank:i+1,velocity:null,approach:'POTANSIYEL_TOP6'});
   }
-  // 3) VOLATIL DÖNÜŞ / KIRILIM ADAYLARI (son 2 slot -> toplam 16; ölü çöküş/delist coinlerini ele)
-  const volPool=ok.filter(x=>!seen.has(x.symbol)&&x.rngPct!==null);
-  const volPrimary=volPool.filter(x=>Number(x.priceChangePercent)>=3).sort((a,b)=>b.rngPct-a.rngPct);
-  const volFallback=volPool.filter(x=>Number(x.priceChangePercent)<3&&Number(x.priceChangePercent)>-35).sort((a,b)=>b.rngPct-a.rngPct);
-  for(const x of [...volPrimary,...volFallback]){
+  // 3) VOLATIL DÖNÜŞ / KIRILIM ADAYLARI (son 2 slot -> toplam 16; 24s TOP3/TOP6/ADAY korunur, VOLATIL anlık 1m/5m/15m hız + hacim ivmesiyle seçilir)
+  const volPool=ok.filter(x=>!seen.has(x.symbol)&&x.rngPct!==null&&Number(x.priceChangePercent)>-35).map(x=>{
+    const iv=scoreInstantVolatility({ticker:x,histRows:spUniverseHistory.get(x.symbol)||[],now});
+    return {x,iv};
+  });
+  const volPrimary=volPool.filter(z=>z.iv.hasInstant?(z.iv.instantScore>=1.5||Number(z.x.priceChangePercent)>=3):Number(z.x.priceChangePercent)>=3)
+    .sort((a,b)=>b.iv.instantScore-a.iv.instantScore||b.x.rngPct-a.x.rngPct);
+  const volFallback=volPool.filter(z=>!(z.iv.hasInstant?(z.iv.instantScore>=1.5||Number(z.x.priceChangePercent)>=3):Number(z.x.priceChangePercent)>=3))
+    .sort((a,b)=>b.iv.instantScore-a.iv.instantScore||b.x.rngPct-a.x.rngPct);
+  for(const z of [...volPrimary,...volFallback]){
     if(out.length>=16)break;
-    seen.add(x.symbol);
-    out.push({...x,tier:'VOLATIL',rank:out.length+1,velocity:null,approach:'VOLATIL_FIRSAT'});
+    seen.add(z.x.symbol);
+    out.push({...z.x,tier:'VOLATIL',rank:out.length+1,velocity:z.iv.instantScore,shortGainPct:z.iv.signedMove5mPct,instantVol:z.iv,approach:'VOLATIL_FIRSAT'});
   }
   return out;
 }
