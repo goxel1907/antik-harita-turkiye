@@ -16,7 +16,7 @@ const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider'); // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.304-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.305-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -449,6 +449,12 @@ const DEFAULT_CFG = {
   scanEverySec: 30,
   manageEverySec: 10,
   cooldownMin: 15,
+  // R2544.305 ACİL HAKEM HİBRİT (kullanıcı seçimi 14.12 "Seçenek B: Acil Hakem Hibrit"):
+  // Rutin 6-30sn JEV pozisyon takibi kapatılır ($0 lokal ajanlar + iz-süren stop + tehlikede Free Kurul); JEV yalnız Free Kurul + Kartal Göz çıkış/tehlike alarmında son hakem olarak çağrılır.
+  jevManageMode: 'REFEREE', // 'REFEREE' | 'AGENTS_ONLY' | 'CONTINUOUS'
+  jevManageMaxCalls: 2,
+  jevManageCooldownSec: 180,
+  jevManage305: true,
   // R2544.292 (kullanıcı onayı 09.12, Sistem Kitabı): geri çekilme girişi KAPALI → JEV onayından sonra emir hemen gider.
   // Neden: kullanıcı kuralı 3 "gecikme yok"; R273 0,25R CANLI 23 işlem −21,94 $ (−0,21R, genel −0,12R). >0 yazılırsa R273 yolu yine çalışır.
   geriCekilmeR: 0,
@@ -543,6 +549,49 @@ function rawManageTrigger(l, { now = Date.now(), adversePulse = 0, snap = null, 
 }
 function jevPositionReviewDue(l, now, adversePulse = 0, eventCtx = null) {
   return evaluateFastManageTrigger(l, { now, adversePulse, ...(eventCtx || {}) }).due;
+}
+function evaluateHybridRefereeDanger(lot, posRow = {}, revTrig = null) {
+  const slPct = finite(lot?.slPct) || 0.01;
+  const curR = (finite(lot?.curPct) || 0) / slPct;
+  const bestR = (finite(lot?.bestPct) || 0) / slPct;
+  const side = String(lot?.side || posRow?.side || '').toUpperCase();
+  const ec = posRow?.executionContext || {};
+  const kg = posRow?.kartalGoz || {};
+  const tg = posRow?.thesisGuard || {};
+  const pg = posRow?.profitGuard || {};
+  const flowBad = ec.flowContradiction?.active === true;
+  const trapHigh = ec.mmTrapRisk?.level === 'HIGH' || (finite(ec.mmTrapRisk?.score) ?? 0) >= 0.65;
+  const structBreak = revTrig?.reason === 'EVENT_STRUCTURE_BREAK' || tg.thesisBroken === true;
+  const execEmerg = tg.executionEmergency === true || lot?.stopAlgoId == null;
+  const runnerState = kg.runnerExitEvidence?.[side]?.state || null;
+  const runnerAlert = runnerState === 'TOXIC_REVERSAL_ALERT' || (curR >= 0.35 && runnerState === 'ABSORPTION_EXHAUSTION');
+  const giveback = bestR >= 0.45 && (bestR - curR) >= 0.25;
+  const deepDrawdown = curR <= JEV_POSITION_REVIEW.stopProximityR;
+  const adverseMomentum = (finite(pg.adversePulse) ?? 0) >= JEV_POSITION_REVIEW.adversePulse;
+  const signals = [];
+  if (flowBad) signals.push('FLOW_CONTRADICTION');
+  if (trapHigh) signals.push('MM_TRAP_HIGH');
+  if (structBreak) signals.push('STRUCTURE_OR_THESIS_BREAK');
+  if (runnerAlert) signals.push('RUNNER_' + runnerState);
+  if (giveback) signals.push('PROFIT_GIVEBACK');
+  if (deepDrawdown) signals.push('STOP_PROXIMITY');
+  if (adverseMomentum) signals.push('ADVERSE_PULSE');
+  if (execEmerg) signals.push('EXECUTION_EMERGENCY');
+  const dangerCount = signals.length;
+  const shakeoutOnly = pg.regime === 'FAKE_SHAKEOUT' && !execEmerg && !tg.thesisBroken && curR >= 0.25 && !structBreak && dangerCount <= 1;
+  const askFreeCommittee = !shakeoutOnly && (
+    execEmerg
+    || tg.thesisBroken === true
+    || dangerCount >= 2
+    || (deepDrawdown && (flowBad || structBreak || revTrig?.reason === 'EVENT_STOP_PROXIMITY'))
+  );
+  const severeLocalDanger = Boolean(
+    execEmerg
+    || tg.thesisBroken === true
+    || dangerCount >= 3
+    || (deepDrawdown && flowBad && (trapHigh || structBreak))
+  );
+  return { active: askFreeCommittee, askFreeCommittee, severeLocalDanger, shakeoutOnly, execEmerg, dangerCount, curR, bestR, signals };
 }
 const SETUP_TYPES = ['BREAK_RETEST_15M', 'SWEEP_RECLAIM', 'FIBO_OB_SFP_CONFLUENCE'];
 const STUB_RE = STUB_KNOWLEDGE_RE;
@@ -691,6 +740,13 @@ function normalizeConfig(raw = {}) {
     scanEverySec: Math.round(clamp(finite(c.scanEverySec) ?? DEFAULT_CFG.scanEverySec, 15, 300)),
     manageEverySec: Math.round(clamp(finite(c.manageEverySec) ?? DEFAULT_CFG.manageEverySec, 5, 10)), // R2544.295: açık pozisyon taraması en çok 10 sn
     cooldownMin: Math.round(clamp(finite(c.cooldownMin) ?? DEFAULT_CFG.cooldownMin, 1, 120)),
+    jevManageMode: c.jevManage305 === true && ['REFEREE', 'AGENTS_ONLY', 'CONTINUOUS'].includes(c.jevManageMode)
+      ? c.jevManageMode
+      : (['REFEREE', 'AGENTS_ONLY', 'CONTINUOUS'].includes(c.jevManageMode) && c.jevManage305 === undefined ? c.jevManageMode : 'REFEREE'),
+    jevManageMaxCalls: Math.round(clamp(finite(c.jevManageMaxCalls) ?? DEFAULT_CFG.jevManageMaxCalls, 1, 10)),
+    jevManageCooldownSec: Math.round(clamp(finite(c.jevManageCooldownSec) ?? DEFAULT_CFG.jevManageCooldownSec, 30, 900)),
+    jevManageExplicit: c.jevManageExplicit === true,
+    jevManage305: true,
     // R2544.292: R292 öncesi dosya (işaretsiz) → kayıtlı değer ne olursa olsun 0 (canlıda 0,25 idi); işaretli dosyada yazılan değer korunur
     geriCekilmeR: c.geriCekilme292 === true ? Math.round(clamp(finite(c.geriCekilmeR) ?? DEFAULT_CFG.geriCekilmeR, 0, 0.5) * 100) / 100 : 0,
     geriCekilmeBeklemeSn: Math.round(clamp(finite(c.geriCekilmeBeklemeSn) ?? DEFAULT_CFG.geriCekilmeBeklemeSn, 30, 1800)),
@@ -705,6 +761,7 @@ function readConfig(root) {
 }
 function writeConfig(root, patch = {}, nowMs = Date.now()) {
   const cur = readConfig(root), p = patch && typeof patch === 'object' ? { ...patch } : {};
+  if (['REFEREE', 'AGENTS_ONLY', 'CONTINUOUS'].includes(p.jevManageMode)) p.jevManageExplicit = true;
   // R2544.284: CANLI anahtarı kapalıdan açığa geçince zarar sınırı yeniden sayılmaya başlar (SEPET R2544.277 ile aynı kural)
   if (p.live === true && cur.live !== true) Object.assign(p, { liveAt: new Date(nowMs).toISOString(), lossHitAt: null, lossHitUsd: null });
   const next = normalizeConfig({ ...cur, ...p });
@@ -3326,7 +3383,7 @@ function createSpartacus({
   root, dataDir = null, transport = null, credentials = () => null, credentialsReady = c => !!c,
   armed = () => false, testMode = () => true, topUp = async () => {}, symbolBusy = () => false,
   fetchFrames = null, fetchBook = null, fetchServerTime = null, fetchUniverse = null, liveTop3Of = null, goxelCheck = null,
-  microstructureOf = null, liquidationsOf = null, derivativesOf = null, warmSymbol = null, streamSnapshotOf = null, committeeVote = null, committeeStatus = null,
+  microstructureOf = null, liquidationsOf = null, derivativesOf = null, warmSymbol = null, streamSnapshotOf = null, committeeVote = null, committeeManageVote = null, committeeStatus = null,
   jevEntry = null, jevCommander = null, commanderMarket = null, commanderResearch = null, commanderTradeFlow = null,
   commanderEntryAllowed = () => true,
   jevManage = null, jevStatus = null, balance = () => null,
@@ -3345,7 +3402,21 @@ function createSpartacus({
   let cfg = readConfig(root);
   // R2544.292: kurulumdan sonraki ilk açılışta R292 öncesi ayar dosyası (geriCekilmeR 0,25, işaretsiz) diske 0 + işaret olarak bir kez yazılır.
   // Yalnız normalleştirilmiş mevcut ayar yazılır: CANLI/TEST anahtarı, marj, kaldıraç ve liveAt aynen kalır. Dosya yoksa oluşturulmaz.
-  try { const raw = JSON.parse(fs.readFileSync(cfgFile(root), 'utf8').replace(/^﻿/, '')); if (raw && typeof raw === 'object' && raw.geriCekilme292 !== true) cfg = writeConfig(root, {}); } catch {}
+  try {
+    const raw = JSON.parse(fs.readFileSync(cfgFile(root), 'utf8').replace(/^﻿/, ''));
+    if (raw && typeof raw === 'object') {
+      if (raw.geriCekilme292 !== true) cfg = writeConfig(root, {});
+      else if (raw.jevManage305 !== true) {
+        const next = normalizeConfig({ ...cfg, jevManageMode: 'REFEREE', jevManage305: true });
+        const f = cfgFile(root); fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(f + '.tmp', JSON.stringify(next, null, 2)); fs.renameSync(f + '.tmp', f);
+        cfg = next;
+      }
+    }
+  } catch {}
+  const resolveManageMode = (c) => (typeof committeeManageVote === 'function' || c?.jevManageExplicit === true)
+    ? (c?.jevManageMode || 'REFEREE')
+    : 'CONTINUOUS';
   const brain = createSpartacusBrain({ dataDir, clock });
   const kartalGoz = createKartalGoz();
   const lider = createLider({ dataDir, clock }); // R2544.285
@@ -4737,17 +4808,34 @@ function createSpartacus({
       // R2544.297+: normal inceleme 30 sn; olay tetiklemeli hızlı değerlendirme (akış dönüşü, duvar çekilmesi, stop yaklaşma, yapı kırılımı) en erken 6 sn.
       cfg = readConfig(root);
       if (cfg.jevEnabled && typeof jevManage === 'function' && lots.size) {
+        const manageMode = resolveManageMode(cfg);
+        const hybridMode = manageMode === 'REFEREE' || manageMode === 'AGENTS_ONLY';
         const triggerByLot = new Map();
         const due = [...lots.values()].filter(l => {
           if (l.status !== 'OPEN') return false;
           const {trig,snap}=previewReview(l);
+          if (hybridMode) {
+            const rawSig = rawManageTrigger(l, { now: clock(), snap });
+            const persistentUrgent = rawSig.urgent === true && rawSig.elapsedMs >= 25_000;
+            if (!trig.urgent && !persistentUrgent) {
+              if (trig.due) {
+                l.lastJevAttemptAt = clock();
+                telemetry.hybridLocalHolds = (telemetry.hybridLocalHolds || 0) + 1;
+              }
+              return false;
+            }
+            const effTrig = trig.urgent ? trig : rawSig;
+            triggerByLot.set(l.id, effTrig);
+            l.lastReviewEvent = reviewEvent(l, effTrig, snap);
+            return true;
+          }
           if(trig.due){triggerByLot.set(l.id,trig);l.lastReviewEvent=reviewEvent(l,trig,snap);return true;}
           return false;
         });
         if (due.length) {
           const framesByLot = new Map();
           for (const l of due) l.lastJevAttemptAt = clock();
-          const openList = await Promise.all(due.map(async l => {
+          let openList = await Promise.all(due.map(async l => {
             let chartPulse = null, mLiveRaw = null, microContext=managementMicroContext(null,clock(),l.sym,false);
             if (typeof fetchFrames === 'function') {
               try {
@@ -4854,6 +4942,91 @@ function createSpartacus({
           }
           for(let i=openList.length-1;i>=0;i--)if(!stillOpen(due[i]))openList.splice(i,1);
           if(!openList.length)return;
+          if (hybridMode) {
+            const escalated = [];
+            for (const posRow of openList) {
+              const lot = lots.get(posRow.id);
+              if (!lot || !stillOpen(lot)) continue;
+              const revTrig = triggerByLot.get(lot.id) || null;
+              const danger = evaluateHybridRefereeDanger(lot, posRow, revTrig);
+              const nowCheck = clock();
+              const commElapsed = nowCheck - (lot.lastCommitteeManageAt || 0);
+              const worseForComm = Number.isFinite(lot.lastCommitteeManageR) && danger.curR <= lot.lastCommitteeManageR - 0.20;
+              if (!danger.askFreeCommittee || (commElapsed < 20_000 && !danger.execEmerg && !worseForComm)) {
+                telemetry.hybridLocalHolds = (telemetry.hybridLocalHolds || 0) + 1;
+                lot.lastHybridManage = { at: nowCheck, stage: 'LOCAL_AGENTS', action: 'HOLD', signals: danger.signals };
+                continue;
+              }
+              const commRes = (cfg.committeeEnabled && typeof committeeManageVote === 'function')
+                ? await Promise.resolve().then(() => committeeManageVote(posRow)).catch(() => null)
+                : null;
+              telemetry.hybridCommitteePolls = (telemetry.hybridCommitteePolls || 0) + 1;
+              if (commRes) telemetry.committeeCalls++;
+              lot.lastCommitteeManageAt = clock();
+              lot.lastCommitteeManageR = danger.curR;
+              const voters = commRes?.voters || 0;
+              const exitV = commRes?.counts?.EXIT_NOW || 0;
+              const partV = commRes?.counts?.PARTIAL_TP || 0;
+              const tightV = commRes?.counts?.TIGHTEN_STOP || 0;
+              const freeAlarm = voters > 0
+                ? (commRes.majority === 'EXIT_NOW' || commRes.majority === 'PARTIAL_TP' || exitV >= 2 || (exitV + partV >= Math.ceil(voters / 2) && exitV >= 1))
+                : danger.severeLocalDanger;
+              if (!freeAlarm) {
+                if ((commRes?.majority === 'TIGHTEN_STOP' || tightV >= 2) && (danger.curR >= TRAIL.jevTightMinR || danger.bestR >= 0.65)) {
+                  telemetry.hybridLocalTightens = (telemetry.hybridLocalTightens || 0) + 1;
+                  await applyJevManage(lot.id, 'TIGHTEN', {
+                    now: clock(), reason: 'HYBRID_FREE_COMMITTEE_TIGHTEN', evidenceRef: 'FREE_COMMITTEE',
+                    decision: { choice: 'TIGHTEN_PROFIT', confidence: voters > 0 ? r2(tightV / voters) : 0.7 }
+                  }).catch(() => null);
+                  lot.lastHybridManage = { at: clock(), stage: 'FREE_COMMITTEE', action: 'TIGHTEN_STOP', majority: commRes?.majority || null, voters };
+                } else {
+                  telemetry.hybridCommitteeHolds = (telemetry.hybridCommitteeHolds || 0) + 1;
+                  lot.lastHybridManage = { at: clock(), stage: 'FREE_COMMITTEE', action: 'HOLD', majority: commRes?.majority || null, voters };
+                }
+                continue;
+              }
+              if (manageMode === 'AGENTS_ONLY') {
+                if (danger.severeLocalDanger && voters >= 3 && (exitV / voters) >= 0.75) {
+                  await applyJevManage(lot.id, 'EXIT_NOW', {
+                    now: clock(), reason: 'HYBRID_FREE_SUPERMAJORITY_EXIT', evidenceRef: 'FREE_COMMITTEE'
+                  }).catch(() => null);
+                } else if (danger.curR >= TRAIL.jevTightMinR || danger.bestR >= 0.65) {
+                  telemetry.hybridLocalTightens = (telemetry.hybridLocalTightens || 0) + 1;
+                  await applyJevManage(lot.id, 'TIGHTEN', {
+                    now: clock(), reason: 'HYBRID_AGENTS_ONLY_TIGHTEN', evidenceRef: 'FREE_COMMITTEE'
+                  }).catch(() => null);
+                }
+                continue;
+              }
+              const maxCalls = danger.bestR >= 2.0 ? Math.max(3, cfg.jevManageMaxCalls) : cfg.jevManageMaxCalls;
+              const baseCoolMs = cfg.jevManageCooldownSec * 1000;
+              const severeDrop = Number.isFinite(lot.lastJevRefereeR) && danger.curR <= lot.lastJevRefereeR - 0.25;
+              const effCoolMs = (danger.execEmerg || severeDrop) ? Math.min(baseCoolMs, 45_000) : baseCoolMs;
+              const usedCalls = lot.jevRefereeCalls || 0;
+              const sinceRef = clock() - (lot.lastJevRefereeAt || 0);
+              if (usedCalls >= maxCalls || sinceRef < effCoolMs) {
+                telemetry.hybridCooldownSkips = (telemetry.hybridCooldownSkips || 0) + 1;
+                if (usedCalls >= maxCalls && (danger.curR >= TRAIL.jevTightMinR || danger.bestR >= 0.65)) {
+                  telemetry.hybridLocalTightens = (telemetry.hybridLocalTightens || 0) + 1;
+                  await applyJevManage(lot.id, 'TIGHTEN', {
+                    now: clock(), reason: 'HYBRID_REFEREE_CAP_TIGHTEN', evidenceRef: 'FREE_COMMITTEE'
+                  }).catch(() => null);
+                }
+                continue;
+              }
+              lot.jevRefereeCalls = usedCalls + 1;
+              lot.lastJevRefereeAt = clock();
+              lot.lastJevRefereeR = danger.curR;
+              telemetry.hybridRefereeEscalations = (telemetry.hybridRefereeEscalations || 0) + 1;
+              posRow.freeCommitteeAlarm = commRes
+                ? { ...commRes, localDangerSignals: danger.signals }
+                : { voters: 0, majority: null, fallbackReason: 'FREE_COMMITTEE_UNAVAILABLE_SEVERE_LOCAL_DANGER', localDangerSignals: danger.signals };
+              lot.lastHybridManage = { at: clock(), stage: 'JEV_REFEREE', callIndex: lot.jevRefereeCalls, maxCalls, signals: danger.signals };
+              escalated.push(posRow);
+            }
+            openList = escalated;
+            if (!openList.length) return;
+          }
           telemetry.jevCalls++;
           telemetry.jevManageCalls++;
           try {
@@ -6612,7 +6785,9 @@ function createSpartacus({
       { id: 'BEYIN', ad: 'Kalıcı Otopsi Beyni', ok: true, ozet: `${allDig.total.n} Spartacus dersi • geçmiş arşiv ${allDig.legacy.top3 + allDig.legacy.zirve5 + allDig.legacy.anlik} ders` }
     ];
     const jevQuote = !cfg.jevEnabled ? 'JEV kapalı • yeni işlem izni yok.'
-      : lots.size > 0 ? `Savaş alanında ${lots.size} açık pozisyon var — her 60 sn izliyorum, kârı koruyorum, bozulanı keserim.`
+      : lots.size > 0 ? (cfg.jevManageMode === 'REFEREE'
+          ? `Savaş alanında ${lots.size} açık pozisyon var — rutin takip $0 Ajanlar + İz-Süren Stop + Free Kurul'da; yalnız tehlike alarmında Acil Hakem olarak devreye giriyorum.`
+          : `Savaş alanında ${lots.size} açık pozisyon var — her 60 sn izliyorum, kârı koruyorum, bozulanı keserim.`)
       : (lastJevVerdict?.gateBlocked || lastJevVerdict?.evFail || lastJevVerdict?.confFail) ? `Son hüküm: ${lastJevVerdict.sym} ${lastJevVerdict.side} JEV onayından sonra kalkan kapısında elendi (${lastJevVerdict.gateReason || 'NEGATIF_EV'}).`
       : lastJevVerdict?.decision === 'APPROVE' ? `Son hüküm: ${lastJevVerdict.sym} ${lastJevVerdict.side} JEV onayı giriş kapısını geçti (${lastJevVerdict.entryStyle || cfg.entryMode}).`
       : lastJevVerdict?.decision === 'WAIT' ? `Son hüküm: ${lastJevVerdict.sym} JEV BEKLE dedi (${lastJevVerdict.reason || 'teyit bekleniyor'}).`
@@ -6708,7 +6883,7 @@ function createSpartacus({
   };
 }
 
-module.exports = { provenClockLead, levelEvidence, normalizeCommanderTakerFlow, reviewEvent, acceptPositionQuote, stopCostEvidence, filledEntryRisk, correctLessonRisk, createShadowAndRegretStore, GERI_CEKILME, geriCekilmeFiyati, geriCekilmeVaryantlari, ERKEN_IPTAL, erkenIptalGerekli, erkenIptalSonuc, JEV_POSITION_REVIEW, evaluateFastManageTrigger, jevPositionReviewDue, compute1mFormationAndSweep, computeMmTrapAndConsensus, spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
+module.exports = { provenClockLead, levelEvidence, normalizeCommanderTakerFlow, reviewEvent, acceptPositionQuote, stopCostEvidence, filledEntryRisk, correctLessonRisk, createShadowAndRegretStore, GERI_CEKILME, geriCekilmeFiyati, geriCekilmeVaryantlari, ERKEN_IPTAL, erkenIptalGerekli, erkenIptalSonuc, JEV_POSITION_REVIEW, evaluateFastManageTrigger, jevPositionReviewDue, evaluateHybridRefereeDanger, compute1mFormationAndSweep, computeMmTrapAndConsensus, spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
   parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext, shortFramePacket, arenaReviewSignal,
   commanderChartNow, buildCommanderPlans, buildTop3ArenaPlans, computeTop3MaxSafeLeverage, top3FloorLeverage, TOP3_LEV_FLOOR, detectTop3DistributionRegime, evaluateTop3ArenaSignal, isVerifiedFreshArenaTrigger, scoreCommanderOpportunity, enrichCommanderGoxel,
   isEligibleSpartacusUniverseRow, scoreEarlyTop3Ignition, scoreInstantVolatility, detectPredatorCounterTrap, computeVolatilePulseKinematics, computeMicropriceSignal, computePositioningTrapMatrix, computeInstitutionalFootprint, computeThesisGuard, computeAdaptiveProfitGuard, evaluateSettlementAndRolloverRegime, createLiveTop3Feed, createShadowAndRegretStore,

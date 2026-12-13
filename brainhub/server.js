@@ -1863,6 +1863,41 @@ function spartacusJevStatus(){
     return {configured:l.configured===true,model:l.model||null,ok:l.configured===true&&b.budgetCallBlocked!==true,budgetBlocked:b.budgetCallBlocked===true||b.canReserveNextCall===false,remainingUsd:b.remainingUsd??null,spentUsd:b.spentUsd??null,dailyCapUsd:b.dailyCapUsd??null,failoverWired:l.decisionFailover?.wired===true};
   }catch{return {configured:false,ok:false};}
 }
+async function spartacusCommitteeManageVote(pos={}){
+  const allowedVotes=['HOLD','TIGHTEN_STOP','PARTIAL_TP','EXIT_NOW'];
+  const sym=String(pos?.sym||'').toUpperCase();
+  const side=String(pos?.side||'').toUpperCase();
+  const system='You are an advisory SPARTACUS open-position risk member evaluating '+sym+' '+side+'. Deterministic exchange trailing stops are already active; JEV acts as final referee if you raise an exit alarm. Do NOT cut healthy trends on minor 1m noise or fake shakeouts; vote EXIT_NOW only on concrete multi-sensor flow/book/structure invalidation, PARTIAL_TP on strong unrealized gain facing exhaustion/resistance, TIGHTEN_STOP to lock profit closer on weakening momentum, or HOLD when thesis holds. Reply with one JSON object: {"vote":"HOLD|TIGHTEN_STOP|PARTIAL_TP|EXIT_NOW","why":"short Turkish evidence"}.';
+  const ec=pos?.executionContext||{},kg=pos?.kartalGoz||{},tg=pos?.thesisGuard||{},pg=pos?.profitGuard||{},cp=pos?.chartPulse||{};
+  const prompt=JSON.stringify({
+    sym,side,ownerTF:pos?.ownerTF??'15m',stopBasis:pos?.stopBasis??null,top3Arena:pos?.top3Arena===true,
+    entry:pos?.entry??null,curPx:pos?.curPx??null,stopPx:pos?.stopPx??null,targetPx:pos?.targetPx??null,
+    pnlR:pos?.pnlR??null,mfeR:pos?.mfeR??null,maeR:pos?.maeR??null,
+    stopPhase:pos?.stopPhase??null,partialDone:pos?.partialDone===true,ageSec:pos?.ageSec??null,
+    mmTrapRisk:ec.mmTrapRisk?{score:ec.mmTrapRisk.score??null,level:ec.mmTrapRisk.level??null,signals:Array.isArray(ec.mmTrapRisk.signals)?ec.mmTrapRisk.signals.slice(0,4):[]}:null,
+    flowContradiction:ec.flowContradiction?{active:ec.flowContradiction.active===true,reasons:Array.isArray(ec.flowContradiction.reasons)?ec.flowContradiction.reasons.slice(0,4):[],buyRatio30s:ec.flowContradiction.buyRatio30s??null,buyRatio120s:ec.flowContradiction.buyRatio120s??null}:null,
+    kartalGoz:{
+      w30s:kg.windows?.['30s']?{valid:kg.windows['30s'].valid,state:kg.windows['30s'].state,buyRatio:kg.windows['30s'].buyRatio,moveBps:kg.windows['30s'].moveBps}:null,
+      w120s:kg.windows?.['120s']?{valid:kg.windows['120s'].valid,state:kg.windows['120s'].state,buyRatio:kg.windows['120s'].buyRatio,moveBps:kg.windows['120s'].moveBps}:null,
+      multiLevelBook:kg.multiLevelBook?{valid:kg.multiLevelBook.valid,ofiSource:kg.multiLevelBook.ofiSource,ofi5s:kg.multiLevelBook.ofi5s,depth20Imbalance:kg.multiLevelBook.depth20Imbalance,alignment:kg.multiLevelBook.alignment}:null,
+      structure:kg.structure?Object.fromEntries(['1m','3m','5m'].map(tf=>[tf,kg.structure[tf]?.valid?kg.structure[tf].state:'UNKNOWN'])):null,
+      runnerExit:kg.runnerExitEvidence?.[side]??null
+    },
+    chart:{m5Trend:cp.m5Trend??null,m15Trend:cp.m15Trend??null,m5Bos:cp.m5Bos??null,m15Bos:cp.m15Bos??null,rsi15:cp.rsi15??null},
+    thesisGuard:{thesisBroken:tg.thesisBroken===true,executionEmergency:tg.executionEmergency===true,barrierHoldRecommended:tg.barrierHoldRecommended===true},
+    profitGuard:{regime:pg.regime??null,adversePulse:pg.adversePulse??null,velocityDecayStall:pg.velocityDecayStall===true}
+  });
+  const parse=t=>{try{const m=String(t||'').match(/\{[\s\S]*\}/);const j=JSON.parse(m?m[0]:'');const v=String(j?.vote||'').toUpperCase();const why=typeof j?.why==='string'?j.why.trim().slice(0,120):'';return allowedVotes.includes(v)?{ok:true,vote:v,why}:{ok:false};}catch{return {ok:false};}};
+  const st=deskCommittee.status?.()||{};
+  const healthyCnt=(Array.isArray(st.members)?st.members:[]).filter(m=>m&&m.healthy).length;
+  const tableSize=Math.max(3,Math.min(5,healthyCnt||4));
+  const r=await deskCommittee.poll({system,prompt,validate:t=>parse(t).ok,parse,size:tableSize,callTimeoutMs:4500});
+  const vs=(r&&r.votes||[]).filter(v=>v.ok&&v.vote);if(!vs.length)return null;
+  const votes=vs.map(v=>({m:String(v.member||v.id||'?').replace(/^ROUTER:|^FREE:|^OR:/,'').replace(/:free$/,'').split('/').pop().slice(0,28),vote:v.vote.vote,why:v.vote.why||''}));
+  const counts=Object.fromEntries(allowedVotes.map(k=>[k,votes.filter(v=>v.vote===k).length]));
+  const ordered=Object.entries(counts).sort((a,b)=>b[1]-a[1]);
+  return {voters:vs.length,tableSize,counts,majority:ordered[0][1]>(ordered[1]?.[1]??0)?ordered[0][0]:'SPLIT',votes,authority:'EVIDENCE_ONLY'};
+}
 const spUniverseHistory=new Map();
 let spLastBgScanAt=0;
 async function spartacusFetchUniverse(c){
@@ -2243,7 +2278,7 @@ const spartacus=createSpartacus({
     references:knowledgeResearch.reference(3500),
     githubRepos:CURATED_OPEN_SOURCE_REPOS.map(({repo,url,roles,reviewedCommit,authority})=>({repo,url,roles,reviewedCommit,authority}))
   }),
-  committeeVote:spartacusCommitteeVote,committeeStatus:spartacusCommitteeStatus,jevEntry:jev.sovereignSpartacusEntry,
+  committeeVote:spartacusCommitteeVote,committeeManageVote:spartacusCommitteeManageVote,committeeStatus:spartacusCommitteeStatus,jevEntry:jev.sovereignSpartacusEntry,
   jevCommander:jev.sovereignSpartacusCommander,jevManage:jev.sovereignSpartacusManage,jevStatus:spartacusJevStatus,licenseGuard,log,
   kronosAjan:createKronosAjan(), // R2544.287 KRONOS yerel yan servis (C:\JEV-Brain\kronos kurulu değilse susar)
   sepetAgent:()=>{try{return sepet.agentView();}catch{return null;}} // R2544.284 SEPET = SPARTACUS ajanı (sepet aşağıda tanımlanır; çağrı çalışma anında)
@@ -2257,8 +2292,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.304',
-  currentOfficeVersion:'2.5.254-R2544.304-JEV-Brain',
+  currentRelease:'R2544.305',
+  currentOfficeVersion:'2.5.255-R2544.305-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -3416,7 +3451,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.304';
+const RUNTIME_RELEASE='R2544.305';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);
