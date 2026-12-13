@@ -288,7 +288,7 @@ test('R2544.256 (6) blocks STRK-like blowoff ceiling chase AND triggers markLagS
 });
 
 test('R2544.256 version identity across core, Office, mobile and deploy scripts', () => {
-  assert.match(SPARTACUS_VERSION, /^R2544\.2[5-9]\d+-SPARTACUS$/);
+  assert.equal(SPARTACUS_VERSION, 'R2544.300-SPARTACUS');
   const rootDir = path.join(__dirname, '..');
   assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.300';/);
   assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.250-R2544\.300-JEV-Brain/);
