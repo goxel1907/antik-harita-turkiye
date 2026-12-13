@@ -13,6 +13,8 @@ test('exchange identity reaches the actual fetch and exact archived body; R2544.
   open:100,high:100.6,low:99.4,close:100,volume:10000
  }))]));
  const analyses=Object.fromEntries(Object.entries(frames).map(([tf,k])=>[tf,engine.structure(k,tf)]));
+ frames.requireShortFrames=true;
+ frames.observations=Object.fromEntries(Object.keys(analyses).map(tf=>[tf,{requestAt:now-175,observedAt:now-60}]));
  const btc=Object.fromEntries(Object.entries(analyses).map(([tf,f])=>[tf,{...f,closedCandle:{...f.closedCandle,open:100,close:99}}]));
  const quote={bid:100,ask:100.01,bidQty:2000,askQty:2000};let sent,requests=0,mutations=0;
  const client=createJevClient({root,clock:()=>now,apiKey:'sk-or-v1-'+'x'.repeat(40),fetchImpl:async(_url,init)=>{
@@ -35,6 +37,13 @@ test('exchange identity reaches the actual fetch and exact archived body; R2544.
  assert.equal((await scanner.scanTick()).ok,true);
  assert.ok(sent,'actual JEV adapter fetch must receive the packet');
  const evidence=expandMarketPacket(sent.state.record.evidence);
+ for (const tf of ['1m','3m']) {
+  const timing=expandMarketPacket(sent.state.coreMarketPacket).timingFrames[tf];
+  assert.equal(timing.fresh,true);
+  assert.equal(timing.asOf,frames[tf].at(-1).closeTime);
+  assert.equal(timing.closedCandle.closeTime,evidence.timing.frames[tf].lastClosedAt);
+  assert.equal(timing.ageMs,60);
+ }
  assert.equal(evidence.kartalGoz.windows['30s'].valid,true);
  assert.ok(evidence.kartalGoz.theses.LONG.support.includes('30s:BUY_PRICE_PROGRESS'));
  assert.equal(evidence.kartalGoz.canVeto,false);assert.match(sent.state.description,/record.evidence.kartalGoz/);

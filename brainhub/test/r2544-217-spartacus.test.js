@@ -374,7 +374,7 @@ test('SPARTACUS sends observed forming candles and market context through the ac
   assert.equal(expired['15m'].forming, null);
   const parsed = spLib.parseSpartacusFrame(rows, nextOpen + 60_000);
   assert.equal(parsed.candles.at(-1).closeTime, signal.closeTime);
-  assert.deepEqual(parsed.observation, observed);
+  assert.deepEqual(parsed.observation, { ...observed, requestAt: nextOpen + 60_000 });
 });
 
 test('SPARTACUS waits for a missing quote without caching a strategic rejection', async () => {

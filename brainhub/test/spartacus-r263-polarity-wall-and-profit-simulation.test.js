@@ -227,8 +227,12 @@ test('R2544.264 (1) ESPORTSUSDT profit flip: unlocks 22:20 distribution SHORT, b
     arenaSignal: sigV,
     now: nowB
   });
-  assert.equal(plansV.length, 1);
-  assert.equal(plansV[0].side, 'LONG');
+  assert.deepEqual(plansV.map(p=>p.side), ['LONG','SHORT']);
+  assert.equal(plansV[0].top3Agent, sigV.agent);
+  assert.equal(plansV[1].top3Arena, false);
+  assert.equal(plansV[1].top3Agent, null);
+  assert.equal(plansV[1].top3Trigger, null);
+  assert.ok(plansV[1].stopPx > plansV[1].px && plansV[1].targetPx < plansV[1].px);
 });
 
 test('R2544.264 (2) 1000XECUSDT profit flip: captures 21:52 bottom @ 0.005043 and hard-blocks 22:53 ceiling @ 0.005084 even with bidAbsorb', async () => {
