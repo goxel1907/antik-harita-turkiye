@@ -2192,10 +2192,10 @@ const spartacus=createSpartacus({
     if(Array.isArray(opts?.batchSymbols)&&opts.batchSymbols.length){
       spRadarStream?.ensureSymbols?.(opts.batchSymbols);
       if(Array.isArray(opts.l2Symbols)&&opts.l2Symbols.length)spRadarStream?.ensureLocalL2Batch?.(opts.l2Symbols,{priority:'ANALYSIS',leaseMs:90000});
-      return;
     }
     if(!sym)return;
-    spRadarStream?.ensureSymbol?.(sym);
+    if(spRadarStream)spRadarStream.ensureSymbol?.(sym);
+    else market.marketStream?.ensureSymbol?.(sym);
     if(opts?.localL2!==false){
       const l2Opts=opts?.position===true
         ? {priority:'POSITION',leaseMs:180000}

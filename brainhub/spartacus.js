@@ -295,11 +295,13 @@ function normalizeMicroWindow(w,ms,now,cvdAsOf,identityOk,quoteOk){
   const rawBuy=finite(w.rawBuyRatio??w.buyRatio),rawSell=finite(w.rawSellRatio??w.sellRatio);
   const trades=finite(w.trades),cov=finite(w.coverageMs);
   const tradeAt=finite(w.tradeAt??cvdAsOf);
-  const hasClock=tradeAt!==null||cov!==null||w.valid!==undefined;
+  const hasClock=tradeAt!==null||w.coverageMs!==undefined||w.valid!==undefined;
   if(!hasClock)return w;
   const tradeAgeMs=tradeAt!==null&&now>=tradeAt?now-tradeAt:null;
-  const ageOk=tradeAgeMs!==null&&tradeAgeMs<=5000;
-  const covOk=cov!==null&&cov>=ms*0.8&&cov<=ms;
+  const hasTradeClock=tradeAt!==null||w.valid!==undefined;
+  const hasCoverage=w.coverageMs!==undefined||w.valid!==undefined;
+  const ageOk=hasTradeClock?(tradeAgeMs!==null&&tradeAgeMs<=5000):true;
+  const covOk=hasCoverage?(cov!==null&&cov>=ms*0.8&&cov<=ms):(trades!==null&&trades>0);
   const valid=Boolean(w.valid!==false&&identityOk&&quoteOk&&trades!==null&&trades>0&&rawBuy!==null&&rawBuy>=0&&rawBuy<=1&&ageOk&&covOk);
   const reason=valid?null:(!identityOk?'SYMBOL_MISMATCH':!quoteOk?'QUOTE_STALE':!(trades>0)?'NO_TRADES':!ageOk?'STALE_LAST_TRADE':'INSUFFICIENT_COVERAGE');
   return {
@@ -341,8 +343,7 @@ function normalizeCommanderTakerFlow(tradeFlow,sym,packedAt,quoteOk=true,clockLe
   const lead=Number.isFinite(clockLeadMs)&&clockLeadMs>0?Math.min(5000,clockLeadMs):0;
   const refNow=packedAt-lead;
   const lastTradeAt=finite(tradeFlow.lastTradeAt);
-  const strictMetadata=tradeFlow.lastTradeAt!==undefined||tradeFlow.flowValid!==undefined
-    ||tradeFlow.windows?.['30s']?.coverageMs!==undefined||tradeFlow.windows?.['120s']?.coverageMs!==undefined;
+  const hasLastTrade=tradeFlow.lastTradeAt!==undefined||tradeFlow.flowValid!==undefined;
   const lastTradeAgeMs=lastTradeAt!==null&&lastTradeAt<=packedAt+2000
     ? Math.max(0,(lastTradeAt<=refNow?refNow:packedAt)-lastTradeAt)
     : null;
@@ -352,14 +353,15 @@ function normalizeCommanderTakerFlow(tradeFlow,sym,packedAt,quoteOk=true,clockLe
     const rawBuyPct=finite(w.rawBuyPct??w.buyPct);
     const trades=finite(w.trades);
     const cov=finite(w.coverageMs);
-    if(!strictMetadata){
+    const hasCoverage=w.coverageMs!==undefined||tradeFlow.flowValid!==undefined;
+    if(!hasLastTrade&&!hasCoverage){
       const ok=Boolean(quoteOk&&trades>0&&rawBuyPct!==null);
       return {...w,valid:ok,interpretation:ok?'VALID':'UNKNOWN',rawBuyPct,buyPct:ok?rawBuyPct:null};
     }
-    const ageOk=lastTradeAgeMs!==null&&lastTradeAgeMs<=5000;
-    const covOk=cov!==null&&cov>=ms*0.8&&cov<=ms;
+    const ageOk=hasLastTrade?(lastTradeAgeMs!==null&&lastTradeAgeMs<=5000):true;
+    const covOk=hasCoverage?(cov!==null&&cov>=ms*0.8&&cov<=ms):(trades!==null&&trades>0);
     const valid=Boolean(quoteOk&&trades!==null&&trades>0&&rawBuyPct!==null&&rawBuyPct>=0&&rawBuyPct<=100&&ageOk&&covOk);
-    const reason=valid?null:(!quoteOk?'QUOTE_STALE':!(trades>0)?'NO_TRADES':(!ageOk&&!covOk?'STALE_LAST_TRADE_AND_PARTIAL_COVERAGE':(!ageOk?'STALE_LAST_TRADE':'INSUFFICIENT_COVERAGE')));
+    const reason=valid?null:(!quoteOk?'QUOTE_STALE':!(trades>0)?'NO_TRADES':(hasCoverage&&!ageOk&&!covOk?'STALE_LAST_TRADE_AND_PARTIAL_COVERAGE':(!ageOk?'STALE_LAST_TRADE':'INSUFFICIENT_COVERAGE')));
     return {
       ...w,
       valid,
@@ -375,8 +377,10 @@ function normalizeCommanderTakerFlow(tradeFlow,sym,packedAt,quoteOk=true,clockLe
   };
   const windows={'30s':normWin('30s',30000),'120s':normWin('120s',120000)};
   const flowValid=Boolean(windows['30s']?.valid||windows['120s']?.valid);
+  const d30=finite(windows['30s']?.deltaQuote)??(finite(windows['30s']?.buyPct)!==null?windows['30s'].buyPct-50:null);
+  const d120=finite(windows['120s']?.deltaQuote)??(finite(windows['120s']?.buyPct)!==null?windows['120s'].buyPct-50:null);
   const conflictingWindows=windows['30s']?.valid&&windows['120s']?.valid
-    ? windows['30s'].deltaQuote*windows['120s'].deltaQuote<0
+    ? (typeof tradeFlow.conflictingWindows==='boolean'?tradeFlow.conflictingWindows:(d30!==null&&d120!==null?d30*d120<0:null))
     : null;
   return {
     ...tradeFlow,
@@ -4661,8 +4665,10 @@ function createSpartacus({
       const openLots=[...lots.values()].filter(stillOpen);
       if (openLots.length && typeof warmSymbol === 'function') {
         const openSyms = openLots.map(x => x.sym);
-        try { warmSymbol(null, { batchSymbols: openSyms, l2Symbols: openSyms, protectedSymbols: [...new Set([...openSyms, ...lastUniverse.slice(0, 16).map(u => u.sym)])] }); } catch {}
-        for (const l of openLots) { try { warmSymbol(l.sym, { localL2: true, position: true }); } catch {} }
+        const protSyms = [...new Set([...openSyms, ...lastUniverse.slice(0, 16).map(u => u.sym)])];
+        openLots.forEach((l, i) => {
+          try { warmSymbol(l.sym, i === 0 ? { localL2: true, position: true, batchSymbols: openSyms, l2Symbols: openSyms, protectedSymbols: protSyms } : { localL2: true, position: true }); } catch {}
+        });
       }
       await Promise.all(openLots.map(refreshQuote));
       for (const l of openLots) {
@@ -5197,7 +5203,7 @@ function createSpartacus({
       : null;
     if (typeof warmSymbol === 'function') { try { warmSymbol(sym, { localL2: true, activeCandidate: true, top3Arena }); } catch {} }
     if (typeof goxelCheck === 'function') telemetry.goxelChecks++;
-    const shouldAskCommittee = Boolean(policy.committeeEnabled && (!top3Arena || provisional.length > 0) && typeof committeeVote === 'function');
+    const shouldAskCommittee = Boolean(policy.committeeEnabled && typeof commanderMarket === 'function' && (!top3Arena || provisional.length > 0) && typeof committeeVote === 'function');
     const committeeStartAt = clock();
     let committeeMs = 0;
     const earlyMicroForComm = shouldAskCommittee && typeof streamSnapshotOf === 'function' ? streamSnapshotOf(sym) : null;
@@ -5965,8 +5971,14 @@ function createSpartacus({
       if (typeof warmSymbol === 'function') {
         const validUniSyms = uniRows.map(u => u.sym).filter(s => /^[A-Z0-9]{1,28}USDT$/.test(s));
         const openSyms = [...lots.values()].filter(stillOpen).map(l => l.sym);
-        try { warmSymbol(null, { batchSymbols: validUniSyms, l2Symbols: validUniSyms.slice(0, 6), protectedSymbols: [...new Set([...openSyms, ...validUniSyms])] }); } catch {}
-        uniRows.forEach((u, idx) => { if (/^[A-Z0-9]{1,28}USDT$/.test(u.sym)) { try { warmSymbol(u.sym, { localL2: idx < 6, top3Arena: isTop3Row(u) }); } catch {} } });
+        const protSyms = [...new Set([...openSyms, ...validUniSyms])];
+        let batchSent = false;
+        uniRows.forEach((u, idx) => {
+          if (/^[A-Z0-9]{1,28}USDT$/.test(u.sym)) {
+            const extraBatch = !batchSent ? (batchSent = true, { batchSymbols: validUniSyms, l2Symbols: validUniSyms.slice(0, 6), protectedSymbols: protSyms }) : {};
+            try { warmSymbol(u.sym, { localL2: idx < 6, top3Arena: isTop3Row(u), ...extraBatch }); } catch {}
+          }
+        });
       }
       const keepSyms = new Set(uniRows.map(u => u.sym));
       for (const l of lots.values()) keepSyms.add(l.sym);
@@ -6401,10 +6413,14 @@ function createSpartacus({
       if (typeof warmSymbol === 'function') {
         const allRadarSyms = lastUniverse.map(u => u.sym).filter(s => /^[A-Z0-9]{1,28}USDT$/.test(s));
         const openSyms = [...lots.values()].filter(stillOpen).map(l => l.sym);
-        if (allRadarSyms.length) {
-          try { warmSymbol(null, { batchSymbols: allRadarSyms, protectedSymbols: [...new Set([...openSyms, ...allRadarSyms])] }); } catch {}
+        const protSyms = [...new Set([...openSyms, ...allRadarSyms])];
+        if (top3Rows.length) {
+          top3Rows.forEach((u, i) => {
+            try { warmSymbol(u.sym, i === 0 ? { localL2: true, activeCandidate: true, top3Arena: true, batchSymbols: allRadarSyms, protectedSymbols: protSyms } : { localL2: true, activeCandidate: true, top3Arena: true }); } catch {}
+          });
+        } else if (allRadarSyms.length) {
+          try { warmSymbol(allRadarSyms[0], { localL2: false, batchSymbols: allRadarSyms, protectedSymbols: protSyms }); } catch {}
         }
-        for (const u of top3Rows) { try { warmSymbol(u.sym, { localL2: true, activeCandidate: true, top3Arena: true }); } catch {} }
       }
 
       const arenaSummaries = [];
