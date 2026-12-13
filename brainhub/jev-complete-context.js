@@ -14,7 +14,75 @@ const jsonBytes=v=>Buffer.byteLength(JSON.stringify(v),'utf8');
 const hash=v=>crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const object=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 
+// R300: local, labelled tables for full execution candles only. No deltas,
+// external cache, shared state between requests, rounding or implicit timestamps.
+const TABLE_VERSION='JEV_OHLCV_TABLES_V1';
+const CANDLE_FIELDS=new Set(['openTime','open','high','low','close','volume','closeTime','quoteVolume','takerBuyQuote','takerBuyBase','trades']);
+const validColumns=cols=>Array.isArray(cols)&&cols.length>=6&&cols.length<=CANDLE_FIELDS.size
+  && cols.every(k=>CANDLE_FIELDS.has(k))&&new Set(cols).size===cols.length
+  && ['openTime','open','high','low','close','closeTime'].every(k=>cols.includes(k));
+const scalar=v=>v===null||Number.isFinite(v);
+function mapCandleTables(state,decode=false){
+  const record=state?.record;
+  const entry=record?.contract==='SPARTACUS_COMMANDER_V1';
+  const list=entry?record?.evidence?.executionContexts:
+    record?.contract==='R2544.232_SPARTACUS_MANAGE'?record.openPositions:null;
+  const invalid=()=>{throw Error('JEV_CANDLE_TABLE_INVALID');};
+  if(!Array.isArray(list))return decode?invalid():state;
+  let tables=0,collision=false;
+  const frame=f=>{
+    const data=f?.candles;
+    if(data==null)return f;
+    if(decode){
+      if(Array.isArray(data))return f;
+      const {columns,rows}=data;
+      if(!object(data)||Object.keys(data).length!==2||!validColumns(columns)
+        ||!Array.isArray(rows)||rows.length<16||rows.length>1000)return invalid();
+      tables++;
+      const candles=rows.map(row=>{
+        if(!Array.isArray(row)||row.length!==columns.length||!row.every(scalar))return invalid();
+        const c={};for(let j=0;j<columns.length;j++)c[columns[j]]=row[j];
+        return c;
+      });
+      return {...f,candles};
+    }
+    if(!Array.isArray(data)){collision=true;return f;}
+    if(data.length<16||data.length>1000||!object(data[0]))return f;
+    const columns=Object.keys(data[0]);
+    if(!validColumns(columns))return f;
+    const rows=[];
+    for(const c of data){
+      if(!object(c))return f;
+      const keys=Object.keys(c);
+      if(keys.length!==columns.length||keys.some((k,i)=>k!==columns[i]||!scalar(c[k])))return f;
+      rows.push(Object.values(c));
+    }
+    tables++;
+    return {...f,candles:{columns,rows}};
+  };
+  const context=c=>{
+    if(!object(c))return c;
+    const out={...c};
+    if(c.closed1m)out.closed1m=frame(c.closed1m);
+    if(object(c.timeframes)){
+      out.timeframes={...c.timeframes};
+      for(const tf of ['3m','5m'])if(c.timeframes[tf])out.timeframes[tf]=frame(c.timeframes[tf]);
+    }
+    return out;
+  };
+  const updated=list.map(x=>entry?context(x):x?.executionContext?{...x,executionContext:context(x.executionContext)}:x);
+  if(!tables||collision)return decode?invalid():state;
+  const out={...state,record:entry?{...record,evidence:{...record.evidence,executionContexts:updated}}:{...record,openPositions:updated}};
+  if(decode){
+    if(tables!==state.wire.tables)return invalid();
+    delete out.wire;
+  }else out.wire={version:TABLE_VERSION,tables,
+    interpretation:'For each candles table, read rows in order. Each cell belongs to the column directly above it by index. All timestamps, OHLC prices, volumes, nulls and zeros are literal. Each table has its own columns.'};
+  return out;
+}
+
 function expandDecisionState(state){
+  if(state?.wire?.version===TABLE_VERSION)return mapCandleTables(state,true);
   if(state?.wire?.version!==FULL_VERSION)return expandMarketPacket(state);
   const w=state.wire;
   if(!object(w.fields)||typeof w.valuePrefix!=='string'||!w.valuePrefix)throw new Error('JEV_COMPLETE_SCHEMA_INVALID');
@@ -116,13 +184,15 @@ function validateSharedFrames(record){
 function prepareCompleteDecisionRequest(input,opts={}){
   const maxBytes=Number.isFinite(Number(opts.maxBytes))&&Number(opts.maxBytes)>0?Math.min(MAX_BYTES,Number(opts.maxBytes)):MAX_BYTES;
   const targetBytes=Number.isFinite(Number(opts.targetBytes))&&Number(opts.targetBytes)>0?Math.min(maxBytes,Number(opts.targetBytes)):maxBytes;
-  let body=JSON.parse(JSON.stringify(input));
-  const originalBytes=jsonBytes(body);
+  const original=JSON.stringify(input), originalBytes=Buffer.byteLength(original);
+  let body=JSON.parse(original);
   try{
     rejectSecrets(body);
+    const encoded=body.state?.wire||body.state?.coreMarketPacket?.wire||body.state?.record?.wire||body.state?.record?.evidence?.wire;
     body.state=normalizeState(body.state);
-    rejectSecrets(body);
-    const sourceContextHash=hash(body);let freshnessCorrections=0;
+    if(encoded)rejectSecrets(body); // check decoded keys too, including indexed field names
+    const normalized=encoded?JSON.stringify(body):original;
+    const sourceContextHash=crypto.createHash('sha256').update(normalized).digest('hex');let freshnessCorrections=0;
     // Preserve the existing 5m/15m freshness rule separately from byte packing.
     // A corrected derived flag retains the upstream report alongside it.
     if(opts.revalidateCoreFrames&&body.state.record?.contract==='SPARTACUS_COMMANDER_V1'){
@@ -138,9 +208,15 @@ function prepareCompleteDecisionRequest(input,opts={}){
         }
       }
     }
-    const fullContextHashBefore=hash(body),beforeBytes=jsonBytes(body);
+    const fullContextHashBefore=freshnessCorrections?hash(body):sourceContextHash;
+    const beforeBytes=freshnessCorrections?jsonBytes(body):Buffer.byteLength(normalized);
     const sectionBytes=Object.fromEntries(Object.entries(body.state).map(([k,v])=>[k,jsonBytes(v)]));
     if(beforeBytes>targetBytes)body.state=encodeDecisionState(body.state);
+    else if(beforeBytes>=12000){
+      // Existing full-state dictionary still takes priority on oversize/retry.
+      const candidate=mapCandleTables(body.state);
+      if(candidate!==body.state&&jsonBytes(candidate)<Object.values(sectionBytes).reduce((a,b)=>a+b,0))body.state=candidate;
+    }
     const decoded={...body,state:expandDecisionState(body.state)};
     const fullContextHashAfter=hash(decoded),fullContextProtected=fullContextHashBefore===fullContextHashAfter;
     const serialized=JSON.stringify(body),bytes=Buffer.byteLength(serialized,'utf8');

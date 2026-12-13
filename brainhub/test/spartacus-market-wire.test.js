@@ -36,7 +36,8 @@ test('exchange identity reaches the actual fetch and exact archived body; R2544.
  });
  assert.equal((await scanner.scanTick()).ok,true);
  assert.ok(sent,'actual JEV adapter fetch must receive the packet');
- const evidence=expandMarketPacket(sent.state.record.evidence);
+ const evidence=require('../jev-complete-context').expandDecisionState(sent.state).record.evidence;
+ assert.equal(sent.state.record.evidence.executionContexts[0].closed1m.candles.rows.length,64);
  for (const tf of ['1m','3m']) {
   const timing=expandMarketPacket(sent.state.coreMarketPacket).timingFrames[tf];
   assert.equal(timing.fresh,true);

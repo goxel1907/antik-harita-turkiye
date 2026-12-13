@@ -53,7 +53,8 @@ test('the real open and manage loop keeps entry identity and reports unavailable
  sp._test.lots.get(lot.id).lastJev={action:'APPROVE',at:now};
  now+=29999;await sp.manageTick();assert.equal(f.sent,undefined,'routine recheck must wait for the 30-second interval');
  now+=1;await sp.manageTick();
- const sent=f.sent.state.record.openPositions[0];assert.equal(sent.entryContext.entryRequestId,'entry-321');assert.equal(sent.microContext.reason,'WS_GAP');
+ assert.equal(f.sent.state.record.openPositions[0].executionContext.closed1m.candles.rows.length,64);
+ const sent=require('../jev-complete-context').expandDecisionState(f.sent.state).record.openPositions[0];assert.equal(sent.entryContext.entryRequestId,'entry-321');assert.equal(sent.microContext.reason,'WS_GAP');
  assert.equal(sent.microContext.ageMs,60000);assert.equal(sent.microContext.flow.cvd.quote,null);
  assert.equal(sent.kartalGoz.windows['30s'].valid,true);assert.ok(sent.kartalGoz.theses.SHORT.support.includes('30s:SELL_PRICE_PROGRESS'));
  assert.equal(sent.ownerTF,'1m');assert.equal(sent.entryContext.ownerTF,'1m');assert.equal(sent.stopBasis,'1M_VURKAC_SWING');

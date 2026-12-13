@@ -619,6 +619,7 @@ function frameTruth(f,{detail=false,timing=false}={}){
   return out;
 }
 function protectedCoreTruth(body){
+  if(body?.state?.wire?.version==='JEV_OHLCV_TABLES_V1')body={...body,state:expandDecisionState(body.state)};
   const record=expandMarketPacket(body?.state?.record);
   const entryGate=record?.contract===SPARTACUS_COMMANDER_CONTRACT
     ? {...record,evidence:expandMarketPacket(record.evidence)}
