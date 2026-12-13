@@ -207,8 +207,8 @@ function inspectZipEntries(zipBuf) {
 
 function createClientUpdater({
   root,
-  currentRelease = 'R2544.300',
-  currentOfficeVersion = '2.5.250-R2544.300-JEV-Brain',
+  currentRelease = 'R2544.301',
+  currentOfficeVersion = '2.5.251-R2544.301-JEV-Brain',
   currentApkVersion = CURRENT_APK_BASELINE,
   licenseGuard = null,
   getSafetyState = null,

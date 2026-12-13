@@ -32,13 +32,24 @@ function structure(frames, now) {
 
 function createKartalGoz() {
   const history = new Map();
-  return function observe({ symbol, now, rank = null, tier = null, stream = null, frames = null, deriv = null } = {}) {
+  return function observe({ symbol, now, rank = null, tier = null, stream = null, frames = null, deriv = null, verifiedBook = null } = {}) {
     const theses = { LONG: { support: [], oppose: [] }, SHORT: { support: [], oppose: [] } };
     const add = (side, label) => { theses[side].support.push(label); theses[side === 'LONG' ? 'SHORT' : 'LONG'].oppose.push(label); };
-    const spread = num(stream?.spreadBps);
     const tradeAt = num(stream?.cvdAsOf);
     const identityValid = !stream?.symbol || stream.symbol === symbol;
-    const quoteFresh = identityValid && stream?.available === true && fresh(stream?.asOf, now, 5000) && fresh(stream?.bookAsOf, now, 5000);
+    const nativeFresh = identityValid && stream?.available === true && fresh(stream?.asOf, now, 5000) && fresh(stream?.bookAsOf, now, 5000);
+    // R301: use real exchange clocks only. A fresh quote does not repair trade
+    // coverage, replace a missing trade, or make an old bookTicker series fresh.
+    const validPair = q => num(q?.bid)>0 && num(q?.ask)>q.bid;
+    const dq = stream?.depthQuote;
+    const depthOk = identityValid && dq?.source==='WS_DEPTH20' && dq.at===stream.depthAsOf && fresh(dq.at,now,5000) && validPair(dq);
+    const restOk = identityValid && verifiedBook?.symbol===symbol && validPair(verifiedBook)
+      && fresh(verifiedBook.exchangeAt,now,5000) && fresh(verifiedBook.receivedAt,now,5000);
+    const fallback = !nativeFresh && (restOk && (!depthOk || verifiedBook.exchangeAt>=dq.at) ? verifiedBook : depthOk ? dq : null);
+    const quoteFresh = nativeFresh || !!fallback;
+    const quoteSource = nativeFresh ? 'WS_BOOKTICKER' : !fallback ? 'UNAVAILABLE' : fallback===dq ? 'WS_DEPTH20' : 'REST_BOOK';
+    const quoteAt = fallback ? (fallback===dq ? dq.at : verifiedBook.exchangeAt) : num(stream?.bookAsOf);
+    const spread = fallback ? (fallback.ask-fallback.bid)*20000/(fallback.ask+fallback.bid) : num(stream?.spreadBps);
     const tradeFresh = identityValid && fresh(tradeAt, now, 5000);
     const windows = {};
     for (const [key, ms] of [['30s', 30000], ['120s', 120000]]) {
@@ -55,7 +66,7 @@ function createKartalGoz() {
         if (['BUY_PRICE_PROGRESS', 'SELL_PRESSURE_PRICE_UP', 'SELL_PRESSURE_WITHOUT_PROGRESS'].includes(state)) add('LONG', key + ':' + state);
         if (['SELL_PRICE_PROGRESS', 'BUY_PRESSURE_PRICE_DOWN', 'BUY_PRESSURE_WITHOUT_PROGRESS'].includes(state)) add('SHORT', key + ':' + state);
       }
-      windows[key] = { valid, state, reason: valid ? null : 'MISSING_STALE_OR_PARTIAL_FLOW', tradeAt, quoteAt: num(stream?.bookAsOf),
+      windows[key] = { valid, state, reason: valid ? null : 'MISSING_STALE_OR_PARTIAL_FLOW', tradeAt, quoteAt, quoteSource,
         buyRatio, moveBps, trades, coverageMs, spreadBps: spread, buyQuote: num(w?.buyQuote), sellQuote: num(w?.sellQuote) };
     }
     const chart = structure(frames, now);
@@ -92,10 +103,20 @@ function createKartalGoz() {
     };
     const readOfi = (k) => {
       const o = stream?.level1Ofi?.windows?.[k];
-      const v = quoteFresh && o?.available === true && o.transitions>=2 && o.coverageMs>=parseInt(k,10)*500 ? num(o?.normalizedOfi) : null;
+      const v = nativeFresh && o?.available === true && o.transitions>=2 && o.coverageMs>=parseInt(k,10)*500 ? num(o?.normalizedOfi) : null;
       return v !== null && v >= -1 && v <= 1 ? v : null;
     };
-    const ofi5s = readOfi('5s'), ofi15s = readOfi('15s'), ofi30s = readOfi('30s');
+    const native5 = readOfi('5s');
+    // Check the last observation against the same aligned exchange window as
+    // bookTickerFlowStats. Independently reject a cached local snapshot.
+    const sampled = depthOk && fresh(dq.sampledAt,now,1000) && num(dq.windowEnd)!==null
+      && fresh(dq.at,dq.windowEnd,1000) && dq.ofi5s?.available===true
+      && dq.ofi5s.transitions>=2 && dq.ofi5s.coverageMs>=2500 && dq.ofi5s.coverageMs<=5000
+      && num(dq.ofi5s.normalizedOfi)!==null && Math.abs(dq.ofi5s.normalizedOfi)<=1 ? dq.ofi5s : null;
+    const useSample = native5===null && !!sampled;
+    const ofiSource = useSample ? 'WS_DEPTH20' : native5!==null ? 'WS_BOOKTICKER' : 'UNAVAILABLE';
+    const selected5 = useSample ? sampled : nativeFresh ? stream?.level1Ofi?.windows?.['5s'] : null;
+    const ofi5s = useSample ? sampled.normalizedOfi : native5, ofi15s = readOfi('15s'), ofi30s = readOfi('30s');
     const ofiValid = ofi5s !== null || ofi15s !== null;
     if (ofi5s !== null && ofi15s !== null) {
       if (ofi5s >= 0.45 && ofi15s >= 0.30) add('LONG', '5s_15s:L1_OFI_BUY_PRESSURE');
@@ -106,8 +127,8 @@ function createKartalGoz() {
       flow15s: readSubFlow('15s', 15000),
       l1Ofi: {
         valid: ofiValid, ofi5s, ofi15s, ofi30s,
-        queueImb5s: quoteFresh ? num(stream?.level1Ofi?.windows?.['5s']?.queueImbalanceCurrent) : null,
-        micropriceBps5s: quoteFresh ? num(stream?.level1Ofi?.windows?.['5s']?.micropriceBps) : null,
+        ofiSource, queueImb5s: num(selected5?.queueImbalanceCurrent),
+        micropriceBps5s: num(selected5?.micropriceBps),
         semantics: 'CKS_2014_LEVEL1_OFI_NORMALIZED_MINUS1_TO_PLUS1'
       }
     };
@@ -163,7 +184,8 @@ function createKartalGoz() {
       else bookAlignment = 'BALANCED';
     }
     const multiLevelBook = {
-      valid: ofi5s !== null && depth20Imb !== null,
+      valid: ofi5s !== null && depth20Imb !== null, ofiSource,
+      ...(useSample ? {sampledBest:true,depthAt:dq.at,coverageMs:sampled.coverageMs,transitions:sampled.transitions} : {}),
       ofi5s, depth20Imbalance: depth20Imb, micropriceBps5s: micro5Bps, alignment: bookAlignment,
       semantics: 'STOIKOV_2018_MICROPRICE_AND_ML_OFI_DIVERGENCE'
     };

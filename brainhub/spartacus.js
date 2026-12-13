@@ -16,7 +16,7 @@ const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider'); // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.300-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.301-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -5199,7 +5199,7 @@ function createSpartacus({
       distributionRegime: arenaDist?.postBlowoffDistribution ? 'POST_BLOWOFF_DISTRIBUTION' : 'ACTIVE_MOMENTUM',
       drawdownFromHigh24Pct: arenaDist ? r2((arenaDist.drawdownFromHigh24 || 0) * 100) : null
     } : null;
-    const evidenceKartalGoz = kartalGoz({symbol:sym,now:clock(),rank:uRow.rank,tier:uRow.tier,stream:liveSnapForPulse,frames,deriv});
+    const evidenceKartalGoz = kartalGoz({symbol:sym,now:clock(),rank:uRow.rank,tier:uRow.tier,stream:liveSnapForPulse,frames,deriv,verifiedBook:{symbol:sym,...liveBook}});
     const evidence = {
       snapshotId:sym+':'+closedAt+':'+packedAt, source:'SPARTACUS_WINDOWS_PC',
       instrument,
@@ -5743,44 +5743,60 @@ function createSpartacus({
       const commanderCandidates = [];
 
       const firstIndex = useCommander ? commanderCursor % list.length : 0;
-      for (let offset = 0; offset < list.length; offset++) {
-        const idx = (firstIndex + offset) % list.length;
-        const item = list[idx], uRow = uniRows[idx];
-        const sym = uRow.sym;
-        if (!/^[A-Z0-9]{1,28}USDT$/.test(sym)) continue;
-        if (lots.size + inflight.size >= cfg.maxPositions) break;
-        const cdScan = symbolCooldownInfo(sym, null, isTop3Row(uRow), clock());
-        const scanCdMs = cdScan.chop ? cdScan.cdMs : (cfg.cooldownMin * 60e3);
-        if (hasOpen(sym) || symbolBusy(sym) || (cdScan.lastAt > 0 && clock() - cdScan.lastAt < scanCdMs)) {
-          if (!hasOpen(sym) && !symbolBusy(sym) && cdScan.chop) telemetry.chopCooldownSkips++;
-          uRow.skipReason = hasOpen(sym) ? 'ACIK_POZ' : (cdScan.chop ? 'TESTERE_SOGUMA' : 'BEKLEME_SURESI');
-          continue;
+      // R301: overlap only the public market reads in pairs. Consume in cursor
+      // order; ranking, committee, JEV and the order path remain single-file.
+      const eligible = (idx,report) => {
+        const uRow=uniRows[idx], sym=uRow.sym;
+        if(!/^[A-Z0-9]{1,28}USDT$/.test(sym))return false;
+        const cd=symbolCooldownInfo(sym,null,isTop3Row(uRow),clock());
+        if(hasOpen(sym)||symbolBusy(sym)||(cd.lastAt>0&&clock()-cd.lastAt<(cd.chop?cd.cdMs:cfg.cooldownMin*60e3))){
+          if(report){
+            if(!hasOpen(sym)&&!symbolBusy(sym)&&cd.chop)telemetry.chopCooldownSkips++;
+            uRow.skipReason=hasOpen(sym)?'ACIK_POZ':(cd.chop?'TESTERE_SOGUMA':'BEKLEME_SURESI');
+          }
+          return false;
         }
-
-        const symbolStartedAt = clock();
-        const [book,snapMicro0] = await Promise.all([
-          typeof fetchBook === 'function' ? fetchBook(sym).catch(() => null) : null,
-          typeof microstructureOf === 'function' ? Promise.resolve().then(() => microstructureOf(sym, 'LONG', null)).catch(() => null) : null
+        return true;
+      };
+      const readCandidate = async idx => {
+        const sym=uniRows[idx].sym, symbolStartedAt=clock();
+        const [book,snapMicro0]=await Promise.all([
+          typeof fetchBook==='function'?fetchBook(sym).catch(()=>null):null,
+          typeof microstructureOf==='function'?Promise.resolve().then(()=>microstructureOf(sym,'LONG',null)).catch(()=>null):null
         ]);
-        const framesStartedAt = clock();
-        const l2DepthUsd = finite(snapMicro0?.l2DepthUsd);
-        if (book) {
-          const lc = liquidityCheck({ bid: book.bid, ask: book.ask, bq: book.bq, aq: book.aq, quoteVolume: finite(item?.quoteVolume), l2DepthUsd, notional: cfg.marginQuote * cfg.leverage, cfg });
-          uRow.spreadBps = lc.spreadBps;
-          if (!lc.ok) {
-            uRow.skipReason = lc.reason;
-            // Ön tarama spread/ince-defter engeli radarda ve sayaçta görünür, JEV karar geçmişini doldurmaz.
-            const quietPre = lc.reason === 'SPARTACUS_SPREAD_TOO_WIDE' || lc.reason === 'SPARTACUS_THIN_BOOK';
-            block(lc.reason, quietPre ? null : sym, lc);
+        const lc=book?liquidityCheck({bid:book.bid,ask:book.ask,bq:book.bq,aq:book.aq,
+          quoteVolume:finite(list[idx]?.quoteVolume),l2DepthUsd:finite(snapMicro0?.l2DepthUsd),
+          notional:cfg.marginQuote*cfg.leverage,cfg}):null;
+        if(lc&&!lc.ok)return {idx,lc};
+        const [frames,derivEarly]=await Promise.all([
+          fetchFrames(sym).catch(()=>null),
+          cfg.commanderScan||idx<6?getDerivCached(sym):Promise.resolve(derivCache.get(sym)?.val||null)
+        ]);
+        return {idx,symbolStartedAt,book,snapMicro0,lc,frames,derivEarly,framesReadyAt:clock()};
+      };
+      let batch=[];
+      for (let offset = 0; offset < list.length; offset++) {
+        if (lots.size + inflight.size >= cfg.maxPositions) break;
+        const idx = (firstIndex + offset) % list.length;
+        const item = list[idx], uRow = uniRows[idx], sym=uRow.sym;
+        if(!eligible(idx,true))continue;
+        if(!batch.some(x=>x.idx===idx)){
+          const next=(idx+1)%list.length;
+          const pair=useCommander && offset+1<list.length && eligible(next,false);
+          batch=await Promise.all(pair?[readCandidate(idx),readCandidate(next)]:[readCandidate(idx)]);
+        }
+        if(lots.size+inflight.size>=cfg.maxPositions)break;
+        if(!eligible(idx,true))continue;
+        const {symbolStartedAt,book,snapMicro0,lc,frames,derivEarly,framesReadyAt}=batch.find(x=>x.idx===idx);
+        if(lc){
+          uRow.spreadBps=lc.spreadBps;
+          if(!lc.ok){
+            uRow.skipReason=lc.reason;
+            const quietPre=lc.reason==='SPARTACUS_SPREAD_TOO_WIDE'||lc.reason==='SPARTACUS_THIN_BOOK';
+            block(lc.reason,quietPre?null:sym,lc);
             continue;
           }
         }
-        const needEarlyDeriv = cfg.commanderScan || idx < 6;
-        const [frames, derivEarly] = await Promise.all([
-          fetchFrames(sym).catch(() => null),
-          needEarlyDeriv ? getDerivCached(sym) : Promise.resolve(derivCache.get(sym)?.val || null)
-        ]);
-        const framesReadyAt = clock();
         if (frames) alphaStore.resolveWithBars(sym, normCandles(frames['5m']));
         const livePx = book?.bid > 0 && book?.ask >= book.bid ? (book.bid + book.ask) / 2 : item?.lastPrice;
         const candidateAt = clock();

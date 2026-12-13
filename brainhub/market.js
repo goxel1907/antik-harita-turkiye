@@ -402,6 +402,41 @@ function liquidationVelocity(records, now) {
   return {windows:{'10s':s10,'60s':s60,'300s':s300},cascade,semantics:'OBSERVED_BINANCE_FORCE_ORDER_ONLY'};
 }
 
+// R301: partial depth20 is a separate sampled best-quote series. Never inject
+// these observations into bookTicker history, fills, triggers or the trade clock.
+function depthBest20(data,at) {
+  if (!Number.isSafeInteger(data.u)||data.u<=0||!Number.isSafeInteger(at)||at<=0) return null;
+  for (const side of ['b','a']) {
+    const levels=data[side];
+    if(!Array.isArray(levels)||levels.length!==20)return null;
+    let prev=null;
+    for(const row of levels){
+      if(!Array.isArray(row))return null;
+      const price=Number(row[0]),size=Number(row[1]);
+      if(!Number.isFinite(price)||!Number.isFinite(size)||price<=0||size<=0||
+        (prev!==null&&(side==='b'?price>=prev:price<=prev)))return null;
+      prev=price;
+    }
+  }
+  const bid=Number(data.b[0][0]),ask=Number(data.a[0][0]);
+  if(ask<=bid)return null;
+  return {at,updateId:data.u,bid,ask,bidQty:Number(data.b[0][1]),askQty:Number(data.a[0][1])};
+}
+function observedDepthQuote(state,now,sampledAt) {
+  const h=state.depthBestHistory, q=h.at(-1);
+  if(!q||q.at!==state.depthAt||q.at>now||now-q.at>5000)return null;
+  const result={at:q.at,bid:q.bid,ask:q.ask,source:'WS_DEPTH20',sampledAt,windowEnd:now};
+  const rows=h.filter(x=>now-x.at<=5000&&x.at<=now);
+  if(rows.length>=3 && now-q.at<=1000 && rows.every((x,i)=>!i||x.at-rows[i-1].at<=1500)){
+    const flow=bookTickerFlowStats(rows,now,5000);
+    if(flow.available&&flow.transitions>=2&&flow.coverageMs>=2500&&flow.grossAbsOfi>0){
+      const {normalizedOfi,coverageMs,transitions,micropriceBps,queueImbalanceCurrent}=flow;
+      result.ofi5s={available:true,normalizedOfi,coverageMs,transitions,micropriceBps,queueImbalanceCurrent};
+    }
+  }
+  return result;
+}
+
 class StreamingMarket {
   constructor({ WebSocketImpl = (typeof WebSocket === 'function' ? WebSocket : null), now = () => Date.now() } = {}) {
     this.WebSocketImpl = WebSocketImpl;
@@ -468,7 +503,7 @@ class StreamingMarket {
       }
       this.states.set(symbol, {
         symbol, lastEventAt:0, book:null, depth:null, depthAt:0,
-        bookHistory:[], lastBookHistoryAt:0,
+        bookHistory:[], lastBookHistoryAt:0, depthBestHistory:[],
         depthHistory:[], lastDepthHistoryAt:0,
         trades:[], tradeAt:0, liquidations:[], liquidationAt:0, mark:null, createdAt:this.now()
       });
@@ -561,6 +596,8 @@ class StreamingMarket {
     if (!state) return false; // late packets must not resurrect an evicted subscription
     const now = this.now();
     const eventAt = finite(data.E) ?? finite(data.T) ?? finite(data.o?.T) ?? now;
+    if(eventType==='depthUpdate' && (eventAt<state.depthAt || eventAt>now+5000 ||
+      (state.depthBestHistory.length && Number.isSafeInteger(data.u) && data.u<=state.depthBestHistory.at(-1).updateId)))return false;
     if (finite(data.E) !== null) this._noteEventLag(now - finite(data.E), now);
     state.lastEventAt = Math.max(state.lastEventAt, eventAt || now);
     if (eventType === 'bookTicker') {
@@ -574,6 +611,13 @@ class StreamingMarket {
         }
       }
     } else if (eventType === 'depthUpdate') {
+      const h=state.depthBestHistory,prev=h.at(-1);
+      const q=depthBest20(data,data.E??data.T);
+      if(q && q.at<=now && now-q.at<=5000){
+        if(prev && q.at-prev.at>1500)h.length=0;
+        h.push(q);
+        if(h.length>64)h.splice(0,h.length-64);
+      }else h.length=0;
       const imbalance = depthImbalance(data.b, data.a);
       state.depth = { bids:Array.isArray(data.b) ? data.b.slice(0,20) : [], asks:Array.isArray(data.a) ? data.a.slice(0,20) : [], imbalance, at:eventAt || now };
       state.depthAt = eventAt || now;
@@ -627,6 +671,7 @@ class StreamingMarket {
     if (!state) return {
       available:false, symbol, reason:'STREAM_NOT_STARTED', websocketAvailable:Boolean(this.WebSocketImpl), connected:Boolean(this.ws && this.ws.readyState === 1)
     };
+    const sampledAt = now;
     now = this.alignedNow(now);
     this.cleanup(state, now);
     const connected = Boolean(this.ws && this.ws.readyState === 1);
@@ -677,6 +722,7 @@ class StreamingMarket {
       depth20BidNotional:softDepth ? softDepth.bidTotalUsd : null,
       depth20AskNotional:softDepth ? softDepth.askTotalUsd : null,
       depthAsOf:state.depthAt || null,
+      depthQuote:observedDepthQuote(state,now,sampledAt),
       depthSoftContext:softDepth,
       cvdQuote120s:state.trades.length ? round(cvdQuote, 2) : null,
       cvdTrades120s:state.trades.length,
