@@ -93,6 +93,21 @@ function compute1mFormationAndSweep(candles, side) {
   }
   return { available: true, dir: last.close >= last.open ? 'UP' : 'DOWN', pattern, sweep, wickToBodyRatio, bodyPct, upperWickPct, lowerWickPct, consecutiveAgainst };
 }
+function summarizeHigherFramePulse(a) {
+  if (!a || a.available !== true) return null;
+  const obDigest = list => (Array.isArray(list) ? list : []).slice(0, 2).map(o => ({ low: o.low, high: o.high, broken: !!o.broken }));
+  return {
+    asOf: a.asOf ?? null,
+    trend: a.trend || null,
+    bos: a.breakOfStructure || a.swingStructure?.event || null,
+    swingState: a.swingStructure?.state || null,
+    rsi14: a.rsi14 ?? null,
+    candle: a.candle ? { dir: a.candle.direction, bodyPct: a.candle.bodyPct, upWick: a.candle.upperWickPct, loWick: a.candle.lowerWickPct } : null,
+    patterns: (Array.isArray(a.patterns) ? a.patterns : []).slice(0, 4).map(p => ({ name: p.type ?? p.name ?? null, side: p.side ?? null, status: p.status ?? null })),
+    orderBlocks: a.orderBlocks ? { bullish: obDigest(a.orderBlocks.bullish), bearish: obDigest(a.orderBlocks.bearish) } : null,
+    liquidity: { buySide: a.buySideLiquidity ?? null, sellSide: a.sellSideLiquidity ?? null, lastSweep: a.liquidity?.lastSweep ?? null }
+  };
+}
 function computeMmTrapAndConsensus({ side, form1m, micro, kartalGoz, higherTrends, formations, b30, b120, windowConflict }) {
   const s = String(side || '').toUpperCase();
   const isLong = s === 'LONG', isShort = s === 'SHORT';
@@ -4280,6 +4295,7 @@ function createSpartacus({
               try {
                 const fr = await fetchFrames(l.sym);
                 const k1 = normCandles(fr?.['1m']), k5 = normCandles(fr?.['5m']), k15 = normCandles(fr?.['15m']);
+                const k30 = normCandles(fr?.['30m']), k1h = normCandles(fr?.['1h']), k4h = normCandles(fr?.['4h']);
                 let rt = lotRuntime.get(l.id);
                 if (!rt) { rt = { samples: [], atr1mPct: null, atr5mPct: null }; lotRuntime.set(l.id, rt); }
                 const pxRef = finite(l.curPx) || finite(l.entryPrice);
@@ -4291,17 +4307,27 @@ function createSpartacus({
                   const atr1 = fiboLib.atrSeries(k1, 14).at(-1);
                   if (atr1 > 0) rt.atr1mPct = atr1 / pxRef;
                 }
-                const a5 = Array.isArray(k5) && k5.length >= 20 ? engine.structure(k5, '5m') : null;
-                const a15 = Array.isArray(k15) && k15.length >= 20 ? engine.structure(k15, '15m') : null;
+                const safeStruct = (arr, tf) => { try { return Array.isArray(arr) && arr.length >= 20 ? engine.structure(arr, tf) : null; } catch { return null; } };
+                const a5 = safeStruct(k5, '5m'), a15 = safeStruct(k15, '15m');
+                const a30 = safeStruct(k30, '30m'), a1h = safeStruct(k1h, '1h'), a4h = safeStruct(k4h, '4h');
+                const higherPulse = {};
+                for (const [tf, st] of [['30m', a30], ['1h', a1h], ['4h', a4h]]) {
+                  const s = summarizeHigherFramePulse(st);
+                  if (s) higherPulse[tf] = s;
+                }
                 const mLive = typeof microstructureOf === 'function' ? await Promise.resolve(microstructureOf(l.sym, l.side, derivCache.get(l.sym)?.val || null)).catch(() => ({available:false,reason:'MICRO_OBSERVATION_FAILED'})) : {available:false,reason:'MICRO_PROVIDER_UNAVAILABLE'};
                 microContext=managementMicroContext(mLive,clock());
                 framesByLot.set(l.id, fr);
+                const mapPat = (st, tf) => (Array.isArray(st?.patterns) ? st.patterns : []).slice(0, 4).map(p => ({ tf, name: p.type ?? p.name ?? null, side: p.side ?? null, status: p.status ?? null }));
                 chartPulse = {
                   m5Trend: a5?.trend || null, m15Trend: a15?.trend || null,
                   m5Bos: a5?.breakOfStructure || a5?.swingStructure?.event || null,
                   m15Bos: a15?.breakOfStructure || a15?.swingStructure?.event || null,
                   m15Closed: k15?.length ? { at: k15.at(-1).closeTime, open: k15.at(-1).open, high: k15.at(-1).high, low: k15.at(-1).low, close: k15.at(-1).close } : null,
                   m5Candle: a5?.candle ? { dir: a5.candle.direction, bodyPct: a5.candle.bodyPct, upWick: a5.candle.upperWickPct, loWick: a5.candle.lowerWickPct } : null,
+                  m5Patterns: mapPat(a5, '5m'),
+                  m15Patterns: mapPat(a15, '15m'),
+                  ...(Object.keys(higherPulse).length ? { higherPulse } : {}),
                   rsi15: a15?.rsi14 ?? null,
                   levels:{buySideLiquidity:a15?.buySideLiquidity??null,sellSideLiquidity:a15?.sellSideLiquidity??null,
                     fvg:(a15?.recentFairValueGaps||[]).slice(-3),swingStructure:a15?.swingStructure??null},
@@ -4318,9 +4344,20 @@ function createSpartacus({
             });
             const pgPulse = lotSnapNow ? computeVolatilePulseKinematics({ snap: lotSnapNow, frames: framesByLot.get(l.id) || null, deriv: derivCache.get(l.sym)?.val || null, now: clock() }) : null;
             const kgLot = kartalGoz({symbol:l.sym,now:clock(),stream:lotSnapNow,frames:framesByLot.get(l.id),deriv:derivCache.get(l.sym)?.val || null});
+            const higherFormations = chartPulse ? [
+              ...(chartPulse.m5Patterns || []),
+              ...(chartPulse.m15Patterns || []),
+              ...Object.entries(chartPulse.higherPulse || {}).flatMap(([tf, v]) => (v?.patterns || []).map(p => ({ tf, ...p })))
+            ] : null;
             const execCtx = executionContextEvidence(l,framesByLot.get(l.id),microContext,clock(),{
               kartalGoz: kgLot,
-              higherTrends: chartPulse ? { '5m': chartPulse.m5Trend, '15m': chartPulse.m15Trend } : null
+              higherTrends: chartPulse ? {
+                '5m': chartPulse.m5Trend, '15m': chartPulse.m15Trend,
+                '30m': chartPulse.higherPulse?.['30m']?.trend ?? null,
+                '1h': chartPulse.higherPulse?.['1h']?.trend ?? null,
+                '4h': chartPulse.higherPulse?.['4h']?.trend ?? null
+              } : null,
+              formations: higherFormations
             });
             l.lastManageSignals = { mmTrapRisk: execCtx.mmTrapRisk, flowContradiction: execCtx.flowContradiction };
             const revTrig = triggerByLot.get(l.id) || null;

@@ -1929,8 +1929,8 @@ async function spartacusFetchFrames(sym, { fresh = false } = {}){
   const out={observations:{}};
   const htf=spHtfCache.get(sym),htfFresh=htf&&now-htf.at<180000;
   const wantTfs=htfFresh?['1m','3m','5m','15m']:['1m','3m','5m','15m','1h','4h'];
-  if(htfFresh){out['1h']=htf.h1;out['4h']=htf.h4;Object.assign(out.observations,htf.observations);}
-  await Promise.all(wantTfs.map(async tf=>{
+  if(htfFresh){if(htf.m30)out['30m']=htf.m30;out['1h']=htf.h1;out['4h']=htf.h4;Object.assign(out.observations,htf.observations);}
+  await Promise.all([...wantTfs, ...(htfFresh?[]:['30m'])].map(async tf=>{
     const requestAt=Date.now();
     try{const r=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=${tf}&limit=80`,{signal:AbortSignal.timeout(8000)});
       if(r.ok){
@@ -1940,8 +1940,8 @@ async function spartacusFetchFrames(sym, { fresh = false } = {}){
         out.observations[tf]=frame.observation;
       }}catch{}
   }));
-  if(!htfFresh&&(out['1h']||out['4h'])){
-    spHtfCache.set(sym,{at:now,h1:out['1h'],h4:out['4h'],observations:{'1h':out.observations['1h'],'4h':out.observations['4h']}});
+  if(!htfFresh&&(out['30m']||out['1h']||out['4h'])){
+    spHtfCache.set(sym,{at:now,m30:out['30m'],h1:out['1h'],h4:out['4h'],observations:{...(out.observations['30m']?{'30m':out.observations['30m']}:{}),'1h':out.observations['1h'],'4h':out.observations['4h']}});
     if(spHtfCache.size>60)spHtfCache.delete(spHtfCache.keys().next().value);
   }
   if(out['5m']&&out['15m']){spFrameCache.set(sym,{at:now,frames:out});if(spFrameCache.size>60){const k=spFrameCache.keys().next().value;spFrameCache.delete(k);}}

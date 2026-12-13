@@ -246,4 +246,65 @@ test('Kartal Goz computes VPIN burst, L1-L20 divergence, OI/Funding squeeze, and
   assert.equal(divObs.runnerExitEvidence.LONG.state, 'ABSORPTION_EXHAUSTION');
 });
 
+test('management loop forwards live 30m/1h/4h formations, OBs and trends in chartPulse.higherPulse within ~2KB', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const spLib = require('../spartacus');
+  const { createJevClient } = require('../jev-decision');
+  let now = Date.parse('2026-12-13T00:00:30Z');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-higher-pulse-'));
+  fs.mkdirSync(path.join(root, 'config'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'config/jev.json'), '{"enabled":true}');
+  spLib.writeConfig(root, { enabled: true, test: false, live: true, marginQuote: 20, leverage: 10, entryMode: 'MARKET' });
+  const mkBars = (ms, n = 64) => Array.from({ length: n }, (_, i) => {
+    const at = Math.floor(now / ms) * ms - (n - i) * ms;
+    const base = 100 + i * 0.2;
+    return { openTime: at, closeTime: at + ms - 1, open: base, high: base + 0.4, low: base - 0.3, close: base + 0.15, volume: 1000, quoteVolume: 100000, takerBuyQuote: 60000 };
+  });
+  let sent = null;
+  const client = createJevClient({
+    root,
+    apiKey: 'sk-or-v1-' + 'x'.repeat(40),
+    fetchImpl: async (_u, opts) => {
+      sent = JSON.parse(opts.body);
+      return new Response(JSON.stringify({ answers: { pos_1: { choice: 'HOLD_THESIS', confidence: 0.7 } } }));
+    }
+  });
+  const sp = spLib.createSpartacus({
+    root, dataDir: path.join(root, 'data'), clock: () => now, autoTimers: false, testMode: () => false, armed: () => true,
+    credentials: () => ({ apiKey: 'TESTKEY', apiSecret: 'TESTSECRET' }), credentialsReady: () => true,
+    fetchFrames: async () => ({
+      '1m': mkBars(60000), '5m': mkBars(300000), '15m': mkBars(900000),
+      '30m': mkBars(1800000), '1h': mkBars(3600000), '4h': mkBars(14400000),
+      observations: { '1m': { observedAt: now } }
+    }),
+    fetchBook: async () => ({ bid: 100, ask: 100.01, bq: 50, aq: 50 }),
+    microstructureOf: async () => ({ available: true, asOf: now, state: 'CLEAN_SUPPORT' }),
+    jevManage: client.sovereignSpartacusManage,
+    transport: {
+      async _fetchJson(_m, url, { params = {} } = {}) {
+        if (url.endsWith('exchangeInfo')) return { symbols: [{ symbol: 'JOEUSDT', filters: [{ filterType: 'LOT_SIZE', stepSize: '.01', minQty: '.01' }, { filterType: 'PRICE_FILTER', tickSize: '.01' }, { filterType: 'MIN_NOTIONAL', notional: '5' }] }] };
+        if (url.endsWith('leverage')) return { leverage: 10 };
+        if (url.endsWith('positionRisk')) return [{ symbol: 'JOEUSDT', positionAmt: '2' }];
+        if (url.endsWith('order')) return { orderId: 1, status: 'FILLED', executedQty: params.quantity, avgPrice: '100' };
+        return [];
+      },
+      async placeRunnerStop() { return { ok: true, algoId: 1 }; }
+    }
+  });
+  const lot = await sp.openLot({
+    cand: { sym: 'JOEUSDT', side: 'LONG', setup: 'SWEEP_RECLAIM', stopBasis: '1M_VURKAC_SWING', px: 100, stopPx: 98, targetPx: 104, stopPct: 0.02, targetPct: 0.04, rr: 2 },
+    book: { bid: 99.99, ask: 100, bq: 50, aq: 50 }, entryStyle: 'MARKET', leverageWant: 10
+  });
+  assert.equal(lot.ok, true);
+  sp._test.lots.get(lot.id).lastJev = { action: 'APPROVE', at: now - 31000 };
+  await sp.manageTick();
+  const pos = sent.state.record.openPositions[0];
+  assert.ok(pos.chartPulse.higherPulse['30m'] && pos.chartPulse.higherPulse['1h'] && pos.chartPulse.higherPulse['4h']);
+  assert.equal(pos.chartPulse.higherPulse['1h'].trend, 'UP');
+  assert.ok(pos.chartPulse.higherPulse['1h'].orderBlocks);
+  assert.ok(Buffer.byteLength(JSON.stringify(pos.chartPulse.higherPulse)) <= 2500);
+  assert.ok(pos.executionContext.multiAgentConsensus.supportingAgents.some(x => x.includes('1h') && x.includes('4h')));
+});
+
+
 
