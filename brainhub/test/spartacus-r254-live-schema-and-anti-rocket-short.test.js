@@ -105,16 +105,19 @@ test('R2544.254 Replay 1 & 2 (CKBUSDT & STRKUSDT): UP trend is never locked out 
   });
   assert.notEqual(sigSqueeze.side, 'SHORT');
 
-  // If IGNITION_LONG triggers on Top-3, buildTop3ArenaPlans MUST NOT pass opposite SHORT plan to JEV
+  // R299: only an independent SHORT can be offered. Counter-rocket execution is still blocked below.
   const blockedSide = {};
   const longSig = { triggered: true, side: 'LONG', agent: 'TOP3_IGNITION_BREAKOUT', trigger: 'IGNITION_LONG', score: 85 };
   const plans = buildTop3ArenaPlans({
     sym: 'CKBUSDT', frames: framesUp, book: { bid: pxUp, ask: pxUp * 1.0002, bq: 50000, aq: 50000 },
     cfg: normalizeConfig({ ...DEFAULT_CFG, leverage: 13, entryMode: 'MARKET' }), uRow: uRowCkb, arenaSignal: longSig, now, blocked: blockedSide
   });
-  assert.equal(plans.length, 1);
-  assert.equal(plans[0].side, 'LONG');
-  assert.equal(blockedSide.SHORT, 'TOP3_ARENA_TRIGGER_OPPOSITE_SIDE');
+  assert.deepEqual(plans.map(p=>p.side), ['LONG','SHORT']);
+  assert.equal(plans[0].top3Trigger,'IGNITION_LONG');
+  assert.equal(plans[1].top3Arena,false);
+  assert.equal(plans[1].top3Trigger,null);
+  assert.ok(plans[1].stopPx>plans[1].px && plans[1].targetPx<plans[1].px);
+  assert.equal(blockedSide.SHORT,undefined);
 
   // End-to-end commander guard: even if JEV erroneously votes SHORT on 4-TF UP rocket (or PARTI 69% buy flow), it is BLOCKED before execution!
   const analyses = Object.fromEntries(Object.entries(framesUp).map(([tf, b]) => [tf, engine.structure(b, tf)]));

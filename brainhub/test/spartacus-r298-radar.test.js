@@ -405,3 +405,34 @@ test('Task 2b: Full radar matrix preserves Top 1-3 priority, Top-3 shortlist (.s
   assert.equal(jevDispatched.length, beforeCap, 'full capacity must prevent any radar JEV call');
 });
 
+
+test('R299 commander sends revalidated 1m and 3m with the current trigger or withholds a stale request', async () => {
+  for (const outdated of [true, false]) {
+    const nowRef = { now: Date.parse('2026-12-13T06:10:35Z') }, sent = [];
+    const framesFn = async () => {
+      const f = buildAllFrames(nowRef.now,100,1);
+      f.requireShortFrames = true;
+      for (const [tf,ms] of [['1m',60000],['3m',180000]]) {
+        f[tf] = makeBars(nowRef.now,ms,72,100,0.01,0.14);
+        f.observations[tf] = {requestAt:nowRef.now-300,observedAt:nowRef.now-50};
+      }
+      if (outdated) f['1m'].pop();
+      return f;
+    };
+    const {sp} = makeHarness({nowRef,universeFn:async()=>[{symbol:'TOP1USDT',tier:'TOP6',rank:1,
+      priceChangePercent:42.5,highPrice:105,lowPrice:70,lastPrice:100,quoteVolume:180e6}],
+      streamFn:sym=>makeVacuumStream(sym,nowRef.now,100,'LONG'),framesFn,
+      contextFn:async sym=>makeCommanderContext(sym,nowRef.now,100,'UP'),
+      jevFn:async req=>{sent.push(req);return {ok:true,called:true,decision:'WAIT',reason:'EVIDENCE'};}});
+    sp.setConfig({commanderScan:false}); await sp.top3ArenaTick();
+    sp.setConfig({commanderScan:true}); await sp.scanTick();
+    assert.equal(sent.length,outdated ? 0 : 1);
+    if (outdated) continue;
+    assert.equal(sent[0].evidence.top3Arena.suggestedSide,'LONG');
+    for (const tf of ['1m','3m']) {
+      const frame = sent[0].coreMarketPacket.timingFrames[tf];
+      assert.equal(frame.fresh,true);
+      assert.equal(frame.asOf,expectedFrameClose(tf,nowRef.now));
+    }
+  }
+});

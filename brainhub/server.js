@@ -1797,7 +1797,7 @@ async function spartacusCommitteeVote({sym,cand,gx,micro,liq,derivatives=null,re
   const st=deskCommittee.status?.()||{};
   const healthyCnt=(Array.isArray(st.members)?st.members:[]).filter(m=>m&&m.healthy).length;
   const tableSize=Math.max(3,Math.min(7,healthyCnt||5));
-  const r=await deskCommittee.poll({system,prompt,validate:t=>parse(t).ok,parse,size:tableSize,callTimeoutMs:15000});
+  const r=await deskCommittee.poll({system,prompt,validate:t=>parse(t).ok,parse,size:tableSize,callTimeoutMs:review?4500:15000});
   const vs=(r&&r.votes||[]).filter(v=>v.ok&&v.vote);if(!vs.length)return null;
   const app=vs.filter(v=>v.vote.vote==='APPROVE').length,rej=vs.filter(v=>v.vote.vote==='REJECT').length;
   const votes=vs.map(v=>({m:String(v.member||v.id||'?').replace(/^ROUTER:|^FREE:|^OR:/,'').replace(/:free$/,'').split('/').pop().slice(0,28),vote:v.vote.vote,why:v.vote.why||''}));
@@ -1933,7 +1933,7 @@ async function spartacusFetchFrames(sym, { fresh = false } = {}){
   const upper=['30m','1h','4h'];
   const current=(set,tf)=>set?.[tf]?.at(-1)?.closeTime===expectedFrameClose(tf,now);
   if(!fresh&&c&&now-c.at<12000&&['1m','3m','5m','15m',...upper].every(tf=>current(c.frames,tf)))return c.frames;
-  const out={observations:{}},htf=spHtfCache.get(sym),wantTfs=['1m','3m','5m','15m'];
+  const out={observations:{},requireShortFrames:true},htf=spHtfCache.get(sym),wantTfs=['1m','3m','5m','15m'];
   for(const tf of upper){
     if(htf&&now-htf.at<180000&&current(htf,tf)){
       out[tf]=htf[tf];out.observations[tf]=htf.observations[tf];
@@ -2155,8 +2155,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.298',
-  currentOfficeVersion:'2.5.248-R2544.298-JEV-Brain',
+  currentRelease:'R2544.299',
+  currentOfficeVersion:'2.5.249-R2544.299-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -3314,7 +3314,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.298';
+const RUNTIME_RELEASE='R2544.299';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);
