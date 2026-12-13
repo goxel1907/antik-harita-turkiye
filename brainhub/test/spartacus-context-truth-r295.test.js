@@ -24,7 +24,7 @@ test('future observations and unclosed bars are never called current evidence',(
  const x=executionContextEvidence({side:'LONG',ownerTF:'1m'},{'1m':[{open:1,high:2,low:1,close:2,closeTime:180000}],observations:{'1m':{observedAt:180001}}},{},120000);
  assert.equal(x.closed1m.available,false);assert.equal(x.observationAgeMs,null);assert.equal(x.observationState,'FUTURE');
 });
-function add(brain,id,why,net){brain.record({id,sym:'XUSDT',side:'LONG',setup:'JEV_COMMANDER_15M',mode:'LIVE',exitAt:id,why,netUsd:net,rMultiple:net,mfeR:1,feeUsd:.1,fillsVerified:true});}
+function add(brain,id,why,net){brain.record({id,sym:'XUSDT',side:'LONG',setup:'JEV_COMMANDER_15M',mode:'LIVE',exitAt:id,why,netUsd:net,rMultiple:net,mfeR:1,feeUsd:.1,fillsVerified:true,exitQuantityComplete:true});}
 test('manual and unknown outcomes stay in money totals but not bot exit lessons, win or loss',()=>{
  const b=createSpartacusBrain();add(b,'1','JEV_CIK',1);add(b,'2','USER_MANUAL',2);add(b,'3','EXTERNAL_UNKNOWN',-3);
  const c=b.jevContext('XUSDT','LONG','JEV_COMMANDER_15M');assert.equal(c.overall.netUsd,0);assert.equal(c.overall.n,3);

@@ -565,8 +565,8 @@ class StreamingMarket {
     state.lastEventAt = Math.max(state.lastEventAt, eventAt || now);
     if (eventType === 'bookTicker') {
       const bid = finite(data.b), ask = finite(data.a), bidQty = finite(data.B), askQty = finite(data.A);
-      if (bid > 0 && ask > bid) {
-        state.book = { bid, ask, bidQty, askQty, at:eventAt || now, updateId:finite(data.u) };
+      if (bid > 0 && ask > bid && Number.isSafeInteger(finite(data.E)??finite(data.T)) && eventAt>0) {
+        state.book = { bid, ask, bidQty, askQty, at:eventAt || now, receivedAt:now, updateId:finite(data.u) };
         if(!state.lastBookHistoryAt || (eventAt||now)-state.lastBookHistoryAt>=100){
           state.bookHistory.push({at:eventAt||now,updateId:finite(data.u),bid,ask,bidQty:Math.max(0,bidQty||0),askQty:Math.max(0,askQty||0)});
           state.lastBookHistoryAt=eventAt||now;
@@ -608,6 +608,18 @@ class StreamingMarket {
     } else return false;
     this.cleanup(state, this.alignedNow(now));
     return true;
+  }
+  recentMinuteVolumes(symbol, at = this.now()) {
+    const state=this.states.get(symbol), channel=this.channels.market, now=this.alignedNow(at);
+    if(!state||channel?.ws?.readyState!==1||!(channel.openedAt>0)||now-Math.max(state.createdAt,channel.openedAt)<120000
+        ||!(state.tradeAt>0)||now<state.tradeAt||now-state.tradeAt>5000)return null;
+    let last=0,previous=0,first=now;
+    for(const t of state.trades){
+      if(t.at>now||t.at<=now-120000||!Number.isFinite(t.quote))continue;
+      first=Math.min(first,t.at);
+      if(t.at>now-60000)last+=t.quote;else previous+=t.quote;
+    }
+    return now-first>=115000?{last,previous,complete:true}:null;
   }
   snapshot(symbol, now = this.now()) {
     symbol = String(symbol || '').toUpperCase();
@@ -655,6 +667,7 @@ class StreamingMarket {
       websocketAvailable:Boolean(this.WebSocketImpl),
       connected,
       asOf:lastAt || null,
+      bookReceivedAt:state.book?.receivedAt ?? null, bookUpdateId:state.book?.updateId ?? null,
       bookAsOf:state.book?.at || null, // R296: quote freshness is independent of the latest trade.
       ageMs,
       bid:round(bid),

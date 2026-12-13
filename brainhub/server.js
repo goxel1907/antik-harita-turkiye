@@ -1891,7 +1891,7 @@ async function spartacusFetchUniverse(c){
   }
   // 3) VOLATIL DÖNÜŞ / KIRILIM ADAYLARI (son 2 slot -> toplam 16; 24s TOP3/TOP6/ADAY korunur, VOLATIL anlık 1m/5m/15m hız + hacim ivmesiyle seçilir)
   const volPool=ok.filter(x=>!seen.has(x.symbol)&&x.rngPct!==null&&Number(x.priceChangePercent)>-35).map(x=>{
-    const iv=scoreInstantVolatility({ticker:x,histRows:spUniverseHistory.get(x.symbol)||[],now});
+    const iv=scoreInstantVolatility({ticker:x,volumePair:market.marketStream?.recentMinuteVolumes?.(x.symbol,now),histRows:spUniverseHistory.get(x.symbol)||[],now});
     return {x,iv};
   });
   const volPrimary=volPool.filter(z=>z.iv.hasInstant?(z.iv.instantScore>=1.5||Number(z.x.priceChangePercent)>=3):Number(z.x.priceChangePercent)>=3)
@@ -1930,12 +1930,16 @@ async function spartacusFetchBook(sym,{fresh=false}={}){
 }
 async function spartacusFetchFrames(sym, { fresh = false } = {}){
   const now=Date.now(),c=spFrameCache.get(sym);
-  if(!fresh&&c&&now-c.at<12000&&['1m','3m','5m','15m'].every(tf=>!c.frames[tf]||c.frames[tf]?.at(-1)?.closeTime===expectedFrameClose(tf,now)))return c.frames;
-  const out={observations:{}};
-  const htf=spHtfCache.get(sym),htfFresh=htf&&now-htf.at<180000;
-  const wantTfs=htfFresh?['1m','3m','5m','15m']:['1m','3m','5m','15m','1h','4h'];
-  if(htfFresh){if(htf.m30)out['30m']=htf.m30;out['1h']=htf.h1;out['4h']=htf.h4;Object.assign(out.observations,htf.observations);}
-  await Promise.all([...wantTfs, ...(htfFresh?[]:['30m'])].map(async tf=>{
+  const upper=['30m','1h','4h'];
+  const current=(set,tf)=>set?.[tf]?.at(-1)?.closeTime===expectedFrameClose(tf,now);
+  if(!fresh&&c&&now-c.at<12000&&['1m','3m','5m','15m',...upper].every(tf=>current(c.frames,tf)))return c.frames;
+  const out={observations:{}},htf=spHtfCache.get(sym),wantTfs=['1m','3m','5m','15m'];
+  for(const tf of upper){
+    if(htf&&now-htf.at<180000&&current(htf,tf)){
+      out[tf]=htf[tf];out.observations[tf]=htf.observations[tf];
+    }else wantTfs.push(tf);
+  }
+  await Promise.all(wantTfs.map(async tf=>{
     const requestAt=Date.now();
     try{const r=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=${tf}&limit=80`,{signal:AbortSignal.timeout(8000)});
       if(r.ok){
@@ -1945,8 +1949,13 @@ async function spartacusFetchFrames(sym, { fresh = false } = {}){
         out.observations[tf]=frame.observation;
       }}catch{}
   }));
-  if(!htfFresh&&(out['30m']||out['1h']||out['4h'])){
-    spHtfCache.set(sym,{at:now,m30:out['30m'],h1:out['1h'],h4:out['4h'],observations:{...(out.observations['30m']?{'30m':out.observations['30m']}:{}),'1h':out.observations['1h'],'4h':out.observations['4h']}});
+  if(wantTfs.length>4){
+    const saved={at:now,observations:{}};
+    for(const tf of upper){
+      if(!current(out,tf)){delete out[tf];delete out.observations[tf];continue;}
+      saved[tf]=out[tf];saved.observations[tf]=out.observations[tf];
+    }
+    spHtfCache.set(sym,saved);
     if(spHtfCache.size>60)spHtfCache.delete(spHtfCache.keys().next().value);
   }
   if(out['5m']&&out['15m']){spFrameCache.set(sym,{at:now,frames:out});if(spFrameCache.size>60){const k=spFrameCache.keys().next().value;spFrameCache.delete(k);}}
@@ -1989,8 +1998,8 @@ function spartacusMicrostructure(sym,side,deriv=null){
         depth20Imbalance:rest?.depth20Imbalance??restL2?.imbalance??null,
         localL2:fallbackL2,
         cvdQuote120s,cvdTrades120s,
-        flow30s:w30&&w30.trades>0?{buyRatio:w30.buyRatio??null,sellRatio:w30.sellRatio??null,priceMoveBps:w30.priceMoveBps??null,trades:w30.trades}:null,
-        flow120s:w120&&w120.trades>0?{buyRatio:w120.buyRatio??null,sellRatio:w120.sellRatio??null,priceMoveBps:w120.priceMoveBps??null,trades:w120.trades}:null,
+        flow30s:w30&&w30.trades>0?{buyRatio:w30.buyRatio??null,sellRatio:w30.sellRatio??null,priceMoveBps:w30.priceMoveBps??null,coverageMs:w30.coverageMs??null,trades:w30.trades}:null,
+        flow120s:w120&&w120.trades>0?{buyRatio:w120.buyRatio??null,sellRatio:w120.sellRatio??null,priceMoveBps:w120.priceMoveBps??null,coverageMs:w120.coverageMs??null,trades:w120.trades}:null,
         wallPressure:soft.wallPressure??null,bidWallShare:soft.bidWallShare??null,askWallShare:soft.askWallShare??null,micropriceBps:soft.micropriceBps??null,
         absorption:null,possibleLiquidityPulls:[],replenishment:[],
         bidWalls:Array.isArray(restL2?.bidWalls)?restL2.bidWalls:[],
@@ -2045,8 +2054,8 @@ function spartacusMicrostructure(sym,side,deriv=null){
       spreadBps:snap.spreadBps??rest?.spreadBps??null,depth20Imbalance:snap.depth20Imbalance??rest?.depth20Imbalance??restL2?.imbalance??null,
       localL2:localL2Out,
       cvdQuote120s,cvdTrades120s,
-      flow30s:f30?{buyRatio:f30.buyRatio??null,sellRatio:f30.sellRatio??null,priceMoveBps:f30.priceMoveBps??null,trades:f30.trades??0}:null,
-      flow120s:f120?{buyRatio:f120.buyRatio??null,sellRatio:f120.sellRatio??null,priceMoveBps:f120.priceMoveBps??null,trades:f120.trades??0}:null,
+      flow30s:f30?{buyRatio:f30.buyRatio??null,sellRatio:f30.sellRatio??null,priceMoveBps:f30.priceMoveBps??null,coverageMs:f30.coverageMs??null,trades:f30.trades??0}:null,
+      flow120s:f120?{buyRatio:f120.buyRatio??null,sellRatio:f120.sellRatio??null,priceMoveBps:f120.priceMoveBps??null,coverageMs:f120.coverageMs??null,trades:f120.trades??0}:null,
       wallPressure:soft.wallPressure??null,bidWallShare:soft.bidWallShare??null,askWallShare:soft.askWallShare??null,micropriceBps:soft.micropriceBps??null,
       absorption:abs,possibleLiquidityPulls:pulls,replenishment:repl,
       bidWalls:bidWallsOut,
@@ -2080,7 +2089,7 @@ async function spartacusDerivatives(sym){
     const mk=Number(d.funding?.markPrice),ix=Number(d.funding?.indexPrice);
     const basisBps=Number.isFinite(mk)&&Number.isFinite(ix)&&ix>0?Number((((mk-ix)/ix)*1e4).toFixed(2)):null;
     return {
-      available:true,asOf:d.asOf??null,source:d.source??null,
+      available:true,symbol:sym,asOf:d.asOf??null,source:d.source??null,
       bucketAgeMin:d.taker?.timestamp!=null?(d.asOf-(d.taker.timestamp+300000))/60000:null,
       bucketTimes:{taker:d.taker?.timestamp??null,oiDelta5m:d.openInterest?.lastBucketAt??null,topTraderPosition:d.topTraderPosition?.timestamp??null,topTraderAccount:d.topTraderAccount?.timestamp??null,globalAccount:d.globalAccount?.timestamp??null},
       oi:{current:d.openInterest?.current??null,delta5mPct:d.openInterest?.delta5mPct??null,valueUsd:d.openInterest?.valueLast??null},
@@ -2146,8 +2155,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.296',
-  currentOfficeVersion:'2.5.246-R2544.296-JEV-Brain',
+  currentRelease:'R2544.297',
+  currentOfficeVersion:'2.5.247-R2544.297-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -3305,7 +3314,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.296';
+const RUNTIME_RELEASE='R2544.297';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

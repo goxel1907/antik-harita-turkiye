@@ -38,7 +38,7 @@ test('R2544.258 (1) replays live ALGOUSDT & ZKUSDT: blocks low-conf JEV_TIGHTEN 
   sp._test.lots.set(algoLot.id, algoLot);
 
   // Feed quiet 60s ticks that previously shrank effectiveGapPct to ~0.22%
-  for (let i = 0; i < 6; i++) sp.onPrice('ALGOUSDT', 0.12140 + i * 0.00001, 0.12145 + i * 0.00001, now + i * 1000);
+  for (let i = 0; i < 6; i++) sp.onPrice('ALGOUSDT', 0.12140 + i * 0.00001, 0.12145 + i * 0.00001, now - (5 - i) * 1000);
   algoLot.bestPct = 0.01569; // +1.13R (< 1.20R autoPartialAtR)
 
   // 1) Low-conf contradictory JEV_TIGHTEN (live ALGO: conf=0.25, HOLD 0.59 > TIGHTEN 0.34) MUST be ignored!
@@ -106,13 +106,13 @@ test('R2544.258 (2) replays live STRKUSDT post-partial Top-3 runner breathing ro
 });
 
 test('R2544.259 (3) version identity and root deploy script byte-parity', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.296-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.297-SPARTACUS');
   const rootDir = path.join(__dirname, '..');
   let outerRoot = rootDir;
   while (!fs.existsSync(path.join(outerRoot, 'JEV-DEPLOY.ps1')) && path.dirname(outerRoot) !== outerRoot) outerRoot = path.dirname(outerRoot);
-  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.296';/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.246-R2544\.296-JEV-Brain/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.296'/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.297';/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.247-R2544\.297-JEV-Brain/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.297'/);
   for (const name of ['JEV-DEPLOY.ps1', 'JEV-TEST-DEPLOY.ps1']) {
     const repoCopy = fs.readFileSync(path.join(rootDir, 'jev-brain', name), 'utf8');
     const diskCopy = fs.readFileSync(path.join(outerRoot, name), 'utf8');
@@ -120,7 +120,7 @@ test('R2544.259 (3) version identity and root deploy script byte-parity', () => 
       assert.equal(repoCopy, diskCopy, name + ' root copy must stay byte-identical to source copy');
     } else {
       // Isolated development clones must not compare against the user's live root scripts.
-      assert.match(repoCopy, /R2544\.296/);
+      assert.match(repoCopy, /R2544\.297/);
     }
   }
 });

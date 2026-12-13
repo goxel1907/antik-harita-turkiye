@@ -92,7 +92,7 @@ function createKartalGoz() {
     };
     const readOfi = (k) => {
       const o = stream?.level1Ofi?.windows?.[k];
-      const v = quoteFresh && o?.available === true ? num(o?.normalizedOfi) : null;
+      const v = quoteFresh && o?.available === true && o.transitions>=2 && o.coverageMs>=parseInt(k,10)*500 ? num(o?.normalizedOfi) : null;
       return v !== null && v >= -1 && v <= 1 ? v : null;
     };
     const ofi5s = readOfi('5s'), ofi15s = readOfi('15s'), ofi30s = readOfi('30s');
@@ -116,8 +116,8 @@ function createKartalGoz() {
     const rawW30 = stream?.orderFlow?.windows?.['30s'];
     const tBuyQ = num(w30.buyQuote ?? rawW30?.buyQuote), tSellQ = num(w30.sellQuote ?? rawW30?.sellQuote);
     const tMove30 = num(w30.moveBps ?? rawW30?.priceMoveBps), tCov30 = num(w30.coverageMs ?? rawW30?.coverageMs), tCnt30 = num(w30.trades ?? rawW30?.trades);
-    const trade30Usable = identityValid && stream?.available === true && tradeFresh &&
-      tBuyQ !== null && tSellQ !== null && tMove30 !== null && tCnt30 >= 5 && tCov30 >= 15000;
+    const trade30Usable = identityValid && tradeFresh &&
+      tBuyQ !== null && tBuyQ>=0 && tSellQ !== null && tSellQ>=0 && tMove30 !== null && tCnt30 >= 5 && tCov30 >= 15000 && tCov30<=30000;
     let kyleLambda = { valid: false, lambda30s: null, netFlowUsd: null, grossFlowUsd: null, pressureSide: null, regime: 'UNKNOWN', quoteFresh, semantics: 'KYLE_1985_BPS_PER_1K_NET_FLOW' };
     if (trade30Usable) {
       const netUsd = tBuyQ - tSellQ;
@@ -125,11 +125,11 @@ function createKartalGoz() {
       const netK = Math.abs(netUsd) / 1000;
       const grossK = grossUsd / 1000;
       const absMove = Math.abs(tMove30);
-      const lam = grossK >= 5 ? Math.round((absMove / Math.max(1, netK)) * 10000) / 10000 : null;
+      const lam = grossK >= 5 && netK>=1 ? Math.round((absMove / netK) * 10000) / 10000 : null;
       const pSide = netUsd > 0 ? 'BUY' : netUsd < 0 ? 'SELL' : null;
-      let regime = 'NORMAL_IMPACT';
-      if (lam !== null && netK >= 10 && absMove <= Math.max(spread || 0, 2) && lam <= 0.15) regime = 'ABSORPTION_CONFIRMED';
-      else if (lam !== null && absMove >= Math.max((spread || 0) * 3, 12) && lam >= 1.5) regime = 'THIN_BOOK_IMPULSE';
+      let regime = lam===null?'UNKNOWN':'NORMAL_IMPACT';
+      if (lam !== null && quoteFresh && spread!==null && netK >= 10 && absMove <= Math.max(spread || 0, 2) && lam <= 0.15) regime = 'ABSORPTION_CONFIRMED';
+      else if (lam !== null && absMove >= Math.max(quoteFresh?(spread || 0)*3:0,12) && lam >= 1.5) regime = 'THIN_BOOK_IMPULSE';
       kyleLambda = { valid: lam !== null, lambda30s: lam, netFlowUsd: Math.round(netUsd), grossFlowUsd: Math.round(grossUsd), pressureSide: pSide, regime, quoteFresh, semantics: 'KYLE_1985_BPS_PER_1K_NET_FLOW' };
     }
     // 1) VPIN-style volume toxicity + sub-minute burst intensity (Easley, Lopez de Prado & O'Hara 2012)
@@ -142,22 +142,24 @@ function createKartalGoz() {
     const vpinValid = identityValid && stream?.available === true && tradeFresh && v15 > 0 && tr15 >= 3 && cov15 >= 7500;
     const vpin15s = vpinValid ? Math.round((Math.abs(bq15 - sq15) / v15) * 10000) / 10000 : null;
     const vpinSide = vpinValid ? (bq15 > sq15 ? 'BUY' : sq15 > bq15 ? 'SELL' : null) : null;
-    const burstIntensity = (vpinValid && v5 !== null && v30 > 0 && tCov30 >= 15000)
-      ? Math.round(((v5 / 5) / (v30 / (tCov30 / 1000))) * 100) / 100 : null;
-    const toxicBurst = vpinValid && vpin15s >= 0.65 && (burstIntensity === null || burstIntensity >= 2.5);
+    // Compare separate windows. Require usable coverage of both and a positive baseline.
+    const burstIntensity = vpinValid && trade30Usable && tCov30>=24000 && v5!==null && v5>=0 &&
+      raw5.trades>=2 && raw5.coverageMs>=2500 && raw5.coverageMs<=5000 && v30>v5 && v15>=v5 && v30>=v15
+      ? Math.round((v5/5)/((v30-v5)/25)*100)/100 : null;
+    const toxicBurst = vpinValid && vpin15s >= 0.65 && burstIntensity !== null && burstIntensity >= 2.5;
     if (toxicBurst && vpinSide) add(vpinSide === 'BUY' ? 'LONG' : 'SHORT', '5s_15s:VPIN_TOXIC_BURST_' + vpinSide);
     const vpinBurst = {
       valid: vpinValid, vpin15s, burstIntensity, toxicBurst, pressureSide: vpinSide,
       semantics: 'EASLEY_LOPEZ_DE_PRADO_2012_VOLUME_TOXICITY_PROXY'
     };
     // 2) Multi-level book (L1-OFI vs 20-level depth20Imbalance + Stoikov 2018 microprice)
-    const depth20Imb = quoteFresh ? num(stream?.depth20Imbalance) : null;
+    const depth20Imb = quoteFresh && fresh(stream?.depthAsOf,now,5000) ? num(stream?.depth20Imbalance) : null;
     const micro5Bps = subMinute.l1Ofi.micropriceBps5s;
     let bookAlignment = 'UNKNOWN';
     if (ofi5s !== null && depth20Imb !== null) {
       if ((ofi5s >= 0.45 && depth20Imb <= -0.25) || (ofi5s <= -0.45 && depth20Imb >= 0.25)) bookAlignment = 'L1_L20_DIVERGENCE';
-      else if (ofi5s >= 0.30 && depth20Imb >= 0.25 && (micro5Bps === null || micro5Bps >= 1.0)) { bookAlignment = 'ML_OFI_ALIGNED_LONG'; add('LONG', 'L1_L20:ML_OFI_ALIGNED'); }
-      else if (ofi5s <= -0.30 && depth20Imb <= -0.25 && (micro5Bps === null || micro5Bps <= -1.0)) { bookAlignment = 'ML_OFI_ALIGNED_SHORT'; add('SHORT', 'L1_L20:ML_OFI_ALIGNED'); }
+      else if (ofi5s >= 0.30 && depth20Imb >= 0.25 && (micro5Bps !== null && micro5Bps >= 1.0)) { bookAlignment = 'ML_OFI_ALIGNED_LONG'; add('LONG', 'L1_L20:ML_OFI_ALIGNED'); }
+      else if (ofi5s <= -0.30 && depth20Imb <= -0.25 && (micro5Bps !== null && micro5Bps <= -1.0)) { bookAlignment = 'ML_OFI_ALIGNED_SHORT'; add('SHORT', 'L1_L20:ML_OFI_ALIGNED'); }
       else bookAlignment = 'BALANCED';
     }
     const multiLevelBook = {
@@ -166,24 +168,30 @@ function createKartalGoz() {
       semantics: 'STOIKOV_2018_MICROPRICE_AND_ML_OFI_DIVERGENCE'
     };
     // 3) Perpetual OI + Funding + Liquidation Regime (Ackerer, Hugonnier & Jermann 2024/2026)
-    const oiDelta5mPct = num(deriv?.oi?.delta5mPct ?? deriv?.oiDelta5mPct);
+    const derivFresh=deriv?.available===true && deriv.symbol===symbol && fresh(deriv.asOf,now,60000);
+    const oiDelta5mPct=derivFresh && fresh(deriv.bucketTimes?.oiDelta5m,now,600000)
+      ?num(deriv.oi?.delta5mPct??deriv.oiDelta5mPct):null;
     const rawFund = num(deriv?.funding?.ratePct);
-    const fundingRatePct = rawFund !== null ? rawFund : (num(deriv?.fundingRate) !== null ? num(deriv.fundingRate) * 100 : null);
+    const fundingRatePct = derivFresh && fresh(deriv.funding?.time,now,120000)
+      ? (rawFund !== null ? rawFund : (num(deriv.fundingRate) !== null ? num(deriv.fundingRate)*100:null)):null;
     const markPx = num(deriv?.funding?.markPrice ?? deriv?.markPrice);
     const indexPx = num(deriv?.funding?.indexPrice ?? deriv?.indexPrice);
-    const basisBps = markPx > 0 && indexPx > 0 ? Math.round(((markPx - indexPx) / indexPx) * 100000) / 10 : null;
-    const liqShortQ = num(liq?.shortLiquidatedQuote) || 0, liqLongQ = num(liq?.longLiquidatedQuote) || 0;
-    let derivRegime = 'NEUTRAL';
+    const basisBps = fundingRatePct!==null && markPx > 0 && indexPx > 0 ? Math.round(((markPx - indexPx) / indexPx) * 100000) / 10 : null;
+    const liqFresh=identityValid&&liq?.available===true&&fresh(liq.asOf,now,30000)&&liq.coverageMs>=30000;
+    const liqShortQ = liqFresh?num(liq.shortLiquidatedQuote):null, liqLongQ = liqFresh?num(liq.longLiquidatedQuote):null;
+    let derivRegime = 'UNKNOWN';
     if (oiDelta5mPct !== null && fundingRatePct !== null) {
-      const flowUp = (ofi15s !== null && ofi15s >= 0.25) || (vpinSide === 'BUY' && vpinValid) || (w30.buyRatio !== null && w30.buyRatio >= 0.58);
-      const flowDown = (ofi15s !== null && ofi15s <= -0.25) || (vpinSide === 'SELL' && vpinValid) || (w30.buyRatio !== null && w30.buyRatio <= 0.42);
-      if (oiDelta5mPct >= 1.5 && fundingRatePct <= -0.02 && flowUp) { derivRegime = 'SHORT_SQUEEZE_FUEL'; add('LONG', 'DERIV:SHORT_SQUEEZE_FUEL'); }
+      const flowUp = (ofi15s !== null && ofi15s >= 0.25) || (vpinSide === 'BUY' && vpinValid) || (w30.valid && w30.buyRatio !== null && w30.buyRatio >= 0.58);
+      const flowDown = (ofi15s !== null && ofi15s <= -0.25) || (vpinSide === 'SELL' && vpinValid) || (w30.valid && w30.buyRatio !== null && w30.buyRatio <= 0.42);
+      if(flowUp && flowDown) derivRegime='CONFLICT';
+      else if (oiDelta5mPct >= 1.5 && fundingRatePct <= -0.02 && flowUp) { derivRegime = 'SHORT_SQUEEZE_FUEL'; add('LONG', 'DERIV:SHORT_SQUEEZE_FUEL'); }
       else if (oiDelta5mPct >= 1.5 && fundingRatePct >= 0.03 && flowDown) { derivRegime = 'LONG_SQUEEZE_FUEL'; add('SHORT', 'DERIV:LONG_SQUEEZE_FUEL'); }
       else if (oiDelta5mPct <= -1.0 && liqShortQ > liqLongQ && liqShortQ >= 5000) derivRegime = 'FORCED_SHORT_LIQ_EXHAUSTION';
       else if (oiDelta5mPct <= -1.0 && liqLongQ > liqShortQ && liqLongQ >= 5000) derivRegime = 'FORCED_LONG_LIQ_EXHAUSTION';
+      else derivRegime='NEUTRAL';
     }
     const derivativesRegime = {
-      valid: oiDelta5mPct !== null || fundingRatePct !== null,
+      valid: oiDelta5mPct !== null && fundingRatePct !== null, liqFresh,
       oiDelta5mPct, fundingRatePct, basisBps, regime: derivRegime,
       semantics: 'PERPETUAL_OI_FUNDING_LIQ_REGIME_ACKERER_2026'
     };

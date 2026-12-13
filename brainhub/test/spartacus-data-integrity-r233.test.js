@@ -6,7 +6,7 @@ test('frame cache refreshes at 5m boundary even when 15m remains current',async(
  const code=source.slice(source.indexOf('async function spartacusFetchFrames('),source.indexOf("const {buildMarketMakerEvidence}"));
  const now=1796369105853;let calls=[];
  const old={'5m':[{closeTime:1796368799999}],'15m':[{closeTime:1796368499999}],'1h':[],'4h':[]};
- const scope={Date:{now:()=>now},spFrameCache:new Map([['OUSDT',{at:now-20000,frames:old}]]),spHtfCache:new Map([['OUSDT',{at:now,h1:[],h4:[],observations:{}}]]),expectedFrameClose,
+ const scope={Date:{now:()=>now},spFrameCache:new Map([['OUSDT',{at:now-20000,frames:old}]]),spHtfCache:new Map([['OUSDT',{at:now,...Object.fromEntries(['30m','1h','4h'].map(tf=>[tf,[{closeTime:expectedFrameClose(tf,now)}]])),observations:{}}]]),expectedFrameClose,
   fetch:async url=>{calls.push(url);return {ok:true,json:async()=>[]}},AbortSignal,parseSpartacusFrame:()=>({candles:[{closeTime:1796369099999}],observation:{observedAt:now}})};
  vm.runInNewContext(code+';this.run=spartacusFetchFrames;',scope);await scope.run('OUSDT');
  assert.equal(calls.length,4,'1m, 3m, 5m and 15m refreshed rather than returning old 5m');

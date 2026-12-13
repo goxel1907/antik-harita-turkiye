@@ -54,7 +54,7 @@ test('R2544.256 (1) server spartacusFetchFrames refreshes at 1m candle boundary 
   };
   vm.runInNewContext(code + ';this.run=spartacusFetchFrames;', scope);
   await scope.run('STRKUSDT');
-  assert.equal(calls.length, 4, 'stale 1m frame inside 12s cache window must trigger refresh instead of serving stale 1m');
+  assert.equal(calls.length, 7, 'empty upper frames must also refresh, stale 1m frame inside 12s cache window must trigger refresh instead of serving stale 1m');
 });
 
 test('R2544.256 (2) top3ArenaTick prevents 2.5s REST dry-spin on no-plan symbols and wakes up on 35+ bps price move', async () => {
@@ -290,9 +290,9 @@ test('R2544.256 (6) blocks STRK-like blowoff ceiling chase AND triggers markLagS
 test('R2544.256 version identity across core, Office, mobile and deploy scripts', () => {
   assert.match(SPARTACUS_VERSION, /^R2544\.2[5-9]\d+-SPARTACUS$/);
   const rootDir = path.join(__dirname, '..');
-  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.296';/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.246-R2544\.296-JEV-Brain/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.297';/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.247-R2544\.297-JEV-Brain/);
   assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'public', 'office.html'), 'utf8'), /ZIRVE_YORULMA_TUZAGI/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'jev-brain', 'JEV-DEPLOY.ps1'), 'utf8'), /\$EXPECTED_RELEASE = 'R2544\.296'/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'jev-brain', 'JEV-TEST-DEPLOY.ps1'), 'utf8'), /R2544.296-SPARTACUS/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'jev-brain', 'JEV-DEPLOY.ps1'), 'utf8'), /\$EXPECTED_RELEASE = 'R2544\.297'/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'jev-brain', 'JEV-TEST-DEPLOY.ps1'), 'utf8'), /R2544.297-SPARTACUS/);
 });

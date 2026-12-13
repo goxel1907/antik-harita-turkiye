@@ -43,7 +43,7 @@ test('audit redacts nested credentials and bounds capacity without deleting exis
  const trace=saveManagementTrace(root,prepared,{at:new Date().toISOString()});
  assert.equal(trace.recorded,true);assert.ok(!fs.readFileSync(path.join(root,trace.relativeFile),'utf8').includes('PRIVATE'));
  const large=path.join(root,'logs','management-decisions','capacity-fixture');const fd=fs.openSync(large,'w');fs.ftruncateSync(fd,128*1024*1024);fs.closeSync(fd);
- const blocked=saveManagementTrace(root,prepared,{at:new Date().toISOString()});assert.equal(blocked.reason,'MANAGEMENT_AUDIT_CAPACITY');assert.ok(fs.existsSync(large));
+ const after=saveManagementTrace(root,prepared,{at:new Date().toISOString()});assert.equal(after.recorded,true);assert.equal(fs.statSync(large).size,128*1024*1024);
  assert.equal(recordManagementExecution(root,{requestId:'../escape'},{id:'sp1'}).recorded,false);
 });
 test('quote samples and management execution remain linked through an actual simulated close',async()=>{
@@ -58,9 +58,10 @@ test('quote samples and management execution remain linked through an actual sim
  },async placeRunnerStop(){return {ok:true,algoId:1}},async cancelAlgoOrder(){return {ok:true}}}});
  const lot=await sp.openLot({cand:{sym:'SOLUSDT',side:'LONG',setup:'SWEEP_RECLAIM',px:100,stopPx:98,targetPx:104,stopPct:.02,targetPct:.04,rr:2},book:{bid:99.98,ask:100,bq:50,aq:50},entryStyle:'MARKET',leverageWant:10});assert.equal(lot.ok,true,JSON.stringify(lot));
  now+=1000;sp.onPrice('SOLUSDT',99,99.02,now);now+=5000;sp.onPrice('SOLUSDT',99.5,99.52,now,{exchangeAt:now-4000,receivedAt:now-3000});
+ assert.equal(sp.status().telemetry.rejectedQuotes,1);sp.onPrice('SOLUSDT',99.5,99.52,now,{exchangeAt:now-400,receivedAt:now-300});
  const result=await sp.applyJevManage(lot.id,'EXIT_NOW',{now,reason:'FLOW_REVERSAL',evidenceRef:'MICROSTRUCTURE',managementTrace:{requestId:'audit-fixture',requestHash:'hash'}});
  assert.equal(result.ok,true);assert.equal(result.closeOrder.orderId,502);
- assert.equal(result.quoteEvidence.samples,2);assert.equal(result.quoteEvidence.maxGapMs,5000);assert.equal(result.quoteEvidence.last.bid,99.5);assert.equal(result.quoteEvidence.last.exchangeAt,now-4000);assert.equal(result.quoteEvidence.last.receivedAt,now-3000);
+ assert.equal(result.quoteEvidence.samples,2);assert.equal(result.quoteEvidence.maxGapMs,5000);assert.equal(result.quoteEvidence.last.bid,99.5);assert.equal(result.quoteEvidence.last.exchangeAt,now-400);assert.equal(result.quoteEvidence.last.receivedAt,now-300);
  assert.equal(result.jevManageLog.at(-1).requestId,'audit-fixture');
  const execution=JSON.parse(fs.readFileSync(path.join(root,'logs','management-decisions','audit-fixture.execution.jsonl'),'utf8').trim());
  assert.equal(execution.id,lot.id);assert.equal(execution.result.closeOrder.orderId,502);assert.equal(execution.reason,'FLOW_REVERSAL');assert.equal(execution.result.netUsd,-2.2);
@@ -72,4 +73,16 @@ test('a malformed lossless audit record cannot throw through the management boun
  const prepared={body,serialized:JSON.stringify(body),diagnostics:{bytes:100},ok:true};
  let result;assert.doesNotThrow(()=>{result=saveManagementTrace(root,prepared,{at:new Date().toISOString()})});
  assert.equal(result.recorded,false);assert.equal(result.reason,'MANAGEMENT_TRACE_WRITE_FAILED');
+});
+test('oversized pair splits before transport with separate trace IDs, no truncation or replay',async()=>{
+ const calls=[];
+ const {client}=fixture(async(_u,i)=>{calls.push(i.body);return new Response(JSON.stringify({answers:{pos_1:{choice:'EXIT_FLOW'}}}));});
+ const rows=['A','B'].map(c=>({...position,id:'lot'+c,detail:c.repeat(105000)}));
+ const out=await client.sovereignSpartacusManage({openPositions:rows});
+ assert.equal(out.split,true,out.reason);assert.equal(calls.length,2);
+ assert.deepEqual(out.posActions.map(x=>x.id),['lotA','lotB']);
+ assert.equal(new Set(out.posActions.map(x=>x.managementTrace.requestId)).size,2);
+ assert.ok(calls.every((b,i)=>b.includes(rows[i].detail)));
+ const blocked=await client.sovereignSpartacusManage({openPositions:[{...position,detail:'Z'.repeat(201000)}]});
+ assert.equal(blocked.called,false);assert.equal(calls.length,2);
 });

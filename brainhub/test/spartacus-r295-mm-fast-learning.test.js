@@ -30,7 +30,7 @@ test('1m MM trap defense detects upper-wick sweep + BID wall pull + flow contrad
     state: 'TRAP_RISK_HIGH',
     preEntry: { trapRiskIndex: 0.78 },
     possibleLiquidityPulls: [{ side: 'BID', usd: 250000 }],
-    flow: { window30s: { buyRatio: 0.36 }, window120s: { buyRatio: 0.62 }, cvd: { quote: -45000 } },
+    flow: { window30s: { buyRatio: 0.36, trades:20,coverageMs:29000 }, window120s: { buyRatio: 0.62,trades:90,coverageMs:115000 }, cvd: { quote: -45000,asOf:now-100 } },
     l2: { spreadBps: 3 }
   };
   const kartal = {
@@ -117,11 +117,11 @@ test('event-driven fast management trigger closes 40s gap while preserving 6s co
   assert.equal(giveback.due, true);
   assert.equal(giveback.reason, 'EVENT_FAST_GIVEBACK');
   // Flow reversal at 7s triggers immediately
-  const flowRev = evaluateFastManageTrigger(baseLot, { now: 107000, snap: { orderFlow: { windows: { '30s': { buyRatio: 0.37 }, '120s': { buyRatio: 0.56 } } } } });
+  const flowRev = evaluateFastManageTrigger(baseLot, { now: 107000, snap: { cvdAsOf:106900, orderFlow: { windows: { '30s': { buyRatio: 0.37,trades:10,coverageMs:29000 }, '120s': { buyRatio: 0.56,trades:40,coverageMs:118000 } } } } });
   assert.equal(flowRev.due, true);
   assert.equal(flowRev.reason, 'EVENT_FLOW_REVERSAL');
   // Support wall pull at 7s triggers immediately
-  const wallPull = evaluateFastManageTrigger(baseLot, { now: 107000, snap: { localL2: { available: true, sequenceHealthy: true, liquidityPull: { side: 'BID' } } } });
+  const wallPull = evaluateFastManageTrigger(baseLot, { now: 107000, snap: { localL2: { available: true, sequenceHealthy: true, ageMs: 100, liquidityPull: { side: 'BID' } } } });
   assert.equal(wallPull.due, true);
   assert.equal(wallPull.reason, 'EVENT_WALL_PULL_OR_TRAP');
   // Closed structure break at 7s triggers immediately
@@ -143,11 +143,11 @@ test('learning memory separates entryQuality, managementFlow, exitOwnership and 
   assert.equal(spartacusExitAttribution({ why: 'EXTERNAL_UNKNOWN' }).category, 'EXTERNAL_UNKNOWN');
 
   const b = createSpartacusBrain();
-  b.record({ id: '1', sym: 'BTCUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', mode: 'LIVE', exitAt: 1, why: 'KAR_STOPU', netUsd: 4, rMultiple: 1.1, mfeR: 1.4, feeUsd: 0.2, fillsVerified: true, stopBasis: '1M_VURKAC_SWING', top3Agent: 'TOP3_PULLBACK_CONTINUATION', mmTrapRisk: { level: 'LOW', score: 0 } });
-  b.record({ id: '2', sym: 'BTCUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', mode: 'LIVE', exitAt: 2, why: 'STOP', netUsd: -2, rMultiple: -0.9, mfeR: 0.6, feeUsd: 0.2, fillsVerified: true, mmTrapRisk: { level: 'HIGH', score: 0.75 } });
+  b.record({ id: '1', sym: 'BTCUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', mode: 'LIVE', exitAt: 1, why: 'KAR_STOPU', netUsd: 4, rMultiple: 1.1, mfeR: 1.4, feeUsd: 0.2, fillsVerified: true, exitQuantityComplete:true, stopBasis: '1M_VURKAC_SWING', top3Agent: 'TOP3_PULLBACK_CONTINUATION', mmTrapRisk: { level: 'LOW', score: 0 } });
+  b.record({ id: '2', sym: 'BTCUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', mode: 'LIVE', exitAt: 2, why: 'STOP', netUsd: -2, rMultiple: -0.9, mfeR: 0.6, feeUsd: 0.2, fillsVerified: true, exitQuantityComplete:true, mmTrapRisk: { level: 'HIGH', score: 0.75 } });
   // Newer manual win and external unknown loss must stay in overall money but not overwrite eligible bot exit examples
-  b.record({ id: '3', sym: 'ETHUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', mode: 'LIVE', exitAt: 3, why: 'USER_MANUAL', netUsd: 10, rMultiple: 2.5, mfeR: 2.5, feeUsd: 0.2, fillsVerified: true });
-  b.record({ id: '4', sym: 'ETHUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', mode: 'LIVE', exitAt: 4, why: 'EXTERNAL_UNKNOWN', netUsd: -5, rMultiple: -1.5, mfeR: 0.1, feeUsd: 0.2, fillsVerified: true });
+  b.record({ id: '3', sym: 'ETHUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', mode: 'LIVE', exitAt: 3, why: 'USER_MANUAL', netUsd: 10, rMultiple: 2.5, mfeR: 2.5, feeUsd: 0.2, fillsVerified: true, exitQuantityComplete:true });
+  b.record({ id: '4', sym: 'ETHUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', mode: 'LIVE', exitAt: 4, why: 'EXTERNAL_UNKNOWN', netUsd: -5, rMultiple: -1.5, mfeR: 0.1, feeUsd: 0.2, fillsVerified: true, exitQuantityComplete:true });
 
   const ctx = b.jevContext('SOLUSDT', 'LONG', 'JEV_COMMANDER_15M', 'LIVE');
   assert.equal(ctx.overall.n, 4);
@@ -171,7 +171,7 @@ test('Kartal Goz computes CKS L1-OFI, Kyle Lambda absorption vs thin-book squeez
     stream: {
       symbol: 'TOP1USDT', available: true, asOf: now - 200, bookAsOf: now - 150, cvdAsOf: now - 100, spreadBps: 2,
       orderFlow: { windows: { '30s': { buyRatio: 0.78, priceMoveBps: 1.0, trades: 120, coverageMs: 28000, buyQuote: 70000, sellQuote: 20000 } } },
-      level1Ofi: { windows: { '5s': { available: true, normalizedOfi: -0.62 }, '15s': { available: true, normalizedOfi: -0.45 } } }
+      level1Ofi: { windows: { '5s': { available: true, transitions: 4, coverageMs: 4100, normalizedOfi: -0.62 }, '15s': { available: true, transitions: 10, coverageMs: 14000, normalizedOfi: -0.45 } } }
     }
   });
   assert.equal(absObs.kyleLambda.valid, true);
@@ -193,7 +193,7 @@ test('Kartal Goz computes CKS L1-OFI, Kyle Lambda absorption vs thin-book squeez
     stream: {
       symbol: 'TOP2USDT', available: true, asOf: now - 100, bookAsOf: now - 100, cvdAsOf: now - 100, spreadBps: 2,
       orderFlow: { windows: { '30s': { buyRatio: 0.72, priceMoveBps: 24, trades: 90, coverageMs: 29000, buyQuote: 20000, sellQuote: 8000 } } },
-      level1Ofi: { windows: { '5s': { available: true, normalizedOfi: 0.58 }, '15s': { available: true, normalizedOfi: 0.44 } } }
+      level1Ofi: { windows: { '5s': { available: true, transitions: 4, coverageMs: 4100, normalizedOfi: 0.58 }, '15s': { available: true, transitions: 10, coverageMs: 14000, normalizedOfi: 0.44 } } }
     }
   });
   assert.equal(contObs.kyleLambda.regime, 'THIN_BOOK_IMPULSE');
@@ -209,7 +209,7 @@ test('Kartal Goz computes VPIN burst, L1-L20 divergence, OI/Funding squeeze, and
   // Plus OI +2.2%, Funding -0.04%, VPIN toxic buy burst -> SHORT_SQUEEZE_FUEL + valid kyleLambda even though windows['30s'].valid stays false
   const squeezeObs = kg({
     symbol: 'JOEUSDT', now, rank: 5, tier: 'TOP6',
-    deriv: { oiDelta5mPct: 2.2, fundingRate: -0.0004, funding: { markPrice: 0.02185, indexPrice: 0.02181 } },
+    deriv: { symbol:"JOEUSDT", available:true, asOf:now, bucketTimes:{oiDelta5m:now-300000}, oiDelta5mPct: 2.2, fundingRate: -0.0004, funding: { time:now, markPrice: 0.02185, indexPrice: 0.02181 } },
     stream: {
       symbol: 'JOEUSDT', available: true, asOf: now - 3800, bookAsOf: now - 10374, cvdAsOf: now - 3800, spreadBps: 4.5,
       orderFlow: {
@@ -233,12 +233,12 @@ test('Kartal Goz computes VPIN burst, L1-L20 divergence, OI/Funding squeeze, and
   // Case B: Fresh book with L1 buy surge (+0.60) but L20 heavy ask wall (-0.40) -> L1_L20_DIVERGENCE trap warning
   const divObs = kg({
     symbol: 'TRAPUSDT', now,
-    deriv: { oiDelta5mPct: -1.4, fundingRate: 0.0001 },
+    deriv: { symbol:"TRAPUSDT", available:true, asOf:now, bucketTimes:{oiDelta5m:now-300000}, funding:{time:now}, oiDelta5mPct: -1.4, fundingRate: 0.0001 },
     stream: {
       symbol: 'TRAPUSDT', available: true, asOf: now - 100, bookAsOf: now - 100, cvdAsOf: now - 100, spreadBps: 2,
-      depth20Imbalance: -0.40,
-      observedLiquidations: { available: true, asOf: now - 200, shortLiquidatedQuote: 12000, longLiquidatedQuote: 500 },
-      level1Ofi: { windows: { '5s': { available: true, normalizedOfi: 0.60, micropriceBps: -1.2 }, '15s': { available: true, normalizedOfi: 0.35 } } }
+      depthAsOf:now-100, depth20Imbalance: -0.40,
+      observedLiquidations: { available: true, coverageMs:120000, asOf: now - 200, shortLiquidatedQuote: 12000, longLiquidatedQuote: 500 },
+      level1Ofi: { windows: { '5s': { available: true, transitions: 4, coverageMs: 4100, normalizedOfi: 0.60, micropriceBps: -1.2 }, '15s': { available: true, transitions: 10, coverageMs: 14000, normalizedOfi: 0.35 } } }
     }
   });
   assert.equal(divObs.multiLevelBook.alignment, 'L1_L20_DIVERGENCE');
@@ -381,6 +381,7 @@ test('scoreInstantVolatility ranks live 1m/5m/15m speed + volume burst above sta
     now
   });
   const liveBurstCoin = scoreInstantVolatility({
+    volumePair:{complete:true,last:500000,previous:100000},
     ticker: { symbol: 'BURST1MUSDT', lastPrice: 104.5, highPrice: 105, lowPrice: 99, quoteVolume: 144_000_000 },
     histRows: [
       { at: now - 840000, px: 99.5, qv: 140_000_000 },
@@ -394,7 +395,3 @@ test('scoreInstantVolatility ranks live 1m/5m/15m speed + volume burst above sta
   assert.ok(liveBurstCoin.volAccel >= 4.0);
   assert.ok(liveBurstCoin.instantScore > staleCoin.instantScore * 5);
 });
-
-
-
-

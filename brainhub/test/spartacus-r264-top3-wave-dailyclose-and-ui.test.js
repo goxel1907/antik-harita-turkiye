@@ -42,7 +42,7 @@ function makeCandles(now, tfMs, count, startPx, step, wickFn = null) {
 }
 
 test('R2544.264 (1) AVAAIUSDT staircase continuation + conf=0.34/p1R=0.53 live approval + 4x Top-3 leverage cap', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.296-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.297-SPARTACUS');
   const now = Date.parse('2026-12-06T22:45:10Z'); // well away from 00:00 UTC transition
 
   // Build 15m/1h uptrend where old 15m OB is far below (~25% lower), while 5m forms crisp higher lows!
@@ -200,7 +200,7 @@ test('R2544.264 (2) AVAAI post-partial runner breathing floor survives 30s dip t
     sp._test.lots.set(avaaiLot.id, avaaiLot);
     sp._test.lots.set(pepeLot.id, pepeLot);
 
-    for (let i = 0; i < 6; i++) sp.onPrice('AVAAIUSDT', 0.015050 + (i % 2) * 0.00001, 0.015055 + (i % 2) * 0.00001, now + i * 1000);
+    for (let i = 0; i < 6; i++) sp.onPrice('AVAAIUSDT', 0.015050 + (i % 2) * 0.00001, 0.015055 + (i % 2) * 0.00001, now - (5 - i) * 1000);
     avaaiLot.bestPct = 0.05177;
 
     // 1) Normal Top-3 post-partial 30s noise (66% sell, 30 trades) does NOT even flip to GENUINE_REVERSAL

@@ -92,6 +92,27 @@ function rejectSecrets(value){
   }
 }
 
+function validateSharedFrames(record){
+  const list=record?.evidence?.executionContexts;
+  if(!Array.isArray(list)||!list.some(x=>x?.side||x?.closed1m?.candlePath||x?.timeframes?.['3m']?.candlePath||x?.timeframes?.['5m']?.candlePath))return true;
+  const sides=Object.keys(record.executablePlans||{});
+  if(sides.length!==list.length||new Set(list.map(c=>c?.side)).size!==list.length)return false;
+  for(const [i,ctx] of list.entries()){
+    if(!ctx||!sides.includes(ctx.side))return false;
+    for(const key of ['1m','3m','5m']){
+      const select=x=>key==='1m'?x.closed1m:x.timeframes?.[key];
+      const base=select(list[0]),row=select(ctx);
+      const path=key==='1m'?'closed1m.candles':'timeframes.'+key+'.candles';
+      if(!Array.isArray(base?.candles)||!row)return false;
+      if(i===0){
+        if((base.candles.at(-1)?.closeTime??null)!==base.lastClosedAt)return false;
+        if(base.candles.some((c,j,a)=>!Number.isFinite(c.closeTime)||(j&&c.closeTime<=a[j-1].closeTime)))return false;
+      }else if(row.candles||row.candlesSharedRef!=='executionContexts[0]'||row.candlePath!==path||
+        row.candleCount!==base.candles.length||row.lastClosedAt!==base.lastClosedAt||row.status!==base.status)return false;
+    }
+  }
+  return true;
+}
 function prepareCompleteDecisionRequest(input,opts={}){
   const maxBytes=Number.isFinite(Number(opts.maxBytes))&&Number(opts.maxBytes)>0?Math.min(MAX_BYTES,Number(opts.maxBytes)):MAX_BYTES;
   const targetBytes=Number.isFinite(Number(opts.targetBytes))&&Number(opts.targetBytes)>0?Math.min(maxBytes,Number(opts.targetBytes)):maxBytes;
@@ -123,7 +144,7 @@ function prepareCompleteDecisionRequest(input,opts={}){
     const decoded={...body,state:expandDecisionState(body.state)};
     const fullContextHashAfter=hash(decoded),fullContextProtected=fullContextHashBefore===fullContextHashAfter;
     const serialized=JSON.stringify(body),bytes=Buffer.byteLength(serialized,'utf8');
-    const blockReason=!fullContextProtected?'JEV_COMPLETE_CONTEXT_CHANGED':bytes>maxBytes?'JEV_COMPLETE_CONTEXT_TOO_LARGE':null;
+    const blockReason=!validateSharedFrames(decoded.state.record)?'JEV_SHARED_FRAME_MISMATCH':!fullContextProtected?'JEV_COMPLETE_CONTEXT_CHANGED':bytes>maxBytes?'JEV_COMPLETE_CONTEXT_TOO_LARGE':null;
     const diagnostics={policy:FULL_VERSION,beforeBytes,originalBytes,bytes,maxBytes,targetBytes,sectionBytes,
       stateBytes:jsonBytes(body.state),questionsBytes:jsonBytes(body.questions??null),
       fullContextProtected,fullContextHashBefore,fullContextHashAfter,sourceContextHash,freshnessCorrections,
@@ -146,4 +167,4 @@ function prepareCompleteDecisionRequest(input,opts={}){
       validationError:/^JEV_[A-Z_]+$/.test(error.message)?error.message:'INVALID_JSON_CONTEXT'}};
   }
 }
-module.exports={FULL_VERSION,MAX_BYTES,LONG_CONTEXT_HEADERS,prepareCompleteDecisionRequest,expandDecisionState,normalizeState,encodeDecisionState};
+module.exports={validateSharedFrames,FULL_VERSION,MAX_BYTES,LONG_CONTEXT_HEADERS,prepareCompleteDecisionRequest,expandDecisionState,normalizeState,encodeDecisionState};
