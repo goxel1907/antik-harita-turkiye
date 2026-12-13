@@ -16,7 +16,7 @@ const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider'); // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.303-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.304-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -1989,6 +1989,16 @@ function scoreInstantVolatility({ ticker, volumePair = null, histRows = [], now 
     ? r2((move1mPct || 0) * 3.0 + (move5mPct || 0) * 2.0 + (move15mPct || 0) * 1.0 + Math.min(volAccel || 0, 10) * 1.2 + Math.min(rngPct || 0, 30) * 0.10)
     : r2(Math.min(rngPct || 0,30)*0.10);
   return { hasInstant, actualAgeSec, instantScore, move1mPct, move5mPct, move15mPct, signedMove5mPct, volAccel, rngPct: rngPct !== null ? r2(rngPct) : null };
+}
+
+function isEligibleSpartacusUniverseRow(uRow) {
+  if (!uRow || typeof uRow !== 'object') return false;
+  const chg = finite(uRow.chg24 ?? uRow.priceChangePercent);
+  if (chg !== null && chg <= 0) return false;
+  const rk = finite(uRow.rank);
+  const rJump = finite(uRow.rankJump) ?? 0;
+  if (rk !== null && rk > 38 && rJump < 8) return false;
+  return true;
 }
 
 function scoreEarlyTop3Ignition({ ticker, histRows = [], scanData = null, preMoveHit = null } = {}) {
@@ -5149,6 +5159,10 @@ function createSpartacus({
       uRow.skipReason = hasCommanderPending() ? 'SPARTACUS_COMMANDER_RECOVERY_REQUIRED' : 'IZIN_YOK';
       return false;
     }
+    if (!isEligibleSpartacusUniverseRow(uRow)) {
+      uRow.skipReason = 'SIRALAMA_DISI_ADAY';
+      return false;
+    }
     if (!cfg.jevEnabled || typeof jevCommander !== 'function') {
       uRow.skipReason = 'JEV_YOK';
       return false;
@@ -5996,6 +6010,10 @@ function createSpartacus({
       const eligible = (idx,report) => {
         const uRow=uniRows[idx], sym=uRow.sym;
         if(!/^[A-Z0-9]{1,28}USDT$/.test(sym))return false;
+        if(!isEligibleSpartacusUniverseRow(uRow)){
+          if(report)uRow.skipReason='SIRALAMA_DISI_ADAY';
+          return false;
+        }
         const cd=symbolCooldownInfo(sym,null,isTop3Row(uRow),clock());
         if(hasOpen(sym)||symbolBusy(sym)||(cd.lastAt>0&&clock()-cd.lastAt<(cd.chop?cd.cdMs:cfg.cooldownMin*60e3))){
           if(report){
@@ -6498,6 +6516,10 @@ function createSpartacus({
           .filter(u => {
             if (!u || typeof u.sym !== 'string' || !/^[A-Z0-9]{1,28}USDT$/.test(u.sym)) return false;
             if (seenExtraSyms.has(u.sym) || isTop3Row(u)) return false;
+            if (!isEligibleSpartacusUniverseRow(u)) {
+              if (!u.skipReason) u.skipReason = 'SIRALAMA_DISI_ADAY';
+              return false;
+            }
             const eligible = u.tier === 'ADAY' || u.tier === 'TOP6' || u.tier === 'VOLATIL' || FAST_RADAR_APPROACHES.has(u.approach);
             if (!eligible) return false;
             seenExtraSyms.add(u.sym);
@@ -6689,7 +6711,7 @@ function createSpartacus({
 module.exports = { provenClockLead, levelEvidence, normalizeCommanderTakerFlow, reviewEvent, acceptPositionQuote, stopCostEvidence, filledEntryRisk, correctLessonRisk, createShadowAndRegretStore, GERI_CEKILME, geriCekilmeFiyati, geriCekilmeVaryantlari, ERKEN_IPTAL, erkenIptalGerekli, erkenIptalSonuc, JEV_POSITION_REVIEW, evaluateFastManageTrigger, jevPositionReviewDue, compute1mFormationAndSweep, computeMmTrapAndConsensus, spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
   parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext, shortFramePacket, arenaReviewSignal,
   commanderChartNow, buildCommanderPlans, buildTop3ArenaPlans, computeTop3MaxSafeLeverage, top3FloorLeverage, TOP3_LEV_FLOOR, detectTop3DistributionRegime, evaluateTop3ArenaSignal, isVerifiedFreshArenaTrigger, scoreCommanderOpportunity, enrichCommanderGoxel,
-  scoreEarlyTop3Ignition, scoreInstantVolatility, detectPredatorCounterTrap, computeVolatilePulseKinematics, computeMicropriceSignal, computePositioningTrapMatrix, computeInstitutionalFootprint, computeThesisGuard, computeAdaptiveProfitGuard, evaluateSettlementAndRolloverRegime, createLiveTop3Feed, createShadowAndRegretStore,
+  isEligibleSpartacusUniverseRow, scoreEarlyTop3Ignition, scoreInstantVolatility, detectPredatorCounterTrap, computeVolatilePulseKinematics, computeMicropriceSignal, computePositioningTrapMatrix, computeInstitutionalFootprint, computeThesisGuard, computeAdaptiveProfitGuard, evaluateSettlementAndRolloverRegime, createLiveTop3Feed, createShadowAndRegretStore,
   commanderEntryContext, executionContextEvidence, commanderCaseDigest, spartacusExitAttribution, managementMicroContext, spartacusBarrierEdge, committeeSupportForSide, createSpartacus, createSpartacusBrain, evaluateCandidate, extractHumanChart, liquidityCheck, loadCleanKnowledge,
   readConfig, writeConfig, normalizeConfig, DEFAULT_CFG, TRAIL, TOP3_TRAIL, SETUP_TYPES, SPARTACUS_VERSION
 };

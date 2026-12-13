@@ -1895,13 +1895,15 @@ async function spartacusFetchUniverse(c){
   const apRows=Array.isArray(lad?.approach)?lad.approach:[];
   const ladRows=Array.isArray(lad?.rows)?lad.rows:[];
   const ladBySym=new Map(ladRows.map(row=>[row.symbol,row]));
-  // 1) TOP 6 GAINERS (yükseliş devamı / tepe dönüşü)
+  // 1) TOP 6 GAINERS (yükseliş devamı / tepe dönüşü — yalnız pozitif 24s yükselen liderler)
   for(let i=0;i<Math.min(6,sorted.length);i++){
-    const x=sorted[i]; seen.add(x.symbol);
+    const x=sorted[i];
+    if(!(Number(x.priceChangePercent)>0))break;
+    seen.add(x.symbol);
     const ladRow=ladBySym.get(x.symbol);
     out.push({...x,tier:'TOP6',rank:i+1,velocity:ladRow?.velocity??0,approach:i<3?'TOP3_LIDER':'TOP6_LIDER'});
   }
-  // 2A) ERKEN TOP-3 / SIKIŞMA ATEŞLEME HAVUZU (4 slot — henüz şişmemiş -2.5%..+11.5% LONG patlama adayları)
+  // 2A) ERKEN TOP-3 / SIKIŞMA ATEŞLEME HAVUZU (4 slot — henüz şişmemiş +3.2%..+14.5% LONG patlama adayları)
   const rankMap=new Map(sorted.map((x,i)=>[x.symbol,i+1]));
   const ignitionPool=sorted.filter(x=>!seen.has(x.symbol)).map(x=>{
     const hit=scoreEarlyTop3Ignition({ticker:x,histRows:spUniverseHistory.get(x.symbol)||[],scanData,preMoveHit:preMoveHits[x.symbol]||null});
@@ -1912,32 +1914,40 @@ async function spartacusFetchUniverse(c){
     seen.add(z.x.symbol);
     out.push({...z.x,tier:'ADAY',rank:z.rank,velocity:z.hit.rankJump||0,approach:z.hit.approach,ignitionScore:z.hit.score,shortGainPct:z.hit.shortGainPct,rankJump:z.hit.rankJump});
   }
-  // 2B) POTANSİYEL TOP 6 TIRMANICILARI (4 slot — toplam 8 ADAY -> 6+8 = 14)
+  // 2B) POTANSİYEL TOP 6 TIRMANICILARI (4 slot — toplam 8 ADAY -> 6+8 = 14; yalnız pozitif >=+2% ve gerçek Top-6 aday sırası <=38)
   const addAday=(sym,meta={})=>{
     if(out.length>=14||seen.has(sym))return;
     const tk=bySym.get(sym); if(!tk)return;
+    const realRank=rankMap.get(sym)??meta.rank??null;
+    const chg=Number(tk.priceChangePercent);
+    const vel=Number(meta.velocity)||0;
+    if(!(chg>=2.0)||(realRank!==null&&(realRank>38||(realRank>32&&vel<6))))return;
     seen.add(sym);
-    out.push({...tk,tier:'ADAY',rank:meta.rank??rankMap.get(sym)??null,velocity:meta.velocity??null,approach:meta.approach||'POTANSIYEL_TOP6'});
+    out.push({...tk,tier:'ADAY',rank:realRank,velocity:meta.velocity??null,approach:meta.approach||'POTANSIYEL_TOP6'});
   };
   for(const a of apRows)addAday(a.symbol,{rank:a.rank,velocity:a.velocity,approach:a.approach||'TOP3_CANDIDATE'});
   for(const row of [...ladRows].filter(x=>Number(x.velocity)>0).sort((a,b)=>Number(b.velocity)-Number(a.velocity)))addAday(row.symbol,{rank:row.rank,velocity:row.velocity,approach:'HIZLA_TIRMANIYOR'});
   for(let i=6;i<Math.min(28,sorted.length)&&out.length<14;i++){
-    const x=sorted[i]; if(Number(x.priceChangePercent)>0)addAday(x.symbol,{rank:i+1,velocity:null,approach:'POTANSIYEL_TOP6'});
+    const x=sorted[i]; if(Number(x.priceChangePercent)>=2.0)addAday(x.symbol,{rank:i+1,velocity:null,approach:'POTANSIYEL_TOP6'});
   }
-  // 3) VOLATIL DÖNÜŞ / KIRILIM ADAYLARI (son 2 slot -> toplam 16; 24s TOP3/TOP6/ADAY korunur, VOLATIL anlık 1m/5m/15m hız + hacim ivmesiyle seçilir)
-  const volPool=ok.filter(x=>!seen.has(x.symbol)&&x.rngPct!==null&&Number(x.priceChangePercent)>-35).map(x=>{
+  // 3) VOLATIL TOP-6 ADAYLARI (son 2 slot -> toplam 16; YALNIZ pozitif Top-6 aday havuzu rank<=32 & chg24>0 içinden anlık 1m/5m/15m hız + hacim ivmesiyle seçilir, gerçek 24s rank korunur)
+  const volPool=sorted.filter(x=>{
+    if(seen.has(x.symbol)||x.rngPct===null)return false;
+    const rk=rankMap.get(x.symbol)??999,chg=Number(x.priceChangePercent);
+    return rk<=32&&chg>0;
+  }).map(x=>{
     const volPair=(typeof spRadarStream!=='undefined'&&spRadarStream?.recentMinuteVolumes?.(x.symbol,now))||market.marketStream?.recentMinuteVolumes?.(x.symbol,now);
     const iv=scoreInstantVolatility({ticker:x,volumePair:volPair,histRows:spUniverseHistory.get(x.symbol)||[],now});
-    return {x,iv};
+    return {x,iv,realRank:rankMap.get(x.symbol)??null};
   });
-  const volPrimary=volPool.filter(z=>z.iv.hasInstant?(z.iv.instantScore>=1.5||Number(z.x.priceChangePercent)>=3):Number(z.x.priceChangePercent)>=3)
-    .sort((a,b)=>b.iv.instantScore-a.iv.instantScore||b.x.rngPct-a.x.rngPct);
-  const volFallback=volPool.filter(z=>!(z.iv.hasInstant?(z.iv.instantScore>=1.5||Number(z.x.priceChangePercent)>=3):Number(z.x.priceChangePercent)>=3))
-    .sort((a,b)=>b.iv.instantScore-a.iv.instantScore||b.x.rngPct-a.x.rngPct);
+  const volPrimary=volPool.filter(z=>Number(z.x.priceChangePercent)>=3.0&&(z.iv.hasInstant?z.iv.instantScore>=1.0:true))
+    .sort((a,b)=>b.iv.instantScore-a.iv.instantScore||Number(b.x.priceChangePercent)-Number(a.x.priceChangePercent)||b.x.rngPct-a.x.rngPct);
+  const volFallback=volPool.filter(z=>!volPrimary.includes(z)&&z.realRank!==null&&z.realRank<=28&&Number(z.x.priceChangePercent)>=2.0)
+    .sort((a,b)=>b.iv.instantScore-a.iv.instantScore||Number(b.x.priceChangePercent)-Number(a.x.priceChangePercent));
   for(const z of [...volPrimary,...volFallback]){
     if(out.length>=16)break;
     seen.add(z.x.symbol);
-    out.push({...z.x,tier:'VOLATIL',rank:out.length+1,velocity:z.iv.instantScore,shortGainPct:z.iv.signedMove5mPct,instantVol:z.iv,approach:'VOLATIL_FIRSAT'});
+    out.push({...z.x,tier:'VOLATIL',rank:z.realRank??(out.length+1),velocity:z.iv.instantScore,shortGainPct:z.iv.signedMove5mPct,instantVol:z.iv,approach:'VOLATIL_FIRSAT'});
   }
   return out;
 }
@@ -2247,8 +2257,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.303',
-  currentOfficeVersion:'2.5.253-R2544.303-JEV-Brain',
+  currentRelease:'R2544.304',
+  currentOfficeVersion:'2.5.254-R2544.304-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -3406,7 +3416,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.303';
+const RUNTIME_RELEASE='R2544.304';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);
