@@ -425,7 +425,7 @@ function depthBest20(data,at) {
 function observedDepthQuote(state,now,sampledAt) {
   const h=state.depthBestHistory, q=h.at(-1);
   if(!q||q.at!==state.depthAt||q.at>now||now-q.at>5000)return null;
-  const result={at:q.at,bid:q.bid,ask:q.ask,source:'WS_DEPTH20',sampledAt,windowEnd:now};
+  const result={at:q.at,bid:q.bid,ask:q.ask,receivedAt:q.receivedAt,updateId:q.updateId,source:'WS_DEPTH20',sampledAt,windowEnd:now};
   const rows=h.filter(x=>now-x.at<=5000&&x.at<=now);
   if(rows.length>=3 && now-q.at<=1000 && rows.every((x,i)=>!i||x.at-rows[i-1].at<=1500)){
     const flow=bookTickerFlowStats(rows,now,5000);
@@ -615,7 +615,7 @@ class StreamingMarket {
       const q=depthBest20(data,data.E??data.T);
       if(q && q.at<=now && now-q.at<=5000){
         if(prev && q.at-prev.at>1500)h.length=0;
-        h.push(q);
+        h.push({...q,receivedAt:now});
         if(h.length>64)h.splice(0,h.length-64);
       }else h.length=0;
       const imbalance = depthImbalance(data.b, data.a);

@@ -277,7 +277,7 @@ test('management loop forwards live 30m/1h/4h formations, OBs and trends in char
       '30m': mkBars(1800000), '1h': mkBars(3600000), '4h': mkBars(14400000),
       observations: { '1m': { observedAt: now } }
     }),
-    fetchBook: async () => ({ bid: 100, ask: 100.01, bq: 50, aq: 50 }),
+    fetchBook: async symbol => ({ symbol, exchangeAt:now, receivedAt:now, bid: 100, ask: 100.01, bq: 50, aq: 50 }),
     microstructureOf: async () => ({ available: true, asOf: now, state: 'CLEAN_SUPPORT' }),
     jevManage: client.sovereignSpartacusManage,
     transport: {
@@ -342,7 +342,7 @@ test('1m/5m plans bypass 15m barrier thesis lock so JEV EXIT_NOW executes immedi
     root, dataDir: path.join(root, 'data'), clock: () => now, autoTimers: false, testMode: () => false, armed: () => true,
     credentials: () => ({ apiKey: 'TESTKEY', apiSecret: 'TESTSECRET' }), credentialsReady: () => true,
     fetchFrames: async () => ({ '1m': mkBars(60000), '5m': mkBars(300000), '15m': mkBars(900000), observations: { '1m': { observedAt: now } } }),
-    fetchBook: async () => ({ bid: 100.61, ask: 100.62, bq: 50, aq: 50 }),
+    fetchBook: async symbol => ({ symbol, exchangeAt:now, receivedAt:now, bid: 100.61, ask: 100.62, bq: 50, aq: 50 }),
     microstructureOf: async () => ({ available: true, asOf: now, state: 'ADVERSE_FLOW' }),
     jevManage: client.sovereignSpartacusManage,
     transport: {

@@ -303,7 +303,7 @@ test('R2544.259 (4) Portable C# Admin EXE interop, Legal Consent, Clock-Rollback
     root: clientRoot, dataDir: path.join(clientRoot, 'data'), clock: () => fakeNow, autoTimers: false,
     testMode: () => true, armed: () => true, licenseGuard: clientGuard,
     credentials: () => ({ apiKey: 'T', apiSecret: 'S' }),
-    fetchBook: async () => ({ bid: 103.5, ask: 103.6, bq: 5000, aq: 5000 }),
+    fetchBook: async sym => ({ symbol:sym, receivedAt:fakeNow, exchangeAt:fakeNow, bid: 103.5, ask: 103.6, bq: 5000, aq: 5000 }),
     transport: {
       async _fetchJson() { return []; },
       async placeRunnerStop() { stopMoved = true; return { ok: true, algoId: 88 }; },
@@ -343,7 +343,7 @@ test('R2544.259 (4) Portable C# Admin EXE interop, Legal Consent, Clock-Rollback
 });
 
 test('R2544.259 (5) Onboarding /kurulum HTML, version identity, LF line endings & built setup.exe verification', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.301-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.302-SPARTACUS');
   const rootDir = path.join(__dirname, '..');
   const setupHtml = fs.readFileSync(path.join(rootDir, 'office-dashboard', 'public', 'setup.html'), 'utf8');
   assert.match(setupHtml, /Minimum PC Gereksinimleri/);
@@ -359,7 +359,7 @@ test('R2544.259 (5) Onboarding /kurulum HTML, version identity, LF line endings 
   const licMod = fs.readFileSync(path.join(rootDir, 'license-guard.js'), 'utf8');
   assert.doesNotMatch(licMod, /\r\n/, 'license-guard.js must keep LF');
 
-  const setupExe = 'C:\\JEV-Brain\\dist-installer\\jev-spartacus\\1-Musteri-PC-Kurulum-EXE\\JEV-Brain-Kurulum-R2544.301.exe';
+  const setupExe = 'C:\\JEV-Brain\\dist-installer\\jev-spartacus\\1-Musteri-PC-Kurulum-EXE\\JEV-Brain-Kurulum-R2544.302.exe';
   assert.ok(fs.existsSync(setupExe), 'Compiled Windows installer EXE must exist: ' + setupExe);
   assert.ok(fs.statSync(setupExe).size > 20 * 1024 * 1024, 'Setup EXE should bundle portable Node + app cleanly');
 });

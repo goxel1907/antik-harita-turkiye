@@ -164,7 +164,7 @@ test('R2544.254 Replay 3, 4 & 5: low-conf gate, Standard 1R cap (UAI), 15m same-
   const spTrail = createSpartacus({
     root: rootTrail, dataDir: path.join(rootTrail, 'data'), clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,
     credentials: () => ({ apiKey: 'T', apiSecret: 'S' }),
-    fetchBook: async () => ({ bid: 100.40, ask: 100.41, bq: 500, aq: 500 }),
+    fetchBook: async sym => ({ symbol:sym, receivedAt:now, exchangeAt:now, bid: 100.40, ask: 100.41, bq: 500, aq: 500 }),
     transport: {
       async _fetchJson() { return []; },
       async placeRunnerStop() { return { ok: true, algoId: 1001 }; },

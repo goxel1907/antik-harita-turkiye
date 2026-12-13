@@ -63,7 +63,7 @@ function makeDirectionalAnalyses(frames, overrides = {}) {
 }
 
 test('R2544.267 (1) VPKE_V1 kinematics: distinguishes IGNITION_VACUUM_LONG, EXHAUSTION_REVERSAL_SHORT & ICNT counter-vacuum acceleration', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.301-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.302-SPARTACUS');
   const now = Date.parse('2026-12-07T08:15:00Z');
   const px = 1.0;
   const framesUp = {
@@ -497,7 +497,7 @@ test('R2544.267 (3) PROMUSDT velocityDecayStall: triggers +0.84R stall partial T
       root, dataDir, clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,
       credentials: () => ({ apiKey: 'T', apiSecret: 'S' }),
       fetchFrames: async () => frames,
-      fetchBook: async () => ({ bid: curPx, ask: curPx + 0.0003, bq: 25000, aq: 95000, receivedAt: now, exchangeAt: now - 15 }),
+      fetchBook: async symbol => ({ symbol, bid: curPx, ask: curPx + 0.0003, bq: 25000, aq: 95000, receivedAt: now, exchangeAt: now - 15 }),
       symInfo: async () => ({ tickSize: 0.0001, lotStep: 1, minQty: 1, minNotional: 5, instrument: { tickSize: 0.0001 } }),
       streamSnapshotOf: () => stallSnap,
       microstructureOf: async () => ({ available: true, state: 'TRAP_RISK_HIGH', buyPct: 27.7 }),

@@ -152,7 +152,7 @@ test('R2544.253 ROI-aware profit lock secures BASABAS at +14% ROI on wide stops 
   const sp = createSpartacus({
     root, dataDir: path.join(root, 'data'), clock: () => nowBase, autoTimers: false, testMode: () => true, armed: () => true,
     credentials: () => ({ apiKey: 'T', apiSecret: 'S' }),
-    fetchBook: async sym => sym === 'IDOLUSDT' ? ({ bid: 0.02392, ask: 0.02393, bq: 1000, aq: 1000 }) : ({ bid: 0.09923, ask: 0.09925, bq: 1000, aq: 1000 }),
+    fetchBook: async sym => sym === 'IDOLUSDT' ? ({ symbol:sym, receivedAt:nowBase, exchangeAt:nowBase, bid: 0.02392, ask: 0.02393, bq: 1000, aq: 1000 }) : ({ symbol:sym, receivedAt:nowBase, exchangeAt:nowBase, bid: 0.09923, ask: 0.09925, bq: 1000, aq: 1000 }),
     transport: {
       async _fetchJson() { return []; },
       async placeRunnerStop(s) { stopMoves.push(s); return { ok: true, algoId: 900 + stopMoves.length }; },

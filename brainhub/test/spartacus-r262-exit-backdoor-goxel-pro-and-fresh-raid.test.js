@@ -58,7 +58,7 @@ function makeMixedCandles(now, tfMs, count, base, amp = 0.004) {
 }
 
 test('R2544.262 (1) Replay METUSDT -0.07R: blocks unbacked EXIT_EXECUTION backdoor until real spread blowout', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.301-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.302-SPARTACUS');
   let now = Date.parse('2026-12-06T17:44:00Z');
   const entryClosed15 = Math.floor(now / 900000) * 900000 - 1;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r262-met-'));
@@ -72,7 +72,7 @@ test('R2544.262 (1) Replay METUSDT -0.07R: blocks unbacked EXIT_EXECUTION backdo
         '5m': makeCandles(now, 300000, 64, 0.1520, 0.00002),
         '15m': makeCandles(now, 900000, 64, 0.1500, 0.00005)
       }),
-      fetchBook: async () => ({ bid: bookBid, ask: bookAsk, bq: 5000, aq: 5000, receivedAt: now, exchangeAt: now - 30 }),
+      fetchBook: async symbol => ({ symbol, bid: bookBid, ask: bookAsk, bq: 5000, aq: 5000, receivedAt: now, exchangeAt: now - 30 }),
       microstructureOf: async () => ({ available: true, state: 'MIXED_OR_NEUTRAL', l2DepthUsd: 40000 }),
       jevManage: async () => ({
         ok: true, called: true,
@@ -139,7 +139,7 @@ test('R2544.262 (2) Calibrated 9-screen Goxel allows trend-backed Top-3 ESPORTS 
       credentials: () => ({ apiKey: 'T', apiSecret: 'S' }),
       fetchUniverse: async () => [{ symbol: 'ESPORTSUSDT', tier: 'TOP6', rank: 2, quoteVolume: 120e6, priceChangePercent: 73.8 }],
       fetchFrames: async () => framesUp,
-      fetchBook: async () => ({ bid: pxUp, ask: pxUp * 1.0002, bq: 40000, aq: 40000, receivedAt: now, exchangeAt: now - 30 }),
+      fetchBook: async symbol => ({ symbol, bid: pxUp, ask: pxUp * 1.0002, bq: 40000, aq: 40000, receivedAt: now, exchangeAt: now - 30 }),
       goxelCheck: async () => ({ L: { against: 3, checked: true, ok: true, big: 1, screens: [] }, S: { against: 0, checked: true, ok: true, big: 0, screens: [] } }),
       derivativesOf: async () => ({ available: true, asOf: now, oi: { delta5mPct: 0.3 } }),
       microstructureOf: async () => ({ available: true, l2DepthUsd: 60000, state: 'NEUTRAL' }),
@@ -188,7 +188,7 @@ test('R2544.262 (2) Calibrated 9-screen Goxel allows trend-backed Top-3 ESPORTS 
       credentials: () => ({ apiKey: 'T', apiSecret: 'S' }),
       fetchUniverse: async () => [{ symbol: 'VVVUSDT', tier: 'ADAY', rank: 9, quoteVolume: 45e6, priceChangePercent: 18.0 }],
       fetchFrames: async () => framesVvv,
-      fetchBook: async () => ({ bid: pxVvv, ask: pxVvv * 1.0002, bq: 40000, aq: 40000, receivedAt: now, exchangeAt: now - 30 }),
+      fetchBook: async symbol => ({ symbol, bid: pxVvv, ask: pxVvv * 1.0002, bq: 40000, aq: 40000, receivedAt: now, exchangeAt: now - 30 }),
       goxelCheck: async () => ({ L: { against: 2, checked: true, ok: true, big: 1, screens: [] }, S: { against: 0, checked: true, ok: true, big: 0, screens: [] } }),
       derivativesOf: async () => ({ available: true, asOf: now, oi: { delta5mPct: -0.01 } }),
       microstructureOf: async () => ({ available: true, l2DepthUsd: 40000, state: 'NEUTRAL' }),

@@ -231,7 +231,7 @@ test('R2544.250 YARI_KORUMA pulls stop at +0.50R, partialDone redirects duplicat
   const sp = createSpartacus({
     root, dataDir: path.join(root, 'data'), clock: () => nowBase, autoTimers: false, testMode: () => true, armed: () => true,
     credentials: () => ({ apiKey: 'T', apiSecret: 'S' }),
-    fetchBook: async () => ({ bid: 101.04, ask: 101.05, bq: 100, aq: 100 }),
+    fetchBook: async sym => ({ symbol:sym, receivedAt:nowBase, exchangeAt:nowBase, bid: 101.04, ask: 101.05, bq: 100, aq: 100 }),
     transport: {
       async _fetchJson() { return []; },
       async placeRunnerStop(args) { stopMovedTo = args.triggerPrice; return { ok: true, algoId: 55 }; },

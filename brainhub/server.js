@@ -1907,7 +1907,7 @@ async function spartacusFetchUniverse(c){
 }
 const spFrameCache=new Map(),spHtfCache=new Map();
 let spBulkBook={at:0,map:new Map()},spBulkPending=null;
-async function spartacusFetchBook(sym,{fresh=false}={}){
+async function spartacusFetchBook(sym,{fresh=false,position=false}={}){
   const s=String(sym||'').toUpperCase(),now=Date.now();
   if(!fresh){
     if(now-spBulkBook.at>4000||!spBulkBook.map.size){
@@ -1926,10 +1926,11 @@ async function spartacusFetchBook(sym,{fresh=false}={}){
     const hit=spBulkBook.map.get(s);
     if(hit && Date.now()-spBulkBook.at<=4000)return hit;
   }
-  const res=await fetch('https://fapi.binance.com/fapi/v1/ticker/bookTicker?symbol='+encodeURIComponent(s),{signal:AbortSignal.timeout(6000)});
+  const res=await fetch('https://fapi.binance.com/fapi/v1/ticker/bookTicker?symbol='+encodeURIComponent(s),{signal:AbortSignal.timeout(position?1800:6000)});
   if(!res.ok)return null;
   const row=await res.json();
-  return parseSpartacusBookTicker(row,s,Date.now());
+  const quote=parseSpartacusBookTicker(row,s,Date.now());
+  return position&&quote?{...quote,symbol:s}:quote;
 }
 async function spartacusFetchFrames(sym, { fresh = false } = {}){
   const now=Date.now(),c=spFrameCache.get(sym);
@@ -2112,6 +2113,10 @@ const spartacus=createSpartacus({
   liveTop3Of:c=>{try{return spLiveTop3.snapshot(c?.minQuoteVolume??15e6);}catch{return null;}},
   fetchFrames:spartacusFetchFrames,
   fetchBook:spartacusFetchBook,
+  fetchServerTime:async()=>{
+    const response=await fetch('https://fapi.binance.com/fapi/v1/time',{cache:'no-store',signal:AbortSignal.timeout(800)});
+    return response.ok?(await response.json()).serverTime:null;
+  },
   warmSymbol:(sym,opts)=>{try{
     market.marketStream?.ensureSymbol?.(sym);
     if(opts?.localL2!==false){
@@ -2158,8 +2163,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.301',
-  currentOfficeVersion:'2.5.251-R2544.301-JEV-Brain',
+  currentRelease:'R2544.302',
+  currentOfficeVersion:'2.5.252-R2544.302-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -3317,7 +3322,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.301';
+const RUNTIME_RELEASE='R2544.302';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

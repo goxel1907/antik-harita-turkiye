@@ -42,7 +42,7 @@ function makeCandles(now, tfMs, count, startPx, step, wickFn = null) {
 }
 
 test('R2544.264 (1) AVAAIUSDT staircase continuation + conf=0.34/p1R=0.53 live approval + 4x Top-3 leverage cap', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.301-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.302-SPARTACUS');
   const now = Date.parse('2026-12-06T22:45:10Z'); // well away from 00:00 UTC transition
 
   // Build 15m/1h uptrend where old 15m OB is far below (~25% lower), while 5m forms crisp higher lows!
@@ -95,7 +95,7 @@ test('R2544.264 (1) AVAAIUSDT staircase continuation + conf=0.34/p1R=0.53 live a
       credentials: () => ({ apiKey: 'TEST', apiSecret: 'TEST' }),
       fetchUniverse: async () => [{ symbol: 'AVAAIUSDT', tier: 'TOP6', rank: 1, quoteVolume: 180e6, priceChangePercent: 208.11, highPrice: pxNow * 1.045, lowPrice: pxNow * 0.35 }],
       fetchFrames: async () => frames,
-      fetchBook: async () => ({ bid: pxNow, ask: pxNow * 1.0002, bq: 50000, aq: 50000, receivedAt: now, exchangeAt: now - 30 }),
+      fetchBook: async symbol => ({ symbol, bid: pxNow, ask: pxNow * 1.0002, bq: 50000, aq: 50000, receivedAt: now, exchangeAt: now - 30 }),
       streamSnapshotOf: () => ({
         available: true, ageMs: 100, bid: pxNow, ask: pxNow * 1.0002,
         orderFlow: { windows: { '30s': { buyRatio: 0.61, sellRatio: 0.39, priceMoveBps: 7, trades: 45 } }, tradeClock: { fast: { buyRatio: 0.59, priceMoveBps: 4 }, noiseBps20: 12, intensityRatio: 1.1 } },
@@ -159,7 +159,7 @@ test('R2544.264 (2) AVAAI post-partial runner breathing floor survives 30s dip t
     const sp = createSpartacus({
       root, dataDir: path.join(root, 'data'), clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,
       credentials: () => ({ apiKey: 'T', apiSecret: 'S' }),
-      fetchBook: async () => ({ bid: snapState.bid, ask: snapState.ask, bq: 50000, aq: 50000 }),
+      fetchBook: async sym => ({ symbol:sym, receivedAt:now, exchangeAt:now, bid: snapState.bid, ask: snapState.ask, bq: 50000, aq: 50000 }),
       streamSnapshotOf: () => snapState,
       jevManage: async () => ({
         ok: true, called: true,
@@ -248,7 +248,7 @@ test('R2544.264 (3) POWERUSDT Top-3 trend leader clears Goxel overbought + windo
       credentials: () => ({ apiKey: 'T', apiSecret: 'S' }),
       fetchUniverse: async () => [{ symbol: 'POWERUSDT', tier: 'TOP6', rank: 2, quoteVolume: 210e6, priceChangePercent: 182.0, highPrice: pxNow * 1.06, lowPrice: pxNow * 0.38 }],
       fetchFrames: async () => frames,
-      fetchBook: async () => ({ bid: pxNow, ask: pxNow * 1.0002, bq: 8000, aq: 8000, receivedAt: now, exchangeAt: now - 30 }),
+      fetchBook: async symbol => ({ symbol, bid: pxNow, ask: pxNow * 1.0002, bq: 8000, aq: 8000, receivedAt: now, exchangeAt: now - 30 }),
       streamSnapshotOf: () => ({
         available: true, ageMs: 100, bid: pxNow, ask: pxNow * 1.0002,
         orderFlow: { windows: { '30s': { buyRatio: 0.61, sellRatio: 0.39, priceMoveBps: 9, trades: 42 } }, tradeClock: { fast: { buyRatio: 0.60, priceMoveBps: 5 }, noiseBps20: 10, intensityRatio: 1.2 } }
@@ -350,7 +350,7 @@ test('R2544.264 (4) 03:00 TSI (00:00 UTC) daily rollover transition, funding set
       credentials: () => ({ apiKey: 'T', apiSecret: 'S' }),
       fetchUniverse: async () => [{ symbol: 'SOLUSDT', tier: 'ADAY', rank: 8, quoteVolume: 500e6, priceChangePercent: 6.5 }],
       fetchFrames: async () => frames,
-      fetchBook: async () => ({ bid: pxR, ask: pxR * 1.0001, bq: 5000, aq: 5000, receivedAt: nowRoll, exchangeAt: nowRoll - 20 }),
+      fetchBook: async symbol => ({ symbol, bid: pxR, ask: pxR * 1.0001, bq: 5000, aq: 5000, receivedAt: nowRoll, exchangeAt: nowRoll - 20 }),
       derivativesOf: async () => ({ available: true, asOf: nowRoll, oi: { delta5mPct: 0.2 }, funding: { ratePct: 0.01, time: Date.parse('2026-12-07T00:00:00Z') } }),
       microstructureOf: async () => ({ available: true, state: 'CONTINUATION_SUPPORT', l2DepthUsd: 90000 }),
       commanderMarket: async sym => marketPacket({ symbol: sym, frames: analyses, livePrice: pxR, microstructure: { available: true, bid: pxR, ask: pxR * 1.0001, bq: 5000, aq: 5000, receivedAt: nowRoll, exchangeAt: nowRoll - 20 } }),
@@ -408,7 +408,7 @@ test('R2544.264 (5) jevQuote never prints (undefined) when shield blocks APPROVE
       credentials: () => ({ apiKey: 'T', apiSecret: 'S' }),
       fetchUniverse: async () => [{ symbol: 'JELLYJELLYUSDT', tier: 'ADAY', rank: 4, quoteVolume: 90e6, priceChangePercent: 35.0 }],
       fetchFrames: async () => { frameFetchCount++; return makeFramesFor(now); },
-      fetchBook: async () => ({ bid: px, ask: px * 1.0002, bq: 5000, aq: 5000, receivedAt: now, exchangeAt: now - 20 }),
+      fetchBook: async symbol => ({ symbol, bid: px, ask: px * 1.0002, bq: 5000, aq: 5000, receivedAt: now, exchangeAt: now - 20 }),
       streamSnapshotOf: () => ({ available: true, ageMs: 100, bid: px, ask: px * 1.0002, orderFlow: { windows: { '30s': { buyRatio: 0.45, sellRatio: 0.55, priceMoveBps: -2, trades: 20 } } } }),
       derivativesOf: async () => ({ available: true, asOf: now, oi: { delta5mPct: -0.1 }, funding: { ratePct: 0.01 } }),
       microstructureOf: async () => ({ available: true, state: 'NEUTRAL', l2DepthUsd: 40000 }),
