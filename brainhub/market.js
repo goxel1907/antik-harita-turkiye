@@ -438,7 +438,7 @@ function observedDepthQuote(state,now,sampledAt) {
 }
 
 class StreamingMarket {
-  constructor({ WebSocketImpl = (typeof WebSocket === 'function' ? WebSocket : null), now = () => Date.now() } = {}) {
+  constructor({ WebSocketImpl = (typeof WebSocket === 'function' ? WebSocket : null), now = () => Date.now(), maxSymbols = 80, localL2MaxSymbols = 6, localL2BurstSlots = 2 } = {}) {
     this.WebSocketImpl = WebSocketImpl;
     this.now = now;
     this.channels = {
@@ -450,7 +450,7 @@ class StreamingMarket {
     this.states = new Map();
     this.subscribed = new Set();
     this.subscriptionId = 1;
-    this.maxSymbols = 80;
+    this.maxSymbols = Math.max(8, Math.floor(Number(maxSymbols) || 80));
     this.evictions = 0;
     this.protectedSymbols = new Set();
     this.tradeWindowMs = 120000;
@@ -460,9 +460,9 @@ class StreamingMarket {
     this.localL2 = new LocalL2Manager({
       WebSocketImpl:this.WebSocketImpl,
       now:this.now,
-      maxSymbols:6,
-      // R43: two dedicated burst books (+2 depth streams; seeds ~20 weight each, well inside 2400/min).
-      burstSlots:2,
+      maxSymbols:Math.max(2, Math.floor(Number(localL2MaxSymbols) || 6)),
+      // R43: dedicated burst books (+depth streams; seeds ~20 weight each, well inside 2400/min).
+      burstSlots:Math.max(0, Math.floor(Number(localL2BurstSlots) ?? 2)),
       staleMs:3000,
       snapshotLoader:async symbol=>getJson(FUTURES, `/fapi/v1/depth?symbol=${symbol}&limit=1000`, 7000)
     });
@@ -486,11 +486,21 @@ class StreamingMarket {
     this.eventLag.ms = this.eventLag.samples >= 20 && min !== null ? Math.max(-3000, Math.min(1500, min)) : null;
   }
   alignedNow(now = this.now()) { return this.eventLag.ms === null ? now : now - this.eventLag.ms; }
+  setProtectedSymbols(symbols){
+    const clean=[...(Array.isArray(symbols)||symbols instanceof Set?symbols:[])]
+      .map(s=>String(s||'').toUpperCase()).filter(validSymbol);
+    this.protectedSymbols=new Set(clean);
+    this.localL2.setPositionSymbols(clean);
+  }
   ensureLocalL2(symbol,options){
     if(process.env.BRAINHUB_LOCAL_L2==='0')return null;
     return this.localL2.ensureSymbol(symbol,options);
   }
-  ensureSymbol(symbol) {
+  ensureLocalL2Batch(symbols,options){
+    if(process.env.BRAINHUB_LOCAL_L2==='0')return [];
+    return this.localL2.ensureSymbols(symbols,options);
+  }
+  ensureSymbol(symbol, options = {}) {
     symbol = String(symbol || '').toUpperCase();
     if (!validSymbol(symbol)) throw new Error('invalid USDT perpetual symbol');
     if (!this.states.has(symbol)) {
@@ -512,8 +522,20 @@ class StreamingMarket {
     const added=!this.subscribed.has(symbol);
     this.subscribed.add(symbol);
     this.connect();
-    if(added)this.subscribeSymbols([symbol]);
+    if(added && options?.deferSend !== true)this.subscribeSymbols([symbol]);
     return this.states.get(symbol);
+  }
+  ensureSymbols(symbols) {
+    const added = [];
+    for (const raw of Array.isArray(symbols) ? symbols : []) {
+      const sym = String(raw || '').toUpperCase();
+      if (!validSymbol(sym)) continue;
+      const had = this.subscribed.has(sym);
+      const st = this.ensureSymbol(sym, { deferSend: true });
+      if (st && !had && this.subscribed.has(sym)) added.push(sym);
+    }
+    if (added.length) this.subscribeSymbols(added);
+    return added;
   }
   // Preserve the public-book socket interface used by existing diagnostics.
   get ws() { return this.channels.public.ws; }
@@ -613,7 +635,8 @@ class StreamingMarket {
     } else if (eventType === 'depthUpdate') {
       const h=state.depthBestHistory,prev=h.at(-1);
       const q=depthBest20(data,data.E??data.T);
-      if(q && q.at<=now && now-q.at<=5000){
+      const aligned=this.alignedNow(now);
+      if(q && q.at<=Math.max(now,aligned) && aligned-q.at<=5000){
         if(prev && q.at-prev.at>1500)h.length=0;
         h.push({...q,receivedAt:now});
         if(h.length>64)h.splice(0,h.length-64);
@@ -914,17 +937,19 @@ function cachedRestL2Depth(symbol, now = Date.now(), maxAgeMs = 30000) {
 }
 
 async function commanderTradeFlow(symbol, now = Date.now(), stream = marketStream) {
-  if (!validSymbol(symbol)) return {available:false,reason:'INVALID_SYMBOL'};
+  const sym = String(symbol || '').toUpperCase();
+  if (!validSymbol(sym)) return {available:false,symbol:sym||null,reason:'INVALID_SYMBOL'};
   const keys=['30s','120s'];
-  const snap=stream.snapshot(symbol,now);
-  const ws=snap?.orderFlow?.windows;
-  const streamCurrent=snap?.aggTradeStreamSince>0&&now-snap.aggTradeStreamSince>=120000&&snap.cvdCoverageMs>=120000&&
-    snap.cvdAsOf>0&&snap.cvdAsOf<=now&&now-snap.cvdAsOf<=5000&&keys.every(k=>ws?.[k]);
-  let source='BINANCE_WS_AGGTRADES',lastTradeAt=snap?.cvdAsOf,windows=ws;
+  const snap=stream?.snapshot?.(sym,now)||null;
+  const alignedNow=typeof stream?.alignedNow==='function'?stream.alignedNow(now):now;
+  const ws=snap&&(!snap.symbol||snap.symbol===sym)?snap?.orderFlow?.windows:null;
+  const streamCurrent=Boolean(ws&&snap?.aggTradeStreamSince>0&&alignedNow-snap.aggTradeStreamSince>=120000&&snap.cvdCoverageMs>=120000&&
+    snap.cvdAsOf>0&&snap.cvdAsOf<=alignedNow&&alignedNow-snap.cvdAsOf<=5000&&keys.every(k=>ws?.[k]));
+  let source='BINANCE_WS_AGGTRADES',lastTradeAt=snap?.cvdAsOf??null,windows=ws;
   let reason=null;
   if(!streamCurrent){
     source='BINANCE_REST_AGGTRADES';
-    const rest=ms=>getJson(FUTURES,`/fapi/v1/aggTrades?symbol=${symbol}&startTime=${now-ms}&endTime=${now}&limit=1000`,2500).catch(()=>null);
+    const rest=ms=>getJson(FUTURES,`/fapi/v1/aggTrades?symbol=${sym}&startTime=${now-ms}&endTime=${now}&limit=1000`,2500).catch(()=>null);
     let windowMs=120000;
     let rows=await rest(windowMs);
     if(Array.isArray(rows)&&rows.length>=1000){
@@ -932,23 +957,65 @@ async function commanderTradeFlow(symbol, now = Date.now(), stream = marketStrea
       rows=await rest(windowMs);
       reason='REST_120S_TRUNCATED';
     }
-    if(!Array.isArray(rows))return {available:false,source,asOf:now,reason:'REST_UNAVAILABLE'};
-    if(rows.length>=1000)return {available:false,source,asOf:now,reason:'REST_WINDOW_TRUNCATED'};
+    if(!Array.isArray(rows))return {available:false,symbol:sym,source,asOf:now,fetchedAt:now,reason:'REST_UNAVAILABLE'};
+    if(rows.length>=1000)return {available:false,symbol:sym,source,asOf:now,fetchedAt:now,reason:'REST_WINDOW_TRUNCATED'};
     const trades=rows.map(t=>({at:Number(t?.T),price:Number(t?.p),quote:Number(t?.p)*Number(t?.q),
       sign:t?.m===true?-1:t?.m===false?1:0})).sort((a,b)=>a.at-b.at);
-    if(trades.some(t=>!Number.isSafeInteger(t.at)||t.at<now-windowMs||t.at>now||
+    if(trades.some(t=>!Number.isSafeInteger(t.at)||t.at<now-windowMs||t.at>Math.max(now,alignedNow)+2000||
       !Number.isFinite(t.quote)||t.quote<=0||t.price<=0||!t.sign)){
-      return {available:false,source,asOf:now,reason:'REST_INVALID_TRADES'};
+      return {available:false,symbol:sym,source,asOf:now,fetchedAt:now,reason:'REST_INVALID_TRADES'};
     }
     lastTradeAt=trades.at(-1)?.at??null;
-    windows={'30s':flowWindowStats(trades,now,30000),'120s':windowMs===120000?flowWindowStats(trades,now,120000):null};
+    const refNow=lastTradeAt!==null&&lastTradeAt>alignedNow&&lastTradeAt<=now+2000?lastTradeAt:alignedNow;
+    windows={'30s':flowWindowStats(trades,refNow,30000),'120s':windowMs===120000?flowWindowStats(trades,refNow,120000):null};
   }
-  const conflictingWindows=windows['120s']?windows['30s'].deltaQuote*windows['120s'].deltaQuote<0:null;
-  return {available:true,source,asOf:now,lastTradeAt,conflictingWindows,...(reason?{reason}:{}),windows:Object.fromEntries(keys.map(k=>{
-    if(!windows[k])return [k,null];
-    const {buyQuote,sellQuote,deltaQuote,buyRatio,trades}=windows[k];
-    return [k,{buyQuote,sellQuote,deltaQuote,buyPct:buyRatio==null?null:round(100*buyRatio,2),trades}];
-  }))};
+  const lastTradeAgeMs=Number.isFinite(lastTradeAt)&&lastTradeAt>0&&lastTradeAt<=Math.max(now,alignedNow)+2000
+    ? Math.max(0,(lastTradeAt<=alignedNow?alignedNow:now)-lastTradeAt)
+    : null;
+  const outWindows=Object.fromEntries(keys.map(k=>{
+    const w=windows?.[k];
+    if(!w)return [k,null];
+    const ms=k==='30s'?30000:120000;
+    const {buyQuote,sellQuote,deltaQuote,buyRatio,trades,coverageMs,priceMoveBps}=w;
+    const rawBuyPct=buyRatio==null?null:round(100*buyRatio,2);
+    const covOk=Number.isFinite(coverageMs)&&coverageMs>=ms*0.8&&coverageMs<=ms;
+    const ageOk=lastTradeAgeMs!==null&&lastTradeAgeMs>=0&&lastTradeAgeMs<=5000;
+    const valid=Boolean(trades>0&&rawBuyPct!==null&&ageOk&&covOk);
+    const winReason=valid?null:(!(trades>0)?'NO_TRADES':(!ageOk&&!covOk?'STALE_LAST_TRADE_AND_PARTIAL_COVERAGE':(!ageOk?'STALE_LAST_TRADE':'INSUFFICIENT_COVERAGE')));
+    return [k,{
+      valid,
+      interpretation:valid?'VALID':'UNKNOWN',
+      reason:winReason,
+      buyQuote,sellQuote,deltaQuote,
+      buyPct:valid?rawBuyPct:null,
+      rawBuyPct,
+      buyRatio:valid?buyRatio:null,
+      rawBuyRatio:buyRatio??null,
+      trades,
+      coverageMs:Number.isFinite(coverageMs)?coverageMs:null,
+      priceMoveBps:priceMoveBps??null,
+      lastTradeAt,
+      lastTradeAgeMs
+    }];
+  }));
+  const flowValid=Boolean(outWindows['30s']?.valid||outWindows['120s']?.valid);
+  const conflictingWindows=outWindows['30s']?.valid&&outWindows['120s']?.valid
+    ? outWindows['30s'].deltaQuote*outWindows['120s'].deltaQuote<0
+    : null;
+  return {
+    available:true,
+    flowValid,
+    interpretation:flowValid?'VALID_FLOW':'UNKNOWN',
+    symbol:sym,
+    source,
+    asOf:now,
+    fetchedAt:now,
+    lastTradeAt,
+    lastTradeAgeMs,
+    conflictingWindows,
+    ...(reason?{reason}:{}),
+    windows:outWindows
+  };
 }
 
 function modeledLiquidationDensityFromOi(rows, markPrice){
@@ -973,24 +1040,32 @@ function modeledLiquidationDensityFromOi(rows, markPrice){
   return {...base,available:true,dataAt:pts.at(-1).t,referencePrice:mark,events,lookbackHours:round(pts.length*.25,1),baselineHours:60,density:bucket,semantics:'MODELED_OI_LIQUIDATION_DENSITY_NOT_OBSERVED_FORCEORDER',note:'OI-anomaly/leverage zones are modeled research only. Entry/leverage distribution is unknown; observed Binance forceOrder remains separate and authoritative only as observed prints.'};
 }
 
+const oiModelHistCache=new Map();
 async function derivativesContext(symbol) {
   if(!validSymbol(symbol))throw new Error('invalid USDT perpetual symbol');
   const now=Date.now();
   const cached=derivativesCache.get(symbol);
   if(cached&&now-cached.at<30000)return cached.result;
+  const bucket15m=Math.floor(now/900000);
+  const cachedModelHist=oiModelHistCache.get(symbol);
+  const reuseModelHist=cachedModelHist&&cachedModelHist.bucket15m===bucket15m&&Array.isArray(cachedModelHist.rows)&&cachedModelHist.rows.length>0;
   const endpoints=[
     ['/fapi/v1/openInterest?symbol='+symbol,'openInterest'],
     ['/futures/data/openInterestHist?symbol='+symbol+'&period=5m&limit=3','openInterestHist'],
-    ['/futures/data/openInterestHist?symbol='+symbol+'&period=15m&limit=360','openInterestModelHist'],
+    ...(reuseModelHist?[]:[['/futures/data/openInterestHist?symbol='+symbol+'&period=15m&limit=360','openInterestModelHist']]),
     ['/fapi/v1/premiumIndex?symbol='+symbol,'premium'],
     ['/futures/data/takerlongshortRatio?symbol='+symbol+'&period=5m&limit=3','taker'],
     ['/futures/data/topLongShortPositionRatio?symbol='+symbol+'&period=5m&limit=3','topPosition'],
     ['/futures/data/topLongShortAccountRatio?symbol='+symbol+'&period=5m&limit=3','topAccount'],
     ['/futures/data/globalLongShortAccountRatio?symbol='+symbol+'&period=5m&limit=3','globalAccount']
   ];
-  const settled=await Promise.allSettled(endpoints.map(([url])=>getJson(FUTURES,url,7000)));
-  const by={};
+  const settled=await Promise.allSettled(endpoints.map(([url])=>getJson(FUTURES,url,3500)));
+  const by={...(reuseModelHist?{openInterestModelHist:cachedModelHist.rows}:{})};
   settled.forEach((r,i)=>{by[endpoints[i][1]]=r.status==='fulfilled'?r.value:null;});
+  if(!reuseModelHist&&Array.isArray(by.openInterestModelHist)&&by.openInterestModelHist.length){
+    oiModelHistCache.set(symbol,{bucket15m,rows:by.openInterestModelHist});
+    if(oiModelHistCache.size>80)oiModelHistCache.delete(oiModelHistCache.keys().next().value);
+  }
   const hist=Array.isArray(by.openInterestHist)?by.openInterestHist:[];
   // CLAUDE_R2544_6_OI_CONTRACTS: OI değişimi SÖZLEŞME adedi üzerinden (standart). Önceden USD değeri kullanılıyordu;
   // fiyat hareketi OI değişimi gibi görünüyordu (MARSCOIN: değer -%1,2 ↔ sözleşme -%0,10).

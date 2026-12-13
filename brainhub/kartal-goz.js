@@ -113,11 +113,16 @@ function createKartalGoz() {
       && fresh(dq.at,dq.windowEnd,1000) && dq.ofi5s?.available===true
       && dq.ofi5s.transitions>=2 && dq.ofi5s.coverageMs>=2500 && dq.ofi5s.coverageMs<=5000
       && num(dq.ofi5s.normalizedOfi)!==null && Math.abs(dq.ofi5s.normalizedOfi)<=1 ? dq.ofi5s : null;
+    const l2Seq5 = l2Valid && num(l2?.transitions5s)>=2 && num(l2?.coverageMs5s)>=2500 && num(l2?.coverageMs5s)<=5000
+      && num(l2?.multiLevelOfi5s)!==null && Math.abs(l2.multiLevelOfi5s)<=1 ? l2.multiLevelOfi5s : null;
     const useSample = native5===null && !!sampled;
-    const ofiSource = useSample ? 'WS_DEPTH20' : native5!==null ? 'WS_BOOKTICKER' : 'UNAVAILABLE';
+    const useLocalL2 = native5===null && !useSample && l2Seq5!==null;
+    const ofiSource = useSample ? 'WS_DEPTH20' : native5!==null ? 'WS_BOOKTICKER' : useLocalL2 ? 'WS_LOCAL_L2' : 'UNAVAILABLE';
     const selected5 = useSample ? sampled : nativeFresh ? stream?.level1Ofi?.windows?.['5s'] : null;
-    const ofi5s = useSample ? sampled.normalizedOfi : native5, ofi15s = readOfi('15s'), ofi30s = readOfi('30s');
+    const ofi5s = useSample ? sampled.normalizedOfi : native5!==null ? native5 : l2Seq5;
+    const ofi15s = readOfi('15s'), ofi30s = readOfi('30s');
     const ofiValid = ofi5s !== null || ofi15s !== null;
+    const ofiReason = ofiValid ? null : (!identityValid ? 'SYMBOL_MISMATCH' : !stream ? 'STREAM_UNAVAILABLE' : !quoteFresh ? 'QUOTE_STALE' : 'OFI_INSUFFICIENT_SEQUENTIAL_UPDATES');
     if (ofi5s !== null && ofi15s !== null) {
       if (ofi5s >= 0.45 && ofi15s >= 0.30) add('LONG', '5s_15s:L1_OFI_BUY_PRESSURE');
       else if (ofi5s <= -0.45 && ofi15s <= -0.30) add('SHORT', '5s_15s:L1_OFI_SELL_PRESSURE');
@@ -126,7 +131,7 @@ function createKartalGoz() {
       flow5s: readSubFlow('5s', 5000),
       flow15s: readSubFlow('15s', 15000),
       l1Ofi: {
-        valid: ofiValid, ofi5s, ofi15s, ofi30s,
+        valid: ofiValid, reason: ofiReason, ofi5s, ofi15s, ofi30s,
         ofiSource, queueImb5s: num(selected5?.queueImbalanceCurrent),
         micropriceBps5s: num(selected5?.micropriceBps),
         semantics: 'CKS_2014_LEVEL1_OFI_NORMALIZED_MINUS1_TO_PLUS1'
@@ -174,7 +179,9 @@ function createKartalGoz() {
       semantics: 'EASLEY_LOPEZ_DE_PRADO_2012_VOLUME_TOXICITY_PROXY'
     };
     // 2) Multi-level book (L1-OFI vs 20-level depth20Imbalance + Stoikov 2018 microprice)
-    const depth20Imb = quoteFresh && fresh(stream?.depthAsOf,now,5000) ? num(stream?.depth20Imbalance) : null;
+    const depth20Imb = identityValid && quoteFresh
+      ? (fresh(stream?.depthAsOf,now,5000) ? num(stream?.depth20Imbalance) : (l2Valid ? num(l2?.depthImbalance) : null))
+      : null;
     const micro5Bps = subMinute.l1Ofi.micropriceBps5s;
     let bookAlignment = 'UNKNOWN';
     if (ofi5s !== null && depth20Imb !== null) {
@@ -183,9 +190,18 @@ function createKartalGoz() {
       else if (ofi5s <= -0.30 && depth20Imb <= -0.25 && (micro5Bps !== null && micro5Bps <= -1.0)) { bookAlignment = 'ML_OFI_ALIGNED_SHORT'; add('SHORT', 'L1_L20:ML_OFI_ALIGNED'); }
       else bookAlignment = 'BALANCED';
     }
+    const mlValid = ofi5s !== null && depth20Imb !== null;
+    const mlReason = mlValid ? null : (
+      !identityValid ? 'SYMBOL_MISMATCH'
+      : !stream ? 'STREAM_UNAVAILABLE'
+      : !quoteFresh ? 'QUOTE_STALE'
+      : depth20Imb === null ? 'DEPTH20_MISSING_OR_STALE'
+      : 'OFI_INSUFFICIENT_SEQUENTIAL_UPDATES'
+    );
     const multiLevelBook = {
-      valid: ofi5s !== null && depth20Imb !== null, ofiSource,
+      valid: mlValid, reason: mlReason, ofiSource,
       ...(useSample ? {sampledBest:true,depthAt:dq.at,coverageMs:sampled.coverageMs,transitions:sampled.transitions} : {}),
+      ...(useLocalL2 ? {sampledLocalL2:true,depthAt:num(l2?.lastEventAt),coverageMs:l2.coverageMs5s,transitions:l2.transitions5s} : {}),
       ofi5s, depth20Imbalance: depth20Imb, micropriceBps5s: micro5Bps, alignment: bookAlignment,
       semantics: 'STOIKOV_2018_MICROPRICE_AND_ML_OFI_DIVERGENCE'
     };

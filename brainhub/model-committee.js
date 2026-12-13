@@ -232,16 +232,65 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
   // the caller keeps each answer. A benched member (benched for its EXIT calls) still forecasts: that is a different skill and it is
   // measured separately. Daily-pool members keep their pace. A time-out here is slowness, never sickness (soft).
   async function poll({ system, prompt, validate, parse, size:n = 99, filter = null, callTimeoutMs = null }) {
-    const eligible = healthy().filter(m => paceOk(m) && (typeof filter !== 'function' || filter(m.id) === true));
-    if (Number(callTimeoutMs) > 0) {
-      const lat = m => { const x = health[m.id] || {}; return x.callsToday ? (x.msToday || 0) / x.callsToday : (Number(x.latencyMs) || 1e9); };
+    const fastBounded = Number(callTimeoutMs) > 0;
+    const eligible = healthy().filter(m => (!fastBounded || !benched(m)) && paceOk(m) && (typeof filter !== 'function' || filter(m.id) === true));
+    let team;
+    if (fastBounded) {
+      const today = dayOf(clock());
+      const lat = m => {
+        const x = health[m.id] || {};
+        return x.day === today && x.callsToday ? (x.msToday || 0) / x.callsToday : (Number(x.latencyMs) || 1e9);
+      };
       eligible.sort((a, b) => lat(a) - lat(b));
+      const target = Math.max(1, Number(n) || 99);
+      // R303: preserve fastest-first order while preventing one rate-limited provider from taking every seat.
+      team = [];
+      for (const capPerProv of [1, 2, target]) {
+        if (team.length >= target) break;
+        const counts = new Map();
+        for (const chosen of team) counts.set(provider(chosen.id), (counts.get(provider(chosen.id)) || 0) + 1);
+        for (const m of eligible) {
+          if (team.length >= target) break;
+          if (team.includes(m)) continue;
+          // In pass 1-2, only diversify among reasonably fast candidates (<= 3x callTimeoutMs); slow 45s+ probes stay behind fast ones.
+          if (capPerProv < target && lat(m) > Number(callTimeoutMs) * 3 && team.length > 0) continue;
+          const p = provider(m.id), c = counts.get(p) || 0;
+          if (c >= capPerProv) continue;
+          counts.set(p, c + 1);
+          team.push(m);
+        }
+      }
+    } else {
+      team = eligible.slice(0, Math.max(1, Number(n) || 99));
     }
-    const team = eligible.slice(0, Math.max(1, Number(n) || 99));
     if (!team.length) return { ok:false, reason:'COMMITTEE_NO_HEALTHY_MEMBER', votes:[] };
     // R2544.150: prompt may be a function of the member id (KEŞİF: every model its own role and its own record -> no herd)
     const promptOf = m => { if (typeof prompt !== 'function') return prompt; try { return String(prompt(m.id)); } catch { return ''; } };
-    const r1 = await Promise.all(team.map(m => ask(m, system, promptOf(m), validate, parse, Number(callTimeoutMs) > 0 ? Number(callTimeoutMs) : Math.max(timeoutMs, Number(m?.timeoutMs) || 0), true, true)));
+    const tmo = fastBounded ? Number(callTimeoutMs) : null;
+    // R303: in fastBounded advisory polls, timeouts stay soft (QUICK_TIMEOUT) while 429/404/503 bench immediately; KEŞİF keeps noHealth=true.
+    const tasks = team.map(m => ask(m, system, promptOf(m), validate, parse, tmo || Math.max(timeoutMs, Number(m?.timeoutMs) || 0), true, !fastBounded));
+    let r1;
+    if (fastBounded && tasks.length >= 3) {
+      const quorum = Math.min(3, Math.floor(tasks.length / 2) + 1);
+      const tStart = clock();
+      r1 = await new Promise(resolve => {
+        const out = new Array(tasks.length).fill(null);
+        let done = 0, okCnt = 0, settled = false;
+        tasks.forEach((p, idx) => p.then(res => {
+          out[idx] = res;
+          done++;
+          if (res?.ok) okCnt++;
+          if (!settled && (okCnt >= quorum || done === tasks.length)) {
+            settled = true;
+            resolve(out.map((v, j) => v || { member:team[j].id, model:null, ok:false, vote:null, ms:clock() - tStart, error:'EARLY_QUORUM_NOT_WAITED', pending:true }));
+          }
+        }));
+      });
+      Promise.allSettled(tasks).then(() => { try { save(); } catch {} });
+    } else {
+      r1 = await Promise.all(tasks);
+      if (fastBounded) save();
+    }
     return { ok:r1.some(x => x.ok), votes:r1, rounds:1, voters:r1.filter(x => x.ok).length, asked:team.length, version:COMMITTEE_VERSION };
   }
   // R2544.174 (13.11 gece: masa ÇIK kararı 3,5-4 dk sürdü - PLAY 06:37->06:41, JCT 06:55->06:59 - birinci tur EN YAVAŞ modeli, ikinci tur yine en

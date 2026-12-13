@@ -16,7 +16,7 @@ const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider'); // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.302-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.303-SPARTACUS';
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -220,12 +220,16 @@ function executionContextEvidence(lot,frames,micro,now,opts={}) {
   const atrPct=atr>0&&last?.close>0?atr/last.close*100:null;
   const spread=finite(micro?.l2?.spreadBps),ratio=w=>{
     const window=micro?.flow?.[w],raw=window?.buyRatio;
+    if(window?.valid===false)return null;
     const cvd=micro?.flow?.cvd,age=Number.isFinite(cvd?.asOf)?now-cvd.asOf:null;
     if(cvd && (age===null||age<0||age>5000||!(window?.trades>0)||!(window.coverageMs>=(w==='window30s'?24000:96000))))return null;
     const n=Number.isFinite(raw)&&micro?.available!==false?raw:null;return n!==null&&n>=0&&n<=1?n:null;
   },b30=ratio('window30s'),b120=ratio('window120s');
   const windowConflict=b30===null||b120===null?null:(b30-.5)*(b120-.5)<0;
   const forming=observed?.forming;
+  const formingInBar=Boolean(forming&&forming.openTime<=now&&now<=forming.closeTime);
+  const formingObsFresh=!future&&observedAt!==null&&(now-observedAt)<=5000;
+  const forming1mState=future?'FUTURE':!forming?'MISSING':!formingInBar?'OUTSIDE_BAR_WINDOW':!formingObsFresh?'STALE_OBSERVATION':'CURRENT';
   const omitCandles=opts?.omitCandles===true;
   const form1m=compute1mFormationAndSweep(current?candles:[], lot?.side);
   const mmEvidence=computeMmTrapAndConsensus({
@@ -242,7 +246,8 @@ function executionContextEvidence(lot,frames,micro,now,opts={}) {
       lastClosedAt:last?.closeTime??null,expectedClosedAt:expected,
       ...(omitCandles?{candleCount:candles.length,candleSha256:crypto.createHash('sha256').update(JSON.stringify(candles)).digest('hex'),candlesSharedRef:'executionContexts[0]',candlePath:'closed1m.candles'}:{candles}),
       structure:candles.length>=20&&!future?engine.structure(candles,'1m'):null},
-    forming1m:!future&&forming&&forming.openTime<=now&&now<=forming.closeTime?forming:null,
+    forming1m:formingInBar&&formingObsFresh?forming:null,
+    forming1mState,
     noise:{atr14Pct:atrPct,spreadBps:spread,spreadToAtr:atrPct>0&&spread!==null?spread/(atrPct*100):null,
       semantics:'MEASUREMENTS_NOT_STABILITY_OR_PARTICIPANT_INTENT_PROOF'},
     flow:{buyRatio30s:b30,buyRatio120s:b120,windowConflict},
@@ -285,18 +290,130 @@ function commanderEntryContext({cand,jev,evidence}){
     kartalGoz:evidence?.kartalGoz??null,
     instrument:evidence?.instrument??null,sepetAjan:cand?.sepetAjan??null};
 }
-function managementMicroContext(m,now){
-  const available=m?.available===true,asOf=Number.isFinite(m?.asOf)?m.asOf:null;
-  return {available,source:m?.source??null,asOf,ageMs:asOf!==null&&now>=asOf?now-asOf:null,
-    reason:available?null:(m?.reason||m?.note||'MICRO_OBSERVATION_UNAVAILABLE'),
+function normalizeMicroWindow(w,ms,now,cvdAsOf,identityOk,quoteOk){
+  if(!w)return null;
+  const rawBuy=finite(w.rawBuyRatio??w.buyRatio),rawSell=finite(w.rawSellRatio??w.sellRatio);
+  const trades=finite(w.trades),cov=finite(w.coverageMs);
+  const tradeAt=finite(w.tradeAt??cvdAsOf);
+  const hasClock=tradeAt!==null||cov!==null||w.valid!==undefined;
+  if(!hasClock)return w;
+  const tradeAgeMs=tradeAt!==null&&now>=tradeAt?now-tradeAt:null;
+  const ageOk=tradeAgeMs!==null&&tradeAgeMs<=5000;
+  const covOk=cov!==null&&cov>=ms*0.8&&cov<=ms;
+  const valid=Boolean(w.valid!==false&&identityOk&&quoteOk&&trades!==null&&trades>0&&rawBuy!==null&&rawBuy>=0&&rawBuy<=1&&ageOk&&covOk);
+  const reason=valid?null:(!identityOk?'SYMBOL_MISMATCH':!quoteOk?'QUOTE_STALE':!(trades>0)?'NO_TRADES':!ageOk?'STALE_LAST_TRADE':'INSUFFICIENT_COVERAGE');
+  return {
+    ...w,
+    valid,
+    interpretation:valid?'VALID':'UNKNOWN',
+    reason,
+    tradeAt,
+    tradeAgeMs,
+    coverageMs:cov,
+    rawBuyRatio:rawBuy,
+    rawSellRatio:rawSell,
+    buyRatio:valid?rawBuy:null,
+    sellRatio:valid?rawSell:null
+  };
+}
+function normalizeCommanderTakerFlow(tradeFlow,sym,packedAt,quoteOk=true,clockLeadMs=0){
+  const fetchedAt=finite(tradeFlow?.fetchedAt??tradeFlow?.asOf);
+  const fetchAgeMs=fetchedAt!==null&&packedAt>=fetchedAt?packedAt-fetchedAt:null;
+  const identityOk=!tradeFlow?.symbol||tradeFlow.symbol===sym;
+  if(!tradeFlow?.available||!identityOk||fetchAgeMs===null||fetchAgeMs>8000){
+    return {
+      available:false,
+      rawAvailable:Boolean(tradeFlow?.available),
+      interpretation:'UNKNOWN',
+      symbol:tradeFlow?.symbol??sym??null,
+      source:tradeFlow?.source??null,
+      asOf:tradeFlow?.asOf??null,
+      fetchedAt,
+      fetchAgeMs,
+      lastTradeAt:finite(tradeFlow?.lastTradeAt),
+      lastTradeAgeMs:null,
+      ageMs:fetchAgeMs,
+      quoteVerified:Boolean(quoteOk),
+      conflictingWindows:null,
+      reason:!identityOk?'SYMBOL_MISMATCH':(tradeFlow?.reason??'NO_CURRENT_TAKER_FLOW')
+    };
+  }
+  const lead=Number.isFinite(clockLeadMs)&&clockLeadMs>0?Math.min(5000,clockLeadMs):0;
+  const refNow=packedAt-lead;
+  const lastTradeAt=finite(tradeFlow.lastTradeAt);
+  const strictMetadata=tradeFlow.lastTradeAt!==undefined||tradeFlow.flowValid!==undefined
+    ||tradeFlow.windows?.['30s']?.coverageMs!==undefined||tradeFlow.windows?.['120s']?.coverageMs!==undefined;
+  const lastTradeAgeMs=lastTradeAt!==null&&lastTradeAt<=packedAt+2000
+    ? Math.max(0,(lastTradeAt<=refNow?refNow:packedAt)-lastTradeAt)
+    : null;
+  const normWin=(k,ms)=>{
+    const w=tradeFlow.windows?.[k];
+    if(!w)return null;
+    const rawBuyPct=finite(w.rawBuyPct??w.buyPct);
+    const trades=finite(w.trades);
+    const cov=finite(w.coverageMs);
+    if(!strictMetadata){
+      const ok=Boolean(quoteOk&&trades>0&&rawBuyPct!==null);
+      return {...w,valid:ok,interpretation:ok?'VALID':'UNKNOWN',rawBuyPct,buyPct:ok?rawBuyPct:null};
+    }
+    const ageOk=lastTradeAgeMs!==null&&lastTradeAgeMs<=5000;
+    const covOk=cov!==null&&cov>=ms*0.8&&cov<=ms;
+    const valid=Boolean(quoteOk&&trades!==null&&trades>0&&rawBuyPct!==null&&rawBuyPct>=0&&rawBuyPct<=100&&ageOk&&covOk);
+    const reason=valid?null:(!quoteOk?'QUOTE_STALE':!(trades>0)?'NO_TRADES':(!ageOk&&!covOk?'STALE_LAST_TRADE_AND_PARTIAL_COVERAGE':(!ageOk?'STALE_LAST_TRADE':'INSUFFICIENT_COVERAGE')));
+    return {
+      ...w,
+      valid,
+      interpretation:valid?'VALID':'UNKNOWN',
+      reason,
+      coverageMs:cov,
+      lastTradeAt,
+      lastTradeAgeMs,
+      rawBuyPct,
+      buyPct:valid?rawBuyPct:null,
+      buyRatio:valid?(finite(w.rawBuyRatio??w.buyRatio)??r4(rawBuyPct/100)):null
+    };
+  };
+  const windows={'30s':normWin('30s',30000),'120s':normWin('120s',120000)};
+  const flowValid=Boolean(windows['30s']?.valid||windows['120s']?.valid);
+  const conflictingWindows=windows['30s']?.valid&&windows['120s']?.valid
+    ? windows['30s'].deltaQuote*windows['120s'].deltaQuote<0
+    : null;
+  return {
+    ...tradeFlow,
+    available:flowValid,
+    rawAvailable:true,
+    flowValid,
+    interpretation:flowValid?'VALID_FLOW':'UNKNOWN',
+    symbol:sym,
+    fetchedAt,
+    fetchAgeMs,
+    lastTradeAt,
+    lastTradeAgeMs,
+    ageMs:lastTradeAgeMs??fetchAgeMs,
+    quoteVerified:Boolean(quoteOk),
+    conflictingWindows,
+    ...(flowValid?{}:{reason:tradeFlow.reason||windows['30s']?.reason||windows['120s']?.reason||'STALE_OR_PARTIAL_TRADE_WINDOW'}),
+    windows
+  };
+}
+function managementMicroContext(m,now,expectedSym=null,quoteVerified=null){
+  const identityOk=!m?.symbol||!expectedSym||m.symbol===expectedSym;
+  const available=m?.available===true&&identityOk,asOf=Number.isFinite(m?.asOf)?m.asOf:null;
+  const bookAt=finite(m?.bookAsOf??m?.depthAsOf??asOf);
+  const quoteOk=quoteVerified!==null?Boolean(quoteVerified):(bookAt===null?available:(now>=bookAt&&now-bookAt<=5000));
+  const cvdAsOf=finite(m?.cvdAsOf);
+  const cvdAgeMs=cvdAsOf!==null&&now>=cvdAsOf?now-cvdAsOf:(finite(m?.cvdAgeMs));
+  return {available,symbol:m?.symbol??expectedSym??null,source:m?.source??null,asOf,ageMs:asOf!==null&&now>=asOf?now-asOf:null,
+    reason:available?null:(!identityOk?'SYMBOL_MISMATCH':(m?.reason||m?.note||'MICRO_OBSERVATION_UNAVAILABLE')),
     state:m?.state??null,trapReason:m?.trapReason??null,
     preEntry:m?.preEntry??null,possibleLiquidityPulls:m?.possibleLiquidityPulls??null,replenishment:m?.replenishment??null,
     wallPressure:m?.wallPressure??null,micropriceBps:m?.micropriceBps??null,liqCascade:m?.liqCascade??null,
     semantics:m?.semantics??'PUBLIC_MARKET_OBSERVATIONS_NOT_PARTICIPANT_IDENTITY',
-    flow:{cvd:{quote:m?.cvdQuote120s??null,trades:m?.cvdTrades120s??null,asOf:m?.cvdAsOf??null,
-      ageMs:m?.cvdAgeMs??null,coverageMs:m?.cvdCoverageMs??null,complete:m?.cvdComplete??null},
-      window30s:m?.flow30s??null,window120s:m?.flow120s??null},
-    l2:{available:!!m?.localL2,summary:m?.localL2??null,depthUsd:m?.l2DepthUsd??null,
+    flow:{cvd:{quote:m?.cvdQuote120s??null,trades:m?.cvdTrades120s??null,asOf:cvdAsOf,
+      ageMs:cvdAgeMs,coverageMs:m?.cvdCoverageMs??null,complete:m?.cvdComplete??null},
+      window30s:normalizeMicroWindow(m?.flow30s,30000,now,cvdAsOf,identityOk,quoteOk),
+      window120s:normalizeMicroWindow(m?.flow120s,120000,now,cvdAsOf,identityOk,quoteOk)},
+    l2:{available:!!m?.localL2&&identityOk,summary:identityOk?(m?.localL2??null):null,depthUsd:identityOk?(m?.l2DepthUsd??null):null,
       depthAsOf:m?.depthAsOf??null,spreadBps:m?.spreadBps??null,imbalance:m?.depth20Imbalance??null,
       absorption:m?.absorption??null,bidWalls:m?.bidWalls??null,askWalls:m?.askWalls??null}};
 }
@@ -4542,6 +4659,11 @@ function createSpartacus({
       }
       const now = clock();
       const openLots=[...lots.values()].filter(stillOpen);
+      if (openLots.length && typeof warmSymbol === 'function') {
+        const openSyms = openLots.map(x => x.sym);
+        try { warmSymbol(null, { batchSymbols: openSyms, l2Symbols: openSyms, protectedSymbols: [...new Set([...openSyms, ...lastUniverse.slice(0, 16).map(u => u.sym)])] }); } catch {}
+        for (const l of openLots) { try { warmSymbol(l.sym, { localL2: true, position: true }); } catch {} }
+      }
       await Promise.all(openLots.map(refreshQuote));
       for (const l of openLots) {
         if(!stillOpen(l)||!currentPositionPrice(l,clock()))continue;
@@ -4610,10 +4732,10 @@ function createSpartacus({
           const framesByLot = new Map();
           for (const l of due) l.lastJevAttemptAt = clock();
           const openList = await Promise.all(due.map(async l => {
-            let chartPulse = null, microContext=managementMicroContext(null,clock());
+            let chartPulse = null, mLiveRaw = null, microContext=managementMicroContext(null,clock(),l.sym,false);
             if (typeof fetchFrames === 'function') {
               try {
-                const fr = await fetchFrames(l.sym);
+                const fr = await fetchFrames(l.sym, { fresh: true });
                 const k1 = normCandles(fr?.['1m']), k5 = normCandles(fr?.['5m']), k15 = normCandles(fr?.['15m']);
                 const k30 = normCandles(fr?.['30m']), k1h = normCandles(fr?.['1h']), k4h = normCandles(fr?.['4h']);
                 let rt = lotRuntime.get(l.id);
@@ -4635,8 +4757,8 @@ function createSpartacus({
                   const s = summarizeHigherFramePulse(st);
                   if (s) higherPulse[tf] = s;
                 }
-                const mLive = typeof microstructureOf === 'function' ? await Promise.resolve(microstructureOf(l.sym, l.side, recentDeriv(l.sym,clock()))).catch(() => ({available:false,reason:'MICRO_OBSERVATION_FAILED'})) : {available:false,reason:'MICRO_PROVIDER_UNAVAILABLE'};
-                microContext=managementMicroContext(mLive,clock());
+                mLiveRaw = typeof microstructureOf === 'function' ? await Promise.resolve(microstructureOf(l.sym, l.side, recentDeriv(l.sym,clock()))).catch(() => ({available:false,reason:'MICRO_OBSERVATION_FAILED'})) : {available:false,reason:'MICRO_PROVIDER_UNAVAILABLE'};
+                microContext=managementMicroContext(mLiveRaw,clock(),l.sym,true);
                 framesByLot.set(l.id, fr);reviewFrames.set(l,fr);
                 const mapPat = (st, tf) => (Array.isArray(st?.patterns) ? st.patterns : []).slice(0, 4).map(p => ({ tf, name: p.type ?? p.name ?? null, side: p.side ?? null, status: p.status ?? null }));
                 chartPulse = {
@@ -4651,11 +4773,12 @@ function createSpartacus({
                   rsi15: a15?.rsi14 ?? null,
                   levels:{buySideLiquidity:a15?.buySideLiquidity??null,sellSideLiquidity:a15?.sellSideLiquidity??null,
                     fvg:(a15?.recentFairValueGaps||[]).slice(-3),swingStructure:a15?.swingStructure??null},
-                  microState: mLive?.state || null, cvd120s: mLive?.cvdQuote120s ?? null
+                  microState: mLiveRaw?.state || null, cvd120s: mLiveRaw?.cvdQuote120s ?? null
                 };
               } catch {}
             }
             await refreshQuote(l);
+            if (mLiveRaw) microContext = managementMicroContext(mLiveRaw, clock(), l.sym, Boolean(currentPositionPrice(l, clock())));
             const lotSnapNow = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(l.sym) : null;
             const pgPos = computeAdaptiveProfitGuard({
               lot: l,
@@ -5074,8 +5197,18 @@ function createSpartacus({
       : null;
     if (typeof warmSymbol === 'function') { try { warmSymbol(sym, { localL2: true, activeCandidate: true, top3Arena }); } catch {} }
     if (typeof goxelCheck === 'function') telemetry.goxelChecks++;
-    let [gx, context, research, symbolInfo] = await Promise.all([
-      available(goxelCheck, sym), available(commanderMarket, sym), available(commanderResearch, sym),available(symInfo,sym)
+    const shouldAskCommittee = Boolean(policy.committeeEnabled && (!top3Arena || provisional.length > 0) && typeof committeeVote === 'function');
+    const committeeStartAt = clock();
+    let committeeMs = 0;
+    const earlyMicroForComm = shouldAskCommittee && typeof streamSnapshotOf === 'function' ? streamSnapshotOf(sym) : null;
+    const committeePromise = shouldAskCommittee
+      ? (telemetry.committeeCalls++, available(committeeVote, {
+          sym, cand: { side:'BOTH', setup:'JEV_COMMANDER_15M', tier:uRow?.tier??null, rank:uRow?.rank??null, humanChart:ev.humanChart },
+          reviewPlans:provisional, gx:null, micro:earlyMicroForComm, liq, derivatives:deriv
+        }).then(res => { committeeMs = Math.max(0, clock() - committeeStartAt); return res; }))
+      : Promise.resolve(null);
+    let [gx, context, research, symbolInfo, committee] = await Promise.all([
+      available(goxelCheck, sym), available(commanderMarket, sym), available(commanderResearch, sym), available(symInfo, sym), committeePromise
     ]);
     const core15 = context?.coreFrames?.['15m'];
     if (context?.symbol !== sym || core15?.available !== true || core15.asOf !== closedAt || core15.closedCandle?.closeTime !== closedAt) {
@@ -5085,17 +5218,7 @@ function createSpartacus({
     }
     const derivativeFallback=deriv;
     deriv=commanderDerivatives(context,derivativeFallback,clock());
-    let committee = null;
-    const committeeStartAt = clock();
-    if (policy.committeeEnabled && (!top3Arena || provisional.length > 0) && typeof committeeVote === 'function') {
-      telemetry.committeeCalls++;
-      committee = await available(committeeVote, {
-        sym, cand: { side:'BOTH', setup:'JEV_COMMANDER_15M', humanChart:ev.humanChart },
-        reviewPlans:provisional, gx, micro:context?.microstructure ?? null, liq, derivatives:deriv
-      });
-      if (committee) lastCommittee = { at:clock(), sym, side:'BOTH', setup:'JEV_COMMANDER_15M', ...committee };
-    }
-    const committeeMs = Math.max(0, clock() - committeeStartAt);
+    if (committee) lastCommittee = { at:clock(), sym, side:'BOTH', setup:'JEV_COMMANDER_15M', ...committee };
     const fallbackLiqPx = book?.bid > 0 && book?.ask >= book.bid
       ? (book.bid + book.ask) / 2
       : (finite(core15?.close) ?? finite(ev?.humanChart?.fiboOte?.equilibrium));
@@ -5228,9 +5351,8 @@ function createSpartacus({
       timing.frames[tf]={observedAt:frames.observations[tf].observedAt,observationAgeMs:frame.ageMs,
         lastClosedAt:frame.asOf,expectedClosedAt:expectedFrameClose(tf,packedAt),closedStatus:'CURRENT'};
     }
-    const takerFlow=tradeFlow?.available&&Number.isFinite(tradeFlow.asOf)&&tradeFlow.asOf<=packedAt&&packedAt-tradeFlow.asOf<=8000
-      ? {...tradeFlow,ageMs:packedAt-tradeFlow.asOf}
-      : {available:false,source:tradeFlow?.source??null,asOf:tradeFlow?.asOf??null,reason:tradeFlow?.reason??'NO_CURRENT_TAKER_FLOW'};
+    const quoteVerifiedForFlow = commanderQuoteCurrent(liveBook, packedAt);
+    const takerFlow = normalizeCommanderTakerFlow(tradeFlow, sym, packedAt, quoteVerifiedForFlow, provenClockLead(timeSample, packedAt, performance.now()));
     const instrument=instrumentEvidence(symbolInfo?.instrument,sym,symbolInfo?.instrument?.asOf,packedAt);
     // R2544.284 (kullanıcı 09.12: "Top 3, Top 6 ve adaylar BTC'nin durumuna bakmaz"): BTC kıyası pakete girmez, hiçbir kapıda kullanılmaz
     const sepetAjan = sepetOpinion(sym);
@@ -5319,7 +5441,7 @@ function createSpartacus({
         side,setup,readout,structure15m,relativeVolume
       })),
       executionContexts:plans.map((plan,idx)=>{
-        const x=executionContextEvidence({...plan,sym},frames,managementMicroContext(plan.side==='LONG'?longFlow:shortFlow,packedAt),packedAt,{omitCandles:idx>0,kartalGoz:evidenceKartalGoz,higherTrends:chartNow?.trends,formations:ev?.humanChart?.formations});
+        const x=executionContextEvidence({...plan,sym},frames,managementMicroContext(plan.side==='LONG'?longFlow:shortFlow,packedAt,sym,quoteVerifiedForFlow),packedAt,{omitCandles:idx>0,kartalGoz:evidenceKartalGoz,higherTrends:chartNow?.trends,formations:ev?.humanChart?.formations});
         if(idx===0)firstClosed1m=x.closed1m;
         return {...x,localTest:levelEvidence(plan,chartNow,x,firstClosed1m)};
       }),
@@ -5839,8 +5961,11 @@ function createSpartacus({
         };
       });
       lastUniverse = uniRows;
-      // R2544.220: tüm aday evreni WebSocket emir defteri / aggTrade / forceOrder akışına önceden abone et
+      // R2544.220 / R303: tüm aday evreni tek toplu SUBSCRIBE ile izole radar akışına abone et; açık pozisyon ve radar sembollerini koru
       if (typeof warmSymbol === 'function') {
+        const validUniSyms = uniRows.map(u => u.sym).filter(s => /^[A-Z0-9]{1,28}USDT$/.test(s));
+        const openSyms = [...lots.values()].filter(stillOpen).map(l => l.sym);
+        try { warmSymbol(null, { batchSymbols: validUniSyms, l2Symbols: validUniSyms.slice(0, 6), protectedSymbols: [...new Set([...openSyms, ...validUniSyms])] }); } catch {}
         uniRows.forEach((u, idx) => { if (/^[A-Z0-9]{1,28}USDT$/.test(u.sym)) { try { warmSymbol(u.sym, { localL2: idx < 6, top3Arena: isTop3Row(u) }); } catch {} } });
       }
       const keepSyms = new Set(uniRows.map(u => u.sym));
@@ -5879,9 +6004,12 @@ function createSpartacus({
           quoteVolume:finite(list[idx]?.quoteVolume),l2DepthUsd:finite(snapMicro0?.l2DepthUsd),
           notional:cfg.marginQuote*cfg.leverage,cfg}):null;
         if(lc&&!lc.ok)return {idx,lc};
+        const alreadyReviewed15m=useCommander&&!isTop3Row(uniRows[idx])&&reviewedCandles.get(sym)===closeNow;
+        const cachedChart=alreadyReviewed15m?chartsBySym.get(sym):null;
+        const canReuseReviewedFrames=Boolean(cachedChart?.frames&&cachedChart.closed5mAt===expectedFrameClose('5m',symbolStartedAt));
         const [frames,derivEarly]=await Promise.all([
-          fetchFrames(sym).catch(()=>null),
-          cfg.commanderScan||idx<6?getDerivCached(sym):Promise.resolve(derivCache.get(sym)?.val||null)
+          canReuseReviewedFrames?Promise.resolve(cachedChart.frames):fetchFrames(sym).catch(()=>null),
+          (!alreadyReviewed15m&&(cfg.commanderScan||idx<6))?getDerivCached(sym):Promise.resolve(derivCache.get(sym)?.val||null)
         ]);
         return {idx,symbolStartedAt,book,snapMicro0,lc,frames,derivEarly,framesReadyAt:clock()};
       };
@@ -5942,6 +6070,10 @@ function createSpartacus({
           uRow.skipReason = ev.skipReason || ev.reason || null;
           if (ev?.humanChart) {
             const top3Cand = isTop3Row(uRow);
+            if (!top3Cand && reviewedCandles.get(sym) === closeNow) {
+              uRow.skipReason = 'JEV_INCELENDI';
+              continue;
+            }
             let arenaSigForCand = null;
             if (top3Cand && top3ArenaState.lastTickAt !== null) {
               const liveSnap = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(sym) : null;
@@ -6267,6 +6399,11 @@ function createSpartacus({
 
       const top3Rows = lastUniverse.filter(isTop3Row).slice(0, 3);
       if (typeof warmSymbol === 'function') {
+        const allRadarSyms = lastUniverse.map(u => u.sym).filter(s => /^[A-Z0-9]{1,28}USDT$/.test(s));
+        const openSyms = [...lots.values()].filter(stillOpen).map(l => l.sym);
+        if (allRadarSyms.length) {
+          try { warmSymbol(null, { batchSymbols: allRadarSyms, protectedSymbols: [...new Set([...openSyms, ...allRadarSyms])] }); } catch {}
+        }
         for (const u of top3Rows) { try { warmSymbol(u.sym, { localL2: true, activeCandidate: true, top3Arena: true }); } catch {} }
       }
 
@@ -6360,6 +6497,7 @@ function createSpartacus({
           .slice(0, 3);
         for (const { u, snapE } of extraPool) {
           if (dispatched || hasOpen(u.sym) || symbolBusy(u.sym)) continue;
+          if (typeof warmSymbol === 'function') { try { warmSymbol(u.sym, { localL2: true, activeCandidate: true, top3Arena: true }); } catch {} }
           const pulseRow = extraRadarRow(u);
           const preSig = evaluateTop3ArenaSignal({ sym: u.sym, uRow: pulseRow, snap: snapE, deriv: derivCache.get(u.sym)?.val || null, frames: chartsBySym.get(u.sym)?.frames || null, cfg, now });
           if (!preSig.triggered || preSig.score < 76) continue;
@@ -6532,7 +6670,7 @@ function createSpartacus({
   };
 }
 
-module.exports = { provenClockLead, levelEvidence, reviewEvent, acceptPositionQuote, stopCostEvidence, filledEntryRisk, correctLessonRisk, createShadowAndRegretStore, GERI_CEKILME, geriCekilmeFiyati, geriCekilmeVaryantlari, ERKEN_IPTAL, erkenIptalGerekli, erkenIptalSonuc, JEV_POSITION_REVIEW, evaluateFastManageTrigger, jevPositionReviewDue, compute1mFormationAndSweep, computeMmTrapAndConsensus, spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
+module.exports = { provenClockLead, levelEvidence, normalizeCommanderTakerFlow, reviewEvent, acceptPositionQuote, stopCostEvidence, filledEntryRisk, correctLessonRisk, createShadowAndRegretStore, GERI_CEKILME, geriCekilmeFiyati, geriCekilmeVaryantlari, ERKEN_IPTAL, erkenIptalGerekli, erkenIptalSonuc, JEV_POSITION_REVIEW, evaluateFastManageTrigger, jevPositionReviewDue, compute1mFormationAndSweep, computeMmTrapAndConsensus, spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
   parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext, shortFramePacket, arenaReviewSignal,
   commanderChartNow, buildCommanderPlans, buildTop3ArenaPlans, computeTop3MaxSafeLeverage, top3FloorLeverage, TOP3_LEV_FLOOR, detectTop3DistributionRegime, evaluateTop3ArenaSignal, isVerifiedFreshArenaTrigger, scoreCommanderOpportunity, enrichCommanderGoxel,
   scoreEarlyTop3Ignition, scoreInstantVolatility, detectPredatorCounterTrap, computeVolatilePulseKinematics, computeMicropriceSignal, computePositioningTrapMatrix, computeInstitutionalFootprint, computeThesisGuard, computeAdaptiveProfitGuard, evaluateSettlementAndRolloverRegime, createLiveTop3Feed, createShadowAndRegretStore,
