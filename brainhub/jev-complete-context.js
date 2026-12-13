@@ -98,7 +98,7 @@ function validateSharedFrames(record){
   const sides=Object.keys(record.executablePlans||{});
   if(sides.length!==list.length||new Set(list.map(c=>c?.side)).size!==list.length)return false;
   for(const [i,ctx] of list.entries()){
-    if(!ctx||!sides.includes(ctx.side))return false;
+    if(!ctx||!sides.includes(ctx.side)||ctx.symbol!==list[0].symbol||(record.symbol&&ctx.symbol!==record.symbol))return false;
     for(const key of ['1m','3m','5m']){
       const select=x=>key==='1m'?x.closed1m:x.timeframes?.[key];
       const base=select(list[0]),row=select(ctx);
@@ -108,7 +108,7 @@ function validateSharedFrames(record){
         if((base.candles.at(-1)?.closeTime??null)!==base.lastClosedAt)return false;
         if(base.candles.some((c,j,a)=>!Number.isFinite(c.closeTime)||(j&&c.closeTime<=a[j-1].closeTime)))return false;
       }else if(row.candles||row.candlesSharedRef!=='executionContexts[0]'||row.candlePath!==path||
-        row.candleCount!==base.candles.length||row.lastClosedAt!==base.lastClosedAt||row.status!==base.status)return false;
+        row.candleSha256!==hash(base.candles)||row.candleCount!==base.candles.length||row.lastClosedAt!==base.lastClosedAt||row.status!==base.status)return false;
     }
   }
   return true;

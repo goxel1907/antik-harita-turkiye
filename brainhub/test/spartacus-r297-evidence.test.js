@@ -64,12 +64,12 @@ test('partial 15s flow alone cannot produce burst, aligned depth or squeeze',()=
 });
 test('dual plan binds both directions and each shared array after transport',()=>{
   const {validateSharedFrames:valid,prepareCompleteDecisionRequest:prep}=require('../jev-complete-context');
-  const frame=(tf,shared)=>({lastClosedAt:now,status:'CURRENT',...(shared?{candleCount:1,candlesSharedRef:'executionContexts[0]',candlePath:tf==='1m'?'closed1m.candles':'timeframes.'+tf+'.candles'}:{candles:[{closeTime:now}]})});
+  const frame=(tf,shared)=>({lastClosedAt:now,status:'CURRENT',...(shared?{candleCount:1,candleSha256:require('node:crypto').createHash('sha256').update(JSON.stringify([{closeTime:now}])).digest('hex'),candlesSharedRef:'executionContexts[0]',candlePath:tf==='1m'?'closed1m.candles':'timeframes.'+tf+'.candles'}:{candles:[{closeTime:now}]})});
   const record={executablePlans:{LONG:{},SHORT:{}},evidence:{executionContexts:['LONG','SHORT'].map((side,i)=>({side,closed1m:frame('1m',i),timeframes:{'3m':frame('3m',i),'5m':frame('5m',i)}}))}};
   const body={state:{record},questions:{}};
   assert.equal(valid(record),true);
   assert.equal(prep(body,{targetBytes:1}).ok,true);
-  for(const change of [a=>a.pop(),a=>a[1].side='LONG',a=>a[1].timeframes['3m'].candlePath='timeframes.5m.candles',a=>a[0].closed1m.candles[0].closeTime--,a=>a[1].closed1m.candleCount++,a=>delete a[1].timeframes['5m']]){
+  for(const change of [a=>a.pop(),a=>a[1].symbol='OTHER',a=>a[0].closed1m.candles[0].high=777,a=>a[1].side='LONG',a=>a[1].timeframes['3m'].candlePath='timeframes.5m.candles',a=>a[0].closed1m.candles[0].closeTime--,a=>a[1].closed1m.candleCount++,a=>delete a[1].timeframes['5m']]){
     const r=structuredClone(record);change(r.evidence.executionContexts);
     assert.equal(valid(r),false);assert.equal(prep({state:{record:r},questions:{}}).diagnostics.blockReason,'JEV_SHARED_FRAME_MISMATCH');
   }
@@ -81,4 +81,29 @@ test('legacy quotes without provider clock can be replaced once, stale L2 cannot
     const snap={localL2:{available:true,sequenceHealthy:true,ageMs,liquidityPull:{side:'BID'}}};
     assert.equal(sp.evaluateFastManageTrigger(l,{now,snap}).urgent,ageMs===100);
   }
+});
+test('one rejected local exit never repeats on an identical quote but a new observation allows retry',async()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'r297-exit-'));
+  sp.writeConfig(root,{enabled:false,test:true,live:false,jevEnabled:false});
+  let t=now,at=t,seq=1,orders=0;
+  const api=sp.createSpartacus({root,dataDir:path.join(root,'data'),clock:()=>t,autoTimers:false,testMode:()=>true,armed:()=>false,
+    streamSnapshotOf:()=>({symbol:'JOEUSDT',available:true,asOf:t,cvdAsOf:t,bookAsOf:at,bookReceivedAt:at,bookUpdateId:seq,bid:.02149,ask:.02150}),
+    transport:{async placeRunnerStop(){},async _fetchJson(verb,route){if(verb==='POST'&&route.endsWith('/order'))orders++;throw Error('TEST_REJECTION')}}});
+  const l={id:'spfixture',status:'OPEN',mode:'TEST',sym:'JOEUSDT',side:'LONG',entryPrice:.02181,slPct:.012,stopPx:.02154,stopAlgoId:100,openedAt:t-10000,qty:23383,origQty:23383};
+  api._test.lots.set(l.id,l);
+  await api.top3ArenaTick();assert.equal(orders,1);
+  for(const ms of [1000,2600,10374]){t=now+ms;await api.top3ArenaTick();}
+  assert.equal(orders,1);assert.equal(l.quoteEvidence.samples,1);assert.equal(l.status,'OPEN');
+  at=t;seq++;await api.top3ArenaTick();assert.equal(orders,2);
+  assert.equal(l.stopAlgoId,100);
+});
+test('generated dual contexts match transmitted candles, foreign symbol blocks the request',()=>{
+  const {prepareCompleteDecisionRequest:prep}=require('../jev-complete-context');
+  const symbol='JOEUSDT',frames=Object.fromEntries(['1m','3m','5m'].map(tf=>[tf,[{open:2,high:3,low:1,close:2,volume:7,closeTime:now-10000}]]));
+  const executionContexts=['LONG','SHORT'].map((side,i)=>sp.executionContextEvidence({sym:symbol,side},frames,null,now,{omitCandles:i>0}));
+  const record={symbol,executablePlans:{LONG:{},SHORT:{}},evidence:{executionContexts}};
+  assert.ok(executionContexts[0].closed1m.candles.length);
+  assert.equal(prep({state:{record},questions:{}},{targetBytes:1}).ok,true);
+  record.symbol='IDOLUSDT';
+  assert.equal(prep({state:{record},questions:{}}).diagnostics.blockReason,'JEV_SHARED_FRAME_MISMATCH');
 });

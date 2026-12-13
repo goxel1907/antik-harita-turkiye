@@ -49,7 +49,7 @@ function shortFrameEvidence(frames,tf,now,omitCandles=false) {
   return {observedAt:at,observationAgeMs:at!==null&&!future?now-at:null,
     status:future?'FUTURE':!last?'MISSING':last.closeTime===expected?'CURRENT':'STALE',
     lastClosedAt:last?.closeTime??null,expectedClosedAt:expected,
-    ...(omitCandles?{candleCount:candles.length,candlesSharedRef:'executionContexts[0]',candlePath:'timeframes.'+tf+'.candles'}:{candles}),
+    ...(omitCandles?{candleCount:candles.length,candleSha256:crypto.createHash('sha256').update(JSON.stringify(candles)).digest('hex'),candlesSharedRef:'executionContexts[0]',candlePath:'timeframes.'+tf+'.candles'}:{candles}),
     structure:candles.length>=20&&!future?engine.structure(candles,tf):null,
     forming:!future&&forming&&forming.openTime<=now&&now<=forming.closeTime?forming:null};
 }
@@ -233,14 +233,14 @@ function executionContextEvidence(lot,frames,micro,now,opts={}) {
     higherTrends: opts?.higherTrends || null, formations: opts?.formations || null,
     b30, b120, windowConflict
   });
-  return {version:'SP_EXECUTION_EVIDENCE_V1',side:lot.side,advisoryOnly:true,...identity,
+  return {version:'SP_EXECUTION_EVIDENCE_V1',symbol:lot.sym??null,side:lot.side,advisoryOnly:true,...identity,
     source:'SUPPLIED_BINANCE_FRAMES_AND_MICROSTRUCTURE',observedAt,
     observationAgeMs:observedAt!==null&&!future?now-observedAt:null,
     observationState:future?'FUTURE':observedAt===null?'UNKNOWN':'OBSERVED',
     timeframes:{'3m':shortFrameEvidence(frames,'3m',now,omitCandles),'5m':shortFrameEvidence(frames,'5m',now,omitCandles)},
     closed1m:{available:!!last&&!future,status:future?'FUTURE':!last?'MISSING':current?'CURRENT':'STALE',
       lastClosedAt:last?.closeTime??null,expectedClosedAt:expected,
-      ...(omitCandles?{candleCount:candles.length,candlesSharedRef:'executionContexts[0]',candlePath:'closed1m.candles'}:{candles}),
+      ...(omitCandles?{candleCount:candles.length,candleSha256:crypto.createHash('sha256').update(JSON.stringify(candles)).digest('hex'),candlesSharedRef:'executionContexts[0]',candlePath:'closed1m.candles'}:{candles}),
       structure:candles.length>=20&&!future?engine.structure(candles,'1m'):null},
     forming1m:!future&&forming&&forming.openTime<=now&&now<=forming.closeTime?forming:null,
     noise:{atr14Pct:atrPct,spreadBps:spread,spreadToAtr:atrPct>0&&spread!==null?spread/(atrPct*100):null,
@@ -2807,7 +2807,7 @@ function stopCostEvidence(l,exit,qty){
   if(!(ep>0&&first>0&&initial>0))return null;
   const stop=l.stopPx??first,sign=l.side==='LONG'?1:-1;
   const n=x=>Math.round(x*1e8)/1e8;
-  return {version:1,stopRiskUsd:n(Math.abs(ep-first)*initial),plannedRiskUsd:n(ep*initial*l.slPct),
+  return {version:1,stopRiskUsd:n(Math.abs(ep-first)*initial),plannedRiskUsd:n(ep*initial*(l.plannedSlPct??l.slPct)),
     finalStop:stop,adverseFillUsd:exit>0&&qty>0?n((stop-exit)*qty*sign):null};
 }
 function filledEntryRisk(lot) {
@@ -3668,7 +3668,7 @@ function createSpartacus({
       oiDelta5m: derivatives?.oi?.delta5mPct ?? null, fundingPct: derivatives?.funding?.ratePct ?? null,
       ...(pending ? {entryClientOrderId:pending.clientOrderId,jevTraceId:jev?.entryTrace?.requestId??null} : {}),
       stopAlgoId: stop.ok ? stop.algoId : null, tickSize: f.tickSize, lotStep: f.lotStep, minQty: f.minQty,
-      hedge: hm, leverage: lev, marginQuote: marginQuote, slPct: slPctEff, tpPct: absTarget !== null ? Math.abs(absTarget - ep) / ep : cand.targetPct,
+      hedge: hm, leverage: lev, marginQuote: marginQuote, plannedSlPct:cand.stopPct, slPct: slPctEff, tpPct: absTarget !== null ? Math.abs(absTarget - ep) / ep : cand.targetPct,
       fillType, openedAt: clock(), bestPx: ep, bestPct: 0, worstPct: 0, curPx: ep, curPct: 0,
       stopPhase: 'KORUMA', stopMoves: 0, partialDone: false, lastMoveAt: 0,
       stopHistory: [], jevManageLog: [],
@@ -3949,6 +3949,14 @@ function createSpartacus({
 
   async function closeLot(l, why) {
     if (!l || l.status !== 'OPEN') return { ok: false, reason: 'SPARTACUS_ALREADY_CLOSING' };
+    // Consume a local stop signal once, even if the transport throws. New book data re-arms it.
+    if(why==='STOP'||why==='ERKEN_IPTAL'){
+      if(!currentPositionPrice(l,clock()))return {ok:false,reason:'LOCAL_EXIT_STALE_QUOTE'};
+      const quote=l.quoteEvidence?.last;
+      const key=l.priceAt+'@'+(quote?.updateId??'');
+      if(l.localExitQuoteKey===key)return {ok:false,reason:'LOCAL_EXIT_ALREADY_ATTEMPTED'};
+      l.localExitQuoteKey=key;
+    }
     l.status = 'CLOSING'; l.lastTry = clock();
     let gone = false, err = null;
     try {
@@ -4003,7 +4011,8 @@ function createSpartacus({
         &&(!algo.symbol||algo.symbol===l.sym)&&Number(algo.actualOrderId)>0
         &&exitFills.some(f=>f.orderId!=null&&String(f.orderId)===String(algo.actualOrderId)&&f.time===latestAt);
       exitEvidence={source:matched?'EXCHANGE_ALGO_AND_EXIT_FILL':'EXTERNAL_CAUSE_UNCONFIRMED',algoId:l.stopAlgoId??null,
-        algoStatus:algo?.algoStatus??null,actualOrderId:algo?.actualOrderId??null,matched:!!matched,fillHistoryComplete};
+        algoStatus:algo?.algoStatus??null,actualOrderId:algo?.actualOrderId??null,matched:!!matched,fillHistoryComplete,
+        triggerAt:matched&&Number.isSafeInteger(Number(algo.triggerTime))&&Number(algo.triggerTime)>0?Number(algo.triggerTime):null};
       if(matched&&exit){
         if ((l.stopMoves || 0) > 0 && (l.stopPhase === 'BASABAS' || l.stopPhase === 'IZ_SUREN') && (L ? exit >= l.entryPrice * 0.999 : exit <= l.entryPrice * 1.001)) why = 'KAR_STOPU';
         else why = 'STOP';
@@ -4011,6 +4020,7 @@ function createSpartacus({
     }
     if (l.stopAlgoId !== null && l.stopAlgoId !== undefined) await transport.cancelAlgoOrder({ algoId: l.stopAlgoId, credentials: credentials() }).catch(() => null);
     const fillsVerified=fillHistoryComplete&&exitQuantityComplete&&exitQty>0;
+    const exitTimes=exitFills.map(x=>x.time).filter(x=>Number.isSafeInteger(x)&&x>0);
     const risk=filledEntryRisk(l);
     const net = gross - fee, riskUsd = risk.riskUsd;
     const rMult = riskUsd > 0 ? r4(net / riskUsd) : null;
@@ -4020,6 +4030,8 @@ function createSpartacus({
       stopBasis: l.stopBasis || null, top3Agent: l.top3Agent || null, top3Trigger: l.top3Trigger || null, eskiKilit: l.eskiKilit || null, geriCekilme: l.geriCekilme || null, sepetAjan: l.sepetAjan || null, lider: l.lider || null,
       entryAt: new Date(l.openedAt).toISOString(), exitAt: new Date(now).toISOString(),
       sec: Math.round((now - l.openedAt) / 100) / 10, entry: l.entryPrice,exitExact:fillsVerified?exit:null, exit: fillsVerified?rPx(exit):null,
+      exitTiming:{exchangeStopTriggerAt:exitEvidence?.triggerAt??null,localCloseAttemptAt:l.closeOrder?l.lastTry??null:null,
+        firstExitFillAt:exitTimes.length?Math.min(...exitTimes):null,lastExitFillAt:exitTimes.length?Math.max(...exitTimes):null},
       stopCosts:stopCostEvidence(l, fillsVerified&&!l.partialDone&&['STOP','KAR_STOPU'].includes(why)?exit:null,exitQty),
       initialStop: l.initialStopPx ?? l.stopPx, finalStop: l.stopPx, target: l.targetPx ?? null,
       stopPhase: l.stopPhase || 'KORUMA', stopMoves: l.stopMoves || 0, partialDone: l.partialDone === true,
@@ -5070,7 +5082,7 @@ function createSpartacus({
       strategies:(ev.all || []).map(({ side,setup,readout,structure15m,relativeVolume })=>({
         side,setup,readout,structure15m,relativeVolume
       })),
-      executionContexts:plans.map((plan,idx)=>executionContextEvidence(plan,frames,managementMicroContext(plan.side==='LONG'?longFlow:shortFlow,packedAt),packedAt,{omitCandles:idx>0,kartalGoz:evidenceKartalGoz,higherTrends:chartNow?.trends,formations:ev?.humanChart?.formations})),
+      executionContexts:plans.map((plan,idx)=>executionContextEvidence({...plan,sym},frames,managementMicroContext(plan.side==='LONG'?longFlow:shortFlow,packedAt),packedAt,{omitCandles:idx>0,kartalGoz:evidenceKartalGoz,higherTrends:chartNow?.trends,formations:ev?.humanChart?.formations})),
       positioningMatrix,
       institutionalFootprint,
       volatilePulse: volatilePulse.wire,
