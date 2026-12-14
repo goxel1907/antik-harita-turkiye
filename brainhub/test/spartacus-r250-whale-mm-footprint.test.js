@@ -170,6 +170,7 @@ test('R2544.250 Whale/MM footprint blocks counter-whale SHORT & retail distribut
         if (ep === '/fapi/v1/exchangeInfo') return { symbols: [{ symbol: 'REVUSDT', filters: [{ filterType: 'LOT_SIZE', stepSize: '0.1', minQty: '0.1' }, { filterType: 'PRICE_FILTER', tickSize: '0.001' }, { filterType: 'MIN_NOTIONAL', notional: '5' }] }] };
         if (ep === '/fapi/v3/positionRisk') return [];
         if (ep === '/fapi/v1/leverage') return { leverage: Number(params.leverage) };
+        if (ep === '/fapi/v1/order' && params.timeInForce === 'GTX') throw Object.assign(new Error('post only'), { requestSent: true, body: { code: -5022 } }); // R2544.311: maker olamadı → taker korumalı gitmeli
         if (ep === '/fapi/v1/order') { orderTypeSentC = params.type + ':' + (params.timeInForce || ''); return { orderId: 102, symbol: params.symbol, clientOrderId: params.newClientOrderId, status: 'FILLED', executedQty: params.quantity, avgPrice: String(params.price || lastPx) }; }
         return {};
       },

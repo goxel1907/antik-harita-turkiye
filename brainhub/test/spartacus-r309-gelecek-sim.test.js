@@ -117,7 +117,7 @@ test('ajan: aynı girdi aynı tahmin (tohum), 1R hedef = giriş ± |giriş − s
 
 function harness(now) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r309-'));
-  sp.writeConfig(root, { commanderScan: true, test: true, live: false, committeeEnabled: false });
+  sp.writeConfig(root, { commanderScan: true, test: true, live: false, committeeEnabled: false, gelecekCanli: false }); // R2544.311: varsayılan CANLI; bu testler eski otomatik terfi kuralını sınar
   const s = sp.createSpartacus({
     root, dataDir: path.join(root, 'data'), clock: () => now.t, autoTimers: false, testMode: () => true, armed: () => true,
     credentials: () => ({ apiKey: 'T', apiSecret: 'S' }),

@@ -108,12 +108,14 @@ class TransportError extends Error {
 // call that still reaches Binance is the read-only leverage bracket (needed for sizing).
 // ---------------------------------------------------------------------------
 const PAPER_TAKER_FEE = 0.0005;
+const PAPER_MAKER_FEE = 0.0002; // R2544.311 TEST = CANLI: yalnız-bekleyen (GTX) dolum maker komisyonu öder
 const PAPER_MAINT_RATE = 0.005;
 const PAPER_REAL_SIGNED_READS = new Set(['/fapi/v1/leverageBracket']);
 const PAPER_ROUTES = new Set([
   'GET /fapi/v3/account','GET /fapi/v3/positionRisk','GET /fapi/v1/positionSide/dual','GET /fapi/v1/symbolConfig',
   'GET /fapi/v1/commissionRate','GET /fapi/v1/order','GET /fapi/v1/income','GET /fapi/v1/userTrades','GET /fapi/v1/allAlgoOrders',
-  'POST /fapi/v1/order','POST /fapi/v1/leverage','POST /fapi/v1/algoOrder','GET /fapi/v1/algoOrder','DELETE /fapi/v1/algoOrder'
+  'POST /fapi/v1/order','POST /fapi/v1/leverage','POST /fapi/v1/algoOrder','GET /fapi/v1/algoOrder','DELETE /fapi/v1/algoOrder',
+  'DELETE /fapi/v1/order' // R2544.311 maker giriş iptali (TEST'te kâğıtta kalır)
 ]);
 function tradingModeFile(root) { return path.join(String(root || '.'), 'config', 'trading-mode.json'); }
 function readTradingMode(root, defaultMode = 'LIVE') {
@@ -212,7 +214,7 @@ class PaperExchange {
     if (!amount) return;
     this.state.income.push({ symbol, incomeType:type, income:s8(amount), asset:'USDT', info:'', time, tranId:this.state.nextTranId++, tradeId:String(tradeId || '') });
   }
-  async _fill({ symbol, side, qty, reduceOnly = false, clientOrderId = null, type = 'MARKET', closePosition = false, endpoint = '/fapi/v1/order', atPrice = null, atTime = null }) {
+  async _fill({ symbol, side, qty, reduceOnly = false, clientOrderId = null, type = 'MARKET', closePosition = false, endpoint = '/fapi/v1/order', atPrice = null, atTime = null, maker = false, orderIdOverride = null }) {
     // atPrice/atTime: a catch-up fill at the price and minute the exchange would have filled it
     const px = finite(atPrice) > 0 ? { bid:finite(atPrice), ask:finite(atPrice) } : await this._px(symbol), now = finite(atTime) ?? this.clock();
     const price = side === 'BUY' ? px.ask : px.bid, sgn = side === 'BUY' ? 1 : -1;
@@ -226,7 +228,7 @@ class PaperExchange {
     if (!(q > 0)) throw paperError(400, -4003, 'Quantity less than or equal to zero.', endpoint);
     const closing = pos.amt && Math.sign(pos.amt) !== sgn ? Math.min(q, Math.abs(pos.amt)) : 0;
     const opening = q - closing;
-    const fee = q * price * PAPER_TAKER_FEE;
+    const fee = q * price * (maker ? PAPER_MAKER_FEE : PAPER_TAKER_FEE);
     if (opening > 0) {
       const need = opening * price / this._lev(symbol) + fee;
       if (need > this._available() + closing * Math.abs(pos.entry) / this._lev(symbol)) throw paperError(400, -2019, 'Margin is insufficient.', endpoint);
@@ -238,16 +240,27 @@ class PaperExchange {
     amt = Number(amt.toPrecision(12));
     if (Math.abs(amt) < 1e-12) { delete this.state.positions[symbol]; } else this.state.positions[symbol] = { amt, entry, updatedAt:now };
     this.state.wallet += realized - fee;
-    const orderId = this.state.nextOrderId++, tradeId = this.state.nextTradeId++;
+    const orderId = orderIdOverride ?? this.state.nextOrderId++, tradeId = this.state.nextTradeId++;
     const order = { orderId, symbol, status:'FILLED', clientOrderId:clientOrderId || ('paper' + orderId), price:'0', avgPrice:s8(price), origQty:s8(q), executedQty:s8(q),
       cumQuote:s8(q * price), timeInForce:'GTC', type, reduceOnly:Boolean(reduceOnly || closePosition), closePosition:Boolean(closePosition), side, positionSide:'BOTH',
       stopPrice:'0', workingType:'CONTRACT_PRICE', priceProtect:false, origType:type, time:now, updateTime:now, paper:true };
-    this.state.orders.push(order);
+    if (orderIdOverride == null) this.state.orders.push(order);
     this.state.trades.push({ symbol, id:tradeId, orderId, side, price:s8(price), qty:s8(q), realizedPnl:s8(realized), quoteQty:s8(q * price), commission:s8(fee), commissionAsset:'USDT',
-      time:now, positionSide:'BOTH', buyer:side === 'BUY', maker:false });
+      time:now, positionSide:'BOTH', buyer:side === 'BUY', maker:Boolean(maker) });
     this._income(symbol, 'REALIZED_PNL', realized, now, tradeId);
     this._income(symbol, 'COMMISSION', -fee, now, tradeId);
     return order;
+  }
+  // R2544.311: bekleyen GTX emri, karşı taraf emir fiyatına geldiyse kendi fiyatından maker komisyonuyla dolar (tutucu: yalnız en iyi fiyatta olmak dolum sayılmaz).
+  async _gtxDolum(o, p) {
+    if (!(o && o.resting && o.status === 'NEW')) return;
+    const px = await this._px(o.symbol).catch(() => null), lim = finite(o.price);
+    if (!(px && (o.side === 'BUY' ? px.ask <= lim : px.bid >= lim))) return;
+    try {
+      const f = await this._fill({ symbol:o.symbol, side:o.side, qty:o.origQty, clientOrderId:o.clientOrderId, type:'LIMIT', atPrice:lim, maker:true, orderIdOverride:o.orderId, endpoint:p });
+      Object.assign(o, { status:'FILLED', executedQty:f.executedQty, avgPrice:f.avgPrice, cumQuote:f.cumQuote, updateTime:this.clock(), resting:false });
+    } catch { Object.assign(o, { status:'EXPIRED', resting:false, updateTime:this.clock() }); }
+    this._save();
   }
   _positionRow(symbol) {
     const p = this._pos(symbol), m = this.lastPx.get(symbol)?.mid ?? p.entry, lev = this._lev(symbol), now = this.clock();
@@ -392,10 +405,25 @@ class PaperExchange {
       if (key === 'GET /fapi/v3/positionRisk') { await this._refreshOpen(); return Object.keys(this.state.positions).filter(s => !sym || s === sym).map(s => this._positionRow(s)); }
       if (key === 'POST /fapi/v1/order') {
         const type = String(P.type || 'MARKET').toUpperCase();
-        const ioc = type === 'LIMIT' && P.timeInForce === 'IOC';
-        if (type !== 'MARKET' && !ioc) throw paperError(400, -1116, 'TEST mode supports MARKET and LIMIT IOC.', p);
+        const ioc = type === 'LIMIT' && P.timeInForce === 'IOC', gtx = type === 'LIMIT' && P.timeInForce === 'GTX';
+        if (type !== 'MARKET' && !ioc && !gtx) throw paperError(400, -1116, 'TEST mode supports MARKET, LIMIT IOC and LIMIT GTX.', p);
         const side = String(P.side || '').toUpperCase(); if (!['BUY','SELL'].includes(side)) throw paperError(400, -1117, 'Invalid side.', p);
         if (P.newClientOrderId && this.state.orders.some(o => o.symbol === sym && o.clientOrderId === P.newClientOrderId)) throw paperError(400, -4116, 'ClientOrderId is duplicated.', p);
+        if (gtx) { // R2544.311: yalnız-bekleyen emir defterde bekler; karşı tarafı geçerse reddedilir (-5022)
+          const lim = finite(P.price);
+          if (!(lim > 0 && finite(P.quantity) > 0)) throw paperError(400, -1102, 'Invalid GTX price or quantity.', p);
+          const px = await this._px(sym);
+          if (side === 'BUY' ? lim >= px.ask : lim <= px.bid) throw paperError(400, -5022, 'Due to the order could not be executed as maker, the Post Only order will be rejected.', p);
+          { // canlıdaki gibi marj emir anında ayrılır: yetmiyorsa -2019
+            const pos = this._pos(sym), q = finite(P.quantity), sgn = side === 'BUY' ? 1 : -1;
+            const closing = pos.amt && Math.sign(pos.amt) !== sgn ? Math.min(q, Math.abs(pos.amt)) : 0, opening = q - closing;
+            if (opening > 0 && opening * lim / this._lev(sym) + q * lim * PAPER_MAKER_FEE > this._available() + closing * Math.abs(pos.entry) / this._lev(sym)) throw paperError(400, -2019, 'Margin is insufficient.', p);
+          }
+          const orderId = this.state.nextOrderId++, now = this.clock();
+          const o = { orderId, symbol:sym, status:'NEW', clientOrderId:P.newClientOrderId || ('paper' + orderId), price:s8(lim), avgPrice:'0', origQty:s8(P.quantity),
+            executedQty:'0', cumQuote:'0', type, timeInForce:'GTX', side, positionSide:'BOTH', time:now, updateTime:now, paper:true, resting:true };
+          this.state.orders.push(o); this._save(); return o;
+        }
         let fillPrice = null, limitPrice = null;
         if (ioc) {
           limitPrice = finite(P.price);
@@ -418,7 +446,15 @@ class PaperExchange {
       }
       if (key === 'GET /fapi/v1/order') {
         const o = this.state.orders.slice().reverse().find(x => x.symbol === sym && (P.orderId !== undefined ? String(x.orderId) === String(P.orderId) : x.clientOrderId === P.origClientOrderId));
-        if (!o) throw paperError(400, -2013, 'Order does not exist.', p); return o;
+        if (!o) throw paperError(400, -2013, 'Order does not exist.', p);
+        await this._gtxDolum(o, p);
+        return o;
+      }
+      if (key === 'DELETE /fapi/v1/order') {
+        const o = this.state.orders.slice().reverse().find(x => x.symbol === sym && (P.orderId !== undefined ? String(x.orderId) === String(P.orderId) : x.clientOrderId === P.origClientOrderId));
+        if (o) await this._gtxDolum(o, p); // iptal gelmeden fiyat geçtiyse canlıdaki gibi önce dolar, iptal -2011 alır
+        if (!o || !(o.resting && o.status === 'NEW')) throw paperError(400, -2011, 'Unknown order sent.', p);
+        Object.assign(o, { status:'CANCELED', resting:false, updateTime:this.clock() }); this._save(); return o;
       }
       if (key === 'POST /fapi/v1/algoOrder') {
         const type = String(P.type || '').toUpperCase(), side = String(P.side || '').toUpperCase(), trig = finite(P.triggerPrice), closePosition = String(P.closePosition) === 'true';

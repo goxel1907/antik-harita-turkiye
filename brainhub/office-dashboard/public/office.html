@@ -3175,8 +3175,11 @@ function spTekCati(sp){
   // R2544.309 GELECEK SİMÜLASYONU: canlı durumdan ileriye yol üretimi; tahmin önce yazılır, gerçek mumla puanlanır (tepe SHORT karnesi dahil)
   const bg=sp?.byGelecek||{},gg=k=>{const g=bg[k];return g&&g.n?`${esc(g.n)} işlem ${usd(g.netUsd)}`:'—';}; // R2544.310 gerçek dolar
   const G=sp?.gelecek,gy=(k)=>k&&k.n?`${esc(k.n)} sonuç isabet %${esc(k.isabetPct)} (tahmin ort. ${esc(k.ortP)})`:'henüz sonuç yok';
-  const gl=G?`🔭 GELECEK SİM: ${G.sonTahmin?`son ${esc(String(G.sonTahmin.sym||'').replace(/USDT$/,''))} LONG ${esc(G.sonTahmin.LONG??'—')} / SHORT ${esc(G.sonTahmin.SHORT??'—')} • `:''}LONG ${gy(G.LONG)} • SHORT ${gy(G.SHORT)} • <b>tepe SHORT (p≥0,55)</b> ${gy(G.SHORT?.guclu)} • ${G.terfi?.terfi?'<b>JEV kanıtında</b> (Brier '+esc(G.terfi.brier)+' &lt; JEV '+esc(G.terfi.jevBrier??'—')+')':'gölgede ('+esc(G.terfi?.n??0)+'/30 sonuç, Brier '+esc(G.terfi?.brier??'—')+' / JEV '+esc(G.terfi?.jevBrier??'—')+')'} • gerçek: GELECEK lehte ${gg('GELECEK_LEHTE')} / karşı ${gg('GELECEK_KARSI')}`:'';
-  return `<div class="an-mut" style="margin:6px 0;padding:6px 9px;border-radius:8px;background:rgba(43,214,123,.05);border:1px solid rgba(43,214,123,.25)">${zl}<br>${sl}<br>${ll}${kl?'<br>'+kl:''}${gl?'<br>'+gl:''}</div>`;
+  const gl=G?`🔭 GELECEK SİM: ${G.sonTahmin?`son ${esc(String(G.sonTahmin.sym||'').replace(/USDT$/,''))} LONG ${esc(G.sonTahmin.LONG??'—')} / SHORT ${esc(G.sonTahmin.SHORT??'—')} • `:''}LONG ${gy(G.LONG)} • SHORT ${gy(G.SHORT)} • <b>tepe SHORT (p≥0,55)</b> ${gy(G.SHORT?.guclu)} • ${G.terfi?.terfi?(G.terfi.canli&&!G.terfi.kazanildi?'<b>CANLI: JEV\'e kanıt + LİDER</b> ('+esc(G.terfi.n??0)+' sonuç, Brier '+esc(G.terfi.brier??'—')+' / JEV '+esc(G.terfi.jevBrier??'—')+')':'<b>JEV kanıtında</b> (Brier '+esc(G.terfi.brier)+' &lt; JEV '+esc(G.terfi.jevBrier??'—')+')'):'gölgede ('+esc(G.terfi?.n??0)+'/30 sonuç, Brier '+esc(G.terfi?.brier??'—')+' / JEV '+esc(G.terfi?.jevBrier??'—')+')'} • gerçek: GELECEK lehte ${gg('GELECEK_LEHTE')} / karşı ${gg('GELECEK_KARSI')}`:'';
+  const M=sp?.makerGiris; // R2544.311 ALG-1 maker giriş karnesi (gerçek dolumlar)
+  const bm=sp?.byMaker||{},gm=k=>{const g=bm[k];return g&&g.n?`${esc(g.n)} işlem ${usd(g.netUsd)}`:'—';};
+  const ml=M?`💧 MAKER GİRİŞ ${M.acik?'AÇIK':'KAPALI'} ${M.mod==='LIVE'?'CANLI':'TEST'} (en çok ${esc((M.bekleMs||0)/1000)} sn): deneme ${esc(M.deneme??0)} • tam ${esc(M.tam??0)} • kısmi ${esc(M.kismi??0)} • dolmadı ${esc(M.bos??0)} • red ${esc(M.red??0)} • belirsiz ${esc(M.belirsiz??0)} • maker payı ${M.makerPayPct==null?'—':'%'+esc(M.makerPayPct)} • ort. kayma ${M.ortKaymaBps==null?'—':esc(M.ortKaymaBps)+' bps'} • komisyon farkı ${usd(M.tasarrufUsd||0)} • fiyat farkı ${usd(M.fiyatFarkUsd||0)} • giriş net ${usd(M.netUsd||0)} • gerçek (giriş→çıkış): tam ${gm('MAKER_TAM')} / kısmi ${gm('MAKER_KISMI')} / dolmadı ${gm('MAKER_DOLMADI')}`:'';
+  return `<div class="an-mut" style="margin:6px 0;padding:6px 9px;border-radius:8px;background:rgba(43,214,123,.05);border:1px solid rgba(43,214,123,.25)">${zl}<br>${sl}<br>${ll}${kl?'<br>'+kl:''}${gl?'<br>'+gl:''}${ml?'<br>'+ml:''}</div>`;
 }
 function renderSpartacus(s){
   const el=document.getElementById('spartacusHost'),badge=document.getElementById('spBadge');if(!el)return;
@@ -3240,6 +3243,8 @@ function renderSpartacus(s){
     `<button type="button" id="spBtnJev" class="${cfg.jevEnabled?'on':''}">JEV: ${cfg.jevEnabled?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnCommander" aria-pressed="${cfg.commanderScan===true}" class="${cfg.commanderScan?'on':''}">JEV YÖN SEÇİMİ ${cfg.commanderScan?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnCm" class="${cfg.committeeEnabled?'on':''}">Kurul: ${cfg.committeeEnabled?'AÇIK':'KAPALI'}</button>`+
+    `<button type="button" id="spBtnMaker" class="${cfg.makerGiris!==false?'on':''}" title="R2544.311: önce yalnız-bekleyen emir (en çok 3 sn), kalan taker">Maker giriş: ${cfg.makerGiris!==false?'AÇIK':'KAPALI'}</button>`+
+    `<button type="button" id="spBtnGelecek" class="${cfg.gelecekCanli!==false?'on':''}" title="R2544.311: GELECEK JEV'e kanıt + LİDER (kapalı: 30 sonuç kuralı)">GELECEK: ${cfg.gelecekCanli!==false?'CANLI':'GÖLGE'}</button>`+
     `<label>Marj <input id="spMargin" type="number" min="1" max="100000" step="any" value="${esc(margin)}"> $</label>`+
     `<label>Kaldıraç <input id="spLev" type="number" min="1" max="50" step="1" value="${esc(lev)}">x</label>`+
     `<label>En çok poz <input id="spMax" type="number" min="1" max="20" step="1" value="${esc(cfg.maxPositions??2)}"></label>`+
@@ -3445,6 +3450,8 @@ function renderSpartacus(s){
   wire('spBtnJev',()=>spSave({jevEnabled:!cfg.jevEnabled}));
   wire('spBtnCommander',()=>spSave({commanderScan:!cfg.commanderScan}));
   wire('spBtnCm',()=>spSave({committeeEnabled:!cfg.committeeEnabled}));
+  wire('spBtnMaker',()=>spSave({makerGiris:cfg.makerGiris===false}));
+  wire('spBtnGelecek',()=>spSave({gelecekCanli:cfg.gelecekCanli===false}));
   const nb=document.getElementById('spBar');
   if(nb)nb.oninput=()=>{nb.dataset.dirty='1';const sv=document.getElementById('spSave');if(sv){sv.classList.add('on');sv.textContent='Kaydet • değişti';}};
   wire('spSave',()=>spSave({

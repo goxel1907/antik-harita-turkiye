@@ -12,7 +12,7 @@ function fixture({flatten=false,stopAcknowledgementLost=false,stopInitiallyMissi
   const dataDir=path.join(root,'data');
   const at=Date.parse('2026-12-03T14:20:00+03:00');
   const policy=writeConfig(root,{commanderScan:true,test:true,live:true,marginQuote:20,leverage:10,
-    entryMode:limit?'SMART_LIMIT':'MARKET'});
+    entryMode:limit?'SMART_LIMIT':'MARKET',makerGiris:false}); // R2544.311: taker kurtarma yolu; maker kurtarması spartacus-r311-maker-giris testinde
   const cand={sym:'SOLUSDT',side:'LONG',setup:'JEV_COMMANDER_15M',px:100,stopPct:0.01,targetPct:0.02,closedAt:at-300001};
   let known=false, sent=0, placed=0, id=null, orderReads=0, stopReads=0, placedStopId, offset=0;
   const opts={root,dataDir,clock:()=>at+offset,autoTimers:false,armed:()=>true,testMode:()=>false,
