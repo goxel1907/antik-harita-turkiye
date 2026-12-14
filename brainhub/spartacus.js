@@ -17,7 +17,7 @@ const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spart
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider');
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.309-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.310-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -3493,6 +3493,8 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
       byAgent: groupBy(x => x.top3Agent || (x.top3Arena ? 'TOP3_SCAN' : 'COMMANDER_15M')),
       // R2544.284 SEPET ajanının karnesi: SEPET bu coini aynı yönde mi seçmişti (CANLI çıkışla gerçek dolar)
       byLider: groupBy(x => { const p = x.lider?.secilenYon; return p == null ? 'LIDER_YOKTU' : (p >= 0.5 ? 'LIDER_ONAY' : 'LIDER_KARSI'); }),
+      // R2544.310 GELECEK karnesi gerçek dolarla: simülasyon seçilen yön için başabaşın üstünde mi (lehte) altında mı (karşı) dedi
+      byGelecek: groupBy(x => (!x.gelecek || !isNum(x.gelecek.p)) ? 'GELECEK_YOKTU' : (x.gelecek.lehte ? 'GELECEK_LEHTE' : 'GELECEK_KARSI')),
       bySepet: groupBy(x => !x.sepetAjan ? 'SEPET_YOKTU' : (x.sepetAjan.pick === x.side ? 'SEPET_AYNI_YON' : (x.sepetAjan.pick ? 'SEPET_TERS_YON' : 'SEPET_SECMEDI'))),
       byExit: groupBy(x => x.why),
       recentAutopsies: arr.slice(-10).reverse().map(x => ({ id: x.id, at: x.exitAt, mode: x.mode, sym: x.sym, side: x.side, setup: x.setup, why: x.why, netUsd: x.netUsd, rMultiple: x.rMultiple, slippageBps: x.slippageBps, autopsyTr: x.autopsyTr })),
@@ -3658,6 +3660,18 @@ function createSpartacus({
     const v = ok(g) && (!ok(a.JEV) || g.brier < a.JEV.brier) && (!ok(a.TABAN) || g.brier < a.TABAN.brier)
       ? { terfi: true, n: g.n, brier: g.brier, jevBrier: a.JEV?.brier ?? null, tabanBrier: a.TABAN?.brier ?? null } : { terfi: false, n: g?.n ?? 0, brier: g?.brier ?? null, jevBrier: a.JEV?.brier ?? null, tabanBrier: a.TABAN?.brier ?? null };
     gelecekTerfiCache = { at: now, v }; return v;
+  }
+  // R2544.310: simülasyonun bu incelemedeki yön başına tahmini (p, başabaş p*, EV) gerçek işleme bağlanır; defter GELECEK lehte/karşı diye ayrılır.
+  const gelecekSonuc = new Map();
+  function gelecekOzet(pl, side) {
+    const x = pl && pl[side]; if (!x || !isNum(x.p) || !isNum(x.basabas)) return null;
+    return { p: x.p, basabas: x.basabas, evR: isNum(x.evR) ? x.evR : null, lehte: x.p >= x.basabas, surum: 'R2544.310' };
+  }
+  function gelecekSonucYaz(key, pl, at) {
+    gelecekSonuc.set(key, { at, pl }); if (gelecekSonuc.size > 200) gelecekSonuc.delete(gelecekSonuc.keys().next().value);
+    let degisti = false;
+    for (const l of lots.values()) if (l.gelecekKey === key && !l.gelecek) { const o = gelecekOzet(pl, l.side); if (o) { l.gelecek = o; degisti = true; } }
+    if (degisti) saveOpen();
   }
   function gelecekStatus() {
     const ozet = k => ({ n: k.n, isabetPct: k.n ? Math.round(1000 * k.hedef / k.n) / 10 : null, ortP: k.n ? Math.round(1000 * k.toplamP / k.n) / 1000 : null, brier: k.n ? Math.round(10000 * k.brier / k.n) / 10000 : null,
@@ -4288,7 +4302,8 @@ function createSpartacus({
       stopPhase: 'KORUMA', stopMoves: 0, partialDone: false, lastMoveAt: 0,
       stopHistory: [], jevManageLog: [],
       lastJev: jev ? { action: 'APPROVE', at: clock(), p1R: evInfo?.p1R ?? finite(jev?.p1R), evR: evInfo?.evR ?? null } : null,
-      goxelAgainst: goxel?.against ?? null, bias: cand.bias, sepetAjan: cand.sepetAjan || null, lider: cand.lider || null, status: 'OPEN'
+      goxelAgainst: goxel?.against ?? null, bias: cand.bias, sepetAjan: cand.sepetAjan || null, lider: cand.lider || null,
+      gelecekKey: cand.gelecekKey || null, gelecek: cand.gelecekKey ? gelecekOzet(gelecekSonuc.get(cand.gelecekKey)?.pl, cand.side) : null, status: 'OPEN'
     };
     if (!stop.ok) {
       lots.set(id, lot); if (pending) saveOpen();
@@ -4655,7 +4670,7 @@ function createSpartacus({
     const now = clock();
     const rec = {
       id: l.id, mode: l.mode, sym: l.sym, side: l.side, setup: l.setup, lane: l.lane || 'STANDARD', top3Arena: l.top3Arena === true, fillType: l.fillType,
-      stopBasis: l.stopBasis || null, top3Agent: l.top3Agent || null, top3Trigger: l.top3Trigger || null, eskiKilit: l.eskiKilit || null, geriCekilme: l.geriCekilme || null, sepetAjan: l.sepetAjan || null, lider: l.lider || null,
+      stopBasis: l.stopBasis || null, top3Agent: l.top3Agent || null, top3Trigger: l.top3Trigger || null, eskiKilit: l.eskiKilit || null, geriCekilme: l.geriCekilme || null, sepetAjan: l.sepetAjan || null, lider: l.lider || null, gelecek: l.gelecek || null,
       entryAt: new Date(l.openedAt).toISOString(), exitAt: new Date(now).toISOString(),
       sec: Math.round((now - l.openedAt) / 100) / 10, entry: l.entryPrice,exitExact:fillsVerified?exit:null, exit: fillsVerified?rPx(exit):null,
       exitTiming:{exchangeStopTriggerAt:exitEvidence?.triggerAt??null,localCloseAttemptAt:l.closeOrder?l.lastTry??null:null,
@@ -6190,6 +6205,7 @@ function createSpartacus({
           const pb = {}; if (isNum(g.LONG)) pb.LONG = g.LONG; if (isNum(g.SHORT)) pb.SHORT = g.SHORT;
           if (Object.keys(pb).length && alphaStore.addAgentP(sym, closedAt, 'GELECEK', pb, rowAt)) telemetry.gelecekTahmin = (telemetry.gelecekTahmin || 0) + 1;
           gelecekSon = { at: rowAt, sym, LONG: g.LONG, SHORT: g.SHORT, ...g.detay };
+          gelecekSonucYaz(sym + ':' + closedAt, Object.fromEntries((g.detay?.planlar || []).map(p => [p.side, { p: p.pHedef, basabas: p.basabasP, evR: p.evR }])), rowAt);
         } catch (e) { telemetry.gelecekHata = (telemetry.gelecekHata || 0) + 1; } });
         if (tm && typeof tm.unref === 'function') tm.unref(); }
       liderSnap = { LONG: lider.forecast(liderAgents.LONG), SHORT: lider.forecast(liderAgents.SHORT), jev: { LONG: finite(jev.forecasts.LONG), SHORT: finite(jev.forecasts.SHORT) }, tur: lider.status().tur };
@@ -6679,6 +6695,7 @@ function createSpartacus({
     }
     if (sepetAjan) cand.sepetAjan = { ...sepetAjan, ayniYon: sepetAjan.pick === cand.side };
     if (liderSnap) cand.lider = { ...liderSnap, secilenYon: liderSnap[cand.side] ?? null }; // R2544.285
+    cand.gelecekKey = sym + ':' + closedAt; // R2544.310: simülasyon sonucu hazırsa lot açılırken, değilse gelince lot'a yazılır
     cand.entryContext=commanderEntryContext({cand,jev,evidence});
     alphaStore.setGate(sym, cand.side, closedAt, 'GIRILDI', packedAt); // R2544.308 D: kalkanlardan geçti, yürütücüye verildi
     await executeApprovedEntry({sym,uRow,cand,signalClosedAt:closedAt,jev,evInfo,
@@ -7437,12 +7454,12 @@ function createSpartacus({
         stopPhase: l.stopPhase, stopMoves: l.stopMoves, partialDone: l.partialDone,
         stopHistory: Array.isArray(l.stopHistory) ? l.stopHistory.slice(-4) : [],
         jevManageLog: Array.isArray(l.jevManageLog) ? l.jevManageLog.slice(-4) : [],
-        lastJev: l.lastJev, stopOnExchange: l.stopAlgoId !== null, sepetAjan: l.sepetAjan || null, lider: l.lider || null
+        lastJev: l.lastJev, stopOnExchange: l.stopAlgoId !== null, sepetAjan: l.sepetAjan || null, lider: l.lider || null, gelecek: l.gelecek || null
       })),
       recentTrades: brain.all().slice(-15).reverse(),
       stats: { TEST: testDig.total, LIVE: liveDig.total, ALL: allDig.total },
       legacy: allDig.legacy,
-      bySide: allDig.bySide, bySetup: allDig.bySetup, byStopBasis: allDig.byStopBasis, byAgent: allDig.byAgent, byExit: allDig.byExit, bySepet: allDig.bySepet, byLider: allDig.byLider, lider: lider.status(), gelecek: gelecekStatus(), kronos: kronosAjan && typeof kronosAjan.durum === 'function' ? kronosAjan.durum() : null,
+      bySide: allDig.bySide, bySetup: allDig.bySetup, byStopBasis: allDig.byStopBasis, byAgent: allDig.byAgent, byExit: allDig.byExit, bySepet: allDig.bySepet, byLider: allDig.byLider, byGelecek: allDig.byGelecek, lider: lider.status(), gelecek: gelecekStatus(), kronos: kronosAjan && typeof kronosAjan.durum === 'function' ? kronosAjan.durum() : null,
       sepetAjan: (() => { const v = sepetView(); return v ? { at: v.at ?? null, long: v.long ?? null, short: v.short ?? null, by: v.by ?? null, sira: (v.sira || []).slice(0, 12), incelenen: telemetry.sepetAdayIncelendi || 0, karneCanli: liveDig.bySepet } : null; })(),
       zararSiniri: { limitUsd: cfg.liveLossLimitUsd, canliAcildi: cfg.liveAt, tetiklendi: cfg.lossHitAt, tetikUsd: cfg.lossHitUsd, simdi: lastLoss || liveLoss() },
       recentAutopsies: allDig.recentAutopsies, recentDecisions: recentDecisions.slice(-15).reverse(),
@@ -7464,7 +7481,7 @@ function createSpartacus({
     hasCommanderPending,
     hasCommanderExposure: () => hasCommanderPending() || [...lots.values()].some(l=>l.setup==='JEV_COMMANDER_15M'),
     readConfig: () => readConfig(root), setConfig: patch => { cfg = writeConfig(root, patch, clock()); return cfg; }, lossCheck, liveLoss,
-    _test: { gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox, setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
+    _test: { gelecekSonucYaz, gelecekOzet, gelecekSonuc, gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox, setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
   };
 }
 
