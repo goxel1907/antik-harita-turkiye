@@ -14,9 +14,10 @@ const {createKartalGoz}=require('./kartal-goz');
 const preMoveLib = require('./premove');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
-const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider'); // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
+const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider');
+const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.308-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.309-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -3630,7 +3631,43 @@ function createSpartacus({
     const v = stopKarneCache.by[sb];
     return v && v.n ? { stopBasis: sb, n: v.n, winPct: v.winPct, netUsd: v.netUsd, medR: v.medR, exBestUsd: v.exBestUsd, h1Usd: v.h1Usd, h2Usd: v.h2Usd } : { stopBasis: sb, n: 0 };
   };
-  const alphaStore = createShadowAndRegretStore({ dataDir, clock, onResolve: row => { if (row && row.agentP) lider.update(row.agentP, row.hit1R === true ? 1 : 0, { sym: row.sym, side: row.side }); } });
+  const alphaStore = createShadowAndRegretStore({ dataDir, clock, onResolve: row => { if (row && row.agentP) lider.update(row.agentP, row.hit1R === true ? 1 : 0, { sym: row.sym, side: row.side }); try { gelecekKarneIsle(row); } catch {} } });
+  // R2544.309 GELECEK karnesi: simülasyonun yazdığı olasılık ↔ gerçek sonuç (gölge satırı STOP/TARGET/HORIZON). Kalıcı, satır penceresinden bağımsız.
+  const GELECEK_TERFI = Object.freeze({ minN: 30, guclu: 0.55, zayif: 0.40 });
+  const gelecekFile = dataDir ? path.join(dataDir, 'spartacus', 'gelecek-sim-karne.json') : null;
+  const bosYon = () => ({ n: 0, hedef: 0, toplamP: 0, brier: 0, guclu: { n: 0, hedef: 0, toplamP: 0 }, zayif: { n: 0, hedef: 0, toplamP: 0 } });
+  let gelecekKarne = { LONG: bosYon(), SHORT: bosYon(), son: [] }, gelecekSon = null;
+  if (gelecekFile) try { const j = JSON.parse(fs.readFileSync(gelecekFile, 'utf8')); if (j && j.LONG && j.SHORT) gelecekKarne = { LONG: { ...bosYon(), ...j.LONG }, SHORT: { ...bosYon(), ...j.SHORT }, son: Array.isArray(j.son) ? j.son.slice(0, 20) : [] }; } catch {}
+  function gelecekKarneIsle(row) {
+    const p = row?.agentP?.GELECEK; if (!isNum(p) || (row.side !== 'LONG' && row.side !== 'SHORT') || (row.hit1R !== true && row.hit1R !== false)) return false;
+    const y = row.hit1R ? 1 : 0, k = gelecekKarne[row.side];
+    k.n++; k.hedef += y; k.toplamP += p; k.brier += (p - y) ** 2;
+    if (p >= GELECEK_TERFI.guclu) { k.guclu.n++; k.guclu.hedef += y; k.guclu.toplamP += p; }
+    if (p <= GELECEK_TERFI.zayif) { k.zayif.n++; k.zayif.hedef += y; k.zayif.toplamP += p; }
+    gelecekKarne.son.unshift({ at: row.at, sym: row.sym, side: row.side, p: Math.round(p * 1000) / 1000, y, durum: row.labelStatus }); if (gelecekKarne.son.length > 20) gelecekKarne.son.length = 20;
+    if (gelecekFile) try { fs.mkdirSync(path.dirname(gelecekFile), { recursive: true }); fs.writeFileSync(gelecekFile + '.tmp', JSON.stringify({ version: 'R2544.309', ...gelecekKarne })); fs.renameSync(gelecekFile + '.tmp', gelecekFile); } catch {}
+    return true;
+  }
+  // Otomatik terfi (önceden sabit): LİDER karnesinde GELECEK ≥ 30 sonuçta Brier'i JEV'den ve TABAN'dan düşükse JEV öncesi kanıta girer.
+  // Terfiden önce karar yolunu hiç etkilemez (JEV'den sonra hesaplanır, yalnız puanlanır). Karnesi bozulursa kendiliğinden düşer.
+  let gelecekTerfiCache = { at: -Infinity, v: null };
+  function gelecekTerfi() {
+    const now = clock(); if (now - gelecekTerfiCache.at < 60e3) return gelecekTerfiCache.v;
+    const a = Object.fromEntries((lider.status().ajanlar || []).map(x => [x.id, x]));
+    const g = a.GELECEK, ok = x => x && x.n >= GELECEK_TERFI.minN && isNum(x.brier);
+    const v = ok(g) && (!ok(a.JEV) || g.brier < a.JEV.brier) && (!ok(a.TABAN) || g.brier < a.TABAN.brier)
+      ? { terfi: true, n: g.n, brier: g.brier, jevBrier: a.JEV?.brier ?? null, tabanBrier: a.TABAN?.brier ?? null } : { terfi: false, n: g?.n ?? 0, brier: g?.brier ?? null, jevBrier: a.JEV?.brier ?? null, tabanBrier: a.TABAN?.brier ?? null };
+    gelecekTerfiCache = { at: now, v }; return v;
+  }
+  function gelecekStatus() {
+    const ozet = k => ({ n: k.n, isabetPct: k.n ? Math.round(1000 * k.hedef / k.n) / 10 : null, ortP: k.n ? Math.round(1000 * k.toplamP / k.n) / 1000 : null, brier: k.n ? Math.round(10000 * k.brier / k.n) / 10000 : null,
+      guclu: { n: k.guclu.n, isabetPct: k.guclu.n ? Math.round(1000 * k.guclu.hedef / k.guclu.n) / 10 : null, ortP: k.guclu.n ? Math.round(1000 * k.guclu.toplamP / k.guclu.n) / 1000 : null },
+      zayif: { n: k.zayif.n, isabetPct: k.zayif.n ? Math.round(1000 * k.zayif.hedef / k.zayif.n) / 10 : null, ortP: k.zayif.n ? Math.round(1000 * k.zayif.toplamP / k.zayif.n) / 1000 : null } });
+    return { surum: 'R2544.309-GELECEK', model: 'sönen akış itişi + Parkinson oynaklığı + 15 dk likidite avı sıçramaları, 4 saat, ' + GELECEK_SIM.n + ' yol', sabitler: GELECEK_SIM,
+      terfi: gelecekTerfi(), terfiKurali: 'LİDER karnesinde ≥ 30 sonuçta Brier < JEV ve < TABAN ise JEV öncesi kanıta girer; bozulursa düşer',
+      LONG: ozet(gelecekKarne.LONG), SHORT: ozet(gelecekKarne.SHORT), tepeShort: 'SHORT.guclu = simülasyonun SHORT için p ≥ 0,55 dediği sanal işlemler (gerçekleşen isabet ortP ile karşılaştırılır)',
+      sonTahmin: gelecekSon, sonSonuc: gelecekKarne.son.slice(0, 8) };
+  }
   // R2544.272 erken iptal karnesi (kalıcı): bekleyen = sonucu henüz belli olmayan kesimler, biten = kesilmeseydi ne olacağı belli olanlar
   const erkenKarne = { pending: [], done: [], lastTickAt: -Infinity };
   const erkenKarneFile = dataDir ? path.join(dataDir, 'spartacus', 'erken-iptal-karne.json') : null;
@@ -5998,6 +6035,9 @@ function createSpartacus({
         const stP = alphaStore.baseRateByStop(plans.find(p => p?.side === side)?.stopBasis); if (stP !== null) a.STOP = stP; // R2544.289 STOP ajanı
         out[side] = a;
       }
+      // R2544.309 GELECEK: terfi ettiyse karar öncesi kanıta girer (400 yol, ~10-25 ms); terfiden önce burada hesaplanmaz.
+      if (gelecekTerfi()?.terfi) { try { const g = gelecekAjani({ sym, px: (liveBook.bid + liveBook.ask) / 2, plans, frames: { '1m': normCandles(frames?.['1m']), '5m': normCandles(frames?.['5m']) }, flow: takerFlow, levelMap: context?.levelMap, now: packedAt, n: 400 });
+        if (g) for (const side of ['LONG', 'SHORT']) if (isNum(g[side])) out[side].GELECEK = g[side]; } catch {} }
       return out;
     })();
     const liderEvidence = { ...lider.forJev(), p1RBirlesik: { LONG: lider.forecast(liderPrior.LONG), SHORT: lider.forecast(liderPrior.SHORT) },
@@ -6144,6 +6184,14 @@ function createSpartacus({
       }
       alphaStore.recordForecasts({ sym, closedAt, packedAt, plans, forecasts: jev.forecasts, decision: jev.decision || 'WAIT', oppScore: opportunity.bestScore, agents: liderAgents, chosenSide: jev.decision === 'APPROVE' ? (jev.side ?? null) : null });
       if (kronosIs) { const rowAt = packedAt; kronosIs.then(r => { if (r) alphaStore.addAgentP(sym, closedAt, 'KRONOS', r, rowAt); }).catch(() => {}); }
+      // R2544.309 GELECEK SİMÜLASYONU: girdi karar anında dondurulur, hesap JEV'den sonra (setImmediate) yapılır; sonuç gelmeden satıra yazılır.
+      { const rowAt = packedAt, simIn = { sym, px: (liveBook.bid + liveBook.ask) / 2, plans: plans.map(p => ({ side: p?.side, px: p?.px, stopPx: p?.stopPx })), frames: { '1m': normCandles(frames?.['1m']), '5m': normCandles(frames?.['5m']) }, flow: takerFlow, levelMap: context?.levelMap, now: packedAt };
+        const tm = setImmediate(() => { try { const g = gelecekAjani(simIn); if (!g) { telemetry.gelecekVeriYok = (telemetry.gelecekVeriYok || 0) + 1; return; }
+          const pb = {}; if (isNum(g.LONG)) pb.LONG = g.LONG; if (isNum(g.SHORT)) pb.SHORT = g.SHORT;
+          if (Object.keys(pb).length && alphaStore.addAgentP(sym, closedAt, 'GELECEK', pb, rowAt)) telemetry.gelecekTahmin = (telemetry.gelecekTahmin || 0) + 1;
+          gelecekSon = { at: rowAt, sym, LONG: g.LONG, SHORT: g.SHORT, ...g.detay };
+        } catch (e) { telemetry.gelecekHata = (telemetry.gelecekHata || 0) + 1; } });
+        if (tm && typeof tm.unref === 'function') tm.unref(); }
       liderSnap = { LONG: lider.forecast(liderAgents.LONG), SHORT: lider.forecast(liderAgents.SHORT), jev: { LONG: finite(jev.forecasts.LONG), SHORT: finite(jev.forecasts.SHORT) }, tur: lider.status().tur };
     }
     const preflightBlocked = jev?.entryTrace?.status === 'PREFLIGHT_BLOCKED';
@@ -7394,7 +7442,7 @@ function createSpartacus({
       recentTrades: brain.all().slice(-15).reverse(),
       stats: { TEST: testDig.total, LIVE: liveDig.total, ALL: allDig.total },
       legacy: allDig.legacy,
-      bySide: allDig.bySide, bySetup: allDig.bySetup, byStopBasis: allDig.byStopBasis, byAgent: allDig.byAgent, byExit: allDig.byExit, bySepet: allDig.bySepet, byLider: allDig.byLider, lider: lider.status(), kronos: kronosAjan && typeof kronosAjan.durum === 'function' ? kronosAjan.durum() : null,
+      bySide: allDig.bySide, bySetup: allDig.bySetup, byStopBasis: allDig.byStopBasis, byAgent: allDig.byAgent, byExit: allDig.byExit, bySepet: allDig.bySepet, byLider: allDig.byLider, lider: lider.status(), gelecek: gelecekStatus(), kronos: kronosAjan && typeof kronosAjan.durum === 'function' ? kronosAjan.durum() : null,
       sepetAjan: (() => { const v = sepetView(); return v ? { at: v.at ?? null, long: v.long ?? null, short: v.short ?? null, by: v.by ?? null, sira: (v.sira || []).slice(0, 12), incelenen: telemetry.sepetAdayIncelendi || 0, karneCanli: liveDig.bySepet } : null; })(),
       zararSiniri: { limitUsd: cfg.liveLossLimitUsd, canliAcildi: cfg.liveAt, tetiklendi: cfg.lossHitAt, tetikUsd: cfg.lossHitUsd, simdi: lastLoss || liveLoss() },
       recentAutopsies: allDig.recentAutopsies, recentDecisions: recentDecisions.slice(-15).reverse(),
@@ -7416,7 +7464,7 @@ function createSpartacus({
     hasCommanderPending,
     hasCommanderExposure: () => hasCommanderPending() || [...lots.values()].some(l=>l.setup==='JEV_COMMANDER_15M'),
     readConfig: () => readConfig(root), setConfig: patch => { cfg = writeConfig(root, patch, clock()); return cfg; }, lossCheck, liveLoss,
-    _test: { cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox, setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
+    _test: { gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox, setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
   };
 }
 
