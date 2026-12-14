@@ -16,7 +16,7 @@ const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider'); // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.306-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.307-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -1032,6 +1032,7 @@ function extractHumanChart(analyzed, fibo, px) {
     orderBlocks,
     fvg,
     fiboOte: {
+      currentPrice: rPx(px),
       zone: dr15.zone || smc15.zone || st15.zone || null,
       bandZone: dr15.bandZone || null,
       positionPct: r2(dr15.positionPct ?? st15.rangePosPct),

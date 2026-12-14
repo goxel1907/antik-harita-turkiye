@@ -106,7 +106,7 @@ test('R2544.258 (2) replays live STRKUSDT post-partial Top-3 runner breathing ro
 });
 
 test('R2544.259 (3) version identity and root deploy script byte-parity', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.306-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.307-SPARTACUS');
   const rootDir = path.join(__dirname, '..');
   let outerRoot = rootDir;
   while (!fs.existsSync(path.join(outerRoot, 'JEV-DEPLOY.ps1')) && path.dirname(outerRoot) !== outerRoot) outerRoot = path.dirname(outerRoot);

@@ -269,7 +269,7 @@ test('R2544.257 (3 & 4) tightens +0.60R YARI_KORUMA (-0.14R) / +0.66R BASABAS, c
 });
 
 test('R2544.257 (5) version identity and root deploy script byte-parity', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.306-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.307-SPARTACUS');
   const rootDir = path.join(__dirname, '..');
   let outerRoot = rootDir;
   while (!fs.existsSync(path.join(outerRoot, 'JEV-DEPLOY.ps1')) && path.dirname(outerRoot) !== outerRoot) outerRoot = path.dirname(outerRoot);

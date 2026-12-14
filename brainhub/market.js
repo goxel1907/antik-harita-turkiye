@@ -2044,6 +2044,484 @@ function renderPositionChartSvg(chart, position = {}) {
   return svg.join('');
 }
 
+function renderTradingViewSvg(chart, mode = 'annotated', options = {}) {
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+  const good = v => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+  const candles = (chart?.candles || []).filter(c => ['open', 'high', 'low', 'close'].every(k => good(c[k]))).slice(-128);
+  if (candles.length < 2) throw new Error('chart candles required');
+  const full = mode !== 'sade' && mode !== 'clean';
+  const cleanOnly = mode === 'clean';
+  const W = 1640, H = 810, L = 84, R = 1136, T = 56, B = 626, VT = 646, VB = 738;
+  const lastC = candles[candles.length - 1];
+  const prevC = candles[candles.length - 2] || lastC;
+  const last = Number(lastC.close);
+  const fmtP = p => {
+    const n = Number(p);
+    if (!Number.isFinite(n)) return '—';
+    const a = Math.abs(n);
+    const d = a >= 1000 ? 2 : a >= 10 ? 3 : a >= 1 ? 4 : a >= 0.01 ? 5 : 6;
+    return n.toFixed(d).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+  };
+  const fmtVol = v => {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n <= 0) return '—';
+    return n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : n.toFixed(0);
+  };
+  const pos = options?.position || null;
+  const inc = [];
+  if (pos) {
+    for (const k of ['entryPrice', 'stopPrice', 'takeProfit1']) {
+      if (good(pos[k]) && Number(pos[k]) > 0) inc.push(Number(pos[k]));
+    }
+  }
+  const rawMin = Math.min(...candles.map(c => Number(c.low)), ...inc);
+  const rawMax = Math.max(...candles.map(c => Number(c.high)), ...inc);
+  const span = Math.max(1e-12, rawMax - rawMin), pad = span * 0.075;
+  const pmin = rawMin - pad, pmax = rawMax + pad;
+  const yPrice = p => T + (pmax - Number(p)) / (pmax - pmin) * (B - T);
+  const step = (R - L) / candles.length;
+  const xAt = i => L + (i + 0.5) * step;
+
+  const gaps = [];
+  for (let i = 1; i < candles.length; i++) {
+    const a0 = Number(candles[i - 1].closeTime), b0 = Number(candles[i].closeTime);
+    if (Number.isFinite(a0) && Number.isFinite(b0) && b0 > a0) gaps.push(b0 - a0);
+  }
+  const stepMs = gaps.length ? [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 2)] : 0;
+  const xForAt = at => {
+    const t = Number(at);
+    if (!Number.isFinite(t)) return null;
+    let best = -1, dist = Infinity;
+    for (let i = 0; i < candles.length; i++) {
+      const o = Number(candles[i].openTime), ct = Number(candles[i].closeTime);
+      if (Number.isFinite(o) && Number.isFinite(ct) && t >= o && t <= ct) return xAt(i);
+      if (Number.isFinite(ct)) {
+        const d = Math.abs(ct - t);
+        if (d === 0) return xAt(i);
+        if (d < dist) { dist = d; best = i; }
+      }
+    }
+    const firstO = Number(candles[0]?.openTime);
+    if (Number.isFinite(firstO) && t < firstO) return L;
+    return best >= 0 && stepMs > 0 && dist <= stepMs * 0.6 ? xAt(best) : null;
+  };
+  const fromX = at => {
+    const x = at == null ? null : xForAt(at);
+    return x === null ? L : Math.max(L, Math.round(x - step * 0.45));
+  };
+
+  const tfTrMap = { '1m': '1 dk', '3m': '3 dk', '5m': '5 dk', '15m': '15 dk', '30m': '30 dk', '1h': '1 sa', '4h': '4 sa', '1d': '1 gün' };
+  const tfLbl = tfTrMap[String(chart?.frame || '15m').toLowerCase()] || String(chart?.frame || '15m');
+  const chgPct = Number(prevC.close) > 0 ? ((last - Number(prevC.close)) / Number(prevC.close)) * 100 : 0;
+  const isUpLast = last >= Number(lastC.open);
+
+  const svg = [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="'Inter','Segoe UI',system-ui,-apple-system,sans-serif">`,
+    `<defs>`,
+    `<linearGradient id="tvBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0a0f1a"/><stop offset="100%" stop-color="#070b13"/></linearGradient>`,
+    `<clipPath id="tvPlotClip"><rect x="${L}" y="${T}" width="${R - L}" height="${B - T}"/></clipPath>`,
+    `</defs>`,
+    `<rect width="${W}" height="${H}" fill="url(#tvBg)"/>`,
+    `<rect x="${L}" y="${T}" width="${R - L}" height="${B - T}" fill="#0c1220" stroke="#1e2b42" stroke-width="1"/>`,
+    `<rect x="${L}" y="${VT}" width="${R - L}" height="${VB - VT}" fill="#0a101c" stroke="#1a253a" stroke-width="1"/>`
+  ];
+
+  // Top TradingView Status Strip
+  const symClean = String(chart?.symbol || '').replace(/USDT$/, '') + '/USDT';
+  const modeTitle = cleanOnly ? 'Temiz Mum' : full ? 'Tam Açıklamalı İnsan Gözü (OB · FVG · Fibo OTE · Trend · Likidite)' : 'Sade Yapısal Görünüm';
+  svg.push(
+    `<text x="${L}" y="27" font-size="18" font-weight="800" fill="#f1f5f9">${esc(symClean)}</text>`,
+    `<rect x="${L + symClean.length * 11 + 12}" y="11" width="54" height="22" rx="5" fill="#17253d" stroke="#2d4368"/>`,
+    `<text x="${L + symClean.length * 11 + 39}" y="26" font-size="12" font-weight="700" fill="#7dd3fc" text-anchor="middle">${esc(tfLbl)}</text>`,
+    `<text x="${L + symClean.length * 11 + 78}" y="26" font-size="12.5" font-weight="600" fill="#94a3b8">${esc(modeTitle)}</text>`,
+    `<text x="${R}" y="26" font-size="12.5" font-family="'JetBrains Mono','Cascadia Mono',Consolas,monospace" fill="#cbd5e1" text-anchor="end">` +
+      `A:${esc(fmtP(lastC.open))}  Y:${esc(fmtP(lastC.high))}  D:${esc(fmtP(lastC.low))}  ` +
+      `<tspan fill="${isUpLast ? '#34d399' : '#fb7185'}" font-weight="700">K:${esc(fmtP(last))} (${chgPct >= 0 ? '+' : ''}${chgPct.toFixed(2)}%)</tspan>` +
+      `  Hcm:${esc(fmtVol(lastC.quoteVolume ?? lastC.volume))}</text>`
+  );
+
+  // Horizontal Price Grid + Left Axis Ticks
+  const GRID_ROWS = 8;
+  for (let i = 0; i <= GRID_ROWS; i++) {
+    const gy = T + (B - T) * (i / GRID_ROWS);
+    const gp = pmax - (pmax - pmin) * (i / GRID_ROWS);
+    svg.push(
+      `<line x1="${L}" y1="${gy.toFixed(1)}" x2="${R}" y2="${gy.toFixed(1)}" stroke="#162033" stroke-width="1"/>`,
+      `<text x="${L - 8}" y="${(gy + 4).toFixed(1)}" font-size="11.5" font-family="'JetBrains Mono','Cascadia Mono',Consolas,monospace" fill="#7c8da6" text-anchor="end">${esc(fmtP(gp))}</text>`
+    );
+  }
+
+  // Vertical Time Grid + Bottom Istanbul Time Labels
+  const timeStep = Math.max(8, Math.round(candles.length / 8));
+  for (let i = 0; i < candles.length; i += timeStep) {
+    const gx = xAt(i);
+    const ts = Number(candles[i].openTime || candles[i].closeTime);
+    const lbl = Number.isFinite(ts)
+      ? new Date(ts).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Istanbul' })
+      : '';
+    svg.push(
+      `<line x1="${gx.toFixed(1)}" y1="${T}" x2="${gx.toFixed(1)}" y2="${VB}" stroke="#141d2f" stroke-width="1" stroke-dasharray="3 4"/>`,
+      lbl ? `<text x="${gx.toFixed(1)}" y="${VB + 18}" font-size="11.5" font-family="'JetBrains Mono',Consolas,monospace" fill="#7c8da6" text-anchor="middle">${esc(lbl)}</text>` : ''
+    );
+  }
+
+  const levelLabels = [];
+  const addLevel = (price, name, col, prio = 4, kind = 'study') => {
+    const p = Number(price);
+    if (!Number.isFinite(p) || p < pmin || p > pmax) return;
+    levelLabels.push({ price: p, y: yPrice(p), name: String(name || '').trim(), col, prio, kind });
+  };
+  const hline = (price, col, x0 = L, dashed = false, width = 1.25, opacity = 0.88) => {
+    const py = yPrice(price);
+    if (!Number.isFinite(py) || price < pmin || price > pmax) return;
+    svg.push(`<line x1="${Math.max(L, x0).toFixed(1)}" y1="${py.toFixed(1)}" x2="${R}" y2="${py.toFixed(1)}" stroke="${col}" stroke-width="${width}" stroke-opacity="${opacity}"${dashed ? ' stroke-dasharray="5 4"' : ''} clip-path="url(#tvPlotClip)"/>`);
+  };
+  const zoneBox = (x0, hi, lo, fillCol, fillOp, strokeCol, strokeOp = 0.55) => {
+    const y0 = yPrice(hi), y1 = yPrice(lo);
+    if (!Number.isFinite(y0) || !Number.isFinite(y1)) return;
+    const topY = Math.min(y0, y1), h = Math.max(2, Math.abs(y1 - y0));
+    const sx = Math.max(L, x0);
+    svg.push(`<rect x="${sx.toFixed(1)}" y="${topY.toFixed(1)}" width="${Math.max(2, R - sx).toFixed(1)}" height="${h.toFixed(1)}" fill="${fillCol}" fill-opacity="${fillOp}" stroke="${strokeCol}" stroke-opacity="${strokeOp}" stroke-width="1" clip-path="url(#tvPlotClip)"/>`);
+  };
+
+  const a = chart?.analysis || {};
+  const patternBadges = [];
+
+  if (!cleanOnly && full) {
+    const swHiAt = a?.swingStructure?.lastConfirmedSwingHigh?.at, swLoAt = a?.swingStructure?.lastConfirmedSwingLow?.at;
+    const legAt = [Number(swHiAt), Number(swLoAt)].filter(Number.isFinite);
+    const legX = legAt.length ? fromX(Math.min(...legAt)) : L;
+
+    // 1. Dealing Range (Premium / Discount + Equilibrium)
+    const dr = a?.smcContext?.dealingRange || {};
+    const drLow = Number(dr.low), drHigh = Number(dr.high), drEq = Number(dr.equilibrium);
+    if (Number.isFinite(drLow) && Number.isFinite(drHigh) && drHigh > drLow) {
+      if (Number.isFinite(drEq)) {
+        zoneBox(legX, drHigh, drEq, '#f43f5e', 0.035, '#f43f5e', 0.12);
+        zoneBox(legX, drEq, drLow, '#0ea5e9', 0.035, '#0ea5e9', 0.12);
+        hline(drEq, '#94a3b8', legX, true, 1.1, 0.65);
+        addLevel(drEq, 'DENGE (%50)', '#cbd5e1', 4);
+      }
+      hline(drHigh, '#fb923c', legX, false, 1.4, 0.85);
+      addLevel(drHigh, 'ARALIK ÜST', '#fb923c', 2);
+      hline(drLow, '#38bdf8', legX, false, 1.4, 0.85);
+      addLevel(drLow, 'ARALIK ALT', '#38bdf8', 2);
+    }
+
+    // 2. Fibo OTE Zones & Key Retracements
+    const ote = a?.smcContext?.oteReference || {};
+    if (good(ote?.longDiscountZone?.low) && good(ote?.longDiscountZone?.high)) {
+      const lo = Number(ote.longDiscountZone.low), hi = Number(ote.longDiscountZone.high);
+      zoneBox(legX, hi, lo, '#0284c7', 0.08, '#38bdf8', 0.35);
+      addLevel((lo + hi) / 2, 'OTE ALIŞ (.618-.786)', '#38bdf8', 4);
+    }
+    if (good(ote?.shortPremiumZone?.low) && good(ote?.shortPremiumZone?.high)) {
+      const lo = Number(ote.shortPremiumZone.low), hi = Number(ote.shortPremiumZone.high);
+      zoneBox(legX, hi, lo, '#ea580c', 0.08, '#fb923c', 0.35);
+      addLevel((lo + hi) / 2, 'OTE SATIŞ (.618-.786)', '#fb923c', 4);
+    }
+    const fib = a?.smcContext?.fibLevels?.retracement || {};
+    const fibDefs = [['0.618', 'FİB 0.618', '#22d3ee', 3], ['0.705', 'FİB 0.705', '#a3e635', 5], ['0.786', 'FİB 0.786', '#f59e0b', 5], ['0.382', 'FİB 0.382', '#a78bfa', 6]];
+    for (const [fk, flbl, fcol, fp] of fibDefs) {
+      if (good(fib[fk])) {
+        hline(Number(fib[fk]), fcol, legX, true, 1.05, 0.62);
+        addLevel(Number(fib[fk]), flbl, fcol, fp);
+      }
+    }
+
+    // 3. Bullish & Bearish Order Blocks (nearest 3 active per side so chart stays clean)
+    const bullObs = (Array.isArray(a?.orderBlocks?.bullish) ? a.orderBlocks.bullish : [])
+      .filter(o => !o?.broken && good(o.low) && good(o.high))
+      .sort((x, y) => Math.abs((Number(x.low) + Number(x.high)) / 2 - last) - Math.abs((Number(y.low) + Number(y.high)) / 2 - last)).slice(0, 3);
+    for (const ob of bullObs) {
+      const lo = Number(ob.low), hi = Number(ob.high), vr = Number(ob.volRel);
+      zoneBox(fromX(ob.confirmedAt ?? ob.at), hi, lo, '#10b981', 0.13, '#34d399', 0.55);
+      addLevel((lo + hi) / 2, (ob.scope === 'INTERNAL' ? 'İÇ BOĞA OB' : 'BOĞA OB') + (Number.isFinite(vr) && vr >= 1.2 ? ` (${vr.toFixed(1)}x)` : ''), '#34d399', 2);
+    }
+    const bearObs = (Array.isArray(a?.orderBlocks?.bearish) ? a.orderBlocks.bearish : [])
+      .filter(o => !o?.broken && good(o.low) && good(o.high))
+      .sort((x, y) => Math.abs((Number(x.low) + Number(x.high)) / 2 - last) - Math.abs((Number(y.low) + Number(y.high)) / 2 - last)).slice(0, 3);
+    for (const ob of bearObs) {
+      const lo = Number(ob.low), hi = Number(ob.high), vr = Number(ob.volRel);
+      zoneBox(fromX(ob.confirmedAt ?? ob.at), hi, lo, '#f43f5e', 0.13, '#fb7185', 0.55);
+      addLevel((lo + hi) / 2, (ob.scope === 'INTERNAL' ? 'İÇ AYI OB' : 'AYI OB') + (Number.isFinite(vr) && vr >= 1.2 ? ` (${vr.toFixed(1)}x)` : ''), '#fb7185', 2);
+    }
+
+    // 4. Fair Value Gaps (FVG + CE50)
+    const fvgs = (Array.isArray(a?.recentFairValueGaps) ? a.recentFairValueGaps : [])
+      .filter(g => good(g.low) && good(g.high))
+      .sort((x, y) => Math.abs((Number(x.low) + Number(x.high)) / 2 - last) - Math.abs((Number(y.low) + Number(y.high)) / 2 - last)).slice(0, 4);
+    for (const g of fvgs) {
+      const lo = Number(g.low), hi = Number(g.high), ce = Number(g.ce50), isB = g.side === 'BULL';
+      const gx = Math.max(L, fromX(g.at) - step * 1.5);
+      zoneBox(gx, hi, lo, isB ? '#22c55e' : '#ef4444', 0.09, isB ? '#4ade80' : '#f87171', 0.38);
+      if (Number.isFinite(ce)) {
+        hline(ce, isB ? '#4ade80' : '#f87171', gx, true, 1.1, 0.75);
+        addLevel(ce, isB ? 'BOĞA FVG (CE50)' : 'AYI FVG (CE50)', isB ? '#4ade80' : '#fca5a5', 3);
+      }
+    }
+
+    // 5. Prior20, Equal High/Low, Swing / BOS / CHoCH
+    const structLvls = [
+      [a.prior20High, 'ÖNCEKİ 20 TEPE', '#22d3ee', 3],
+      [a.prior20Low, 'ÖNCEKİ 20 DİP', '#fb923c', 3],
+      [a.liquidity?.equalHigh?.price, 'EŞİT TEPE (LİKİDİTE)', '#fde047', 2],
+      [a.liquidity?.equalLow?.price, 'EŞİT DİP (LİKİDİTE)', '#fde047', 2],
+      [a?.swingStructure?.lastConfirmedSwingHigh?.price, a?.swingStructure?.event === 'CHOCH_UP' ? 'CHoCH TEPE' : 'SWING TEPE', '#eab308', 3],
+      [a?.swingStructure?.lastConfirmedSwingLow?.price, a?.swingStructure?.event === 'CHOCH_DOWN' ? 'CHoCH DİP' : 'SWING DİP', '#eab308', 3]
+    ];
+    for (const [pr, nm, cl, pri] of structLvls) {
+      if (good(pr)) {
+        hline(Number(pr), cl, Math.round(L + (R - L) * 0.32), true, 1.15, 0.72);
+        addLevel(Number(pr), nm, cl, pri);
+      }
+    }
+
+    // 6. Confirmed Swing Trendlines & Chart Patterns
+    const tl = a?.swingStructure?.trendLines || {};
+    for (const [tObj, tCol, tName] of [[tl.upSupport, '#10b981', 'YÜKSELEN DESTEK (HL)'], [tl.downResistance, '#f43f5e', 'DÜŞEN DİRENÇ (LH)']]) {
+      if (tObj && tObj.active === true) {
+        const x0 = xForAt(tObj?.from?.at), x1 = xForAt(tObj?.projected?.at || tObj?.to?.at);
+        const p0 = Number(tObj?.from?.price), p1 = Number(tObj?.projected?.price ?? tObj?.to?.price);
+        if (x0 !== null && x1 !== null && Number.isFinite(p0) && Number.isFinite(p1)) {
+          svg.push(`<line x1="${x0.toFixed(1)}" y1="${yPrice(p0).toFixed(1)}" x2="${x1.toFixed(1)}" y2="${yPrice(p1).toFixed(1)}" stroke="${tCol}" stroke-width="2.1" clip-path="url(#tvPlotClip)"/>`);
+          addLevel(p1, tName, tCol, 2);
+        }
+      }
+    }
+    const patTr = { ASCENDING_TRIANGLE: 'YÜKSELEN ÜÇGEN', DESCENDING_TRIANGLE: 'ALÇALAN ÜÇGEN', SYMMETRICAL_TRIANGLE: 'SİMETRİK ÜÇGEN', RISING_WEDGE: 'YÜKSELEN KAMA', FALLING_WEDGE: 'ALÇALAN KAMA', RISING_CHANNEL: 'YÜKSELEN KANAL', FALLING_CHANNEL: 'ALÇALAN KANAL', RANGE: 'YATAY KANAL', DOUBLE_TOP: 'ÇİFT TEPE', DOUBLE_BOTTOM: 'ÇİFT DİP', INVERSE_HEAD_AND_SHOULDERS: 'TERS OBO', HEAD_AND_SHOULDERS: 'OBO' };
+    for (const pat of (Array.isArray(a?.patterns) ? a.patterns : []).slice(-3)) {
+      const pSide = String(pat?.side || '').toUpperCase();
+      const pCol = pSide === 'LONG' ? '#34d399' : pSide === 'SHORT' ? '#fb7185' : '#c084fc';
+      if (Array.isArray(pat?.geometry?.lines)) {
+        for (const gl of pat.geometry.lines) {
+          const x0 = xForAt(gl?.from?.at), x1 = xForAt(gl?.to?.at);
+          const p0 = Number(gl?.from?.price), p1 = Number(gl?.to?.price);
+          if (x0 !== null && x1 !== null && Number.isFinite(p0) && Number.isFinite(p1)) {
+            svg.push(`<line x1="${x0.toFixed(1)}" y1="${yPrice(p0).toFixed(1)}" x2="${x1.toFixed(1)}" y2="${yPrice(p1).toFixed(1)}" stroke="${pCol}" stroke-width="1.8" stroke-dasharray="6 3" clip-path="url(#tvPlotClip)"/>`);
+          }
+        }
+      }
+      if (pat?.type) patternBadges.push({ text: patTr[pat.type] || pat.type, col: pCol });
+    }
+
+    // 7. Higher-Timeframe (1H / 4H) Levels on Right 30%
+    const hx0 = Math.round(R - (R - L) * 0.30);
+    for (const h of (Array.isArray(options?.htfLevels) ? options.htfLevels : [])) {
+      const hp = Number(h?.price);
+      if (!Number.isFinite(hp) || hp < pmin || hp > pmax) continue;
+      const rgb = Array.isArray(h.col) ? `rgb(${h.col[0]},${h.col[1]},${h.col[2]})` : '#c084fc';
+      hline(hp, rgb, hx0, true, 1.25, 0.78);
+      addLevel(hp, `${String(h.tf || '').toUpperCase()} ${h.name || ''}`.trim(), '#d8b4fe', Number(h.prio) || 5);
+    }
+
+    // 8. Observed Liquidation Clusters on Right 24%
+    const liqs = (Array.isArray(options?.observedLiquidations) ? options.observedLiquidations : [])
+      .map(z => ({ price: Number(z?.price), side: String(z?.side || '').toUpperCase(), quote: Number(z?.quote) || 0, count: Number(z?.count) || 1 }))
+      .filter(z => Number.isFinite(z.price) && z.price >= pmin && z.price <= pmax).sort((x, y) => x.price - y.price);
+    const bands = [];
+    for (const z of liqs) {
+      const b = bands.find(x => x.side === z.side && z.price <= x.hi * 1.004 && z.price >= x.lo * 0.996);
+      if (b) { b.lo = Math.min(b.lo, z.price); b.hi = Math.max(b.hi, z.price); b.quote += z.quote; b.count += z.count; }
+      else bands.push({ side: z.side, lo: z.price, hi: z.price, quote: z.quote, count: z.count });
+    }
+    const lx0 = Math.round(R - (R - L) * 0.24);
+    for (const b of bands) {
+      const isLongLiq = b.side.includes('LONG');
+      const lCol = isLongLiq ? '#fb7185' : '#34d399';
+      const mid = (b.lo + b.hi) / 2;
+      zoneBox(lx0, Math.max(b.hi, mid * 1.0005), Math.min(b.lo, mid * 0.9995), lCol, 0.2, lCol, 0.6);
+      hline(mid, lCol, lx0, true, 1.3, 0.85);
+      const qTxt = b.quote >= 1e6 ? (b.quote / 1e6).toFixed(1) + 'M$' : b.quote >= 1e3 ? Math.round(b.quote / 1e3) + 'K$' : '';
+      addLevel(mid, `LİKİDASYON ${isLongLiq ? 'LONG' : 'SHORT'} ×${b.count}${qTxt ? ' (' + qTxt + ')' : ''}`, lCol, 2);
+    }
+  } else if (!cleanOnly) {
+    // Sade mode: nearest Bullish & Bearish OB + nearest PA liquidity pools
+    const bullOb = (Array.isArray(a?.orderBlocks?.bullish) ? a.orderBlocks.bullish : [])
+      .filter(o => !o?.broken && good(o.low) && good(o.high))
+      .sort((x, y) => Math.abs((Number(x.low) + Number(x.high)) / 2 - last) - Math.abs((Number(y.low) + Number(y.high)) / 2 - last))[0];
+    if (bullOb) {
+      zoneBox(fromX(bullOb.confirmedAt ?? bullOb.at), Number(bullOb.high), Number(bullOb.low), '#10b981', 0.14, '#34d399', 0.55);
+      addLevel((Number(bullOb.low) + Number(bullOb.high)) / 2, 'BOĞA OB (DESTEK)', '#34d399', 2);
+    }
+    const bearOb = (Array.isArray(a?.orderBlocks?.bearish) ? a.orderBlocks.bearish : [])
+      .filter(o => !o?.broken && good(o.low) && good(o.high))
+      .sort((x, y) => Math.abs((Number(x.low) + Number(x.high)) / 2 - last) - Math.abs((Number(y.low) + Number(y.high)) / 2 - last))[0];
+    if (bearOb) {
+      zoneBox(fromX(bearOb.confirmedAt ?? bearOb.at), Number(bearOb.high), Number(bearOb.low), '#f43f5e', 0.14, '#fb7185', 0.55);
+      addLevel((Number(bearOb.low) + Number(bearOb.high)) / 2, 'AYI OB (DİRENÇ)', '#fb7185', 2);
+    }
+    try {
+      const closed = candles.filter(c => c.forming !== true);
+      const ctx = PA.context(closed, closed.length - 1, null, { n: 3, lookback: 64, within: 24 });
+      if (ctx?.liquidityAbove?.[0]?.price >= pmin && ctx.liquidityAbove[0].price <= pmax) {
+        hline(ctx.liquidityAbove[0].price, '#fbbf24', Math.round(L + (R - L) * 0.4), true, 1.3, 0.85);
+        addLevel(ctx.liquidityAbove[0].price, 'ÜST LİKİDİTE HAVUZU', '#fbbf24', 2);
+      }
+      if (ctx?.liquidityBelow?.[0]?.price >= pmin && ctx.liquidityBelow[0].price <= pmax) {
+        hline(ctx.liquidityBelow[0].price, '#38bdf8', Math.round(L + (R - L) * 0.4), true, 1.3, 0.85);
+        addLevel(ctx.liquidityBelow[0].price, 'ALT LİKİDİTE HAVUZU', '#38bdf8', 2);
+      }
+    } catch {}
+  }
+
+  // EMA 20 & EMA 50 Curves
+  if (!cleanOnly) {
+    const closes = candles.map(c => Number(c.close));
+    const ema = period => {
+      const k = 2 / (period + 1), out = [];
+      let v = closes[0];
+      for (let i = 0; i < closes.length; i++) { v = i === 0 ? closes[0] : k * closes[i] + (1 - k) * v; out.push(v); }
+      return out;
+    };
+    const e20 = ema(20), e50 = ema(50);
+    svg.push(
+      `<polyline fill="none" stroke="#f59e0b" stroke-width="1.65" stroke-opacity="0.9" points="${e20.map((v, i) => `${xAt(i).toFixed(1)},${yPrice(v).toFixed(1)}`).join(' ')}" clip-path="url(#tvPlotClip)"/>`,
+      `<polyline fill="none" stroke="#a855f7" stroke-width="1.65" stroke-opacity="0.88" points="${e50.map((v, i) => `${xAt(i).toFixed(1)},${yPrice(v).toFixed(1)}`).join(' ')}" clip-path="url(#tvPlotClip)"/>`
+    );
+  }
+
+  // Open Position Risk / Target Box & Primary Levels
+  if (pos && good(pos.entryPrice)) {
+    const ep = Number(pos.entryPrice), sp0 = good(pos.stopPrice) ? Number(pos.stopPrice) : null, tp0 = good(pos.takeProfit1) ? Number(pos.takeProfit1) : null;
+    const px0 = fromX(pos.openedAt ? Date.parse(pos.openedAt) : null);
+    if (tp0 !== null) {
+      zoneBox(px0, Math.max(ep, tp0), Math.min(ep, tp0), '#10b981', 0.11, '#10b981', 0.45);
+      hline(tp0, '#34d399', px0, false, 1.9, 0.95);
+      addLevel(tp0, 'POZİSYON HEDEF', '#34d399', 0, 'primary');
+    }
+    if (sp0 !== null) {
+      zoneBox(px0, Math.max(ep, sp0), Math.min(ep, sp0), '#f43f5e', 0.12, '#f43f5e', 0.45);
+      hline(sp0, '#fb7185', px0, false, 1.9, 0.95);
+      addLevel(sp0, 'GÜNCEL STOP (SL)', '#fb7185', 0, 'primary');
+    }
+    hline(ep, '#f8fafc', px0, false, 1.7, 0.95);
+    addLevel(ep, `POZİSYON GİRİŞ (${pos.side || ''})`.trim(), '#f8fafc', 0, 'primary');
+    if (good(pos.liquidationPrice) && Number(pos.liquidationPrice) > 0) {
+      hline(Number(pos.liquidationPrice), '#e879f9', px0, true, 1.4, 0.9);
+      addLevel(Number(pos.liquidationPrice), 'BORSA LİKİDASYON', '#e879f9', 0, 'primary');
+    }
+  }
+
+  // Candlesticks + Volume Bars
+  const maxVol = Math.max(1, ...candles.map(c => Number(c.quoteVolume ?? c.volume) || 0));
+  const bodyW = Math.max(2.4, Math.min(14, step * 0.66));
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i], cx = xAt(i);
+    const o = Number(c.open), h = Number(c.high), l = Number(c.low), cl = Number(c.close);
+    const up = cl >= o;
+    const col = up ? '#10b981' : '#f43f5e';
+    const wickCol = up ? '#34d399' : '#fb7185';
+    const yo = yPrice(o), yc = yPrice(cl), yh = yPrice(h), yl = yPrice(l);
+    const bt = Math.min(yo, yc), bh = Math.max(1.6, Math.abs(yc - yo));
+    svg.push(
+      `<line x1="${cx.toFixed(1)}" y1="${yh.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${yl.toFixed(1)}" stroke="${wickCol}" stroke-width="1.35"/>`,
+      `<rect x="${(cx - bodyW / 2).toFixed(1)}" y="${bt.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${bh.toFixed(1)}" rx="1" fill="${col}"/>`
+    );
+    const vVal = Number(c.quoteVolume ?? c.volume) || 0;
+    const vh = Math.max(1.5, (vVal / maxVol) * (VB - VT - 4));
+    svg.push(`<rect x="${(cx - bodyW / 2).toFixed(1)}" y="${(VB - vh).toFixed(1)}" width="${bodyW.toFixed(1)}" height="${vh.toFixed(1)}" fill="${col}" fill-opacity="0.38"/>`);
+  }
+
+  // Live Price Dashed Line + Priority 0 Callout
+  hline(last, isUpLast ? '#34d399' : '#fb7185', L, true, 1.5, 0.95);
+  addLevel(last, 'CANLI FİYAT', isUpLast ? '#34d399' : '#fb7185', 0, 'price');
+
+  // Pattern Overlay Chips on Top-Left Inside Plot
+  patternBadges.slice(0, 3).forEach((pb, idx) => {
+    const py = T + 12 + idx * 26;
+    const pw = Math.min(260, 22 + pb.text.length * 8.2);
+    svg.push(
+      `<rect x="${L + 10}" y="${py}" width="${pw.toFixed(0)}" height="21" rx="5" fill="#0f172a" fill-opacity="0.88" stroke="${pb.col}" stroke-opacity="0.7"/>`,
+      `<text x="${L + 20}" y="${py + 14.5}" font-size="11.5" font-weight="700" fill="${pb.col}">◆ ${esc(pb.text)}</text>`
+    );
+  });
+
+  // Collision-Free Right-Hand Callout Rail (Guaranteed Zero Overlap!)
+  if (!cleanOnly) {
+    const sorted = levelLabels.filter(r => Number.isFinite(r.y)).sort((u, v) => u.y - v.y);
+    const merged = [];
+    for (const r of sorted) {
+      const prev = merged[merged.length - 1];
+      const canMerge = prev && r.prio !== 0 && prev.prio !== 0 && (Math.abs(prev.y - r.y) <= 3.5 || Math.abs(prev.price - r.price) <= Math.abs(prev.price) * 0.00025);
+      if (canMerge) {
+        if (!prev.names.includes(r.name) && prev.names.length < 2) prev.names.push(r.name);
+        if (r.prio < prev.prio) { prev.prio = r.prio; prev.col = r.col; }
+      } else {
+        merged.push({ price: r.price, y: r.y, names: [r.name], col: r.col, prio: r.prio, kind: r.kind });
+      }
+    }
+    const CARD_H = 26, GAP = 4, STEP_Y = CARD_H + GAP;
+    const railTop = T, railBottom = VB - CARD_H;
+    const maxSlots = Math.floor((VB - T) / STEP_Y);
+    const pickedIdx = merged.map((g, i) => i)
+      .sort((i, j) => (merged[i].prio - merged[j].prio) || (Math.abs(merged[i].price - last) - Math.abs(merged[j].price - last)))
+      .slice(0, maxSlots)
+      .sort((i, j) => merged[i].y - merged[j].y);
+
+    const hiddenCount = Math.max(0, merged.length - pickedIdx.length);
+    const placedY = new Array(pickedIdx.length);
+    let cursorY = railTop;
+    for (let k = 0; k < pickedIdx.length; k++) {
+      const g = merged[pickedIdx[k]];
+      const ideal = Math.max(railTop, Math.min(railBottom, g.y - CARD_H / 2));
+      placedY[k] = Math.max(cursorY, ideal);
+      cursorY = placedY[k] + STEP_Y;
+    }
+    for (let k = pickedIdx.length - 1; k >= 0; k--) {
+      const lim = k === pickedIdx.length - 1 ? railBottom : placedY[k + 1] - STEP_Y;
+      if (placedY[k] > lim) placedY[k] = lim;
+    }
+    // Second forward clamp in case top overflowed
+    cursorY = railTop;
+    for (let k = 0; k < pickedIdx.length; k++) {
+      if (placedY[k] < cursorY) placedY[k] = cursorY;
+      cursorY = placedY[k] + STEP_Y;
+    }
+
+    const cardX = R + 26, cardW = W - cardX - 12;
+    for (let k = 0; k < pickedIdx.length; k++) {
+      const g = merged[pickedIdx[k]];
+      const cy = placedY[k], midY = cy + CARD_H / 2;
+      const isLive = g.kind === 'price', isPos = g.kind === 'primary';
+      const bgFill = isLive ? (isUpLast ? '#0b2e23' : '#35121e') : isPos ? '#172338' : '#101829';
+      const strokeOp = isLive || isPos ? '0.9' : '0.42';
+      const distPct = last > 0 ? ((g.price - last) / last) * 100 : 0;
+      const distTxt = isLive ? 'ANLIK' : `${distPct >= 0 ? '+' : ''}${distPct.toFixed(2)}%`;
+      const lblTxt = g.names.join(' · ').slice(0, 30);
+      const pxTxt = fmtP(g.price);
+
+      svg.push(
+        `<polyline fill="none" stroke="${g.col}" stroke-width="${isLive || isPos ? '1.6' : '1.15'}" stroke-opacity="0.8" points="${R},${g.y.toFixed(1)} ${R + 11},${g.y.toFixed(1)} ${cardX},${midY.toFixed(1)}"/>`,
+        `<circle cx="${R}" cy="${g.y.toFixed(1)}" r="2.4" fill="${g.col}"/>`,
+        `<rect x="${cardX}" y="${cy.toFixed(1)}" width="${cardW}" height="${CARD_H}" rx="6" fill="${bgFill}" stroke="${g.col}" stroke-opacity="${strokeOp}" stroke-width="${isLive || isPos ? '1.5' : '1'}"/>`,
+        `<rect x="${cardX}" y="${cy.toFixed(1)}" width="4.5" height="${CARD_H}" rx="2" fill="${g.col}"/>`,
+        `<text x="${cardX + 12}" y="${(cy + 17.2).toFixed(1)}" font-size="12.5" font-weight="800" font-family="'JetBrains Mono','Cascadia Mono',Consolas,monospace" fill="#f8fafc">${esc(pxTxt)}</text>`,
+        `<text x="${cardX + 118}" y="${(cy + 17).toFixed(1)}" font-size="12" font-weight="${isLive || isPos ? '800' : '650'}" fill="${g.col}">${esc(lblTxt)}</text>`,
+        `<text x="${cardX + cardW - 10}" y="${(cy + 17).toFixed(1)}" font-size="11" font-family="'JetBrains Mono',Consolas,monospace" font-weight="700" fill="${isLive ? '#fde047' : distPct > 0 ? '#93c5fd' : '#fda4af'}" text-anchor="end">${esc(distTxt)}</text>`
+      );
+    }
+    if (hiddenCount > 0) {
+      svg.push(`<text x="${cardX + 6}" y="${VB + 20}" font-size="11.5" fill="#94a3b8">+${hiddenCount} ikincil seviye aşağıdaki Seviye Merdiveni tablosunda</text>`);
+    }
+  }
+
+  // Bottom Legend Bar
+  svg.push(
+    `<text x="${L}" y="${H - 16}" font-size="11.5" fill="#94a3b8">` +
+      `<tspan fill="#f59e0b" font-weight="700">━ EMA 20</tspan>   ` +
+      `<tspan fill="#a855f7" font-weight="700">━ EMA 50</tspan>   ` +
+      `<tspan fill="#34d399" font-weight="700">■ Boğa OB / FVG</tspan>   ` +
+      `<tspan fill="#fb7185" font-weight="700">■ Ayı OB / FVG</tspan>   ` +
+      `<tspan fill="#38bdf8" font-weight="700">■ Fibo OTE (.618–.786)</tspan>   ` +
+      `<tspan fill="#fde047" font-weight="700">┄ Eşit Tepe/Dip Likidite</tspan>   ` +
+      `<tspan fill="#d8b4fe" font-weight="700">┄ Üst TF (1H/4H)</tspan>` +
+    `</text>`,
+    `</svg>`
+  );
+  return svg.join('');
+}
+
 function globalCacheValid(cache, now = Date.now()) {
   if (!cache?.result || now - cache.at >= 60000) return false;
   const btc = cache.result.btc;
@@ -2092,4 +2570,4 @@ async function globalContext() {
   globalCache = { at: now, result };
   return result;
 }
-module.exports = { compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, cachedRestDepth, cachedRestCvd120, ensureRestL2Depth, cachedRestL2Depth, commanderTradeFlow, globalCacheValid, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, buildPositionChartModel, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };
+module.exports = { compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, cachedRestDepth, cachedRestCvd120, ensureRestL2Depth, cachedRestL2Depth, commanderTradeFlow, globalCacheValid, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, renderTradingViewSvg, buildPositionChartModel, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };

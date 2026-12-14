@@ -2292,8 +2292,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.306',
-  currentOfficeVersion:'2.5.256-R2544.306-JEV-Brain',
+  currentRelease:'R2544.307',
+  currentOfficeVersion:'2.5.257-R2544.307-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -3123,6 +3123,7 @@ const server=http.createServer(async(req,res)=>{
       const bars=Number(u.searchParams.get('bars')||128);
       const snapshotId=String(u.searchParams.get('snapshotId')||'');
       const positionView=u.searchParams.get('view')==='position';
+      const svgFormat=u.searchParams.get('format')==='svg'&&String(u.searchParams.get('source')||'').toLowerCase()==='spartacus'&&!positionView;
       if(positionView&&(tf!=='15m'||mode!=='sade'||u.searchParams.get('source')!=='spartacus'||snapshotId))return send(res,400,{ok:false,error:'invalid position chart view'});
       if(!market.validSymbol(symbol))return send(res,400,{ok:false,error:'invalid symbol'});
       try{
@@ -3135,9 +3136,9 @@ const server=http.createServer(async(req,res)=>{
           chart=remembered.chart;
           observedLiquidations=remembered.observedLiquidations||[];
           htfLevels=Array.isArray(remembered.htfLevels)?remembered.htfLevels:[];
-        }else if(positionView){
-          // Read-only open-position view needs one Binance timeframe, not the complete decision packet.
-          chart=await market.chartContext(symbol,'15m',bars);
+        }else if(positionView||(svgFormat&&!['5m','15m'].includes(tf))){
+          // Read-only open-position view or extended SPARTACUS SVG timeframe (1m/3m/1h/4h).
+          chart=await market.chartContext(symbol,positionView?'15m':tf,bars);
           resolvedSnapshotId='';
         }else{
           // Yalnız snapshotId verilmemiş bağımsız grafik isteğinde yeni atomik snapshot üret.
@@ -3168,12 +3169,13 @@ const server=http.createServer(async(req,res)=>{
           }
         }
         if(positionView)position.marketLiquidations=market.positionLiquidations?.(symbol,Number(chart.candles.at(-1)?.close));
-        const png=positionView?Buffer.from(market.renderPositionChartSvg(chart,position||{})):market.renderChartPng(chart,mode,{observedLiquidations:mode==='sade'?[]:observedLiquidations,htfLevels:mode==='sade'||u.searchParams.get('htf')==='0'?[]:htfLevels,position,sade,spartacus:isSpartacusChart});
-        return sendBuffer(res,200,png,positionView?'image/svg+xml':'image/png',{
+        const chartOpts={observedLiquidations:mode==='sade'?[]:observedLiquidations,htfLevels:mode==='sade'||u.searchParams.get('htf')==='0'?[]:htfLevels,position,sade,spartacus:isSpartacusChart};
+        const png=positionView?Buffer.from(market.renderPositionChartSvg(chart,position||{})):svgFormat?Buffer.from(market.renderTradingViewSvg(chart,mode,chartOpts)):market.renderChartPng(chart,mode,chartOpts);
+        return sendBuffer(res,200,png,(positionView||svgFormat)?'image/svg+xml':'image/png',{
           'x-brainhub-symbol':symbol,
           'x-brainhub-timeframe':tf,
           'x-brainhub-chart-mode':mode,
-          'x-chart-generated-at':positionView?String(chart.generatedAt||''):'',
+          'x-chart-generated-at':(positionView||svgFormat)?String(chart.generatedAt||''):'',
           'x-brainhub-snapshot-id':resolvedSnapshotId,
           'x-brainhub-overlay-contract':mode==='annotated'?'R2541_ATOMIC_FULL_SMC_TURKISH_LABELS':mode==='sade'?'R2544_58_SADE':'R2541_ATOMIC_CLEAN'
         });
@@ -3451,7 +3453,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.306';
+const RUNTIME_RELEASE='R2544.307';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

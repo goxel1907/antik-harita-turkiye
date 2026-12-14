@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.256-R2544.306-JEV-Brain';
+const OFFICE_VERSION = '2.5.257-R2544.307-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -965,10 +965,12 @@ const server = http.createServer(async (req, res) => {
       const snapshotId=String(u.searchParams.get('snapshotId')||'').trim();
       const fresh=u.searchParams.get('fresh')==='1';
       const source=String(u.searchParams.get('source')||'').trim().toLowerCase();
+      const svgFmt=source==='spartacus'&&u.searchParams.get('format')==='svg';
+      const allowedTfs=svgFmt?['1m','3m','5m','15m','30m','1h','4h']:['5m','15m'];
       if(!/^[A-Z0-9]{1,28}USDT$/.test(symbol)) return send(res,400,{ok:false,error:'invalid symbol'});
-      if(!['5m','15m'].includes(tf)) return send(res,400,{ok:false,error:'invalid tf'});
+      if(!allowedTfs.includes(tf)) return send(res,400,{ok:false,error:'invalid tf'});
       if(!['clean','annotated','sade'].includes(mode)) return send(res,400,{ok:false,error:'invalid mode'});
-      const qs=new URLSearchParams({symbol,tf,mode,bars:String(bars),...(source==='spartacus'?{source:'spartacus'}:{}),...(u.searchParams.get('view')==='position'?{view:'position'}:{}),...(snapshotId?{snapshotId}:{}),...(u.searchParams.get('htf')==='0'?{htf:'0'}:{}),...(u.searchParams.get('pos')==='0'?{pos:'0'}:{})}).toString();
+      const qs=new URLSearchParams({symbol,tf,mode,bars:String(bars),...(source==='spartacus'?{source:'spartacus'}:{}),...(svgFmt?{format:'svg'}:{}),...(u.searchParams.get('view')==='position'?{view:'position'}:{}),...(snapshotId?{snapshotId}:{}),...(u.searchParams.get('htf')==='0'?{htf:'0'}:{}),...(u.searchParams.get('pos')==='0'?{pos:'0'}:{})}).toString();
       const nowMs=Date.now();
       const hit=!fresh&&!snapshotId?chartPngCache.get(qs):null;
       if(hit&&nowMs-hit.at<15000)return send(res,200,hit.data,hit.type||'image/png',{'x-chart-generated-at':hit.generatedAt||''});
@@ -978,6 +980,19 @@ const server = http.createServer(async (req, res) => {
         chartPngInFlight.set(qs,task);
       }
       const upstream=await task;
+      if(svgFmt&&(!upstream.ok||upstream.type!=='image/svg+xml')){
+        try{
+          const mkPath=fs.existsSync(path.join(HERE,'..','market.js'))?path.join(HERE,'..','market.js'):path.join(BRAIN_ROOT,'server','market.js');
+          const localMarket=require(mkPath);
+          if(typeof localMarket.renderTradingViewSvg==='function'){
+            const ch=await localMarket.chartContext(symbol,tf,bars);
+            const svgBuf=Buffer.from(localMarket.renderTradingViewSvg(ch,mode,{spartacus:true}));
+            const genAt=String(ch.generatedAt||new Date().toISOString());
+            if(!snapshotId){chartPngCache.set(qs,{at:Date.now(),data:svgBuf,type:'image/svg+xml',generatedAt:genAt});}
+            return send(res,200,svgBuf,'image/svg+xml',{'x-chart-generated-at':genAt});
+          }
+        }catch{}
+      }
       if(!upstream.ok)return send(res,upstream.status||503,{ok:false,error:upstream.error||'chart unavailable'});
       if(!snapshotId&&upstream.data?.length){
         chartPngCache.set(qs,{at:Date.now(),data:upstream.data,type:upstream.type,generatedAt:upstream.generatedAt});

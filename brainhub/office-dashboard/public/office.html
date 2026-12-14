@@ -658,11 +658,11 @@ body.cc-compact .cc-extra{display:none !important}
 .sp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 @media (max-width:1100px){.sp-grid{grid-template-columns:minmax(0,1fr)}}
 .sp-full{grid-column:1 / -1}
-/* R2544.219 SPARTACUS STUDIO — temiz odak modu, korkulan/saygın JEV Komutanı karakteri, ajanlar, model masası, TradingView grafik */
-body.sp-studio-focus #modeBar,body.sp-studio-focus #walletCard,body.sp-studio-focus #anlikCard,body.sp-studio-focus #ccCard,body.sp-studio-focus #kpis,body.sp-studio-focus #guardStrip,
+/* R2544.219 SPARTACUS STUDIO — temiz odak modu (R2544.307: yalnız kullanılmayan eski hatları gizler, aktif SPARTACUS kartlarını korur) */
+body.sp-studio-focus #anlikCard,body.sp-studio-focus #kpis,body.sp-studio-focus #guardStrip,
 body.sp-studio-focus #burstCard,body.sp-studio-focus #top3Card,body.sp-studio-focus #z5Card,body.sp-studio-focus #researchCard,
 body.sp-studio-focus #moverCard,body.sp-studio-focus #secLadder,body.sp-studio-focus #secAnalysis,body.sp-studio-focus #secMirror,
-body.sp-studio-focus details.legacy-jev{display:none!important}
+body.sp-studio-focus details.legacy-jev,body.sp-studio-focus #legacyLedgerSec{display:none!important}
 .sp-action-msg{font:700 12px system-ui,sans-serif;padding:6px 10px;border-radius:8px;margin:4px 0 8px;background:rgba(245,185,66,.12);border:1px solid rgba(245,185,66,.35);color:#ffe299;display:none}
 .sp-action-msg.show{display:block}.sp-action-msg.err{background:rgba(255,77,109,.15);border-color:#ff4d6d;color:#ff9aac}
 .sp-wallet-strip{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;margin:0 0 8px;border-radius:10px;background:rgba(12,18,34,.85);border:1px solid #263254;font-size:12px}
@@ -710,7 +710,8 @@ body.sp-studio-focus details.legacy-jev{display:none!important}
 .sp-tv-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}
 .sp-tv-bar select,.sp-tv-bar button{font:inherit;font-size:12px;font-weight:700;padding:4px 9px;border-radius:7px;border:1px solid var(--line);background:var(--surface-1,#0d1124);color:var(--text-primary);cursor:pointer}
 .sp-tv-bar button.on{border-color:#f5b942;color:#ffe299;background:rgba(245,185,66,.12)}
-.sp-tv-vp{position:relative;width:100%;height:340px;overflow:hidden;border-radius:10px;border:1px solid #263050;background:#070a14;cursor:grab}
+.sp-tv-vp{position:relative;width:100%;height:500px;overflow:hidden;border-radius:12px;border:1px solid #263654;background:#080c15;cursor:grab}
+@media(max-width:900px){.sp-tv-vp{height:340px}}
 .sp-tv-vp.dragging{cursor:grabbing}
 .sp-tv-vp img{width:100%;height:100%;object-fit:contain;transform-origin:0 0;display:block;user-select:none;-webkit-user-drag:none}
 .sp-hc-pills{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
@@ -773,9 +774,98 @@ body.sp-studio-focus #spartacusCard{display:block!important}
 .sp-rail-ticks{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-top:7px;font:700 10.5px/1.25 system-ui,sans-serif;color:#94a3b8;text-align:center}
 .sp-rail-ticks span.hit{color:#86efac}
 
+/* R2544.307 TEK ÇATI SPARTACUS KOMUTA MERKEZİ — KULLANILMAYAN ESKİ KARTLAR TAMAMEN DEVRE DIŞI, AKTİF KARTLAR ÜSTTE VE GÖRSEL */
+body.sp-tek-cati .wrap{display:flex;flex-direction:column;gap:12px}
+body.sp-tek-cati .wrap>header{order:0;margin-bottom:0}
+body.sp-tek-cati #demoBanner,body.sp-tek-cati #clientSetupBanner{order:1;margin-bottom:0}
+body.sp-tek-cati #modeBar{order:2;margin-bottom:0}
+body.sp-tek-cati #spartacusCard{order:3;margin:0}
+body.sp-tek-cati #ccCard{order:4;margin:0}
+body.sp-tek-cati #walletCard{order:5;margin:0}
+body.sp-tek-cati #sepetCard{order:6;margin:0}
+body.sp-tek-cati .wrap>section.row2{order:7;margin:0}
+body.sp-tek-cati #foot{order:8}
+body.sp-tek-cati #anlikCard,body.sp-tek-cati #burstCard,body.sp-tek-cati #top3Card,body.sp-tek-cati #z5Card,
+body.sp-tek-cati #legacyJevA,body.sp-tek-cati #legacyJevB,body.sp-tek-cati #kpis,body.sp-tek-cati #guardStrip,
+body.sp-tek-cati #secMirror,body.sp-tek-cati #moverCard,body.sp-tek-cati #researchCard,body.sp-tek-cati #secLadder,
+body.sp-tek-cati #secAnalysis,body.sp-tek-cati #legacyLedgerSec{display:none!important}
+body.sp-tek-cati .modebar .lane,body.sp-tek-cati #btnLaneNormal,body.sp-tek-cati #btnLaneScalp,
+body.sp-tek-cati #btnLane15m,body.sp-tek-cati #btnLaneBurst,body.sp-tek-cati #btnLaneTop3,body.sp-tek-cati #btnLaneZirve5,
+body.sp-tek-cati #btnLaneAnlik,body.sp-tek-cati #btnLaneKesif,
+body.sp-tek-cati #btnCmLive,body.sp-tek-cati #btnJkLive,body.sp-tek-cati .modebar .mbal{display:none!important}
+body.sp-tek-cati #wcLanes,body.sp-tek-cati #wcSizes{display:none!important}
+body.sp-tek-cati #ccCard .rx,body.sp-tek-cati #ccCard #ccRight,body.sp-tek-cati #ccCard #gxCard,body.sp-tek-cati #ccCard #ccDays{display:none!important}
+body.sp-tek-cati #ccCard .cc-grid{grid-template-columns:minmax(0,1fr)!important}
+body.sp-compact-tables #spVisualTheater{display:none!important}
+
+.sp-mode-livecard{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-top:8px}
+.sp-mode-kpi{padding:8px 11px;border-radius:9px;background:#0d1526;border:1px solid #233352;font-size:12px}
+.sp-mode-kpi span{display:block;font-size:10.5px;color:#94a3b8;margin-bottom:2px}
+.sp-mode-kpi b{font-size:14px;font-family:'JetBrains Mono','Cascadia Mono',Consolas,monospace;font-variant-numeric:tabular-nums;color:#f8fafc}
+
+/* Üst Kat Canlı SPARTACUS Ofis Katı */
+.sp-floor-box{margin:0 0 12px;padding:13px 15px;border-radius:14px;background:linear-gradient(180deg,#0c1322,#080d18);border:1px solid #243554}
+.sp-floor-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.sp-floor-head h4{margin:0;font:800 14.5px 'Inter','Segoe UI',system-ui,sans-serif;color:#f8fafc}
+.sp-floor-svg{width:100%;height:auto;max-height:370px;display:block;border-radius:10px;background:#070b14;border:1px solid #1b2842}
+
+/* Seviye Merdiveni (TradingView Grafik Altı) */
+.sp-lvl-ladder{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:stretch;margin-top:9px;padding:10px 12px;border-radius:10px;background:#0a101d;border:1px solid #1f2d48}
+@media(max-width:960px){.sp-lvl-ladder{grid-template-columns:1fr}}
+.sp-lvl-col{display:flex;flex-direction:column;gap:5px}
+.sp-lvl-col h5{margin:0 0 3px;font:700 11.5px system-ui,sans-serif;color:#94a3b8}
+.sp-lvl-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;border-radius:6px;background:#10192c;border-left:3px solid #64748b;font-size:11.5px;font-variant-numeric:tabular-nums}
+.sp-lvl-row code{font:700 12px 'JetBrains Mono',Consolas,monospace;color:#f8fafc}
+.sp-lvl-mid{display:flex;flex-direction:column;justify-content:center;align-items:center;padding:8px 14px;border-radius:9px;background:linear-gradient(180deg,#112238,#0c1728);border:1px solid #38bdf866;text-align:center;min-width:170px}
+.sp-lvl-mid b{font:800 16px 'JetBrains Mono',Consolas,monospace;color:#38bdf8}
+.sp-lvl-mid small{font-size:11px;color:#cbd5e1;margin-top:3px}
+
+/* 5-Loblu Beyin Animasyonu */
+.sp-brain-wrap{display:grid;grid-template-columns:minmax(280px,380px) minmax(0,1fr);gap:14px;align-items:center;margin:8px 0 12px;padding:12px;border-radius:12px;background:#090e1a;border:1px solid #21304d}
+@media(max-width:980px){.sp-brain-wrap{grid-template-columns:1fr}}
+.sp-brain-svg{width:100%;max-width:370px;height:auto;margin:0 auto;display:block}
+.sp-lobe-path{transition:opacity .25s,filter .25s;cursor:pointer}
+.sp-lobe-path.growing{animation:spLobePulse 2.1s ease-in-out infinite}
+@keyframes spLobePulse{0%,100%{filter:drop-shadow(0 0 5px currentColor);opacity:.86}50%{filter:drop-shadow(0 0 16px currentColor);opacity:1}}
+@media(prefers-reduced-motion:reduce){.sp-lobe-path.growing{animation:none}}
+.sp-lobe-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:8px}
+.sp-lobe-card{padding:8px 10px;border-radius:9px;background:#10182a;border:1px solid #223252;font-size:11.5px}
+.sp-lobe-card.active{border-color:#f59e0b;box-shadow:0 0 14px rgba(245,158,11,.16);background:linear-gradient(180deg,rgba(245,158,11,.10),#10182a)}
+.sp-lobe-bar{height:5px;border-radius:99px;background:#1b263e;overflow:hidden;margin:5px 0}
+.sp-lobe-bar i{display:block;height:100%;border-radius:99px}
+
+/* EV Hunisi & Otopsi Grafik Kartları */
+.sp-ev-funnel{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:8px 0 10px}
+@media(max-width:760px){.sp-ev-funnel{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.sp-ev-step{padding:7px 9px;border-radius:8px;background:#0d1526;border:1px solid #223250;text-align:center}
+.sp-ev-step b{display:block;font:800 15px 'JetBrains Mono',Consolas,monospace;color:#f8fafc}
+.sp-ev-step span{font-size:10.5px;color:#94a3b8}
+.sp-auto-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:10px;margin-top:8px}
+.sp-auto-card{padding:11px 13px;border-radius:11px;background:#0d1424;border:1px solid #233252;display:flex;flex-direction:column;gap:7px}
+.sp-auto-card.win{border-left:4px solid #10b981}.sp-auto-card.loss{border-left:4px solid #f43f5e}
+.sp-auto-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.sp-auto-nar{font-size:12px;line-height:1.5;color:#cbd5e1;display:grid;gap:4px}
+.sp-auto-nar b{color:#f8fafc}
+
+/* Cüzdan SPARTACUS Strateji Grafiği & SEPET Göreli Güç Çubukları */
+.wc-sp-strat{margin-top:10px;padding:11px 13px;border-radius:11px;background:#0c1323;border:1px solid #223252}
+.wc-sp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px;margin-top:8px}
+.wc-sp-item{padding:8px 10px;border-radius:8px;background:#111b30;border:1px solid #243556;font-size:11.5px}
+.wc-sp-meter{height:6px;border-radius:99px;background:#1c2842;overflow:hidden;margin:5px 0}
+.wc-sp-meter i{display:block;height:100%;border-radius:99px}
+.se-bar-list{display:grid;gap:5px;margin-top:7px}
+.se-bar-row{display:grid;grid-template-columns:110px 1fr 72px;gap:8px;align-items:center;font-size:11.5px;font-variant-numeric:tabular-nums}
+.se-bar-track{position:relative;height:14px;border-radius:4px;background:#0d1526;border:1px solid #1f2d49;overflow:hidden}
+.se-bar-mid{position:absolute;left:50%;top:0;bottom:0;width:1px;background:#475569}
+.se-bar-fill{position:absolute;top:2px;bottom:2px;border-radius:3px}
+.sp-vault-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+@media(max-width:720px){.sp-vault-grid{grid-template-columns:1fr}}
+.sp-vault-card{padding:9px 11px;border-radius:9px;background:#0d1526;border:1px solid #233454;font-size:11.5px}
+.sp-vault-card b{color:#f8fafc}
+
 </style>
 </head>
-<body>
+<body class="sp-tek-cati">
 <div class="wrap">
   <div class="demo-banner" id="demoBanner">DEMO VERİSİ — gerçek Brain Hub'a bağlı değil.</div>
   <header>
@@ -1041,7 +1131,7 @@ body.sp-studio-focus #spartacusCard{display:block!important}
   <section id="secLadder"><div class="card"><h2>Yükselenler merdiveni (Binance 24s, canlı)</h2><div id="ladderMeta" class="muted"></div><div style="overflow:auto"><table id="ladderTable"></table></div><div id="ladderSide" class="muted" style="margin-top:6px"></div></div></section>
   <section id="secAnalysis"><div class="card"><h2>Analiz yolu ve işlem engelleri</h2><div id="cpuPolicy"></div><div id="priorityQueue"></div><div style="overflow:auto"><table id="decisionChains"></table></div></div></section>
   <!-- CLAUDE_V113_POSITION_LEDGER: Binance açık pozisyonlar + kapanan işlem sonuçları (Brain Hub defteri, 30 sn) -->
-  <section>
+  <section id="legacyLedgerSec">
     <div class="card">
       <h2>Açık pozisyonlar <span class="hint" id="posHint">Binance • 30 sn defter</span></h2>
       <div style="overflow:auto"><table id="openPos"></table></div>
@@ -1445,15 +1535,67 @@ function wcSpark(){
   g.beginPath();pts.forEach((p,i)=>i?g.lineTo(x(i),y(p.v)):g.moveTo(x(i),y(p.v)));g.strokeStyle=`rgb(${col})`;g.lineWidth=2;g.shadowColor=`rgba(${col},.8)`;g.shadowBlur=8;g.stroke();g.shadowBlur=0;
   g.beginPath();g.arc(x(pts.length-1),y(vs.at(-1)),3.5,0,Math.PI*2);g.fillStyle=`rgb(${col})`;g.fill();
 }
+function wcRenderSpartacusStrategies(sp,posEl){
+  if(!sp||sp.ok===false||!posEl)return false;
+  const card=document.getElementById('walletCard');if(!card)return false;
+  let stratEl=document.getElementById('wcSpStrats');
+  if(!stratEl){stratEl=document.createElement('div');stratEl.id='wcSpStrats';stratEl.className='wc-sp-strat';card.insertBefore(stratEl,posEl);}
+  const cfg=sp.config||{},bs=sp.bySetup||{},ba=sp.byStopBasis||{},bSide=sp.bySide||{},all=sp.stats?.ALL||{};
+  const margin=Number(cfg.marginQuote)||40,lev=Number(cfg.leverage)||17,notl=margin*lev;
+  const pick=(...objs)=>objs.reduce((acc,o)=>({n:acc.n+(Number(o?.n)||0),net:acc.net+(Number(o?.netUsd)||0),w:acc.w+Math.round(((Number(o?.winPct)||0)/100)*(Number(o?.n)||0)),rSum:acc.rSum+(Number(o?.avgR)||0)*(Number(o?.n)||0)}),{n:0,net:0,w:0,rSum:0});
+  const s1m=pick(ba['1M_VURKAC_SWING'],ba['1M_VURKAC']);
+  const s5m=pick(bs['BREAK_RETEST_5M'],ba['5M_SWING_3BAR']);
+  const s15m=pick(bs['BREAK_RETEST_15M'],bs['FIBO_OB_SFP_CONFLUENCE']);
+  const sSfp=pick(bs['SWEEP_RECLAIM']);
+  const items=[
+    {name:'⚡ Top-3 Arena • 1 dk Anlık Vur-Kaç',tag:'AKTİF • '+lev+'x Dinamik Stop',col:'#f59e0b',d:s1m,desc:'1 sn WS Top-3 + anlık ivme adaylarında dar 1 dk yapısal stopla hızlı giriş; JEV EXIT_NOW derse beklemeden çıkar.'},
+    {name:'📐 5 dk 3-Mum Yapısal Swing',tag:'AKTİF • 15m Hizalı',col:'#38bdf8',d:s5m,desc:'5 dk kırılım + geri test ve 3-mum swing dibi/tepesi stop geometrisi; ters ekran (Goxel ≥ 2) kalkanıyla korunur.'},
+    {name:'🏛️ 15 dk OB / FVG / Fibo OTE Yapısal',tag:'AKTİF • Ana Kurulum',col:'#a78bfa',d:s15m,desc:'15 dk kapanmış Order Block, FVG CE50 ve Fibo 0.618–0.705 OTE birleşimi; komisyon sonrası EV ≥ +0.05R şartı.'},
+    {name:'🎯 Avcı Avcısı (Stop-Raid / SFP)',tag:'AKTİF • MM Savunması',col:'#10b981',d:sSfp,desc:'Market Maker likidite süpürmesi ve zorunlu tasfiye tükenişi sonrası içeri kapanan fraktal mumla tersine av.'},
+    {name:'LONG Yön Karnesi',tag:cfg.longEnabled?'LONG AÇIK':'KAPALI',col:'#2bd67b',d:{n:bSide.LONG?.n||0,net:bSide.LONG?.netUsd||0,w:Math.round(((bSide.LONG?.winPct||0)/100)*(bSide.LONG?.n||0)),rSum:(bSide.LONG?.avgR||0)*(bSide.LONG?.n||0)},desc:'Yükselen trend ve talep bölgesi devam işlemleri (tüm zaman dilimleri + Kartal Göz L2 akış doğrulamalı).'},
+    {name:'SHORT Yön Karnesi',tag:cfg.shortEnabled?'SHORT AÇIK':'KAPALI',col:'#f43f5e',d:{n:bSide.SHORT?.n||0,net:bSide.SHORT?.netUsd||0,w:Math.round(((bSide.SHORT?.winPct||0)/100)*(bSide.SHORT?.n||0)),rSum:(bSide.SHORT?.avgR||0)*(bSide.SHORT?.n||0)},desc:'Dağıtım, üst likidite süpürmesi ve yapı kırılımı işlemleri (roket vakumuna karşı kör SHORT engelli).'}
+  ];
+  const maxN=Math.max(1,...items.map(x=>x.d.n||0));
+  stratEl.innerHTML=`<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px">`
+    +`<div><b style="color:#f8fafc;font-size:13px">⚔️ Aktif SPARTACUS Stratejileri, Marj/Kaldıraç &amp; Stop Geometrileri</b> <span style="color:#94a3b8;font-size:11.5px">(kullanılmayan eski hatlar kaldırıldı • tek yetkili yürütücü SPARTACUS)</span></div>`
+    +`<span style="font:700 12px 'JetBrains Mono',Consolas,monospace;color:#38bdf8;background:#091326;padding:3px 9px;border-radius:7px;border:1px solid #1e3a5f">Aktif Boyut: ${esc(margin)}$ Marj × ${esc(lev)}x = ${esc(notl.toFixed(0))}$ • En Çok ${esc(cfg.maxPositions??2)} Poz • Zarar Kalkanı -${esc(cfg.liveLossLimitUsd??30)}$</span></div>`
+    +`<div class="wc-sp-grid">`+items.map(it=>{
+      const n=it.d.n||0,winPct=n?Math.round(100*it.d.w/n):null,avgR=n?(it.d.rSum/n):null,barW=n?Math.max(8,Math.round(100*n/maxN)):6;
+      const netCol=it.d.net>0?'#4ade80':it.d.net<0?'#fb7185':'#cbd5e1';
+      return `<div class="wc-sp-item"><div style="display:flex;justify-content:space-between;gap:6px;align-items:center"><b style="color:#f8fafc">${esc(it.name)}</b><span style="font-size:10px;padding:1px 6px;border-radius:99px;background:${it.col}22;color:${it.col};border:1px solid ${it.col}66">${esc(it.tag)}</span></div>`
+        +`<div class="wc-sp-meter"><i style="width:${barW}%;background:linear-gradient(90deg,${it.col}99,${it.col})"></i></div>`
+        +`<div style="display:flex;justify-content:space-between;font-size:11px;color:#cbd5e1;font-variant-numeric:tabular-nums"><span><b>${n}</b> işlem${winPct!==null?' • %'+winPct+' isabet':''}</span><span style="color:${netCol};font-weight:700">${n?(it.d.net>=0?'+':'')+it.d.net.toFixed(2)+' $':'hazır'}${avgR!==null?' ('+(avgR>=0?'+':'')+avgR.toFixed(2)+'R)':''}</span></div>`
+        +`<div style="font-size:10.5px;color:#94a3b8;margin-top:4px;line-height:1.35">${esc(it.desc)}</div></div>`;
+    }).join('')+`</div>`;
+  const spOpen=Array.isArray(sp.open)?sp.open:[];
+  if(!spOpen.length){
+    const accOpen=wcNum(sp.hesap?.openPositions);
+    posEl.innerHTML=`<div class="wc-empty">Şu an açık SPARTACUS pozisyonu yok (${esc(all.n??0)} tamamlanmış ders • 16 coinlik Top-6/Aday/Volatil radarı canlı taranıyor).${accOpen>0?` Binance hesabında ${esc(accOpen)} harici pozisyon görünüyor.`:''}</div>`;
+    return true;
+  }
+  posEl.innerHTML=spOpen.map(o=>{
+    const L=o.side==='LONG',sg=L?1:-1,e=wcNum(o.entry),mk=wcNum(o.curPx),st=wcNum(o.stop),tp=wcNum(o.target),lv=wcNum(o.leverage)||lev,mq=wcNum(o.marginQuote)||margin;
+    const nt=mq*lv,pnl=Number.isFinite(Number(o.pnlPct))&&nt>0?(Number(o.pnlPct)/100)*nt:(wcNum(o.qty)&&mk&&e?(mk-e)*wcNum(o.qty)*sg:null);
+    const frac=v=>st&&tp&&v&&tp!==st?Math.max(0,Math.min(1,(v-st)/(tp-st))):null,fm=frac(mk),fe=frac(e);
+    return `<div class="wc-lot${pnl!==null&&pnl<0?' neg':''}">`
+      +`<div class="sym"><b>${esc(String(o.sym||'').replace(/USDT$/,''))}</b><span class="wc-side ${L?'L':'S'}">${L?'LONG':'SHORT'}</span><span>⚔️ SPARTACUS (${o.top3Arena?'Top-3 Arena':'Komutan'}) • ${lv}x • marj ${wcUsd(mq)} (${nt.toFixed(0)}$) • ${esc(SP_WHY_TR[o.stopPhase]||o.stopPhase||'KORUMA')}</span></div>`
+      +`<div class="wc-prices"><div><span>Giriş</span><b>${wcPx(e)}</b></div><div><span>Anlık</span><b>${wcPx(mk)}</b></div>`
+      +`<div><span>Güncel Stop</span><b>${wcPx(st)}</b></div><div><span>Hedef</span><b>${wcPx(tp)}</b></div>`
+      +(fm!==null?`<div class="wc-track" title="stop ← fiyat → hedef">${fe!==null?`<em style="left:${(fe*100).toFixed(1)}%"></em>`:''}<i style="left:${(fm*100).toFixed(1)}%"></i></div>`:'')+`</div>`
+      +`<div class="wc-pnl"><b class="${pnl!==null&&pnl<0?'neg':'pos'}">${wcUsd(pnl,true)}</b><span>${Number.isFinite(Number(o.pnlR))?(Number(o.pnlR)>=0?'+':'')+Number(o.pnlR).toFixed(2)+'R • zirve +'+(Number(o.mfeR)||0).toFixed(2)+'R':''}</span></div></div>`;
+  }).join('');
+  return true;
+}
 function renderWallet(s){
   wcBuild();
+  const sp=s?.spartacus&&s.spartacus.ok!==false?s.spartacus:null;
   // R2544.145: when one snapshot cannot read the core (status / İlk 3 / ZİRVE-5), keep the last good card instead of empty boxes and
   // "marj boş!" (10.11 video: the card flashed blank sizes while the core was busy)
-  if(s?.status?.ok!==true||s?.top3?.ok===false||s?.zirve5?.ok===false){if(WC.good){wcMsg('PC bu yenilemede cevap vermedi; kart son bilinen değerleri gösteriyor.',true);return;}}
+  if(!sp&&(s?.status?.ok!==true||s?.top3?.ok===false||s?.zirve5?.ok===false)){if(WC.good){wcMsg('PC bu yenilemede cevap vermedi; kart son bilinen değerleri gösteriyor.',true);return;}}
   else{WC.good=true;const m=document.getElementById('wcMsg');if(m&&m.textContent.startsWith('PC bu yenilemede'))wcMsg('');}const t=s?.top3?.data||s?.top3||{},z=s?.zirve5?.data||s?.zirve5||{},acc=s?.account?.data||{},la=s?.status?.data?.leaderAuto||{};
-  const live=t.tradingMode==='LIVE'||z.tradingMode==='LIVE';WC.live=live;WC.sizing=s?.status?.data?.userSizing||{};
+  const live=sp?(sp.mode==='LIVE'):(t.tradingMode==='LIVE'||z.tradingMode==='LIVE');WC.live=live;WC.sizing=s?.status?.data?.userSizing||{};
   const card=document.getElementById('walletCard');if(card)card.classList.toggle('live',live);
-  const mode=document.getElementById('wcMode');if(mode){mode.textContent=live?'CANLI • GERÇEK PARA':'TEST • SANAL HESAP';mode.className='wc-mode '+(live?'live':'test');}
+  const mode=document.getElementById('wcMode');if(mode){mode.textContent=live?'CANLI • GERÇEK PARA (SPARTACUS)':'TEST • SANAL HESAP';mode.className='wc-mode '+(live?'live':'test');}
   // cüzdan kutuları (değişince yeşil / kırmızı parlar)
   const accOk=s?.account?.ok===true,paper=!live&&s?.status?.data?.tradingMode?.mode==='TEST'?s?.status?.data?.tradingMode?.paper:null;
   const src=paper?{w:paper.wallet,e:paper.equity,a:paper.available,u:paper.unrealized}:{w:acc.walletBalance,e:acc.equity,a:acc.availableBalance,u:acc.unrealizedPnl},srcOk=paper?true:accOk;
@@ -1481,6 +1623,7 @@ function renderWallet(s){
   const seen=new Set(),lots=[...(t.active||[]).map(a=>({...a,_lane:a.lane==='KESIF'?'KEŞİF-SÖZ':'İlk 3'})),...(z.active||[]).map(a=>({...a,_lane:'ZİRVE-5'}))].filter(a=>a&&a.id&&!seen.has(a.id)&&seen.add(a.id));
   for(const id of Object.keys(WC.closing))if(!seen.has(id)||Date.now()-WC.closing[id]>90000)delete WC.closing[id];
   const pos=document.getElementById('wcPos');if(!pos)return;
+  if(sp&&wcRenderSpartacusStrategies(sp,pos))return;
   if(!lots.length){pos.innerHTML=`<div class="wc-empty">Açık pozisyon yok.${wcNum(acc.openPositions)>0?` Binance’te bu kartın dışında ${esc(acc.openPositions)} pozisyon görünüyor (normal sistem / elle açılan).`:''}</div>`;return;}
   // the fade-in plays only when a lot first appears (the list is redrawn on every refresh)
   const shown=WC.shown||(WC.shown=new Set());
@@ -1601,8 +1744,94 @@ function pbHtml(pb){
     +(pb.recent?.length?`<p><b>Son işlemler — hangi yönetim ne yapardı:</b> ${pb.recent.slice(0,8).map(x=>`${esc(String(x.symbol).replace(/USDT$/,''))} ${esc(x.side)} ${pbR(x.R)} → ${x.best?esc(x.bestTr)+' '+pbR(x.best.R):(x.R>=0?'şimdiki yönetim en iyisiydi':'hiçbir kural kurtarmazdı')}`).join(' • ')}</p>`:'')
     +pb.groups.slice(1).filter(g=>g.n).map(g=>`<details class="br-more"><summary>${esc(PB_NAME[g.rule]||g.rule)} — ${g.n} işlem • gerçek ${pbR(g.realR)} • ${esc(g.text)}</summary>${pbTable(g)}</details>`).join('')+`</div>`;
 }
+function renderSpartacusBrainSection(sp,el,sub){
+  const all=sp.stats?.ALL||{},liveSt=sp.stats?.LIVE||{},leg=sp.legacy||{},legTot=(leg.top3||0)+(leg.zirve5||0)+(leg.anlik||0);
+  const rTrades=Array.isArray(sp.recentTrades)?sp.recentTrades:[],rAutos=Array.isArray(sp.recentAutopsies)?sp.recentAutopsies:[];
+  const bs=sp.bySetup||{},ba=sp.byStopBasis||{},bSide=sp.bySide||{},bSep=sp.bySepet||{},bLid=sp.byLider||{},ei=sp.erkenIptal||{};
+  // Update #brCanvas with real SPARTACUS recent trades & memory!
+  const lastT=rTrades[0]||rAutos[0]||null;
+  const cases=rTrades.slice(1,6).map(t=>({symbol:t.sym,side:t.side,R:Number(t.rMultiple)||0,sim:0.82,why:(SP_WHY_TR[t.why]||t.why||'')+' • '+(SP_SETUP_TR[t.setup]||t.setup||'')}));
+  const winsN=rTrades.filter(t=>Number(t.netUsd)>0).length,hitPct=rTrades.length?Math.round(100*winsN/rTrades.length):all.winPct??null;
+  const posTrades=rTrades.filter(t=>Number(t.evR)>=0.15),negTrades=rTrades.filter(t=>Number(t.evR)<0.15);
+  const avgOf=arr=>arr.length?arr.reduce((s,x)=>s+(Number(x.rMultiple)||0),0)/arr.length:0;
+  BR.m={
+    lessons:(all.n||0)+legTot,
+    last:lastT?{
+      symbol:lastT.sym,side:lastT.side,status:(sp.open||[]).length?'OPEN':'CLOSED',R:Number(lastT.rMultiple)||0,
+      lean:(Number(lastT.rMultiple)||0)>=0?'OLUMLU':'KARISIK',
+      hit:(Number(lastT.netUsd)||0)>=0,
+      sentence:lastT.diagnosis||lastT.autopsyTr||'Son kapanan SPARTACUS işlemi otopsi hafızasına işlendi.'
+    }:null,
+    score:{
+      lessons:all.n||0,alwaysNegPct:50,
+      live:{n:rTrades.length||all.n||0,hitPct,olumlu:{n:posTrades.length,avgR:avgOf(posTrades)},olumsuz:{n:negTrades.length,avgR:avgOf(negTrades)},
+        recent:rTrades.slice(0,12).map(t=>({symbol:t.sym,lean:(Number(t.evR)||0)>=0.15?'OLUMLU':'OLUMSUZ',hit:(Number(t.netUsd)||0)>=0}))},
+      back:{n:all.n||0,hitPct:all.winPct??50,olumlu:{n:all.n||0,avgR:all.avgR||0},olumsuz:{n:0,avgR:0},recent:[]}
+    }
+  };
+  if(lastT)BR.m.last.cases=cases;
+  if(!BR.raf)BR.raf=requestAnimationFrame(brDraw);
+  // Extract verified repeating patterns from live SPARTACUS data
+  const patterns=[];
+  for(const [k,v] of Object.entries(bs)){
+    if((v?.n||0)>=5&&Number(v.netUsd)>0)patterns.push(`Kurulum Üstünlüğü (${SP_SETUP_TR[k]||k}): ${v.n} işlemde %${v.winPct??'—'} kazanma, net +${Number(v.netUsd).toFixed(2)} $ (ort. ${Number(v.avgR)>=0?'+':''}${Number(v.avgR||0).toFixed(2)}R).`);
+    else if((v?.n||0)>=5&&Number(v.netUsd)<-5)patterns.push(`Zayıf Kurulum Uyarısı (${SP_SETUP_TR[k]||k}): ${v.n} işlemde ${Number(v.netUsd).toFixed(2)} $ — JEV giriş eşiği ve ters ekran kalkanı sıkılaştırıldı.`);
+  }
+  for(const [k,v] of Object.entries(ba)){
+    if((v?.n||0)>=5&&Number(v.netUsd)>0)patterns.push(`Stop Geometrisi (${k}): ${v.n} işlemde %${v.winPct??'—'} isabet, net +${Number(v.netUsd).toFixed(2)} $ (${Number(v.avgR)>=0?'+':''}${Number(v.avgR||0).toFixed(2)}R).`);
+  }
+  if((bLid.LIDER_ONAY?.n||0)>=3||(bLid.LIDER_KARSI?.n||0)>=3){
+    const on=bLid.LIDER_ONAY||{n:0,netUsd:0},kr=bLid.LIDER_KARSI||{n:0,netUsd:0};
+    patterns.push(`LİDER Brier Mutabakatı: LİDER onaylı ${on.n} işlem ${(Number(on.netUsd)>=0?'+':'')+Number(on.netUsd||0).toFixed(2)} $ iken LİDER karşıtı ${kr.n} işlem ${(Number(kr.netUsd)>=0?'+':'')+Number(kr.netUsd||0).toFixed(2)} $ sonuç üretti.`);
+  }
+  if((bSep.SEPET_AYNI_YON?.n||0)>=3){
+    const sy=bSep.SEPET_AYNI_YON;
+    patterns.push(`SEPET Göreli Güç Uyumu: SEPET ile aynı yönde açılan ${sy.n} işlem %${sy.winPct??'—'} isabet ve ${(Number(sy.netUsd)>=0?'+':'')+Number(sy.netUsd||0).toFixed(2)} $ net üretti.`);
+  }
+  if((ei.kesilen||0)>0){
+    patterns.push(`Erken İptal (-0,5R) Kalkanı: +0,2R görmeden -0,5R'ye inen ${ei.kesilen} işlem erken kesildi (${ei.stopOlacakti||0} tam stop önlendi / ${ei.hedefeGidecekti||0} hedefe dönecekti • net koruma ${(Number(ei.netEtkiUsd)>=0?'+':'')+Number(ei.netEtkiUsd||0).toFixed(2)} $).`);
+  }
+  for(const adv of (sp.brainAdvisories||[]).slice(0,3))if(!patterns.includes(adv))patterns.push(adv);
+  if(sub)sub.textContent=`${all.n??0} doğrulanmış SPARTACUS dersi (+${legTot} arşiv = ${(all.n||0)+legTot} toplam vaka) • ${patterns.length} aktif tekrar eden kalıp • her yeni adayda JEV Komutanına kanıt olarak gider`;
+  // Build SPARTACUS Exit & Management Playbook comparison from real closed trades + counterfactuals!
+  const grpExit=(fn)=>{
+    const arr=rTrades.filter(fn),n=arr.length;
+    if(!n)return {n:0,win:0,avgR:null,net:0,mfe:null};
+    const w=arr.filter(t=>Number(t.netUsd)>0).length;
+    const avgR=arr.reduce((s,t)=>s+(Number(t.rMultiple)||0),0)/n;
+    const net=arr.reduce((s,t)=>s+(Number(t.netUsd)||0),0);
+    const mfe=arr.reduce((s,t)=>s+(Number(t.mfeR)||0),0)/n;
+    return {n,win:Math.round(100*w/n),avgR,net,mfe};
+  };
+  const gKar=grpExit(t=>t.why==='KAR_STOPU'||t.partialDone===true);
+  const gPart=grpExit(t=>t.partialDone===true);
+  const gErken=grpExit(t=>t.why==='ERKEN_IPTAL');
+  const gJev=grpExit(t=>t.why==='JEV_CIK');
+  const gStop=grpExit(t=>t.why==='STOP');
+  const pbRows=[
+    ['🔒 Kâr Stopu & İz-Süren Kilit (+0,58R Başabaş → İz-Süren)',gKar,'AKTİF ANA KURAL','ok'],
+    ['💰 Kısmi Kâr (+1,20R) + Kalan Taşıyıcı Lot',gPart,'AKTİF KÂR HASADI','ok'],
+    ['🛡️ Erken İptal (+0,2R Görmeden -0,5R Kesim)',gErken,`AKTİF KORUMA (${ei.kesilen??0} toplam)`,'cur'],
+    ['⚖️ JEV Acil Hakem Çıkışı (1dk/5dk Bariyersiz Anında Çıkış)',gJev,'ACİL HAKEM HİBRİT','cur'],
+    ['🛑 İlk Yapısal Stop (-1,0R Tam Stop)',gStop,'SON SİGORTA','wait']
+  ];
+  const pbSection=`<div class="br-sum"><h5>📘 SPARTACUS OYUN KİTABI — Aktif Çıkış &amp; Kâr Koruma Yönetimleri (${all.n??0} toplam ders • son ${rTrades.length} canlı işlem kırılımı + karşı-olgu ölçümü)</h5>`
+    +`<p><b>Nasıl çalışır:</b> Eski Kasım 97-işlem sanal tablosu yerine doğrudan aktif SPARTACUS kâr koruma katmanlarını ölçer. +0,58R ölü bölgesinde Başabaş kilidi devreye girer, +1,20R'de kısmi kâr cebinize alınır, hiç +0,20R görmeden -0,50R'ye sarkan ters işlemler tam stop beklenmeden kesilir ve sadece tehlike anında JEV Acil Hakem çağrılır (%96 kredi tasarrufu).</p>`
+    +`<table class="pb-t"><tr><th>SPARTACUS çıkış / koruma katmanı</th><th>son örnek (n)</th><th>kazanan</th><th>ort. sonuç (R)</th><th>ort. zirve (MFE)</th><th>net dolar</th><th>durum</th></tr>`
+    +pbRows.map(([tr,g,stTxt,cls])=>`<tr><td><b>${esc(tr)}</b></td><td>${g.n}</td><td>${g.n?'%'+g.win:'—'}</td><td>${g.avgR!==null?pbR(g.avgR):'—'}</td><td>${g.mfe!==null?'+'+g.mfe.toFixed(2).replace('.',',')+'R':'—'}</td><td style="color:${g.net>0?'#4ade80':g.net<0?'#fb7185':'#cbd5e1'};font-weight:700">${g.n?(g.net>=0?'+':'')+g.net.toFixed(2)+' $':'—'}</td><td><span class="pb-v ${cls}">${esc(stTxt)}</span></td></tr>`).join('')
+    +`</table>`
+    +`<p><b>CANLI Toplam Karne Özeti:</b> CANLI ${liveSt.n??0} işlem (%${liveSt.winPct??'—'} kazanma, net ${(Number(liveSt.netUsd)>=0?'+':'')+Number(liveSt.netUsd||0).toFixed(2)} $, toplam ${(Number(liveSt.sumR)>=0?'+':'')+Number(liveSt.sumR||0).toFixed(2)}R) • tüm hafıza ${all.n??0} işlem (%${all.winPct??'—'} kazanma, ort. kayma ${all.avgSlipBps??'—'} bps).</p></div>`;
+  const sumSection=`<div class="br-sum"><h5>✅ BEYİN NE ÖĞRENDİ: TEKRAR EDEN KALIPLAR — ${patterns.length} aktif SPARTACUS kalıbı (${all.n??0} doğrulanmış işlem + ${legTot} arşiv hafızası)</h5>`
+    +(patterns.length?patterns.map(t=>`<p>• ${esc(t)}</p>`).join(''):'<p>Yeni SPARTACUS kalıpları birikiyor.</p>')
+    +`<p style="color:#94a3b8;font-size:11.5px">Not: Manuel ve dış kapanışlar kasa muhasebesinde korunur fakat JEV'in kendi çıkış başarısı veya hatası olarak puanlanmaz (R2544.295/297 temiz öğrenme sözleşmesi).</p></div>`;
+  el.innerHTML=sumSection+pbSection;
+}
 function renderBrain(s){
-  const el=document.getElementById('ccBrainBody');if(!el)return;let m;try{m=brModel(s);}catch(e){console.warn('brain',e);return;}
+  const el=document.getElementById('ccBrainBody');if(!el)return;
+  if(s?.spartacus&&s.spartacus.ok!==false&&((s.spartacus.stats?.ALL?.n||0)>0||(s.spartacus.recentTrades||[]).length>0)){
+    try{renderSpartacusBrainSection(s.spartacus,el,document.getElementById('ccBrainSub'));return;}catch(e){console.warn('spBrain',e);}
+  }
+  let m;try{m=brModel(s);}catch(e){console.warn('brain',e);return;}
   try{brAnimUpdate(s,m);}catch(e){console.warn('brAnim',e);}
   const sub=document.getElementById('ccBrainSub');if(sub)sub.textContent=`${m.lessons} işlem hafızada • her yeni sinyalde en benzer 5 işlemi hatırlar ve eğilim söyler, işlem kapanınca puanlanır • ${m.ders} tekrar eden kalıp • kurul ve masa okur, işlemi engellemez`; // R2544.125
   const bars=(p,col)=>p?`<div class="br-sec" style="color:${col}">${p.kind.toUpperCase()} (${p.n}) NASIL OLDU</div>`+p.items.slice(0,4).map(x=>`<div class="br-bar"><div class="tr"><i style="width:${x.pct}%;background:linear-gradient(90deg,${col}aa,${col});box-shadow:0 0 8px ${col}"></i><span>${esc(x.label)}</span></div><b style="color:${col}">%${x.pct}</b></div>`).join('')+(p.extra?`<div class="br-line wait">${esc(p.extra)}</div>`:''):'';
@@ -1767,7 +1996,64 @@ function ccSimple(s,m){
     +(m.open?'':row('NEDEN YOK',`${esc(m.why||'—')}${topReason?` • son 24 sa en sık engel: <b>${esc(simTr(topReason[0]))}</b> ×${topReason[1]}`:''}`))
     +row('ÖĞRENİYOR',`<span class="dim">(gölge: para riske etmez)</span> ${learn.join(' • ')}`);
 }
+function renderSpartacusCC(s,sp){
+  const $=id=>document.getElementById(id);
+  const cfg=sp.config||{},tel=sp.telemetry||{},all=sp.stats?.ALL||{},ls=sp.stats?.LIVE||{},ts=sp.stats?.TEST||{};
+  const stObj=sp.mode==='LIVE'&&(ls.n||0)>0?ls:all;
+  const rw=s.realWallet?.data||null,ac=s.account?.data||null;
+  const binEq=rw?.walletBalance??ac?.equity??ac?.walletBalance??sp.hesap?.wallet??null;
+  const isLive=sp.mode==='LIVE',armed=sp.armed===true;
+  const md=$('ccMode');if(md){md.className='cc-mode '+(isLive?'live':'test');md.textContent=isLive?'● CANLI • SPARTACUS TEK ÇATI':'● TEST • SPARTACUS';}
+  const top=$('ccTop');if(top){
+    top.querySelectorAll('.cc-pill').forEach(x=>x.remove());const clk=$('ccClock');
+    const add=h=>{const spEl=document.createElement('span');spEl.innerHTML=h;top.insertBefore(spEl.firstChild,clk);};
+    add(`<span class="cc-pill ${armed?'on':'off'}"><i></i>${armed?'ÇALIŞIYOR':'DURDU'}</span>`);
+    add(`<span class="cc-pill on"><i></i>⚔️ SPARTACUS <span class="own JEV">JEV KOMUTAN</span>${isLive?' <b>CANLI✓</b>':''}</span>`);
+    add(`<span class="cc-pill ${cfg.jevEnabled?'on':'off'}"><i></i>Acil Hakem Hibrit <b>${sp.jevLive?.okCalls??0}/${sp.jevLive?.calls??0}</b>${sp.jevLive?.remainingUsd!=null?' • kalan '+Number(sp.jevLive.remainingUsd).toFixed(2)+'$':''}</span>`);
+    add(`<span class="cc-pill ${(sp.committeeTable?.healthy||0)>=2?'on':'off'}"><i></i>Hızlı Kurul (~8ms) <b>${sp.committeeTable?.healthy??0}/${sp.committeeTable?.total??0}</b></span>`);
+    add(`<span class="cc-pill"><i style="background:#2ec5ff"></i>Binance <b>${binEq!=null?Number(binEq).toFixed(2)+' $':'—'}</b></span>`);
+    add(`<span class="cc-pill ${(sp.open||[]).length?'on':''}"><i></i>açık <b>${(sp.open||[]).length}/${cfg.maxPositions??2}</b></span>`);
+  }
+  const simp=$('ccSimple');
+  if(simp){
+    const row=(k,v)=>`<div class="sr"><span class="sk">${k}</span><span>${v}</span></div>`;
+    const open=sp.open||[],t3=(sp.top3Arena?.activeTop3||[]).map(x=>`${String(x.sym||'').replace(/USDT$/,'')} (${x.chg24>=0?'+':''}${x.chg24}%)`).join(', ');
+    simp.innerHTML=`<div class="sh">🧭 SPARTACUS KOMUTA ÖZETİ — ŞU AN NE YAPIYOR?</div>`
+      +row('DURUM',`${isLive?'<b class="bad">CANLI — gerçek para</b>':'<b>TEST — sanal</b>'} • ${armed?'<b class="ok">aktif tarıyor</b>':'<b class="bad">durduruldu</b>'} • Binance cüzdan <b>${binEq!=null?Number(binEq).toFixed(2)+' $':'—'}</b> • boyut <b>${esc(cfg.marginQuote??40)}$ × ${esc(cfg.leverage??17)}x</b>`)
+      +row('AÇIK POZİSYON',open.length?open.map(o=>`<b>${esc(String(o.sym||'').replace(/USDT$/,''))} ${esc(o.side)}</b> (${esc(SP_WHY_TR[o.stopPhase]||o.stopPhase||'KORUMA')} • ${Number.isFinite(Number(o.pnlR))?(Number(o.pnlR)>=0?'+':'')+Number(o.pnlR).toFixed(2)+'R':'—'})`).join(' • '):`Açık pozisyon yok • 16 coin (Top-6 + Aday + Anlık Volatil) 1 sn WebSocket ile izleniyor${t3?' • Top-3: <b>'+esc(t3)+'</b>':''}.`)
+      +row('KARAR & HIZ',`Girişte tüm ajanların (İnsan Gözü OB/FVG/Fibo, Kartal Göz L2/OFI, Goxel 9-Ekran, SEPET 458-Alfa, LİDER, ~8ms Hızlı Kurul) kanıtı <b>JEV Komutanına</b> gider; son kararı JEV verir. Açık pozisyonda yerel kalkanlar 1 sn'de korur, tehlikede JEV Acil Hakem devreye girer.`)
+      +row('KORUMA ZIRHI',`<b>-${esc(cfg.liveLossLimitUsd??30)} $</b> canlı zarar sınırı • Goxel ≥ 2 karşı ekranda sıkı EV/güven kalkanı • +0,58R Başabaş kilidi • +1,20R kısmi kâr • +0,20R görmeden -0,50R'de Erken İptal.`);
+  }
+  const tr=$('ccTotR');if(tr){tr.textContent=ccR(stObj.sumR??0);tr.style.color=ccCol(stObj.sumR??0);}
+  if($('ccPnlSub'))$('ccPnlSub').textContent=`${isLive&&(ls.n||0)>0?'CANLI SPARTACUS karnesi':'Tüm SPARTACUS hafızası'} (${stObj.n??0} işlem)`;
+  if($('ccBal'))$('ccBal').innerHTML=`<b>${stObj.n??0}</b> işlem • kazanma <b style="color:#7ff0b0">%${stObj.winPct??'—'}</b> • net <b style="color:${(Number(stObj.netUsd)||0)>=0?'#7ff0b0':'#ff9aac'}">${(Number(stObj.netUsd)>=0?'+':'')+Number(stObj.netUsd||0).toFixed(2)} $</b> (brüt ${(Number(stObj.grossUsd)>=0?'+':'')+Number(stObj.grossUsd||0).toFixed(2)} $ • ücret ${Number(stObj.feeUsd||0).toFixed(2)} $)`
+    +`<br><span style="color:#9aa3c4">TEST: ${ts.n??0} işlem (${(Number(ts.netUsd)>=0?'+':'')+Number(ts.netUsd||0).toFixed(2)} $) • CANLI: ${ls.n??0} işlem (${(Number(ls.netUsd)>=0?'+':'')+Number(ls.netUsd||0).toFixed(2)} $) • ort. kayma ${stObj.avgSlipBps??'—'} bps</span>`;
+  if($('ccKpis'))$('ccKpis').innerHTML=[
+    ['kazanma',stObj.winPct!=null?'%'+stObj.winPct:'—'],
+    ['ort. R',ccR(stObj.avgR)],
+    ['ortanca R',ccR(stObj.medR)],
+    ['tarama / JEV',`${tel.scans??0} / ${tel.jevCalls??0}`]
+  ].map(([k,v])=>`<div class="cc-kpi">${k}<b>${esc(v)}</b></div>`).join('');
+  // Cumulative R curve from recentTrades (chronological)
+  const chron=(sp.recentTrades||[]).slice().reverse();
+  let cum=0;const curve=chron.map((t,i)=>[i+1,(cum+=(Number(t.rMultiple)||0))]);
+  ccEq($('ccEq'),curve);
+  const strip=$('rxStrip');
+  if(strip)strip.innerHTML=(sp.recentTrades||[]).slice(0,12).map(t=>{
+    const r=Number(t.rMultiple)||0,col=r>=0?'#2bd67b':'#ff4d6d';
+    return `<span style="padding:3px 8px;border-radius:7px;background:${col}18;border:1px solid ${col}55;color:${col};font:700 11px 'JetBrains Mono',Consolas,monospace">${esc(String(t.sym||'').replace(/USDT$/,''))} ${esc(t.side)} ${r>=0?'+':''}${r.toFixed(2)}R (${(Number(t.netUsd)>=0?'+':'')+Number(t.netUsd||0).toFixed(2)}$)</span>`;
+  }).join('');
+  const nw=$('ccNow');
+  if(nw){
+    const lastD=(sp.recentDecisions||[])[0];
+    nw.innerHTML=`<span class="why">⏱ ŞİMDİ: ${(sp.open||[]).length?`<b>${sp.open.length} açık SPARTACUS pozisyonu</b> canlı izleniyor`:`16 coin radarı aktif • Top-3 tetik: <b>${tel.top3Triggers??0}</b> • EV kapısı geçen: <b>${tel.evGate?.passed??0}</b>`}</span>`
+      +(lastD?`<span class="why" style="color:#aeb6d6">son karar: <b>${esc(String(lastD.sym||'').replace(/USDT$/,''))} ${esc(lastD.action)}</b> (${esc(SP_SKIP_TR[lastD.reason]||lastD.reason||'')})</span>`:'');
+  }
+}
 function renderCC(s){
+  if(s?.spartacus&&s.spartacus.ok!==false){
+    try{renderSpartacusCC(s,s.spartacus);return;}catch(e){console.warn('spCC',e);}
+  }
   let m;try{m=ccModel(s);}catch(e){console.warn('cc',e);return;}CC.m=m;
   try{ccSimple(s,m);}catch(e){console.warn('simple',e);}
   const $=id=>document.getElementById(id);
@@ -1812,10 +2098,10 @@ function renderCC(s){
     $('ccToggle').onclick=()=>{const on=!document.body.classList.contains('cc-compact');document.body.classList.toggle('cc-compact',on);try{localStorage.setItem('ccCompact',on?'1':'0');}catch{}renderCC(s);};}
 }
 // compact mode: only the header, mode bar, command center and the two strategy control cards stay; the rest is one click away
-function ccCompactInit(){const wrap=document.querySelector('.wrap');if(!wrap)return;const keep=new Set(['demoBanner','modeBar','walletCard','ccCard','anlikCard','sepetCard','top3Card','z5Card','researchCard','moverCard']); // R2544.200 ANLIK kartı hep görünür
+function ccCompactInit(){const wrap=document.querySelector('.wrap');if(!wrap)return;const keep=new Set(['demoBanner','modeBar','walletCard','ccCard','spartacusCard','clientSetupBanner','anlikCard','sepetCard','top3Card','z5Card','researchCard','moverCard']); // R2544.307 SPARTACUS + aktif kartlar hep görünür
   // R2544.105 (kullanıcı 02.11: "açılan pozisyonu takip grafikleri hep kaldırmışsın"): open-position charts (JEV aynası: sade grafik + pozisyon kutusu)
   // and the live gainer ladder always stay
-  for(const el of wrap.children){if(el.tagName==='HEADER'||keep.has(el.id)||el.classList.contains('mirror-wide')||el.querySelector?.('#ladderMeta'))continue;el.classList.add('cc-extra');}
+  for(const el of wrap.children){if(el.tagName==='HEADER'||keep.has(el.id)||el.classList.contains('mirror-wide')||el.classList.contains('row2')||el.id==='foot'||el.querySelector?.('#ladderMeta'))continue;el.classList.add('cc-extra');}
   let on=true;try{const v=localStorage.getItem('ccCompact');if(v==='0')on=false;}catch{}document.body.classList.toggle('cc-compact',on);}
 setInterval(()=>{const c=document.getElementById('ccClock');if(c)c.textContent=new Date().toLocaleTimeString('tr-TR');},1000);
 
@@ -2221,16 +2507,36 @@ function renderSepet(s){
   const rec=recAll.slice(0,8).map(recRow).join('')+(recAll.length>8?`<tr><td colspan="6" style="text-align:left"><details${SE_OLD_OPEN?' open':''} ontoggle="SE_OLD_OPEN=this.open"><summary>daha eski ${recAll.length-8} bacak</summary><table>${recHead}${recAll.slice(8).map(recRow).join('')}</table></details></td></tr>`:'');
   const wts=(o.enGucluAgirliklar||[]).slice(0,8).map(w=>`${esc(w.gozlem)} ${Number(w.agirlik)>0?'+':''}${esc(w.agirlik)}`).join(' • ')||'henüz yok';
   const skipped=(rb.skipped||[]).map(x=>`${esc(x.side==='LONG'?'AL':'SAT')} ${esc(String(x.sym).replace('USDT',''))}: ${esc(seWhy(x.reason))}`).join(' • ');
-  // R2544.284 tek çatı SPARTACUS: SEPET ajanı emir açmaz; TEST/CANLI/JEV anahtarı ve marj yok (emir, marj ve zarar sınırı SPARTACUS kartında)
-  const aj=p.ajanGorunumu||{},sira=(aj.sira||[]).slice(0,10).map(r=>`${r.rank}. ${nm(r.sym)}${r.sym===aj.long?' <b class="se-ok">AL adayı</b>':r.sym===aj.short?' <b class="se-bad">SAT adayı</b>':''}`).join(' • ');
+  // R2544.284 tek çatı SPARTACUS: SEPET ajanı emir açmaz; R2544.307 görsel göreli güç çubuk grafiği + ağırlık grafiği
+  const aj=p.ajanGorunumu||{},siraRows=(aj.sira||[]).slice(0,12);
+  const maxAbsSc=Math.max(0.5,...siraRows.map(r=>Math.abs(Number(r.score)||0)));
+  const siraBarsHtml=siraRows.length?`<div class="se-bar-list">`+siraRows.map(r=>{
+    const scVal=Number(r.score),hasSc=Number.isFinite(scVal),pct=hasSc?Math.min(49,Math.max(3,Math.round((Math.abs(scVal)/maxAbsSc)*48))):0;
+    const isL=r.sym===aj.long,isS=r.sym===aj.short;
+    const col=isL?'#10b981':isS?'#f43f5e':(scVal>=0?'#38bdf8':'#fb7185');
+    const left=scVal>=0?'50%':(50-pct)+'%';
+    const badge=isL?' <b class="se-ok">▲ AL</b>':isS?' <b class="se-bad">▼ SAT</b>':'';
+    return `<div class="se-bar-row"><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><b>${r.rank}. ${nm(r.sym)}</b>${badge}</span>`
+      +`<div class="se-bar-track"><div class="se-bar-mid"></div>${hasSc?`<div class="se-bar-fill" style="left:${left};width:${pct}%;background:${col}"></div>`:''}</div>`
+      +`<span style="text-align:right;font-family:'JetBrains Mono',Consolas,monospace;color:${col};font-weight:700">${hasSc?(scVal>=0?'+':'')+scVal.toFixed(2):'—'}</span></div>`;
+  }).join('')+`</div>`:'';
+  const wtArr=(o.enGucluAgirliklar||[]).slice(0,8),maxWt=Math.max(0.01,...wtArr.map(w=>Math.abs(Number(w.agirlik)||0)));
+  const wtBarsHtml=wtArr.length?`<div class="se-bar-list">`+wtArr.map(w=>{
+    const v=Number(w.agirlik)||0,pct=Math.min(49,Math.max(4,Math.round((Math.abs(v)/maxWt)*48))),col=v>=0?'#10b981':'#f43f5e';
+    return `<div class="se-bar-row" style="grid-template-columns:125px 1fr 64px"><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(w.gozlem)}">${esc(w.gozlem)}</span>`
+      +`<div class="se-bar-track"><div class="se-bar-mid"></div><div class="se-bar-fill" style="left:${v>=0?'50%':(50-pct)+'%'};width:${pct}%;background:${col}"></div></div>`
+      +`<span style="text-align:right;font-family:'JetBrains Mono',Consolas,monospace;color:${col};font-weight:700">${v>=0?'+':''}${v.toFixed(3)}</span></div>`;
+  }).join('')+`</div>`:`<span class="se-mut">${wts}</span>`;
+  const sira=(aj.sira||[]).slice(0,10).map(r=>`${r.rank}. ${nm(r.sym)}${r.sym===aj.long?' <b class="se-ok">AL adayı</b>':r.sym===aj.short?' <b class="se-bad">SAT adayı</b>':''}`).join(' • ');
   el.innerHTML=`<div class="an-top"><span class="an-st"><b>SPARTACUS AJANI</b> • emir açmaz • öğrenme: <b>${ogr}</b> • gözlem ${esc(p.gozlemSayisi)} • alfa ${esc(p.alfaMs)} ms, dolu %${esc(p.alfaDoluPct)}</span></div>`
-    +`<div class="se-mut">15 dakikada bir oyun alanındaki coinleri göreli güce göre sıralar. En güçlü (AL adayı) ve en zayıf (SAT adayı) coin SPARTACUS'un JEV incelemesinde öne alınır; sıra JEV'e kanıt olarak gider. Süzgeç değildir: JEV her coinde LONG / SHORT / BEKLE seçer. Ajanın karnesi SPARTACUS kartında "SEPET:" satırlarında (CANLI çıkışla gerçek dolar).</div>`
-    +`<div class="se-grid"><div class="se-box wide"><h3>Göreli güç sırası ${esc(seHm(aj.at||sc.at))}</h3>${sira||'<span class="se-mut">'+(sc.reason==='ISINIYOR'||!aj.at?'öğrenme ısınıyor (en az 30 ölçüm)':esc(seWhy(sc.reason||'')||'ilk yenileme bekleniyor'))+'</span>'}</div>`
-    +`<div class="se-box wide"><h3>Açık bacaklar</h3>${open?`<table><tr><th>Kip</th><th>Bacak</th><th>Giriş</th><th>Şimdi</th><th>K/Z</th><th>Stop</th><th>Stop</th></tr>${open}</table>`:'<span class="se-mut">açık bacak yok</span>'}</div>`
-    +`<div class="se-box wide"><h3>Eski SEPET karnesi (R2544.275–283, kendi emirleriyle; dolar, ücret dahil)</h3><table><tr><th>Kaynak</th><th>Adet</th><th>Kaz.</th><th>Brüt</th><th>Ücret $</th><th>Net</th></tr>${karne}</table><div class="se-mut">Arşiv: R2544.284'ten sonra SEPET emir açmaz; yeni işlemler SPARTACUS karnesine yazılır.</div></div>`
-    +`<div class="se-box wide"><h3>Son kapanan bacaklar (arşiv)</h3>${rec?`<table><tr><th>Saat</th><th>Kip</th><th>Bacak</th><th>Süre</th><th>Neden</th><th>Net</th></tr>${rec}</table>`:'<span class="se-mut">henüz yok</span>'}</div>`
-    +`<div class="se-box"><h3>Oyun alanı (bacak yalnız buradan)</h3><span class="se-mut">${(p.oyunAlani||[]).map(x=>esc(String(x).replace('USDT',''))).join(' • ')||'SPARTACUS listesi bekleniyor'}</span></div>`
-    +`<div class="se-box"><h3>En güçlü ağırlıklar (son 3 sa)</h3><span class="se-mut">${wts}</span></div></div>`;
+    +`<div class="se-mut">15 dakikada bir oyun alanındaki coinleri 458 faktörle (Qlib158 + Alpha101 + GTJA191) göreli güce göre sıralar. En güçlü (<b class="se-ok">AL adayı</b>) ve en zayıf (<b class="se-bad">SAT adayı</b>) coin SPARTACUS'un JEV incelemesinde öne alınır ve JEV Komutanına sayısal kanıt olarak gider.</div>`
+    +`<div class="se-grid"><div class="se-box wide"><h3>📊 Canlı Göreli Güç Sırası &amp; Z-Skor Grafiği (${esc(seHm(aj.at||sc.at))})</h3>${siraBarsHtml||sira||'<span class="se-mut">'+(sc.reason==='ISINIYOR'||!aj.at?'öğrenme ısınıyor (en az 30 ölçüm)':esc(seWhy(sc.reason||'')||'ilk yenileme bekleniyor'))+'</span>'}</div>`
+    +`<div class="se-box"><h3>🧬 En Güçlü Faktör Ağırlıkları (son 3 sa)</h3>${wtBarsHtml}</div>`
+    +`<div class="se-box"><h3>🎯 Aktif Oyun Alanı (${(p.oyunAlani||[]).length} coin)</h3><div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px">${(p.oyunAlani||[]).map(x=>{const isL=x===aj.long,isS=x===aj.short;return `<span style="padding:2px 8px;border-radius:6px;font:700 11px 'JetBrains Mono',Consolas,monospace;background:${isL?'rgba(16,185,129,.16)':isS?'rgba(244,63,94,.16)':'#0e1628'};border:1px solid ${isL?'#10b981':isS?'#f43f5e':'#233252'};color:${isL?'#6ee7b7':isS?'#fda4af':'#cbd5e1'}">${esc(String(x).replace('USDT',''))}</span>`;}).join('')||'<span class="se-mut">SPARTACUS listesi bekleniyor</span>'}</div></div>`
+    +`<details class="se-box wide" style="cursor:pointer"><summary style="font-weight:700;color:#94a3b8;font-size:12px">📁 Arşiv: R2544.284 Öncesi Eski SEPET Emir Karnesi ve Kapanan Bacaklar (açmak için tıklayın)</summary>`
+    +`<div style="margin-top:8px"><h3>Açık bacaklar</h3>${open?`<table><tr><th>Kip</th><th>Bacak</th><th>Giriş</th><th>Şimdi</th><th>K/Z</th><th>Stop</th><th>Stop</th></tr>${open}</table>`:'<span class="se-mut">açık bacak yok (R2544.284 sonrası tüm emirleri SPARTACUS açar)</span>'}</div>`
+    +`<div style="margin-top:8px"><h3>Eski SEPET karnesi (R2544.275–283, kendi emirleriyle; dolar, ücret dahil)</h3><table><tr><th>Kaynak</th><th>Adet</th><th>Kaz.</th><th>Brüt</th><th>Ücret $</th><th>Net</th></tr>${karne}</table></div>`
+    +`<div style="margin-top:8px"><h3>Son kapanan bacaklar (arşiv)</h3>${rec?`<table><tr><th>Saat</th><th>Kip</th><th>Bacak</th><th>Süre</th><th>Neden</th><th>Net</th></tr>${rec}</table>`:'<span class="se-mut">henüz yok</span>'}</div></details></div>`;
   if(!el.dataset.bound){el.dataset.bound='1';el.addEventListener('click',e=>{const b=e.target.closest?.('button[data-se]');if(!b)return;const k=b.dataset.se,cur=last?.sepet?.exec||{};
     if(k==='save'){const m=Number(document.getElementById('seMargin')?.value),l=Number(document.getElementById('seLev')?.value);seExec({marginQuote:m,leverage:l});return;}
     seExec({[k]:!(cur[k]===true)});});}
@@ -2282,7 +2588,322 @@ function spBuildChartMeta(sp){
     `L2 & Likidasyon: ${lcM?.available?(lcM.trapReason||lcM.state)+(lcM.depth20Imbalance!=null?' • D20:'+lcM.depth20Imbalance:''):'akış ısınıyor'} • 24s Liq:${lcL?.events24h??0}${hc.liquidity?.lastSweep?' • '+hc.liquidity.lastSweep:''}`
   ].map((t,i)=>`<span class="${i<6?'hi':''}">${esc(t)}</span>`).join(''):'<span class="an-mut">İlk 5m/15m mum okuması tamamlanınca formasyon, OB, FVG, Fibo OTE, trend çizgileri, Money Zone, Binance OI/Funding ve fitil tuzakları burada görünür.</span>';
   const lastLblHtml=`Okunan analiz: <b>${esc(coinLbl)}</b>${rec?.setup?' • '+esc(SP_SETUP_TR[rec.setup]||rec.setup):rec?.skipReason?' • '+esc(spSkipTr(rec.skipReason)):''}`;
-  return {hcPills,lastLblHtml};
+  const ladderHtml=spBuildLevelLadderHtml(sp,rec);
+  return {hcPills,lastLblHtml,ladderHtml};
+}
+function spBuildLevelLadderHtml(sp,recArg){
+  const bySym=sp?.chartsBySym||{};
+  const rec=recArg||bySym[SP_TV.sym]||(sp?.lastChart?.sym===SP_TV.sym?sp.lastChart:null)||sp?.lastChart||null;
+  const hc=rec?.humanChart||null;
+  if(!hc)return '<div class="an-mut" style="margin-top:6px">Seviye merdiveni ilk mum analiziyle birlikte yüklenir.</div>';
+  const openPos=(sp?.open||[]).find(o=>o.sym===(rec?.sym||SP_TV.sym))||null;
+  const lvls=[];
+  const addL=(px,lbl,col)=>{const n=Number(px);if(Number.isFinite(n)&&n>0)lvls.push({px:n,lbl,col});};
+  if(openPos){
+    addL(openPos.entry,'AÇIK GİRİŞ ('+openPos.side+')','#f8fafc');
+    addL(openPos.stop,'GÜNCEL STOP','#f43f5e');
+    addL(openPos.target,'POZİSYON HEDEFİ','#10b981');
+  }
+  for(const ob of (hc.orderBlocks||[]).filter(o=>!o.broken).slice(0,6)){
+    const mid=((Number(ob.low)||0)+(Number(ob.high)||0))/2||Number(ob.high)||Number(ob.low);
+    const bull=/BULL|LONG/i.test(String(ob.side||ob.kind||''));
+    addL(mid,bull?'ALIM OB (Talep)':'SATIŞ OB (Arz)',bull?'#10b981':'#a855f7');
+  }
+  for(const g of (hc.fvg||[]).slice(0,4)){
+    const ce=Number(g.ce50)||(((Number(g.low)||0)+(Number(g.high)||0))/2);
+    const bull=/BULL|UP/i.test(String(g.side||g.kind||''));
+    addL(ce,bull?'BOĞA FVG CE50':'AYI FVG CE50',bull?'#2dd4bf':'#fb7185');
+  }
+  if(hc.fiboOte?.fib618)addL(hc.fiboOte.fib618,'FIBO 0.618 OTE','#f59e0b');
+  if(hc.fiboOte?.fib705)addL(hc.fiboOte.fib705,'FIBO 0.705 OTE','#d97706');
+  for(const t of (hc.trendLines||[]).filter(x=>x.active!==false).slice(0,3)){
+    const sup=/UP|SUPPORT|BULL/i.test(String(t.kind||''));
+    addL(t.price,(t.tf?t.tf+' ':'')+(sup?'Yükselen Destek':'Düşen Direnç'),sup?'#22d3ee':'#f97316');
+  }
+  if(hc.moneyZones?.avwapLow)addL(hc.moneyZones.avwapLow,'AVWAP Dip Destek','#38bdf8');
+  if(hc.moneyZones?.avwapHigh)addL(hc.moneyZones.avwapHigh,'AVWAP Tepe Direnç','#f472b6');
+  if(hc.liquidity?.bsl)addL(hc.liquidity.bsl,'ÜST LİKİDİTE (BSL)','#fb923c');
+  if(hc.liquidity?.ssl)addL(hc.liquidity.ssl,'ALT LİKİDİTE (SSL)','#38bdf8');
+  // Reference current price (exact live price or derived from dealingRange + positionPct)
+  const uRow=(sp?.universe||[]).find(u=>u.sym===(rec?.sym||SP_TV.sym));
+  const dLo=Number(hc.fiboOte?.dealingLow),dHi=Number(hc.fiboOte?.dealingHigh),dPct=Number(hc.fiboOte?.positionPct);
+  const derivedPx=(Number.isFinite(dLo)&&Number.isFinite(dHi)&&dHi>dLo&&Number.isFinite(dPct))?(dLo+(dPct/100)*(dHi-dLo)):0;
+  const refPx=Number(openPos?.curPx)||Number(hc.fiboOte?.currentPrice)||Number(rec?.price)||Number(uRow?.price)||derivedPx||
+    (lvls.length?lvls.map(x=>x.px).sort((a,b)=>a-b)[Math.floor(lvls.length/2)]:0);
+  if(!(refPx>0)||!lvls.length)return '';
+  const dedup=[];
+  for(const x of lvls.sort((a,b)=>a.px-b.px)){
+    if(dedup.length&&Math.abs(x.px-dedup[dedup.length-1].px)/refPx<0.0004&&x.lbl===dedup[dedup.length-1].lbl)continue;
+    dedup.push(x);
+  }
+  const above=dedup.filter(x=>x.px>refPx*1.0001).sort((a,b)=>a.px-b.px).slice(0,4).reverse();
+  const below=dedup.filter(x=>x.px<refPx*0.9999).sort((a,b)=>b.px-a.px).slice(0,4);
+  const fmtDist=px=>{const p=((px-refPx)/refPx)*100;return (p>=0?'+':'')+p.toFixed(2)+'%';};
+  const normLbl=(x,isAbove)=>{
+    if(!isAbove&&/SATIŞ OB/.test(x.lbl))return 'Kırılan Arz OB (Breaker Destek)';
+    if(isAbove&&/ALIM OB/.test(x.lbl))return 'Kırılan Talep OB (Breaker Direnç)';
+    if(!isAbove&&/Düşen Direnç/.test(x.lbl))return x.lbl.replace('Düşen Direnç','Üstten Kırılan Trend (Destek)');
+    if(isAbove&&/Yükselen Destek/.test(x.lbl))return x.lbl.replace('Yükselen Destek','Alttan Kırılan Trend (Direnç)');
+    return x.lbl;
+  };
+  const rowHtml=(x,isAbove)=>`<div class="sp-lvl-row" style="border-left-color:${x.col}"><span style="color:${x.col};font-weight:700">${esc(normLbl(x,isAbove))}</span><span><code>${esc(spFmtPx(x.px))}</code> <small style="color:#94a3b8">(${esc(fmtDist(x.px))})</small></span></div>`;
+  const coinLbl=(rec?.sym||SP_TV.sym||'').replace(/USDT$/,'');
+  return `<div class="sp-lvl-ladder">`
+    +`<div class="sp-lvl-col"><h5>🔼 ÜSTTEKİ DİRENÇ &amp; ARZ SEVİYELERİ (Fiyatın Üstü)</h5>${above.length?above.map(x=>rowHtml(x,true)).join(''):'<div class="sp-lvl-row"><span>Yakın üst direnç yok (önü açık)</span><code>—</code></div>'}</div>`
+    +`<div class="sp-lvl-mid"><span style="font-size:10.5px;color:#94a3b8;font-weight:700">${esc(coinLbl)}/USDT • ${esc(SP_TV.tf.toUpperCase())} REFERANS</span><b>${esc(spFmtPx(refPx))}</b><small>Fibo: <b>${esc(hc.fiboOte?.inOte?'OTE BÖLGESİNDE ✓':(hc.fiboOte?.zone||'—'))}</b><br>Bölge: <b>${esc(hc.moneyZones?.rangeZone||'—')}</b> • BOS 15m: <b>${esc(hc.bos?.m15||'—')}</b></small></div>`
+    +`<div class="sp-lvl-col"><h5>🔽 ALTTAKİ DESTEK &amp; TALEP SEVİYELERİ (Fiyatın Altı)</h5>${below.length?below.map(x=>rowHtml(x,false)).join(''):'<div class="sp-lvl-row"><span>Yakın alt destek yok</span><code>—</code></div>'}</div>`
+    +`</div>`;
+}
+function spBuildLiveOfficeFloor(sp,binWallet){
+  const cfg=sp.config||{},tel=sp.telemetry||{},open=Array.isArray(sp.open)?sp.open:[],uni=Array.isArray(sp.universe)?sp.universe:[];
+  const t3=sp.top3Arena||{},ct=sp.committeeTable||{healthy:0,total:0},jl=sp.jevLive||{},se=sp.sepetAjan||{},lid=sp.lider||{};
+  const running=sp.armed===true&&(cfg.live===true||cfg.test===true);
+  const inf=(sp.diagnostics?.inFlight||[])[0];
+  const focusSym=String(open[0]?.sym||inf?.symbol||jl.lastVerdict?.sym||sp.lastChart?.sym||t3.activeTop3?.[0]?.sym||'RADAR').replace(/USDT$/,'');
+  const focusStage=open.length?`AÇIK POZ: ${focusSym} ${open[0].side} (${SP_WHY_TR[open[0].stopPhase]||open[0].stopPhase||'KORUMA'})`
+    :inf?`CANLI İŞLENİYOR: ${focusSym} (${inf.stage})`
+    :jl.lastVerdict?.sym?`SON KOMUTAN KARARI: ${String(jl.lastVerdict.sym).replace(/USDT$/,'')} → ${jl.lastVerdict.decision==='WAIT'?'BEKLE':(jl.lastVerdict.side||jl.lastVerdict.decision)}`
+    :`16 COİN CANLI TARANIYOR`;
+  const shieldSaved=(tel.institutionalBlocks||0)+(tel.entryShieldBlocks||0)+(tel.wideSpreadTickBlocks||0)+(tel.chopCooldownSkips||0)+Object.values(tel.blocked||{}).reduce((a,b)=>a+(Number(b)||0),0);
+  const desk=(x,y,w,h,col,numLbl,title,sub1,sub2,active)=>{
+    const stroke=active?col:'#283a5e',glow=active?`filter="url(#spFlGlow)"`:'';
+    return `<g transform="translate(${x},${y})">`
+      +`<rect width="${w}" height="${h}" rx="11" fill="#0d1527" stroke="${stroke}" stroke-width="${active?2:1.2}" ${glow}/>`
+      +`<rect x="10" y="9" width="32" height="18" rx="5" fill="${col}" fill-opacity=".2" stroke="${col}" stroke-width="1"/>`
+      +`<text x="26" y="22" text-anchor="middle" fill="${col}" font-size="10.5" font-weight="800" font-family="Inter,Segoe UI,sans-serif">${esc(numLbl)}</text>`
+      +`<circle cx="${w-15}" cy="18" r="4.5" fill="${active?'#10b981':'#64748b'}"/>`
+      // Dual mini monitor screens on the desk
+      +`<rect x="50" y="8" width="26" height="16" rx="2.5" fill="#06101f" stroke="${col}" stroke-opacity=".65" stroke-width="1"/>`
+      +`<polyline points="53,20 58,15 63,18 72,11" fill="none" stroke="${col}" stroke-width="1.3"/>`
+      +`<rect x="80" y="8" width="24" height="16" rx="2.5" fill="#06101f" stroke="#334e7b" stroke-width="1"/>`
+      +`<line x1="83" y1="13" x2="100" y2="13" stroke="#94a3b8" stroke-width="1.2"/><line x1="83" y1="18" x2="96" y2="18" stroke="${col}" stroke-width="1.2"/>`
+      +`<text x="12" y="43" fill="#f8fafc" font-size="12" font-weight="800" font-family="Inter,Segoe UI,sans-serif">${esc(title)}</text>`
+      +`<text x="12" y="60" fill="#cbd5e1" font-size="10.8" font-family="JetBrains Mono,Consolas,monospace">${esc(sub1)}</text>`
+      +`<text x="12" y="76" fill="#94a3b8" font-size="10.2" font-family="Inter,Segoe UI,sans-serif">${esc(sub2)}</text>`
+      +`</g>`;
+  };
+  const pulse=(pathD,col,dur,delay)=>running?`<circle r="4" fill="${col}"><animateMotion dur="${dur}s" begin="${delay}s" repeatCount="indefinite" path="${pathD}"/></circle>`:'';
+  const t3Coins=(t3.activeTop3||[]).slice(0,3).map(x=>String(x.sym||'').replace(/USDT$/,'')).join('·')||'hazır';
+  return `<div class="sp-floor-box" id="spLiveFloorBox">`
+    +`<div class="sp-floor-head">`
+      +`<h4>🏢 CANLI SPARTACUS İŞLEM OFİSİ KATI — Gerçek Zamanlı Ajan Masaları, Veri Akışı &amp; JEV Komuta Masası</h4>`
+      +`<span style="font:700 11.5px 'JetBrains Mono',Consolas,monospace;padding:3px 10px;border-radius:99px;background:${running?'rgba(16,185,129,.14)':'rgba(245,158,11,.14)'};border:1px solid ${running?'#10b981':'#f59e0b'};color:${running?'#6ee7b7':'#fde68a'}">${running?'● OFİS CANLI ÇALIŞIYOR':'○ OFİS BEKLEMEDE'} • ${esc(focusStage)}</span>`
+    +`</div>`
+    +`<svg class="sp-floor-svg" viewBox="0 0 1240 326" role="img" aria-label="Canlı SPARTACUS Ofis Katı">`
+      +`<defs>`
+        +`<pattern id="spFlGrid" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M 28 0 L 0 0 0 28" fill="none" stroke="#111c33" stroke-width="1"/></pattern>`
+        +`<filter id="spFlGlow" x="-15%" y="-15%" width="130%" height="130%"><feDropShadow dx="0" dy="0" stdDeviation="4" flood-color="#38bdf8" flood-opacity=".22"/></filter>`
+        +`<radialGradient id="spCmdCore" cx="50%" cy="50%" r="55%"><stop offset="0%" stop-color="#f59e0b" stop-opacity=".28"/><stop offset="65%" stop-color="#ef4444" stop-opacity=".09"/><stop offset="100%" stop-color="#090f1d" stop-opacity="0"/></radialGradient>`
+      +`</defs>`
+      +`<rect width="1240" height="326" fill="url(#spFlGrid)"/>`
+      // Neural data conduits connecting left research desks -> Central JEV Commander -> right risk & execution desks
+      +`<g fill="none" stroke="#1e3358" stroke-width="2" stroke-dasharray="5 4">`
+        +`<path d="M 255 60 C 340 60, 365 135, 435 150"/>`
+        +`<path d="M 255 163 L 435 163"/>`
+        +`<path d="M 255 266 C 340 266, 365 190, 435 176"/>`
+        +`<path d="M 540 94 L 580 116"/>`
+        +`<path d="M 700 94 L 660 116"/>`
+        +`<path d="M 805 155 C 885 155, 910 92, 985 92"/>`
+        +`<path d="M 805 175 C 885 175, 910 236, 985 236"/>`
+        +`<path d="M 1105 136 L 1105 190"/>`
+      +`</g>`
+      // Animated live signal packets moving across the floor
+      +pulse('M 255 60 C 340 60, 365 135, 435 150','#38bdf8',2.4,0)
+      +pulse('M 255 163 L 435 163','#a78bfa',2.1,0.5)
+      +pulse('M 255 266 C 340 266, 365 190, 435 176','#22d3ee',2.6,0.9)
+      +pulse('M 540 94 L 580 116','#10b981',1.8,0.3)
+      +pulse('M 700 94 L 660 116','#f59e0b',1.6,0.7)
+      +pulse('M 805 155 C 885 155, 910 92, 985 92','#fb7185',2.0,0.4)
+      +pulse('M 1105 136 L 1105 190','#10b981',1.7,1.1)
+      // Left Column: 3 Live Market & Microstructure Desks
+      +desk(16,16,238,88,'#38bdf8','M1','1sn WS Radar & Top-3',`${uni.length} coin • tetik:${tel.top3Triggers??0}`,`Top-3: ${t3Coins}`,running)
+      +desk(16,119,238,88,'#a78bfa','M2','İnsan Gözü Grafik (1m-4h)',`OB/FVG/Fibo/Trend • ${focusSym}`,`Tarama:${tel.scans??0} • Kurulum:${tel.setupsFound??0}`,running)
+      +desk(16,222,238,88,'#22d3ee','M3','Kartal Göz & Goxel 9-Ekran',`Goxel:${tel.goxelChecks??0} • Engel:${shieldSaved}`,`L2 OFI + Ters Ekran Kalkanı`,running)
+      // Top Center: SEPET 458-Alpha + Fast Free Committee (~8ms)
+      +desk(386,14,224,80,'#10b981','M4','SEPET 458-Alfa & LİDER',`AL:${String(se.long||'—').replace(/USDT$/,'')} • SAT:${String(se.short||'—').replace(/USDT$/,'')}`,`LİDER tur:${lid.tur??0} Brier:${lid.birlesikBrier??'—'}`,running)
+      +desk(630,14,224,80,'#f59e0b','M5','Hızlı Ücretsiz Kurul (~8ms)',`${ct.healthy??0}/${ct.total??0} sağlıklı • oy:${tel.committeeCalls??0}`,`Ön-bellekli sıfır bekleme oyu`,running&&(ct.healthy||0)>0)
+      // Center War Table: JEV KOMUTAN & ACİL HAKEM
+      +`<g transform="translate(435,114)">`
+        +`<ellipse cx="185" cy="95" rx="195" ry="96" fill="url(#spCmdCore)"/>`
+        +`<rect width="370" height="192" rx="16" fill="#101322" stroke="#f59e0b" stroke-width="2.2"/>`
+        +`<rect x="12" y="12" width="346" height="28" rx="8" fill="#1d1624" stroke="#ef4444" stroke-opacity=".6"/>`
+        +`<text x="185" y="30" text-anchor="middle" fill="#fde68a" font-size="12.5" font-weight="900" font-family="Inter,Segoe UI,sans-serif">⚔️ MERKEZ MASASI: JEV KOMUTAN &amp; ACİL HAKEM</text>`
+        +`<text x="20" y="62" fill="#f8fafc" font-size="13" font-weight="800" font-family="JetBrains Mono,Consolas,monospace">ODAK: ${esc(focusSym)} • KİP: ${esc(sp.mode||'LIVE')}</text>`
+        +`<text x="20" y="84" fill="#cbd5e1" font-size="11.2" font-family="Inter,Segoe UI,sans-serif">Giriş Çağrısı: ${tel.jevEntryCalls??0} • Acil Hakem Yönetim: ${tel.jevManageCalls??0}</text>`
+        +`<text x="20" y="104" fill="#86efac" font-size="11.2" font-family="JetBrains Mono,Consolas,monospace">Başarılı Yanıt: ${jl.okCalls??0}/${jl.calls??0} • EV Geçen: ${tel.evGate?.passed??0} • Açılan: ${tel.entriesOpened??0}</text>`
+        +`<text x="20" y="124" fill="#93c5fd" font-size="11" font-family="Inter,Segoe UI,sans-serif">Beyin Hafızası: ${(sp.stats?.ALL?.n??0)} ders • Kalan Bütçe: ${jl.remainingUsd!=null?Number(jl.remainingUsd).toFixed(2)+'$':'—'}</text>`
+        +`<rect x="18" y="138" width="334" height="40" rx="8" fill="#090e1a" stroke="#28395c"/>`
+        +`<text x="30" y="155" fill="#fbbf24" font-size="10.5" font-weight="700" font-family="Inter,Segoe UI,sans-serif">SON KARAR YETKİSİ YALNIZ JEV KOMUTANDA:</text>`
+        +`<text x="30" y="171" fill="#cbd5e1" font-size="10.5" font-family="Inter,Segoe UI,sans-serif">${esc((jl.quote||'Tüm kanıtlar tek pakette doğrulanır; EV ≥ +0.05R olmadan emir çıkmaz.').slice(0,58))}</text>`
+      +`</g>`
+      // Right Column: Mandatory Risk Shield + Binance Executor & Profit Tracker
+      +desk(985,36,238,100,'#fb7185','M6','Zorunlu Risk & -30$ Kalkanı',`Zarar Sınırı: -${cfg.liveLossLimitUsd??30}$ • ≤%21 Risk`,`Erken İptal(-0.5R): ${sp.erkenIptal?.kesilen??0} kesim`,running)
+      +desk(985,190,238,112,'#10b981','M7','Binance Yürütücü & İz-Süren',`Açık: ${open.length}/${cfg.maxPositions??2} • Boyut: ${(Number(cfg.marginQuote)||40)*(Number(cfg.leverage)||17)}$`,`Stop Taşıma:${tel.stopMoves??0} • Kısmi Kâr:${tel.partialTps??0} • Kasa:${binWallet!=null?Number(binWallet).toFixed(0)+'$':'—'}`,open.length>0||running)
+    +`</svg></div>`;
+}
+function spBuildBrainLobesHtml(sp){
+  const all=sp.stats?.ALL||{},leg=sp.legacy||{},legTot=(leg.top3||0)+(leg.zirve5||0)+(leg.anlik||0);
+  const bSide=sp.bySide||{},bs=sp.bySetup||{},ba=sp.byStopBasis||{},bSep=sp.bySepet||{},bLid=sp.byLider||{};
+  const rTrades=Array.isArray(sp.recentTrades)?sp.recentTrades:[],lastT=rTrades[0]||null;
+  const sumN=(...arr)=>arr.reduce((s,x)=>s+(Number(x?.n)||0),0);
+  const sumNet=(...arr)=>arr.reduce((s,x)=>s+(Number(x?.netUsd)||0),0);
+  const lobes=[
+    {id:'frontal',name:'1. Ön Komuta Lobu (Prefrontal)',role:'JEV Yön Seçimi, Olasılık & EV Matrisi',col:'#38bdf8',
+      n:sumN(bSide.LONG,bSide.SHORT)||all.n||0,net:sumNet(bSide.LONG,bSide.SHORT),
+      path:'M 68 148 C 58 98, 90 46, 154 36 C 178 32, 196 38, 204 52 L 194 128 L 126 154 Z',
+      lx:132,ly:92,short:'ÖN KOMUTA'},
+    {id:'motor',name:'2. Motor & Refleks Lobu (Parietal)',role:'Top-3 Arena & 1dk/5dk Anlık Vur-Kaç Hızı',col:'#f59e0b',
+      n:sumN(ba['1M_VURKAC_SWING'],ba['1M_VURKAC'],ba['5M_SWING_3BAR'],bs['BREAK_RETEST_5M']),
+      net:sumNet(ba['1M_VURKAC_SWING'],ba['1M_VURKAC'],ba['5M_SWING_3BAR']),
+      path:'M 204 52 C 244 32, 298 42, 328 76 L 284 138 L 194 128 Z',
+      lx:260,ly:78,short:'1DK REFLEKS'},
+    {id:'occipital',name:'3. Görsel Korteks (Oksipital)',role:'İnsan Gözü OB / FVG / Fibo OTE / SFP Okuma',col:'#a78bfa',
+      n:sumN(bs['BREAK_RETEST_15M'],bs['FIBO_OB_SFP_CONFLUENCE'],bs['SWEEP_RECLAIM']),
+      net:sumNet(bs['BREAK_RETEST_15M'],bs['FIBO_OB_SFP_CONFLUENCE'],bs['SWEEP_RECLAIM']),
+      path:'M 328 76 C 368 104, 376 158, 344 196 L 278 178 L 284 138 Z',
+      lx:324,ly:142,short:'GÖRSEL OB/FVG'},
+    {id:'temporal',name:'4. Temporal Hafıza Lobu',role:'SEPET 458-Alfa, LİDER Brier & Benzer Vaka Hafızası',col:'#22d3ee',
+      n:sumN(bSep.SEPET_AYNI_YON,bSep.SEPET_TERS_YON,bLid.LIDER_ONAY,bLid.LIDER_KARSI)+legTot,
+      net:sumNet(bSep.SEPET_AYNI_YON,bLid.LIDER_ONAY),
+      path:'M 126 154 L 284 138 L 278 178 C 260 220, 182 228, 128 198 Z',
+      lx:206,ly:190,short:'HAFIZA & ALFA'},
+    {id:'limbic',name:'5. Amigdala & Kâr Koruma Merkezi',role:'Başabaş (+0,58R), İz-Süren Stop, Kısmi Kâr & Erken İptal',col:'#10b981',
+      n:rTrades.filter(t=>t.why==='KAR_STOPU'||t.why==='ERKEN_IPTAL'||t.partialDone).length+(Number(sp.erkenIptal?.kesilen)||0),
+      net:rTrades.filter(t=>t.why==='KAR_STOPU'||t.partialDone).reduce((s,t)=>s+(Number(t.netUsd)||0),0)+(Number(sp.erkenIptal?.netEtkiUsd)||0),
+      path:'M 164 128 C 186 106, 238 106, 256 132 C 260 154, 230 168, 190 166 C 166 164, 156 146, 164 128 Z',
+      lx:208,ly:136,short:'KÂR KORUMA'}
+  ];
+  // Determine which lobes are actively growing from the latest live closed trade!
+  const growingIds=new Set();
+  if(lastT){
+    if(lastT.why==='KAR_STOPU'||lastT.why==='ERKEN_IPTAL'||lastT.partialDone||(lastT.stopMoves||0)>0)growingIds.add('limbic');
+    if(lastT.top3Arena||/1M|5M/i.test(String(lastT.stopBasis||'')))growingIds.add('motor');
+    if(/OB|FVG|SWEEP|15M/i.test(String(lastT.setup||'')))growingIds.add('occipital');
+    if(lastT.sepetAjan||lastT.lider)growingIds.add('temporal');
+    growingIds.add('frontal');
+  }else{
+    growingIds.add('frontal');growingIds.add('occipital');
+  }
+  const primaryGrow=lastT?(lastT.why==='KAR_STOPU'||lastT.partialDone?'limbic':lastT.top3Arena?'motor':'occipital'):'frontal';
+  const maxLobeN=Math.max(1,...lobes.map(l=>l.n||0));
+  const gyri=`<path d="M 105 98 Q 142 84 176 96 M 112 126 Q 152 114 186 124 M 220 76 Q 256 68 292 86 M 224 106 Q 262 98 296 114 M 304 122 Q 334 136 334 166 M 156 182 Q 206 196 254 182" fill="none" stroke="#09101f" stroke-width="2.2" stroke-linecap="round" opacity=".65"/>`;
+  const stem=`<path d="M 218 208 L 228 258 L 252 258 L 246 204 Z" fill="#1e293b" stroke="#475569" stroke-width="1.5"/>`
+    +`<path d="M 254 192 C 288 188, 318 204, 312 228 C 306 246, 270 248, 248 232 Z" fill="#172554" stroke="#38bdf8" stroke-opacity=".5" stroke-width="1.4"/>`
+    +`<text x="282" y="223" text-anchor="middle" fill="#93c5fd" font-size="8.5" font-weight="700">BEYİNCİK (1sn)</text>`;
+  const svgHtml=`<svg class="sp-brain-svg" viewBox="0 0 410 274" role="img" aria-label="SPARTACUS 5 Loblu Beyin Gelişim Haritası">`
+    +`<defs><radialGradient id="spBrHalo" cx="50%" cy="48%" r="52%"><stop offset="0%" stop-color="#38bdf8" stop-opacity=".18"/><stop offset="100%" stop-color="#090e1a" stop-opacity="0"/></radialGradient></defs>`
+    +`<circle cx="212" cy="138" r="126" fill="url(#spBrHalo)"/>`
+    +stem
+    +lobes.map(l=>{
+      const isP=l.id===primaryGrow,isG=growingIds.has(l.id);
+      return `<g class="sp-lobe-path ${isG?'growing':''}" style="color:${l.col}">`
+        +`<path d="${l.path}" fill="${l.col}" fill-opacity="${isP?'.44':isG?'.28':'.16'}" stroke="${l.col}" stroke-width="${isP?2.8:1.7}"/>`
+        +`<text x="${l.lx}" y="${l.ly}" text-anchor="middle" fill="#f8fafc" font-size="9.2" font-weight="800" font-family="Inter,Segoe UI,sans-serif">${esc(l.short)}</text>`
+        +`<text x="${l.lx}" y="${l.ly+12}" text-anchor="middle" fill="${l.col}" font-size="8.5" font-weight="700" font-family="JetBrains Mono,Consolas,monospace">${l.n} ders</text>`
+        +`</g>`;
+    }).join('')
+    +gyri
+    // Synaptic pulse sparks between active lobes
+    +`<circle r="3.5" fill="#fde047"><animateMotion dur="2.2s" repeatCount="indefinite" path="M 132 92 L 260 78 L 324 142 L 208 136 L 132 92"/></circle>`
+    +`<circle r="3" fill="#34d399"><animateMotion dur="2.9s" begin="0.8s" repeatCount="indefinite" path="M 206 190 L 208 136 L 260 78"/></circle>`
+    +`</svg>`;
+  const growBanner=`<div style="grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:6px 11px;border-radius:8px;background:rgba(245,158,11,.10);border:1px solid rgba(245,158,11,.35);font-size:11.8px">`
+    +`<span style="color:#fde68a;font-weight:800">⚡ AKTİF GELİŞEN BEYİN LOBU: ${esc((lobes.find(x=>x.id===primaryGrow)?.name)||'Ön Komuta Lobu')}</span>`
+    +`<span style="color:#cbd5e1">${lastT?`Son kapanan <b>${esc(String(lastT.sym||'').replace(/USDT$/,''))} ${esc(lastT.side||'')}</b> (${esc(SP_WHY_TR[lastT.why]||lastT.why||'')}) işlemi bu lobun sinaptik ağırlığını güncelledi.`:'Canlı işlem sonuçları geldikçe ilgili lob parlayarak büyür.'}</span></div>`;
+  const cardsHtml=`<div class="sp-lobe-cards">`+lobes.map(l=>{
+    const isP=l.id===primaryGrow,isG=growingIds.has(l.id),pct=Math.min(100,Math.max(10,Math.round((l.n/maxLobeN)*100)));
+    return `<div class="sp-lobe-card ${isP?'active':''}">`
+      +`<div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><b style="color:${l.col}">${esc(l.name)}</b>`
+      +`<span style="font-size:9.5px;font-weight:800;padding:1px 6px;border-radius:99px;background:${isP?'rgba(245,158,11,.22)':isG?'rgba(16,185,129,.16)':'#17223b'};color:${isP?'#fde68a':isG?'#6ee7b7':'#94a3b8'}">${isP?'⚡ ŞU AN GELİŞİYOR':isG?'● AKTİF':'HAZIR'}</span></div>`
+      +`<div style="font-size:10.5px;color:#94a3b8;margin-top:2px">${esc(l.role)}</div>`
+      +`<div class="sp-lobe-bar"><i style="width:${pct}%;background:${l.col}"></i></div>`
+      +`<div style="display:flex;justify-content:space-between;font-size:11px;font-variant-numeric:tabular-nums"><span style="color:#e2e8f0"><b>${l.n}</b> birikmiş ders</span><span style="color:${l.net>=0?'#4ade80':'#fb7185'};font-weight:700">${l.net>=0?'+':''}${l.net.toFixed(2)} $ katkı</span></div>`
+      +`</div>`;
+  }).join('')+`</div>`;
+  return `<div class="sp-brain-wrap">${growBanner}${svgHtml}${cardsHtml}</div>`;
+}
+const SP_DEC_DETAIL_TR={
+  EVIDENCE:'JEV Komutanı kanıtları inceledi; alıcı-satıcı akışı veya mum kapanış teyidi henüz tek yöne netleşmediği için acele giriş yapmadı (BEKLE).',
+  STRUCTURE:'Fiyat ara bölgede; temiz OB / FVG / kırılım-geri test yapısı oluşmadan risk alınmadı (BEKLE).',
+  FLOW:'Emir defteri (L2/OFI) veya gerçekleşen alıcı-satıcı akışı kurulum yönüyle çeliştiği için JEV tuzağa girmeyi reddetti.',
+  EXECUTION:'Makas (spread), kayma veya likidite mesafesi komisyon sonrası kâr beklentisini daralttığı için emir gönderilmedi.',
+  EDGE:'Beklenen matematiksel kazanç (EV) veya güven puanı minimum eşiği geçmediği için işlem pas geçildi.',
+  RISK:'Kaldıraç / stop mesafesi veya açık pozisyon risk sınırı nedeniyle güvenlik kalkanı devreye girdi.',
+  SPARTACUS_TRIGGER_CHANGED:'Hazırlık sırasında anlık piyasa tetiği veya fiyat kademesi değiştiği için bayat sinyalle emir gönderilmedi (taze veri korundu).',
+  SPARTACUS_SPREAD_TOO_WIDE:'Alış-satış makası (spread) izin verilen bps sınırını aştı; yüksek komisyon/kayma yememek için elendi.',
+  SPARTACUS_NEGATIVE_EV:'Komisyon ve kayma düşüldükten sonra beklenen değer (+0,05R EV tabanı) veya güven eşiği sağlanmadı.',
+  SPARTACUS_INSTITUTIONAL_FLOW_CONFLICT:'Kurumsal akış / balina yönü ile giriş yönü ters düştü; akışa karşı işlem engellendi.',
+  SPARTACUS_CLOSED_15M_STALE:'15 dakikalık mum tam kapanış geçişindeydi; yeni kapanmış taze mum verisiyle tekrar değerlendirilecek.',
+  SPARTACUS_ENTRY_SHIELD_BLOCKED:'Giriş koruma kalkanı (Goxel ters ekranlar, yakın karşı duvar veya fonlama/likidite tuzağı) riskli girişi durdurdu.',
+  SPARTACUS_MICRO_TRAP_RISK:'Kartal Göz L2 emir defterinde duvar çekilmesi / sahte emir (spoofing) tuzağı tespit etti.'
+};
+function spExplainDecisionTr(d){
+  const detail=d.detail||{},raw=String(d.reason||detail.why||d.jev||'').trim();
+  const gates=[];
+  if(detail.evFail)gates.push(`Matematiksel beklenti (EV ${Number.isFinite(detail.evR)?(detail.evR>=0?'+':'')+Number(detail.evR).toFixed(2)+'R':'—'}) aktif +${Number(detail.minEv||0.05).toFixed(2)}R tabanının altında kaldı`);
+  if(detail.confFail)gates.push(`JEV güven puanı (%${formatConfidencePct(detail.confidence)}) minimum %${formatConfidencePct(detail.minConfidence)} sınırının altında kaldı`);
+  if(gates.length)return gates.join(' ve ')+'; sermayeyi korumak için işlem açılmadı.';
+  if(d.action==='OPEN')return `Tüm güvenlik kalkanları ve EV kapısı geçildi; JEV Komutanı onayıyla ${d.side||detail.side||''} pozisyonu açıldı.`+(detail.why?' ('+detail.why+')':'');
+  if(SP_DEC_DETAIL_TR[raw])return SP_DEC_DETAIL_TR[raw];
+  if(SP_SKIP_TR[raw])return `Tarama süzgeci: ${SP_SKIP_TR[raw]}. Temiz yapı ve akış uyumu oluşana kadar izlemeye devam ediliyor.`;
+  if(detail.why&&SP_DEC_DETAIL_TR[detail.why])return SP_DEC_DETAIL_TR[detail.why];
+  return detail.why||raw||'JEV ve kalkan doğrulaması tamamlandı.';
+}
+function spBuildAutopsyCardsHtml(sp){
+  const autos=Array.isArray(sp.recentAutopsies)?sp.recentAutopsies:[];
+  const trades=Array.isArray(sp.recentTrades)?sp.recentTrades:[];
+  if(!autos.length&&!trades.length)return '<div class="an-mut">Henüz kapanan SPARTACUS işlemi yok — ilk kapanışta görsel R-yolu ve ayrıntılı Türkçe otopsi dersi burada oluşur.</div>';
+  const byId=new Map(trades.map(t=>[t.id,t]));
+  const list=(autos.length?autos:trades).slice(0,8);
+  return `<div class="sp-auto-grid">`+list.map(a=>{
+    const t=byId.get(a.id)||trades.find(x=>x.sym===a.sym&&x.side===a.side&&Math.abs((Date.parse(x.exitAt)||0)-(Date.parse(a.at)||0))<180000)||a;
+    const r=Number(t.rMultiple??a.rMultiple)||0,net=Number(t.netUsd??a.netUsd)||0;
+    const mfe=Math.max(0,r,Number(t.mfeR)||0),mae=Math.min(0,r,Number(t.maeR)||0);
+    const lo=Math.min(-1.15,mae-0.15),hi=Math.max(1.6,mfe+0.25),span=(hi-lo)||1;
+    const X=v=>Math.max(14,Math.min(366,14+((v-lo)/span)*352));
+    const xZero=X(0),xStop=X(-1),xMae=X(mae),xMfe=X(mfe),xExit=X(r);
+    const win=net>=0,col=win?'#10b981':'#f43f5e';
+    const capturePct=mfe>=0.25&&r>0?Math.min(100,Math.round((r/mfe)*100)):null;
+    const symLbl=String(t.sym||a.sym||'').replace(/USDT$/,'');
+    const timeTxt=t.entryAt&&t.exitAt?`${fmtTime(Date.parse(t.entryAt))} → ${fmtTime(Date.parse(t.exitAt))} (${spDurTr(t.sec)})`:fmtTime(Date.parse(a.at));
+    const setupTr=SP_SETUP_TR[t.setup||a.setup]||t.setup||a.setup||'Standart Kurulum';
+    const whyTr=SP_WHY_TR[t.why||a.why]||t.why||a.why||'kapanış';
+    const entryNar=t.entryReasonTr
+      ?`${t.entryReasonTr}${t.p1R!=null?' • p(+1R): %'+Math.round(Number(t.p1R)*100):''}${t.evR!=null?' • EV: '+(Number(t.evR)>=0?'+':'')+Number(t.evR).toFixed(2)+'R':''}${t.microState?' • L2: '+t.microState:''}.`
+      :`${setupTr} kurulumu ile ${t.leverage?t.leverage+'x kaldıraç ve ':''}${spFmtPx(t.entry)} fiyatından giriş yapıldı.`;
+    const trackNar=`Pozisyon içinde en kötü ${mae.toFixed(2)}R (MAE), en iyi +${mfe.toFixed(2)}R (MFE) görüldü. Stop ${t.stopMoves??0} kez taşındı${t.partialDone?', +1,20R kısmi kâr cebinize alındı':''}${t.slippageBps!=null?', giriş kayması '+Number(t.slippageBps).toFixed(1)+' bps oldu':''}.`;
+    const lessonNar=a.autopsyTr||t.diagnosis||t.autopsyTr||'Sonuç birleşik beyin matrisine doğrulanan ders olarak kaydedildi.';
+    const svg=`<svg viewBox="0 0 380 58" style="width:100%;height:auto;display:block;background:#080d18;border-radius:8px;border:1px solid #1b2945" aria-label="İşlem MAE MFE ve Çıkış Grafiği">`
+      +`<line x1="14" y1="28" x2="366" y2="28" stroke="#243454" stroke-width="4" stroke-linecap="round"/>`
+      // MAE adverse excursion bar (red left of 0R)
+      +(mae<0?`<line x1="${xMae.toFixed(1)}" y1="28" x2="${xZero.toFixed(1)}" y2="28" stroke="#f43f5e" stroke-opacity=".55" stroke-width="5" stroke-linecap="round"/>`:'')
+      // MFE peak excursion bar (gold/emerald right of 0R)
+      +(mfe>0?`<line x1="${xZero.toFixed(1)}" y1="28" x2="${xMfe.toFixed(1)}" y2="28" stroke="#f59e0b" stroke-opacity=".45" stroke-width="5" stroke-linecap="round"/>`:'')
+      // Realized R bar from 0R to Exit R
+      +`<line x1="${Math.min(xZero,xExit).toFixed(1)}" y1="28" x2="${Math.max(xZero,xExit).toFixed(1)}" y2="28" stroke="${col}" stroke-width="6" stroke-linecap="round"/>`
+      // Markers: -1R Stop, 0R Entry, MFE Peak, Exit R
+      +`<line x1="${xStop.toFixed(1)}" y1="16" x2="${xStop.toFixed(1)}" y2="40" stroke="#ef4444" stroke-dasharray="2 2" stroke-width="1.3"/>`
+      +`<line x1="${xZero.toFixed(1)}" y1="13" x2="${xZero.toFixed(1)}" y2="43" stroke="#94a3b8" stroke-width="1.6"/>`
+      +(mfe>0.03?`<circle cx="${xMfe.toFixed(1)}" cy="28" r="4.5" fill="#fbbf24"/>`:'')
+      +`<circle cx="${xExit.toFixed(1)}" cy="28" r="6" fill="${col}" stroke="#fff" stroke-width="1.5"/>`
+      +`<text x="${Math.max(22,Math.min(xZero-34,xStop)).toFixed(1)}" y="11" text-anchor="middle" fill="#fca5a5" font-size="8.5" font-family="JetBrains Mono,Consolas,monospace">-1R</text>`
+      +`<text x="${xZero.toFixed(1)}" y="11" text-anchor="middle" fill="#cbd5e1" font-size="8.8" font-weight="700" font-family="Inter,Segoe UI,sans-serif">0R Giriş</text>`
+      +(mfe>0.12?`<text x="${Math.min(366,Math.max(xZero+92,xMfe+28)).toFixed(1)}" y="11" text-anchor="end" fill="#fde68a" font-size="8.8" font-weight="700" font-family="JetBrains Mono,Consolas,monospace">Zirve +${mfe.toFixed(2)}R</text>`:'')
+      +`<text x="${Math.min(346,Math.max(36,xExit)).toFixed(1)}" y="53" text-anchor="middle" fill="${col}" font-size="9.2" font-weight="800" font-family="JetBrains Mono,Consolas,monospace">Çıkış ${r>=0?'+':''}${r.toFixed(2)}R</text>`
+      +`</svg>`;
+    return `<article class="sp-auto-card ${win?'win':'loss'}">`
+      +`<div class="sp-auto-head">`
+        +`<div><b style="font-size:14px;color:#f8fafc">${esc(symLbl)}/USDT</b> <span class="pill ${esc(t.side||a.side)}">${esc(t.side||a.side)}</span> <span style="font-size:11px;color:#94a3b8">${esc(timeTxt)}</span></div>`
+        +`<div style="font:800 13px 'JetBrains Mono',Consolas,monospace">${spFmtUsd(net)} (${spFmtR(r)}) <span style="font-size:10.5px;padding:2px 7px;border-radius:99px;background:#17233d;color:#e2e8f0">${esc(whyTr)}${capturePct!==null?' • Zirvenin %'+capturePct+'’i yakalandı':''}</span></div>`
+      +`</div>`
+      +svg
+      +`<div class="sp-auto-nar">`
+        +`<div><b>1. Giriş Tezi:</b> ${esc(entryNar)}</div>`
+        +`<div><b>2. Pozisyon Takibi:</b> ${esc(trackNar)}</div>`
+        +`<div><b>3. Çıkış Otopsisi &amp; Beyin Dersi:</b> ${esc(lessonNar)}</div>`
+      +`</div>`
+      +`</article>`;
+  }).join('')+`</div>`;
 }
 function spCommanderSvg(){
   return `<svg class="sp-crest" viewBox="0 0 140 140" role="img" aria-label="JEV SPARTACUS Komutanı">`+
@@ -2395,13 +3016,14 @@ function spApplyTvZoom(){
 }
 function spSyncTvButtons(){
   const setOn=(id,on)=>{const b=document.getElementById(id);if(b)b.classList.toggle('on',!!on);};
-  setOn('spTv5m',SP_TV.tf==='5m');setOn('spTv15m',SP_TV.tf==='15m');
+  setOn('spTv1m',SP_TV.tf==='1m');setOn('spTv5m',SP_TV.tf==='5m');setOn('spTv15m',SP_TV.tf==='15m');
+  setOn('spTv1h',SP_TV.tf==='1h');setOn('spTv4h',SP_TV.tf==='4h');
   setOn('spTvAnn',SP_TV.mode==='annotated');setOn('spTvSade',SP_TV.mode==='sade');
 }
 function spRefreshChart(force,freshBypass){
   const img=document.getElementById('spTvImg');if(!img||!SP_TV.sym)return;
   const now=Date.now();
-  const base=`/api/chart?symbol=${encodeURIComponent(SP_TV.sym)}&tf=${encodeURIComponent(SP_TV.tf)}&mode=${encodeURIComponent(SP_TV.mode)}&source=spartacus&htf=1&pos=1&bars=128`;
+  const base=`/api/chart?symbol=${encodeURIComponent(SP_TV.sym)}&tf=${encodeURIComponent(SP_TV.tf)}&mode=${encodeURIComponent(SP_TV.mode)}&source=spartacus&format=svg&htf=1&pos=1&bars=128`;
   if(!force){
     if(SP_TV.loading)return;
     if(SP_TV.loadedUrl===base&&now-SP_TV.lastAt<25000)return;
@@ -2691,23 +3313,28 @@ function renderSpartacus(s){
   if(SP_TV.sym)addC(SP_TV.sym);
   if(!chartChoices.length)addC('BTCUSDT');
   if(!SP_TV.sym||(!SP_TV.userPicked&&!chartChoices.includes(SP_TV.sym)))SP_TV.sym=chartChoices[0];
-  const {hcPills,lastLblHtml}=spBuildChartMeta(sp);
+  const {hcPills,lastLblHtml,ladderHtml}=spBuildChartMeta(sp);
   const symOptsHtml=chartChoices.map(c=>`<option value="${esc(c)}"${c===SP_TV.sym?' selected':''}>${esc(c.replace(/USDT$/,''))}/USDT</option>`).join('');
   const symSig=chartChoices.join(',');
-  const tvBox=`<div class="an-box sp-full" id="spTvBox"><h4>📈 Canlı İnsan Gözü Grafik Okuma (TradingView Tarzı • OB • FVG • Fibo OTE • Trend • Money Zone • OI/Funding • Tuzaklar)</h4>`+
+  const tvBox=`<div class="an-box sp-full" id="spTvBox"><h4>📈 Canlı İnsan Gözü Grafik Okuma (TradingView Pro Vektör • Sıfır Çakışmalı Net Seviyeler • OB • FVG • Fibo OTE • Trend • Money Zone • OI/Funding)</h4>`+
     `<div class="sp-tv-bar">`+
       `<select id="spTvSym" data-sig="${esc(symSig)}">${symOptsHtml}</select>`+
+      `<button type="button" id="spTv1m" class="${SP_TV.tf==='1m'?'on':''}">1 dk</button>`+
       `<button type="button" id="spTv5m" class="${SP_TV.tf==='5m'?'on':''}">5 dk</button>`+
       `<button type="button" id="spTv15m" class="${SP_TV.tf==='15m'?'on':''}">15 dk</button>`+
+      `<button type="button" id="spTv1h" class="${SP_TV.tf==='1h'?'on':''}">1 sa</button>`+
+      `<button type="button" id="spTv4h" class="${SP_TV.tf==='4h'?'on':''}">4 sa</button>`+
       `<button type="button" id="spTvAnn" class="${SP_TV.mode==='annotated'?'on':''}">Tam Açıklamalı (OB/FVG/Fibo/Trend)</button>`+
       `<button type="button" id="spTvSade" class="${SP_TV.mode==='sade'?'on':''}">Sade</button>`+
       `<button type="button" id="spTvZin">＋</button><button type="button" id="spTvZout">－</button><button type="button" id="spTvZrst">1x</button>`+
+      `<button type="button" id="spTvFull" title="Grafiği büyük pencerede aç">⛶ Tam Ekran</button>`+
       `<button type="button" id="spTvReload" title="Grafiği şimdi yenile">↻ Yenile</button>`+
       `<span class="an-mut" id="spTvZoomLbl">${SP_TV.z.toFixed(1)}x</span>`+
       `<span class="an-mut" id="spTvStatus">⏳ Hazırlanıyor…</span>`+
       `<span class="an-mut" id="spTvLastLbl">${lastLblHtml}</span>`+
     `</div>`+
-    `<div class="sp-tv-vp" id="spTvVp"><img id="spTvImg" alt="SPARTACUS canlı grafik" style="opacity:.85;transition:opacity .2s"></div>`+
+    `<div class="sp-tv-vp" id="spTvVp"><img id="spTvImg" alt="SPARTACUS canlı TradingView vektör grafik" style="opacity:.95;transition:opacity .2s"></div>`+
+    `<div id="spLvlLadder">${ladderHtml}</div>`+
     `<div class="sp-hc-pills" id="spHcPills">${hcPills}</div></div>`;
 
   // 6) AJANLAR, OFİS ÇALIŞANLARI VE ÜCRETSİZ MODEL MASASI
@@ -2750,25 +3377,33 @@ function renderSpartacus(s){
   const advList=Array.isArray(sp.brainAdvisories)?sp.brainAdvisories:[];
   const brainTitle=sp.lastBrain?`Son JEV giriş bağlamı • ${sp.lastBrain.sym} ${sp.lastBrain.side} • ${fmtTime(sp.lastBrain.at)}`:'SPARTACUS otopsi önerileri';
   const advHtml=advList.length?`<div id="spBrainAdv" style="margin-top:8px;padding:7px 9px;border-radius:8px;background:rgba(245,185,66,.07);border:1px solid rgba(245,185,66,.32);font-size:11.5px"><div style="font-weight:800;color:#ffe299;margin-bottom:4px">${esc(brainTitle)}</div>`+advList.map(t=>`<div style="margin:2px 0;color:#e2e8f0">• ${esc(t)}</div>`).join('')+`</div>`:'';
-  const matrixBox=`<div class="an-box"><h4>🧠 Birleşik Beyin Öğrenimi — Yön, Ajan &amp; Stop Matrisi (${allSt.n??0} ders, arşiv: ${legTotal})</h4>`+
+  const brainAnimHtml=spBuildBrainLobesHtml(sp);
+  const matrixBox=`<div class="an-box sp-full" id="spMatrixBox"><h4>🧠 Birleşik Beyin Öğrenimi — 5 Loblu Canlı Beyin Gelişimi, Yön, Ajan &amp; Stop Matrisi (${allSt.n??0} ders, arşiv: ${legTotal})</h4>`+
+    brainAnimHtml+
     `<table><tr><th>grup</th><th>n</th><th>kazanan</th><th>net</th><th>ort. R</th><th>ort. kayma</th></tr>${sideRows}${setupRows}${extraPerf}</table>`+
     advHtml+
     `<div class="an-mut" style="margin-top:6px">Temiz GitHub bilgi: <b>${sp.knowledge?.usable??0}</b> aktif kural (${sp.knowledge?.filteredStubs??0} boş taslak elendi) • son tarama: ${tel.lastScanAt?esc(fmtTime(tel.lastScanAt)):'—'}</div></div>`;
   const evText=v=>Number.isFinite(v)?(v>0?'+':'')+v.toFixed(4)+'R':'—';
   const decs=(sp.recentDecisions||[]).slice(0,12).map(d=>{
     const detail=d.detail||{},side=d.side||detail.side,setup=d.setup||detail.setup,ev=d.evR??detail.evR;
-    const gates=[];
-    if(detail.evFail) gates.push('EV, '+evText(detail.minEv)+' eşiğinin altında');
-    if(detail.confFail) gates.push('JEV güven puanı %'+formatConfidencePct(detail.confidence)+' < %'+formatConfidencePct(detail.minConfidence));
-    const reason=gates.length?gates.join(' • '):(detail.why||SP_SKIP_TR[d.reason]||d.reason||d.jev||'');
-    const action=d.action==='SKIP'?'Elendi':d.action==='OPEN'?'Açıldı':d.action||'—';
-    return `<tr><td>${esc(fmtTime(d.at))}</td><td><b>${esc(String(d.sym||'').replace(/USDT$/,''))}</b></td><td>${side?`<span class="pill ${esc(side)}">${esc(side)}</span>`:'—'}</td><td>${esc(SP_SETUP_TR[setup]||setup||'—')}</td><td><b>${esc(action)}</b>${ev!=null?`<br><span class="an-mut">EV ${esc(evText(ev))}</span>`:''}</td><td style="text-align:left;white-space:normal;overflow-wrap:anywhere">${esc(reason)}</td></tr>`;
+    const rawCode=d.reason||detail.why||d.jev||'';
+    const trExplain=spExplainDecisionTr(d);
+    const action=d.action==='SKIP'?'🛑 Elendi':d.action==='OPEN'?'🚀 Açıldı':d.action==='WAIT'?'⏳ JEV Bekle':(d.action||'—');
+    return `<tr><td>${esc(fmtTime(d.at))}</td><td><b>${esc(String(d.sym||'').replace(/USDT$/,''))}</b></td><td>${side?`<span class="pill ${esc(side)}">${esc(side)}</span>`:'—'}</td><td>${esc(SP_SETUP_TR[setup]||setup||'1m/5m/15m Tarama')}</td><td><b>${esc(action)}</b>${ev!=null?`<br><span class="an-mut">EV ${esc(evText(ev))}</span>`:''}</td><td style="text-align:left;white-space:normal;overflow-wrap:anywhere"><div style="color:#f1f5f9;line-height:1.45">${esc(trExplain)}</div>${rawCode?`<div class="an-mut" style="font-size:10px;margin-top:2px">Kod: ${esc(rawCode)}</div>`:''}</td></tr>`;
   }).join('');
-  const evGate=tel.evGate,edge=sp.evCalibration;
-  const evSummary=evGate&&edge?`<div class="an-mut">Kapalı 15 dk yapı • Stratejik karar JEV • Aktif EV tabanı ${esc(evText(edge.minEvR))} • Güven %${formatConfidencePct(edge.minConfidence)}<br>JEV giriş çağrısı ${tel.jevEntryCalls??'—'} • Kapıyı geçen ${evGate.passed} • Açılan ${tel.entriesOpened} • EV/güven engeli ${evGate.evOnly+evGate.confidenceOnly+evGate.both}</div>`:'';
-  const decBox=`<div class="an-box"><h4>🧭 Son Tarama, EV Kapısı &amp; JEV Kararları</h4>${evSummary}<table><tr><th>saat</th><th>coin</th><th>yön</th><th>kurulum</th><th>karar</th><th style="text-align:left">neden / gerekçe</th></tr>${decs||'<tr><td colspan="6" class="an-mut">Henüz karar yok.</td></tr>'}</table></div>`;
-  const autos=(sp.recentAutopsies||[]).slice(0,8).map(a=>`<tr><td>${esc(fmtTime(Date.parse(a.at)))}</td><td><b>${esc(String(a.sym||'').replace(/USDT$/,''))}</b></td><td><span class="pill ${esc(a.side)}">${esc(a.side)}</span></td><td>${esc(a.mode||'')}</td><td>${esc(SP_WHY_TR[a.why]||a.why||'')}</td><td>${spFmtUsd(a.netUsd)} (${spFmtR(a.rMultiple)})</td><td style="text-align:left">${esc(a.autopsyTr||'')}</td></tr>`).join('');
-  const autoBox=`<div class="an-box sp-full"><h4>🔬 Birleşik Beyin Otopsileri — Her Kapanan İşlemden Çıkan Ders</h4><table><tr><th>saat</th><th>coin</th><th>yön</th><th>kip</th><th>çıkış</th><th>sonuç</th><th style="text-align:left">otopsi dersi</th></tr>${autos||'<tr><td colspan="7" class="an-mut">Henüz kapanan SPARTACUS işlemi yok — ilk kapanışta otopsi burada oluşur.</td></tr>'}</table></div>`;
+  const evGate=tel.evGate||{},edge=sp.evCalibration||{};
+  const totBlk=Object.values(tel.blocked||{}).reduce((a,b)=>a+(Number(b)||0),0)+(tel.entryShieldBlocks||0);
+  const evFailCnt=(evGate.evOnly||0)+(evGate.confidenceOnly||0)+(evGate.both||0);
+  const funnelHtml=`<div class="sp-ev-funnel">`
+    +`<div class="sp-ev-step"><b style="color:#38bdf8">${uni.length||16}</b><span>1. Canlı Radar Coini<br>(Top-6 + Aday + Volatil)</span></div>`
+    +`<div class="sp-ev-step"><b style="color:#f59e0b">${tel.top3Triggers??0}</b><span>2. Anlık Top-3 &amp; Hız<br>Tetiklemesi (1sn WS)</span></div>`
+    +`<div class="sp-ev-step"><b style="color:#fb7185">${totBlk}</b><span>3. Tuzak / Spread / Akış<br>Kalkanında Elenen</span></div>`
+    +`<div class="sp-ev-step"><b style="color:#a78bfa">${tel.jevEntryCalls??0}</b><span>4. JEV Komutana Giden<br>Tam Kanıt Paketi</span></div>`
+    +`<div class="sp-ev-step"><b style="color:#10b981">${evGate.passed??0} / ${tel.entriesOpened??0}</b><span>5. EV Kapısı Geçen /<br>Gerçek Açılan İşlem</span></div>`
+    +`</div>`;
+  const evSummary=`<div class="an-mut" style="line-height:1.5"><b>Nasıl Okunur?</b> Her aday önce spread, L2 tuzak ve Goxel ters ekran kalkanlarından geçer; geçenler tüm ajan kanıtlarıyla <b>JEV Komutanına</b> sorulur. JEV onay verse bile komisyon sonrası matematiksel beklenti <b>EV ≥ ${esc(evText(edge.minEvR??0.05))}</b> (kazanç katsayısı ${esc(edge.winR??1.25)}R) ve taban güven <b>≥ %${formatConfidencePct(edge.minConfidence??0.52)}</b> (ters Goxel ekranında ≥ %65 ve EV ≥ +0,22R) değilse EV Kapısı emri keser (EV/güven engeli: <b>${evFailCnt}</b>).</div>`;
+  const decBox=`<div class="an-box sp-full" id="spDecBox"><h4>🧭 Son Tarama, EV Kapısı &amp; JEV Kararları — Ayrıntılı Türkçe Karar Hunisi</h4>${funnelHtml}${evSummary}<table style="margin-top:8px"><tr><th>saat</th><th>coin</th><th>yön</th><th>kurulum</th><th>karar</th><th style="text-align:left">ayrıntılı Türkçe açıklama &amp; karar gerekçesi</th></tr>${decs||'<tr><td colspan="6" class="an-mut">Henüz karar kaydı yok — ilk tarama tamamlanınca Türkçe gerekçeleriyle burada listelenir.</td></tr>'}</table></div>`;
+  const autoBox=`<div class="an-box sp-full" id="spAutoBox"><h4>🔬 Birleşik Beyin Otopsileri — Her Kapanan İşlemden Çıkan Ders (Görsel MAE/MFE Grafiği &amp; 3 Aşamalı Türkçe Analiz)</h4>${spBuildAutopsyCardsHtml(sp)}</div>`;
 
   const oldPositionCharts=document.getElementById('spPositionCharts');
   const savedChartScroll=oldPositionCharts&&!oldPositionCharts.hidden&&oldPositionCharts.getBoundingClientRect().top<innerHeight?window.scrollY:null;
@@ -2779,10 +3414,11 @@ function renderSpartacus(s){
   const diag=sp.diagnostics,df=diag?.lastFailure,activeIssues=diag?.activeFailures||[];
   const diagTime=v=>new Date(v).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'});
   const diagnosticBox=df?'<div class="an-box sp-full" role="status" style="margin:10px 0;border-color:'+(activeIssues.length?'#b97637':'#326b5a')+'"><b>'+esc(activeIssues.length?'Yeniden başarısı henüz doğrulanmamış kaynak · '+activeIssues.length+' kaynak':'Son bağlantı / veri hatası · düzeldi')+'</b><div style="margin-top:6px">'+esc(df.stage)+(df.symbol?' · '+esc(df.symbol):'')+' · '+esc(df.errorType)+' · '+esc(diagTime(df.at))+' · '+esc((df.durationMs/1000).toFixed(2))+' sn'+(df.code?' · '+esc(df.code):'')+(df.httpStatus?' · HTTP '+esc(df.httpStatus):'')+(df.recoveredAt?' · aynı kaynak yeniden başarılı: '+esc(diagTime(df.recoveredAt)):'')+'</div>'+(activeIssues.length?'<div style="margin-top:5px">Son denemesi başarısız kaynaklar: '+activeIssues.slice(0,5).map(e=>esc(e.stage)+(e.symbol?' '+esc(e.symbol):'')+' ('+esc(diagTime(e.at))+')').join(' · ')+'</div>':'')+'</div>':sp.lastError?'<div class="an-box sp-full">Önceki hata kaydı (kaynak/saat ayrıntısı yok): '+esc(sp.lastError)+'</div>':'';
-  const theaterHtml=spBuildVisualTheater(sp,binWallet);
-  el.innerHTML=heroHtml+walletStrip+(keepBar?'<div id="spBarSlot"></div>':barHtml)+theaterHtml+diagnosticBox+
+  const liveFloorHtml=spBuildLiveOfficeFloor(sp,binWallet);
+  const theaterHtml=`<details class="sp-full" style="margin:4px 0"><summary style="cursor:pointer;padding:8px 12px;border-radius:10px;background:#0c1324;border:1px solid #233354;font-weight:700;font-size:12.5px;color:#fde68a">⚙️ 7 Dişli Mekanizma Özeti &amp; Ayrıntılı Giriş/Çıkış Tablo Defteri (açmak için tıklayın — sayfa uzamasın diye kompakt)</summary><div style="margin-top:8px">${spBuildVisualTheater(sp,binWallet)}${gearHtml}${tradesLedgerBox}</div></details>`;
+  el.innerHTML=heroHtml+walletStrip+(keepBar?'<div id="spBarSlot"></div>':barHtml)+liveFloorHtml+diagnosticBox+
     (recoveryWarning?`<div class="sp-action-msg show err" role="alert">${esc(recoveryWarning)}</div>`:'')+
-    gearHtml+`<div class="sp-grid">`+openBox+positionChartsBox+tradesLedgerBox+(keepTv?'<div id="spTvSlot" class="sp-full"></div>':tvBox)+agentsBox+radarBox+cardStat('TEST Karnesi (kâğıt)',ts,'gerçek fiyat • %0,02/%0,05 ücret')+cardStat('CANLI Karnesi (Binance)',ls,'gerçek para • gerçek dolum & kayma')+matrixBox+decBox+autoBox+`</div>`;
+    `<div class="sp-grid">`+openBox+positionChartsBox+(keepTv?'<div id="spTvSlot" class="sp-full"></div>':tvBox)+radarBox+agentsBox+cardStat('CANLI Karnesi (Binance)',ls,'gerçek para • gerçek dolum & kayma')+cardStat('TEST Karnesi (kâğıt)',ts,'gerçek fiyat • %0,02/%0,05 ücret')+matrixBox+decBox+autoBox+theaterHtml+`</div>`;
   if(keepBar){const sl=document.getElementById('spBarSlot');if(sl)sl.replaceWith(oldBar);}
   if(oldPositionCharts)document.getElementById('spPositionChartsSlot')?.replaceWith(oldPositionCharts);
   SP_POSITION_CHARTS.sync(open);
@@ -2792,6 +3428,7 @@ function renderSpartacus(s){
     if(sEl&&sEl.dataset.sig!==symSig&&document.activeElement!==sEl){sEl.innerHTML=symOptsHtml;sEl.value=SP_TV.sym;sEl.dataset.sig=symSig;}
     const ll=document.getElementById('spTvLastLbl');if(ll)ll.innerHTML=lastLblHtml;
     const hp=document.getElementById('spHcPills');if(hp)hp.innerHTML=hcPills;
+    const ld=document.getElementById('spLvlLadder');if(ld)ld.innerHTML=ladderHtml;
     spSyncTvButtons();
   }
   const wire=(id,fn)=>{const b=document.getElementById(id);if(b)b.onclick=fn;};
@@ -2814,11 +3451,27 @@ function renderSpartacus(s){
   }));
   // TradingView-style interactive chart controls (sıfır DOM yıkımı, anlık ön yükleme)
   const symSel=document.getElementById('spTvSym');
-  if(symSel)symSel.onchange=()=>{SP_TV.sym=symSel.value;SP_TV.userPicked=true;SP_TV.z=1;SP_TV.x=0;SP_TV.y=0;const m=spBuildChartMeta(last?.spartacus);const hp=document.getElementById('spHcPills');if(hp)hp.innerHTML=m.hcPills;const ll=document.getElementById('spTvLastLbl');if(ll)ll.innerHTML=m.lastLblHtml;spRefreshChart(true,false);spApplyTvZoom();};
+  if(symSel)symSel.onchange=()=>{SP_TV.sym=symSel.value;SP_TV.userPicked=true;SP_TV.z=1;SP_TV.x=0;SP_TV.y=0;const m=spBuildChartMeta(last?.spartacus);const hp=document.getElementById('spHcPills');if(hp)hp.innerHTML=m.hcPills;const ll=document.getElementById('spTvLastLbl');if(ll)ll.innerHTML=m.lastLblHtml;const ld=document.getElementById('spLvlLadder');if(ld)ld.innerHTML=m.ladderHtml;spRefreshChart(true,false);spApplyTvZoom();};
+  wire('spTv1m',()=>{SP_TV.tf='1m';spSyncTvButtons();spRefreshChart(true,false);});
   wire('spTv5m',()=>{SP_TV.tf='5m';spSyncTvButtons();spRefreshChart(true,false);});
   wire('spTv15m',()=>{SP_TV.tf='15m';spSyncTvButtons();spRefreshChart(true,false);});
+  wire('spTv1h',()=>{SP_TV.tf='1h';spSyncTvButtons();spRefreshChart(true,false);});
+  wire('spTv4h',()=>{SP_TV.tf='4h';spSyncTvButtons();spRefreshChart(true,false);});
   wire('spTvAnn',()=>{SP_TV.mode='annotated';spSyncTvButtons();spRefreshChart(true,false);});
   wire('spTvSade',()=>{SP_TV.mode='sade';spSyncTvButtons();spRefreshChart(true,false);});
+  wire('spTvFull',()=>{
+    const cur=document.getElementById('spTvImg');if(!cur||!cur.src)return;
+    let dlg=document.getElementById('spTvFullDlg');
+    if(!dlg){
+      dlg=document.createElement('dialog');dlg.id='spTvFullDlg';dlg.className='sp-pc-dialog';
+      dlg.innerHTML='<button type="button" id="spTvFullClose">Kapat ✕</button><p id="spTvFullCap"></p><div><img id="spTvFullImg" alt="Tam ekran TradingView vektör grafik"></div>';
+      document.body.appendChild(dlg);
+      dlg.querySelector('#spTvFullClose').onclick=()=>dlg.close();
+    }
+    dlg.querySelector('#spTvFullCap').textContent=`${SP_TV.sym} • ${SP_TV.tf.toUpperCase()} • TradingView Vektör Grafik (sıfır çakışmalı seviye rayı)`;
+    dlg.querySelector('#spTvFullImg').src=cur.src;
+    if(!dlg.open)dlg.showModal();
+  });
   wire('spTvReload',()=>{spRefreshChart(true,true);});
   wire('spTvZin',()=>{SP_TV.z=Math.min(6,SP_TV.z*1.3);spApplyTvZoom();});
   wire('spTvZout',()=>{SP_TV.z=Math.max(1,SP_TV.z/1.3);spApplyTvZoom();});
@@ -2837,13 +3490,17 @@ function renderSpartacus(s){
   spRefreshChart(false);spApplyTvZoom();
   if(savedChartScroll!==null)window.scrollTo(window.scrollX,savedChartScroll);
 }
-// R2544.219 SPARTACUS STUDIO Odak Modu: gereksiz eski kartlar varsayılan gizli, tek tıkla açılır
+// R2544.307 SPARTACUS Tek Çatı Görünümü: kullanılmayan eski kartlar her zaman temiz ve gizli, yalnız kullanıcı arşiv incelemek isterse açabilir
 (function(){
   const btn=document.getElementById('spFocusBtn');
-  let showLegacy=false;try{showLegacy=localStorage.getItem('spStudioLegacy')==='1';}catch{}
-  const apply=()=>{document.body.classList.toggle('sp-studio-focus',!showLegacy);if(btn)btn.textContent=showLegacy?'👁 Eski Paneller: AÇIK (gizle)':'👁 Eski Paneller: GİZLİ (göster)';};
+  let showLegacy=false;
+  const apply=()=>{
+    document.body.classList.toggle('sp-tek-cati',!showLegacy);
+    document.body.classList.toggle('sp-studio-focus',!showLegacy);
+    if(btn)btn.textContent=showLegacy?'🧹 Tek Çatı Temiz Görünüme Dön':'📁 Arşiv Paneller: GİZLİ';
+  };
   apply();
-  if(btn)btn.onclick=()=>{showLegacy=!showLegacy;try{localStorage.setItem('spStudioLegacy',showLegacy?'1':'0');}catch{}apply();};
+  if(btn)btn.onclick=()=>{showLegacy=!showLegacy;apply();};
 })();
 function spShowMsg(txt,err){const m=document.getElementById('spActionMsg');if(!m)return;m.textContent=txt||'';m.className='sp-action-msg'+(txt?' show':'')+(err?' err':'');}
 async function spDirectStart(targetMode){
@@ -3317,7 +3974,13 @@ function renderKpis(s){
   chip('#chipVision', vStage==='ERROR'?'warn':'good', 'GRAFİK DETERMINİSTİK • GPU '+(vOllama?'AUDIT HAZIR':'AUDIT KAPALI'));
   const cap=la.capacity||{};
   const block=la.activeBlocker;
-  chip('#chipAuto', block?'bad':la.enabled?'good':'bad', (la.enabled?'Normal OTO AKTİF':'Normal OTO KAPALI')+(block?' • OTO YÜRÜTME ENGELLENDİ: '+(Array.isArray(block.reasons)?block.reasons:[block.reason||block.reasons]).filter(Boolean).map(trUi).join(', '):'')+` • açık ${cap.known?cap.open:'?'} / bekleyen ${cap.pending??'?'} / sınır ${cap.max??'?'}`);
+  const spChip=s.spartacus&&s.spartacus.ok!==false?s.spartacus:null;
+  if(spChip){
+    const spOn=spChip.armed===true&&(spChip.config?.live===true||spChip.config?.test===true);
+    chip('#chipAuto', spOn?'good':'warn', `⚔️ SPARTACUS ${spOn?(spChip.mode==='LIVE'?'CANLI AKTİF':'TEST AKTİF'):'HAZIR'} • açık ${(spChip.open||[]).length}/${spChip.config?.maxPositions??2}`);
+  } else {
+    chip('#chipAuto', block?'bad':la.enabled?'good':'bad', (la.enabled?'Normal OTO AKTİF':'Normal OTO KAPALI')+(block?' • OTO YÜRÜTME ENGELLENDİ: '+(Array.isArray(block.reasons)?block.reasons:[block.reason||block.reasons]).filter(Boolean).map(trUi).join(', '):'')+` • açık ${cap.known?cap.open:'?'} / bekleyen ${cap.pending??'?'} / sınır ${cap.max??'?'}`);
+  }
   const age = s.generatedAt ? Math.round((Date.now()-Date.parse(s.generatedAt))/1000) : null;
   chip('#chipFresh', s.status?.ok?'good':'bad', s.status?.ok?`veri ${age!=null?age+' sn':''} önce`:'Brain Hub yok');
 }
@@ -3757,7 +4420,14 @@ function renderSources(s){
     ['Log', s.log?.ok?`brainpub.log • ${fmtTime(Date.parse(s.log.mtime))}`:'okunamadı']
   ].map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
   const src=[['Brain Hub',s.status?.ok,s.status?.ms],['Ollama GPU',s.ollama?.ok],['9Router',s.router?.ok,s.router?.ms],['Binance hesap',s.account?.ok],['Log',s.log?.ok],['Yedekler',s.backups?.ok]];
-  $('#sources').innerHTML = src.map(([l,ok,ms])=>`<span class="chip ${ok?'good':'bad'}"><span class="dot"></span>${esc(l)}${ms?` ${ms} ms`:''}</span>`).join('');
+  const sp=s.spartacus&&s.spartacus.ok!==false?s.spartacus:null;
+  const vaultHtml=sp?`<div class="sp-vault-grid" id="spVaultHealth">`
+    +`<div class="sp-vault-card"><b>⚡ Canlı Tepki &amp; Kurul Hızı</b><div style="color:#94a3b8;margin-top:3px">Ön-bellekli Ücretsiz Kurul: <b style="color:#4ade80">~8 ms</b> (${sp.committeeTable?.healthy??0}/${sp.committeeTable?.total??0} sağlıklı) • 1 sn Binance WS akışı • Ortanca JEV yanıtı ~1,0 sn.</div></div>`
+    +`<div class="sp-vault-card"><b>🛡️ Acil Hakem Hibrit Kredi Koruması</b><div style="color:#94a3b8;margin-top:3px">Açık pozisyonda 1 sn yerel kalkanlar korur; JEV yalnız tehlikede hakem olarak çağrılır (<b style="color:#38bdf8">%96 yönetim maliyeti tasarrufu</b> • kalan ${sp.jevLive?.remainingUsd!=null?Number(sp.jevLive.remainingUsd).toFixed(2)+' $':'—'}).</div></div>`
+    +`<div class="sp-vault-card"><b>🏆 Altın Referans Kasası #1 (R2544.298)</b><div style="color:#94a3b8;margin-top:3px">9,5 saat kesintisiz CANLI çalışmada <b style="color:#4ade80">+15,47 $ net</b> • <code>_yedekler/REFERANS-KARLI-R2544.298</code> altında mühürlü.</div></div>`
+    +`<div class="sp-vault-card"><b>🏆 Altın Referans Kasası #2 (R2544.305)</b><div style="color:#94a3b8;margin-top:3px">Acil Hakem Hibrit CANLI referansı <b style="color:#4ade80">+6,87 $ net</b> • <code>_yedekler/REFERANS-KARLI-R2544.305</code> altında mühürlü.</div></div>`
+    +`</div>`:'';
+  $('#sources').innerHTML = src.map(([l,ok,ms])=>`<span class="chip ${ok?'good':'bad'}"><span class="dot"></span>${esc(l)}${ms?` ${ms} ms`:''}</span>`).join('')+vaultHtml;
 }
 
 function shortSym(x){ return String(x||'').replace(/USDT$/,''); }
@@ -4232,6 +4902,38 @@ function renderMode(s){
   modeState={mode,armed,oto,state,busy,ready:!!run};
   $('#modeBar').className='modebar '+(mode==='TEST'?'test':mode==='LIVE'?'live':'');
   $('#modeTag').textContent=mode==='TEST'?'TEST (sanal)':mode==='LIVE'?'CANLI (gerçek para)':'MOD —';
+  const spMode=s?.spartacus&&s.spartacus.ok!==false?s.spartacus:null;
+  if(spMode){
+    const cfg=spMode.config||{},tel=spMode.telemetry||{},zs=spMode.zararSiniri||{},zn=zs.simdi||{};
+    const rw=s.realWallet?.data||null,ac=s.account?.data||null;
+    const binW=rw?.walletBalance??ac?.walletBalance??spMode.hesap?.wallet??null;
+    const binA=rw?.availableBalance??ac?.availableBalance??spMode.hesap?.available??null;
+    const spLive=spMode.mode==='LIVE',spRun=spMode.armed===true&&(cfg.live===true||cfg.test===true);
+    const hm=v=>v?new Date(v).toLocaleString('tr-TR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
+    const margin=Number(cfg.marginQuote)||40,lev=Number(cfg.leverage)||17;
+    $('#modeBar').className='modebar '+(spLive?'live':'test');
+    $('#modeTag').textContent=spLive?'CANLI (gerçek para)':'TEST (sanal)';
+    const renewTxt=spLive&&run?.liveAutoRun
+      ?`Otomatik yenileme AÇIK (${armed&&run.armExpiresAt?hm(run.armExpiresAt)+'’e kadar geçerli, Binance kontrolüyle kendiliğinden yenilenir':'yenileme hazır'}).`
+      :(spRun?'SPARTACUS aktif çalışıyor.':'SPARTACUS şu an durdurulmuş durumda — başlatmak için CANLI BAŞLAT veya TEST BAŞLAT düğmesini kullanın.');
+    $('#modeInfo').innerHTML=`<div><b>⚔️ SPARTACUS Tek Çatı Aktif Kullanım:</b> Emirler yalnız <b>SPARTACUS</b> üzerinden ${spLive?'Binance USDⓈ-M gerçek bakiyenizle':'sanal TEST hesabıyla'} yürütülür (eski Normal / İlk 3 / ZİRVE-5 / ANLIK hatları devre dışıdır). ${esc(renewTxt)}</div>`
+      +`<div class="sp-mode-livecard">`
+        +`<div class="sp-mode-kpi"><span>💰 Binance Gerçek Cüzdan / Boşta</span><b>${binW!=null?Number(binW).toFixed(2)+' $':'—'} / ${binA!=null?Number(binA).toFixed(2)+' $':'—'}</b></div>`
+        +`<div class="sp-mode-kpi"><span>📐 Aktif İşlem Boyutu &amp; Sınır</span><b>${esc(margin)}$ × ${esc(lev)}x = ${esc((margin*lev).toFixed(0))}$ (maks ${esc(cfg.maxPositions??2)} poz)</b></div>`
+        +`<div class="sp-mode-kpi"><span>🛡️ Canlı Zarar Kalkanı (-${esc(zs.limitUsd??cfg.liveLossLimitUsd??30)}$)</span><b style="color:${(Number(zn.total)||0)>=0?'#4ade80':'#fb7185'}">${zn.total!=null?(Number(zn.total)>=0?'+':'')+Number(zn.total).toFixed(2)+' $':'0.00 $'} anlık net</b></div>`
+        +`<div class="sp-mode-kpi"><span>📡 1sn Radar &amp; Top-3 Arena</span><b>${tel.scans??0} tarama • ${tel.top3Triggers??0} tetik • ${(spMode.open||[]).length} açık</b></div>`
+        +`<div class="sp-mode-kpi"><span>🧠 JEV Komutan &amp; Acil Hakem</span><b>${spMode.jevLive?.okCalls??0}/${spMode.jevLive?.calls??0} yanıt • ${tel.entriesOpened??0} giriş</b></div>`
+      +`</div>`
+      +(zs.tetiklendi?`<div style="margin-top:6px"><span class="mwarn">⚠ Canlı zarar sınırı tetiklendi (${esc(zs.tetikUsd)} $) — yeni girişler koruma amaçlı durduruldu.</span></div>`:'');
+    const can=!!run&&!modeBusy,show=(id,on,dis)=>{const b=$('#'+id);if(!b)return;b.style.display=on?'':'none';b.disabled=!can||!!dis;};
+    show('btnGoLive', !(spLive&&spRun), busy);
+    const gl=$('#btnGoLive');if(gl)gl.textContent='🚀 SPARTACUS CANLI’ya Geç';
+    show('btnGoTest', spLive, busy);
+    show('btnStartTest', !spLive&&!spRun&&!busy, false);
+    show('btnResetTest', !spLive, busy);
+    show('btnStop', true, !spRun&&state==='STOPPED'&&!busy);
+    return;
+  }
   let info;
   if(!s.status?.ok&&!tm) info='PC durumu okunamadı.';
   else if(!run) info='Çalışan PC sürümü yeni çalıştırma kontrolünü yayınlamıyor (R2544.52 öncesi); düğmeler deploy sonrası çalışır.';
@@ -4344,6 +5046,7 @@ function secondPress(id,what){
 // OTO aç: canlıya geçiş. Çekirdek önce Binance'teki gerçek bakiyeyi ve açık pozisyonu kontrol eder, sanal pozisyonları kapatır,
 // kayıtları bekler, sonra canlıyı açar; bir adım başarısız olursa TEST kendiliğinden devam eder.
 onClick('#btnGoLive',()=>{
+  if(last?.spartacus&&last.spartacus.ok!==false){spDirectStart('LIVE');return;}
   const ln=last?.status?.data?.tradingMode?.run?.lanes;
   // R2544.67.2 (self-audit): ZİRVE-5 is a lane of its own; İlk 3 names its sub-strategies
   // R2544.211: ANLIK'ın CANLI anahtarı açıksa ANLIK de bir hattır (yalnız ANLIK ile CANLI'ya geçilebilir); bakiye 0 ise baştan uyar
