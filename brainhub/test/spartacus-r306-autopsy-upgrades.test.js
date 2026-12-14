@@ -395,3 +395,112 @@ test('R306 (6) Dead-zone velocity-stall profit lock (+0.60R SHELL BASABAS & +0.7
   assert.equal(lastOrderQty, 28);
 });
 
+test('R306 (7) JOE 11:11 SHORT (DEPTH20_MISSING_OR_STALE + REST depth20 +0.1686 + 120s 67.8% BUY_PRICE_PROGRESS + 1m BREAK_UP + 15m BULLISH_HARAMI + 0.0198R floor) & negative slippageBps price-improvement autopsy sign fix', async () => {
+  const home = mkTmp('r306-joe1111-');
+  fs.mkdirSync(path.join(home, 'config'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'config', 'jev.json'), '{"enabled":true}');
+  sp.writeConfig(home, { enabled: true, test: true, live: false, commanderScan: true, jevEnabled: true, committeeEnabled: false, evMinR: 0.05, jevConfMin: 0.25 });
+
+  const now = Date.parse('2026-12-14T08:11:27.000Z');
+  const closedAt = Math.floor(now / 900000) * 900000 - 1;
+  let ordersSent = 0;
+
+  // Verify buildSideComparisonEvidence exposes OPPOSED L2 + OPPOSED 120s flow even when kartalGoz.multiLevelBook is DEPTH20_MISSING_OR_STALE!
+  const sc = sp.buildSideComparisonEvidence({
+    plans: [
+      { side: 'LONG', setup: 'JEV_COMMANDER_15M', stopBasis: '5M_SWING_3BAR', stopPct: 0.0152, feeR: 0.079, nextLiqR: 8.5 },
+      { side: 'SHORT', setup: 'JEV_COMMANDER_15M', stopBasis: '5M_SWING_3BAR', stopPct: 0.0227, feeR: 0.053, nextLiqR: null }
+    ],
+    goxelLong: { against: 2 },
+    goxelShort: { against: 2 },
+    executionContexts: [
+      { side: 'LONG', localTest: { roomR: 0.1185, closedTest: 'CLOSED_BEYOND' } },
+      { side: 'SHORT', localTest: { roomR: 0.0198, closedTest: 'REJECTED' } }
+    ],
+    humanChart: { formations: [{ tf: '15m', name: 'BULLISH_HARAMI', side: 'LONG', status: 'CONFIRMED' }] },
+    kartalGoz: {
+      multiLevelBook: { valid: false, reason: 'DEPTH20_MISSING_OR_STALE', ofi5s: null, depth20Imbalance: null },
+      structure: { '1m': { valid: true, state: 'BREAK_UP' } }
+    },
+    orderFlow: { LONG: { depth20Imbalance: 0.1686 }, SHORT: { depth20Imbalance: 0.1686 } },
+    takerFlow: { conflictingWindows: true, windows: { '120s': { valid: true, buyPct: 67.84, trades: 154 } } }
+  });
+  assert.equal(sc.SHORT.l2BookSupport, 'OPPOSED');
+  assert.equal(sc.SHORT.flow120sSupport, 'OPPOSED');
+  assert.equal(sc.SHORT.structure1m, 'BREAK_UP');
+  assert.equal(sc.LONG.l2BookSupport, 'ALIGNED');
+  assert.equal(sc.LONG.flow120sSupport, 'ALIGNED');
+
+  const jevClient = createJevClient({
+    root: home,
+    apiKey: 'sk-or-v1-' + 'j'.repeat(40),
+    fetchImpl: async () => new Response(JSON.stringify({
+      answers: {
+        decision: { choice: 'SHORT', confidence: 0.68, probabilities: { WAIT: 0.20, LONG: 0.01, SHORT: 0.79 } },
+        p_1r_long: { noul: 0.39 },
+        p_1r_short: { noul: 0.53 },
+        reason: { choice: 'FLOW', confidence: 0.27, probabilities: { STRUCTURE: 0.21, FLOW: 0.42, EXECUTION: 0.02, EDGE: 0.06, EVIDENCE: 0.29 } }
+      },
+      usage: { prompt_tokens: 46000, completion_tokens: 36 }
+    }))
+  });
+
+  const bot = sp.createSpartacus({
+    root: home, dataDir: path.join(home, 'data'), clock: () => now, autoTimers: false,
+    testMode: () => true, armed: () => true,
+    credentials: () => ({ apiKey: 'K', apiSecret: 'S' }), credentialsReady: () => true,
+    transport: {
+      async _fetchJson(m, ep) { if (m === 'POST' && ep.includes('/order')) ordersSent++; return []; },
+      async placeRunnerStop() { return { ok: true, algoId: 1 }; },
+      async cancelAlgoOrder() { return { ok: true }; }
+    },
+    fetchUniverse: async () => [{ sym: 'JOEUSDT', rank: 8, tier: 'ADAY', approach: 'SHORT_WINDOW_SURGE', change24Pct: 9.68, volumeM: 56.8, velocity: -0.86 }],
+    fetchFrames: async () => buildFrames(now, 0.02225, 0.0002),
+    fetchBook: async () => ({ symbol: 'JOEUSDT', bid: 0.02225, ask: 0.02226, bq: 5289, aq: 2851, receivedAt: now - 15, exchangeAt: now - 35 }),
+    streamSnapshotOf: () => ({
+      symbol: 'JOEUSDT', available: true, asOf: now - 30, bookAsOf: now - 35, cvdAsOf: now - 25, spreadBps: 4.5,
+      localL2: { available: false, sequenceHealthy: false, ageMs: 6408 },
+      orderFlow: {
+        windows: {
+          '5s': { trades: 7, buyRatio: 0.3118, sellRatio: 0.6882, priceMoveBps: -17.9, coverageMs: 4200, buyQuote: 900, sellQuote: 2000 },
+          '30s': { trades: 39, buyRatio: 0.4185, sellRatio: 0.5815, priceMoveBps: -17.9, coverageMs: 27067, buyQuote: 2944, sellQuote: 4091 },
+          '120s': { trades: 154, buyRatio: 0.6784, sellRatio: 0.3216, priceMoveBps: 27.03, coverageMs: 117202, buyQuote: 24180, sellQuote: 11460 }
+        }
+      }
+    }),
+    microstructureOf: async () => ({
+      available: true, symbol: 'JOEUSDT', asOf: now - 30, bookAsOf: now - 35, cvdAsOf: now - 25,
+      state: 'CONTINUATION_SUPPORT_STRONG', l2DepthUsd: 32333, depth20Usd: 32333, depth20Imbalance: 0.1686, spreadBps: 8.97,
+      flow30s: { trades: 39, buyRatio: 0.4185, sellRatio: 0.5815, coverageMs: 27067, buyQuote: 2944, sellQuote: 4091 },
+      flow120s: { trades: 154, buyRatio: 0.6784, sellRatio: 0.3216, coverageMs: 117202, buyQuote: 24180, sellQuote: 11460 }
+    }),
+    goxelCheck: async (_sym, side) => ({ checked: true, ok: true, against: 2, big: 1, screens: [{ k: 'FORMASYON', a: side === 'SHORT', t: '15 dk bullish harami' }] }),
+    commanderMarket: async () => ({
+      plans: [
+        { sym: 'JOEUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', ownerTF: '15m', stopBasis: '5M_SWING_3BAR', closedAt, safeLev: 10, px: 0.02226, stopPct: 0.01516, stopPx: 0.021922, targetPct: 0.0303, targetPx: 0.022935, feeR: 0.079, nextLiqPx: 0.02513, nextLiqR: 8.5, tp1R: 0.022598 },
+        { sym: 'JOEUSDT', side: 'SHORT', setup: 'JEV_COMMANDER_15M', ownerTF: '15m', stopBasis: '5M_SWING_3BAR', closedAt, safeLev: 10, px: 0.02225, stopPct: 0.02265, stopPx: 0.022754, targetPct: 0.0453, targetPx: 0.021242, feeR: 0.053, nextLiqPx: null, nextLiqR: null, tp1R: 0.021746 }
+      ],
+      ev: {
+        all: [],
+        humanChart: {
+          rsi15: 42,
+          below: { price: 0.02224, kind: '5m:P20L+15m:LIQ_LONGS', bps: -6.74 },
+          above: { price: 0.02230, kind: '15m:LIQ_LONGS+5m:FVG_BEAR', bps: 20.22 },
+          formations: [{ tf: '15m', name: 'BULLISH_HARAMI', side: 'LONG', status: 'CONFIRMED' }]
+        }
+      }
+    }),
+    jevCommander: jevClient.sovereignSpartacusEntry
+  });
+
+  await bot.scanTick();
+  assert.equal(ordersSent, 0, 'JOE 11:11 SHORT into 0.0198R unbroken support with 15m BULLISH_HARAMI + REST depth20 +0.1686 + 120s 67.8% BUY_PRICE_PROGRESS must be blocked');
+
+  // Verify buildAutopsy sign fix: favorable price improvement (slippageBps = -12.3 bps) is NOT diagnosed as adverse slippage, while +13.5 bps IS!
+  const negSlipRow = bot._test.brain.record({ id: 'joe-neg-slip', sym: 'JOEUSDT', side: 'SHORT', setup: 'JEV_COMMANDER_15M', mode: 'LIVE', fillsVerified: true, exitQuantityComplete: true, netUsd: -4.22, rMultiple: -0.47, mfeR: 0.01, slippageBps: -12.3, goxelAgainst: 2, why: 'JEV_CIK' });
+  assert.match(negSlipRow.diagnosis, /Goxel aleyhteyken girildi \(2 ekran karşı\)/, 'negative slippageBps (-12.3 price improvement) must not mask Goxel conflict diagnosis');
+  const posSlipRow = bot._test.brain.record({ id: 'real-pos-slip', sym: 'JOEUSDT', side: 'SHORT', setup: 'JEV_COMMANDER_15M', mode: 'LIVE', fillsVerified: true, exitQuantityComplete: true, netUsd: -4.22, rMultiple: -0.47, mfeR: 0.01, slippageBps: 13.5, goxelAgainst: 2, why: 'JEV_CIK' });
+  assert.match(posSlipRow.diagnosis, /Giriş kayması yüksek \(13\.5 bps\)/, 'positive adverse slippageBps >= 12 still diagnosed accurately');
+});
+
+

@@ -275,21 +275,30 @@ function levelEvidence(plan,chart,x,sharedFirst){
     pool15mR:Number.isFinite(plan.nextLiqR)?plan.nextLiqR:null,closedTest,
     sweepAgainst:x?.mmTrapRisk?.adverseSweep??null,flowConflict:x?.flow?.windowConflict??null,advisoryOnly:true};
 }
-function buildSideComparisonEvidence({ plans = [], unavailableSides = {}, goxelLong = null, goxelShort = null, executionContexts = [], humanChart = null, kartalGoz = null } = {}) {
+function buildSideComparisonEvidence({ plans = [], unavailableSides = {}, goxelLong = null, goxelShort = null, executionContexts = [], humanChart = null, kartalGoz = null, orderFlow = null, takerFlow = null } = {}) {
   const forms = Array.isArray(humanChart?.formations) ? humanChart.formations : [];
   const mlOfi5 = numOrNull(kartalGoz?.multiLevelBook?.ofi5s);
-  const mlD20 = numOrNull(kartalGoz?.multiLevelBook?.depth20Imbalance);
+  const w120 = takerFlow?.windows?.['120s'];
+  const flow120BuyPct = w120?.valid !== false ? numOrNull(w120?.buyPct) : null;
+  const flow120Trades = w120?.valid !== false ? (numOrNull(w120?.trades) ?? 0) : 0;
+  const structure1m = kartalGoz?.structure?.['1m']?.valid === true ? (kartalGoz.structure['1m'].state ?? null) : null;
   const summarizeSide = side => {
     const opp = side === 'LONG' ? 'SHORT' : 'LONG';
     const plan = (Array.isArray(plans) ? plans : []).find(p => p?.side === side) || null;
     const gx = side === 'LONG' ? goxelLong : goxelShort;
     const ec = (Array.isArray(executionContexts) ? executionContexts : []).find(x => x?.side === side) || null;
+    const mlD20 = numOrNull(kartalGoz?.multiLevelBook?.depth20Imbalance) ?? numOrNull(orderFlow?.[side]?.depth20Imbalance);
     const confFor = forms.filter(f => f?.side === side && f?.status === 'CONFIRMED').map(f => `${f.tf}:${f.name}`).slice(0, 4);
     const confAgainst = forms.filter(f => f?.side === opp && f?.status === 'CONFIRMED').map(f => `${f.tf}:${f.name}`).slice(0, 4);
     const l2Support = (mlOfi5 === null && mlD20 === null) ? 'UNKNOWN' : (
       side === 'LONG'
         ? ((mlD20 !== null && mlD20 >= 0.03 && (mlOfi5 === null || mlOfi5 >= 0)) ? 'ALIGNED' : ((mlD20 !== null && mlD20 <= -0.02) || (mlOfi5 !== null && mlOfi5 <= -0.04) ? 'OPPOSED' : 'NEUTRAL'))
         : ((mlD20 !== null && mlD20 <= -0.03 && (mlOfi5 === null || mlOfi5 <= 0)) ? 'ALIGNED' : ((mlD20 !== null && mlD20 >= 0.02) || (mlOfi5 !== null && mlOfi5 >= 0.04) ? 'OPPOSED' : 'NEUTRAL'))
+    );
+    const flow120sSupport = (flow120BuyPct === null || flow120Trades < 40) ? 'UNKNOWN' : (
+      side === 'LONG'
+        ? (flow120BuyPct >= 58 ? 'ALIGNED' : flow120BuyPct <= 42 ? 'OPPOSED' : 'NEUTRAL')
+        : (flow120BuyPct <= 42 ? 'ALIGNED' : flow120BuyPct >= 58 ? 'OPPOSED' : 'NEUTRAL')
     );
     return {
       offered: Boolean(plan),
@@ -308,6 +317,9 @@ function buildSideComparisonEvidence({ plans = [], unavailableSides = {}, goxelL
       mmTrapScore: numOrNull(ec?.mmTrapRisk?.score),
       flowContradiction: ec?.flowContradiction?.active === true,
       l2BookSupport: l2Support,
+      flow120sSupport,
+      flow120sBuyPct: flow120BuyPct,
+      structure1m,
       ofi5s: mlOfi5,
       depth20Imbalance: mlD20
     };
@@ -3313,7 +3325,7 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
       'Son kapanış yetkisi doğrulanmadı; net sonuç kaydedildi, bot çıkış dersi değildir';
     else if (verdict === 'FLAT') diagnosis = 'Net sıfır kapanış';
     else if (verdict === 'LOSS' && mfe >= 0.5) diagnosis = `Kârdan zarara döndü (en iyi +${mfe.toFixed(2)}R görüldü; kâr kilidi gecikmiş olabilir)`;
-    else if (verdict === 'LOSS' && Math.abs(slip) >= 12) diagnosis = `Giriş kayması yüksek (${slip.toFixed(1)} bps) — likidite/limit eşiği sıkılaştırılmalı`;
+    else if (verdict === 'LOSS' && slip >= 12) diagnosis = `Giriş kayması yüksek (${slip.toFixed(1)} bps) — likidite/limit eşiği sıkılaştırılmalı`;
     else if (verdict === 'LOSS' && (rec.goxelAgainst || 0) >= 2) diagnosis = `Goxel aleyhteyken girildi (${rec.goxelAgainst} ekran karşı)`;
     else if (verdict === 'LOSS') diagnosis = `Zararlı kapanış (${rec.why || 'STOP'}) — çıkış nedeni, yapısal bozulmayı tek başına kanıtlamaz.`;
     else if (verdict === 'WIN' && rec.why === 'KAR_STOPU') diagnosis = `Kâr takibi kazandırdı (+${r.toFixed(2)}R, en iyi +${mfe.toFixed(2)}R)`;
@@ -5738,7 +5750,8 @@ function createSpartacus({
     });
     const sideComparison = buildSideComparisonEvidence({
       plans, unavailableSides, goxelLong, goxelShort,
-      executionContexts: builtExecutionContexts, humanChart: ev?.humanChart, kartalGoz: evidenceKartalGoz
+      executionContexts: builtExecutionContexts, humanChart: ev?.humanChart, kartalGoz: evidenceKartalGoz,
+      orderFlow: { LONG: longFlow, SHORT: shortFlow }, takerFlow
     });
     const evidence = {
       snapshotId:sym+':'+closedAt+':'+packedAt, source:'SPARTACUS_WINDOWS_PC',
@@ -6059,10 +6072,17 @@ function createSpartacus({
     const oppGx = cand.side === 'LONG' ? (goxelShort ?? gx?.S) : (goxelLong ?? gx?.L);
     const oppGxAgainst = numOrNull(oppGx?.against);
     const mlOfi5Now = numOrNull(evidenceKartalGoz?.multiLevelBook?.ofi5s);
-    const mlD20Now = numOrNull(evidenceKartalGoz?.multiLevelBook?.depth20Imbalance);
+    const mlD20Now = numOrNull(evidenceKartalGoz?.multiLevelBook?.depth20Imbalance) ?? numOrNull(sideMicro?.depth20Imbalance);
     const l2BookOpposesCand = cand.side === 'LONG'
       ? ((mlD20Now !== null && mlD20Now <= -0.02) || (mlOfi5Now !== null && mlOfi5Now <= -0.04))
       : ((mlD20Now !== null && mlD20Now >= 0.02) || (mlOfi5Now !== null && mlOfi5Now >= 0.04));
+    const structure1mNow = evidenceKartalGoz?.structure?.['1m']?.valid === true ? evidenceKartalGoz.structure['1m'].state : null;
+    const dominant120sFlowOpposesCand = takerFlow?.conflictingWindows === true
+      && flow120Trades >= 80
+      && flow120BuyPct !== null
+      && (cand.side === 'LONG'
+        ? (flow120BuyPct <= 38 && structure1mNow === 'BREAK_DOWN')
+        : (flow120BuyPct >= 62 && structure1mNow === 'BREAK_UP'));
     const htfReversalPatternAgainstCand = chartForms.some(f =>
       (f?.tf === '15m' || f?.tf === '1h')
       && f?.side === oppTrain
@@ -6080,7 +6100,7 @@ function createSpartacus({
     );
     const confirmedHtfReversalBookConflict = gxAgainst >= 2 && confVal < 0.70
       && htfReversalPatternAgainstCand
-      && l2BookOpposesCand
+      && (l2BookOpposesCand || dominant120sFlowOpposesCand)
       && (
         (candLocalRoomR !== null && candLocalRoomR < 0.04)
         || (oppPlanOffered && oppGxAgainst === 0)
