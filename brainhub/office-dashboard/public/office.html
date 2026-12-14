@@ -778,12 +778,13 @@ body.sp-studio-focus #spartacusCard{display:block!important}
 body.sp-tek-cati .wrap{display:flex;flex-direction:column;gap:12px}
 body.sp-tek-cati .wrap>header{order:0;margin-bottom:0}
 body.sp-tek-cati #demoBanner,body.sp-tek-cati #clientSetupBanner{order:1;margin-bottom:0}
-body.sp-tek-cati #modeBar{order:2;margin-bottom:0}
+body.sp-tek-cati #spartacusCard,body.sp-tek-cati #foot{display:block!important}
+body.sp-tek-cati #modeBar{order:2;margin-bottom:0;display:flex!important}
 body.sp-tek-cati #spartacusCard{order:3;margin:0}
-body.sp-tek-cati #ccCard{order:4;margin:0}
-body.sp-tek-cati #walletCard{order:5;margin:0}
-body.sp-tek-cati #sepetCard{order:6;margin:0}
-body.sp-tek-cati .wrap>section.row2{order:7;margin:0}
+body.sp-tek-cati #ccCard{order:4;margin:0;display:block!important}
+body.sp-tek-cati #walletCard{order:5;margin:0;display:block!important}
+body.sp-tek-cati #sepetCard{order:6;margin:0;display:block!important}
+body.sp-tek-cati .wrap>section.row2{order:7;margin:0;display:grid!important}
 body.sp-tek-cati #foot{order:8}
 body.sp-tek-cati #anlikCard,body.sp-tek-cati #burstCard,body.sp-tek-cati #top3Card,body.sp-tek-cati #z5Card,
 body.sp-tek-cati #legacyJevA,body.sp-tek-cati #legacyJevB,body.sp-tek-cati #kpis,body.sp-tek-cati #guardStrip,
@@ -2098,10 +2099,10 @@ function renderCC(s){
     $('ccToggle').onclick=()=>{const on=!document.body.classList.contains('cc-compact');document.body.classList.toggle('cc-compact',on);try{localStorage.setItem('ccCompact',on?'1':'0');}catch{}renderCC(s);};}
 }
 // compact mode: only the header, mode bar, command center and the two strategy control cards stay; the rest is one click away
-function ccCompactInit(){const wrap=document.querySelector('.wrap');if(!wrap)return;const keep=new Set(['demoBanner','modeBar','walletCard','ccCard','spartacusCard','clientSetupBanner','anlikCard','sepetCard','top3Card','z5Card','researchCard','moverCard']); // R2544.307 SPARTACUS + aktif kartlar hep görünür
+function ccCompactInit(){const wrap=document.querySelector('.wrap');if(!wrap)return;const keep=new Set(['demoBanner','modeBar','walletCard','ccCard','anlikCard','sepetCard','top3Card','z5Card','researchCard','moverCard']); // R2544.200 ANLIK kartı hep görünür
   // R2544.105 (kullanıcı 02.11: "açılan pozisyonu takip grafikleri hep kaldırmışsın"): open-position charts (JEV aynası: sade grafik + pozisyon kutusu)
   // and the live gainer ladder always stay
-  for(const el of wrap.children){if(el.tagName==='HEADER'||keep.has(el.id)||el.classList.contains('mirror-wide')||el.classList.contains('row2')||el.id==='foot'||el.querySelector?.('#ladderMeta'))continue;el.classList.add('cc-extra');}
+  for(const el of wrap.children){if(el.tagName==='HEADER'||keep.has(el.id)||el.classList.contains('mirror-wide')||el.querySelector?.('#ladderMeta'))continue;el.classList.add('cc-extra');}
   let on=true;try{const v=localStorage.getItem('ccCompact');if(v==='0')on=false;}catch{}document.body.classList.toggle('cc-compact',on);}
 setInterval(()=>{const c=document.getElementById('ccClock');if(c)c.textContent=new Date().toLocaleTimeString('tr-TR');},1000);
 
@@ -2530,7 +2531,7 @@ function renderSepet(s){
   const sira=(aj.sira||[]).slice(0,10).map(r=>`${r.rank}. ${nm(r.sym)}${r.sym===aj.long?' <b class="se-ok">AL adayı</b>':r.sym===aj.short?' <b class="se-bad">SAT adayı</b>':''}`).join(' • ');
   el.innerHTML=`<div class="an-top"><span class="an-st"><b>SPARTACUS AJANI</b> • emir açmaz • öğrenme: <b>${ogr}</b> • gözlem ${esc(p.gozlemSayisi)} • alfa ${esc(p.alfaMs)} ms, dolu %${esc(p.alfaDoluPct)}</span></div>`
     +`<div class="se-mut">15 dakikada bir oyun alanındaki coinleri 458 faktörle (Qlib158 + Alpha101 + GTJA191) göreli güce göre sıralar. En güçlü (<b class="se-ok">AL adayı</b>) ve en zayıf (<b class="se-bad">SAT adayı</b>) coin SPARTACUS'un JEV incelemesinde öne alınır ve JEV Komutanına sayısal kanıt olarak gider.</div>`
-    +`<div class="se-grid"><div class="se-box wide"><h3>📊 Canlı Göreli Güç Sırası &amp; Z-Skor Grafiği (${esc(seHm(aj.at||sc.at))})</h3>${siraBarsHtml||sira||'<span class="se-mut">'+(sc.reason==='ISINIYOR'||!aj.at?'öğrenme ısınıyor (en az 30 ölçüm)':esc(seWhy(sc.reason||'')||'ilk yenileme bekleniyor'))+'</span>'}</div>`
+    +`<div class="se-grid"><div class="se-box wide"><h3>📊 Göreli güç sırası ${esc(seHm(aj.at||sc.at))} — Canlı Z-Skor Grafiği</h3>${siraBarsHtml||sira||'<span class="se-mut">'+(sc.reason==='ISINIYOR'||!aj.at?'öğrenme ısınıyor (en az 30 ölçüm)':esc(seWhy(sc.reason||'')||'ilk yenileme bekleniyor'))+'</span>'}</div>`
     +`<div class="se-box"><h3>🧬 En Güçlü Faktör Ağırlıkları (son 3 sa)</h3>${wtBarsHtml}</div>`
     +`<div class="se-box"><h3>🎯 Aktif Oyun Alanı (${(p.oyunAlani||[]).length} coin)</h3><div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px">${(p.oyunAlani||[]).map(x=>{const isL=x===aj.long,isS=x===aj.short;return `<span style="padding:2px 8px;border-radius:6px;font:700 11px 'JetBrains Mono',Consolas,monospace;background:${isL?'rgba(16,185,129,.16)':isS?'rgba(244,63,94,.16)':'#0e1628'};border:1px solid ${isL?'#10b981':isS?'#f43f5e':'#233252'};color:${isL?'#6ee7b7':isS?'#fda4af':'#cbd5e1'}">${esc(String(x).replace('USDT',''))}</span>`;}).join('')||'<span class="se-mut">SPARTACUS listesi bekleniyor</span>'}</div></div>`
     +`<details class="se-box wide" style="cursor:pointer"><summary style="font-weight:700;color:#94a3b8;font-size:12px">📁 Arşiv: R2544.284 Öncesi Eski SEPET Emir Karnesi ve Kapanan Bacaklar (açmak için tıklayın)</summary>`
