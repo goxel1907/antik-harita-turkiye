@@ -142,7 +142,42 @@ test('R2544.250 Whale/MM footprint blocks counter-whale SHORT & retail distribut
     }
   });
   await spB.scanTick();
-  assert.equal(orderTypeSent, 'LIMIT:IOC', 'wide/thin book MUST automatically use IOC LIMIT protection even when panel is MARKET');
+  // R2544.308 E: 5m+15m UP ve 1h DOWN degil -> SHORT istisnasiz kesilir (400 CANLI islemde ters trend n22, -0,40R, -45,70 $).
+  // MM donus istisnasi yalniz kayda (golgeIstisna) yazilir; sonucu golge karnede izlenir.
+  assert.equal(orderTypeSent, null, 'counter-trend SHORT must be blocked by R2544.308 E even with MM reversal');
+  assert.equal(spB.status().telemetry.blocked.SPARTACUS_COUNTER_TREND_GATE, 1);
+  assert.equal(spB.status().telemetry.tersTrendBlocks, 1);
+  assert.equal(spB.status().universe[0].skipReason, 'TERS_TREND');
+
+  // 4c: ayni ince/genis kitap, trend yonunde LONG -> panel MARKET olsa da IOC LIMIT korumasi kendiliginden kullanilir.
+  const rootC = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r250-ioc-'));
+  writeConfig(rootC, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, committeeEnabled: false, entryMode: 'MARKET', marginQuote: 35, leverage: 10, maxStopPct: 0.04 });
+  let orderTypeSentC = null;
+  const spC = createSpartacus({
+    root: rootC, dataDir: path.join(rootC, 'data'), clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,
+    credentials: () => ({ apiKey: 'T', apiSecret: 'S' }),
+    fetchUniverse: async () => [{ symbol: 'REVUSDT', quoteVolume: 50e6, priceChangePercent: 18 }],
+    fetchFrames: async () => frames,
+    fetchBook: async () => ({ bid: lastPx, ask: Number((lastPx * 1.0005).toFixed(4)), bq: 2500, aq: 500 }), // 5 bps spread >= 4.5 -> SMART_LIMIT
+    derivativesOf: async () => ({ available: true, oi: { delta5mPct: 0.20 }, funding: { ratePct: 0.005 } }),
+    microstructureOf: async () => ({ available: true, l2DepthUsd: 4000, state: 'NEUTRAL' }),
+    commanderTradeFlow: async (_s, t) => ({ available: true, source: 'BINANCE_WS_AGGTRADES', asOf: t, windows: { '30s': { buyQuote: 33000, sellQuote: 17000, deltaQuote: 16000, buyPct: 66, trades: 140 }, '120s': { buyQuote: 90000, sellQuote: 60000, deltaQuote: 30000, buyPct: 60, trades: 420 } } }),
+    commanderMarket: async sym => marketPacket({ symbol: sym, frames: analyses, livePrice: lastPx, microstructure: { available: true } }),
+    commanderResearch: async () => ({ references: [], githubRepos: [] }),
+    jevCommander: async () => ({ ok: true, called: true, decision: 'APPROVE', side: 'LONG', p1R: 0.60, confidence: 0.6, reason: 'STRUCTURE' }),
+    transport: {
+      async _fetchJson(_m, ep, { params = {} } = {}) {
+        if (ep === '/fapi/v1/exchangeInfo') return { symbols: [{ symbol: 'REVUSDT', filters: [{ filterType: 'LOT_SIZE', stepSize: '0.1', minQty: '0.1' }, { filterType: 'PRICE_FILTER', tickSize: '0.001' }, { filterType: 'MIN_NOTIONAL', notional: '5' }] }] };
+        if (ep === '/fapi/v3/positionRisk') return [];
+        if (ep === '/fapi/v1/leverage') return { leverage: Number(params.leverage) };
+        if (ep === '/fapi/v1/order') { orderTypeSentC = params.type + ':' + (params.timeInForce || ''); return { orderId: 102, symbol: params.symbol, clientOrderId: params.newClientOrderId, status: 'FILLED', executedQty: params.quantity, avgPrice: String(params.price || lastPx) }; }
+        return {};
+      },
+      async placeRunnerStop() { return { ok: true, algoId: 203 }; }
+    }
+  });
+  await spC.scanTick();
+  assert.equal(orderTypeSentC, 'LIMIT:IOC', 'wide/thin book MUST automatically use IOC LIMIT protection even when panel is MARKET; skip=' + spC.status().universe[0]?.skipReason);
 });
 
 test('R2544.250 Empirical Bayes Shadow Calibration lifts underpredicted LONG p1R across EV gate and shrinks unbacked SHORT p1R', () => {

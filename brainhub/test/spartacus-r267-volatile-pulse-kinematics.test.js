@@ -63,7 +63,7 @@ function makeDirectionalAnalyses(frames, overrides = {}) {
 }
 
 test('R2544.267 (1) VPKE_V1 kinematics: distinguishes IGNITION_VACUUM_LONG, EXHAUSTION_REVERSAL_SHORT & ICNT counter-vacuum acceleration', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.307-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.308-SPARTACUS');
   const now = Date.parse('2026-12-07T08:15:00Z');
   const px = 1.0;
   const framesUp = {
@@ -367,8 +367,10 @@ test('R2544.267 (2) End-to-end simulation: blocks ICNT & PIEVERSE KARSI_VAKUM_TU
     },
     jevResp: { side: 'SHORT', p1R: 0.60, confidence: 0.62 }, mode: 'top3'
   });
-  assert.equal(resEsp.ordersSent, 1, 'Genuine ASK_ABSORPTION + flow reversal ESPUSDT SHORT must open even against UP HTFs; skip=' + resEsp.skipReason);
-  assert.equal(resEsp.lastSide, 'SELL');
+  // R2544.308 E: 5m+15m+1h UP iken SHORT istisnasiz kesilir. Gercek ESP SHORT (07.12 05:19) +0,10R / +0,36 $ idi; ayni gruptaki
+  // ICNT SHORT -1,25R, PIEVERSE SHORT -0,46R. JEV yine cagrilir ve tam kaniti gorur; karar yurutucuden once kesilir.
+  assert.equal(resEsp.ordersSent, 0, 'counter-trend ESPUSDT SHORT must be cut by R2544.308 E; skip=' + resEsp.skipReason);
+  assert.equal(resEsp.skipReason, 'TERS_TREND');
   assert.ok(resEsp.seenCmdOpts?.evidence?.volatilePulse, 'volatilePulse wire must reach JEV commander');
 
   // Verify real sovereignSpartacusCommander request builds <= 48000 bytes and lossless roundtrips volatilePulse

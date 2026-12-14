@@ -60,7 +60,7 @@ function makeDirectionalAnalyses(frames, overrides = {}) {
 }
 
 test('R2544.266 (1) Shield 2: blocks post-settlement funding unwind (ERA LONG 00:03:58Z -1.036%) & extreme pre-settlement receiving crowding (WOO LONG -0.457%) while keeping healthy funding passable', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.307-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.308-SPARTACUS');
 
   // ERAUSDT LONG at 00:03:58 UTC (3m 58s after 00:00Z settlement, receiving -1.036%)
   const eraPostSettle = evaluateSettlementAndRolloverRegime({
@@ -160,7 +160,16 @@ test('R2544.266 (2) Shield 3: pre-JEV GENIS_MAKAS_TICK_ENGELI blocks JCT sub-pen
       spreadBps: 7.0, tickSize: 0.000006, leverage: 10, marginQuote: 18,
       stopPhase: 'KORUMA', status: 'OPEN'
     };
+    // R2544.308: zirve +0,95R >= 0,80R oldugu icin Kar Merdiveni stopu zirve karinin %60'ina ceker (IZ_SUREN).
+    const trM = sp._test.desiredTrail(slipLot);
+    assert.ok(trM);
+    assert.equal(trM.phase, 'IZ_SUREN');
+    assert.ok(trM.merdiven, 'Kar Merdiveni bagli olmali');
+    assert.ok(Math.abs(trM.wantPx - 0.010000 * (1 + 0.6 * 0.019)) < 1e-9, 'merdiven tabani 0,6 x zirve; got ' + trM.wantPx);
+    // Merdiven kapaliyken R266 surtunme yastigi aynen calisir.
+    sp._test.cikisGolge.merdivenKapali = { at: 1, neden: 'TEST' };
     const tr = sp._test.desiredTrail(slipLot);
+    sp._test.cikisGolge.merdivenKapali = null;
     assert.ok(tr);
     assert.equal(tr.phase, 'BASABAS');
     // Required friction extra = spreadPct(0.0007)*1.25 + tickPct(0.0006)*1.50 = 0.001775 -> total >= 0.003175 above entry!

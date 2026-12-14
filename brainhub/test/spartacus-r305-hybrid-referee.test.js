@@ -248,7 +248,11 @@ test('R305 (2) Local danger -> Free Committee HOLD/TIGHTEN stays $0, while Free 
   await bot.manageTick();
   assert.equal(commCalls, 2);
   assert.equal(sentWireBodies.length, 0, 'Free Committee TIGHTEN_STOP handled locally at $0');
-  assert.ok(stopMoves > stopsBefore, 'local stop tighten applied');
+  // R2544.308 KAR MERDIVENI: zirve +0,85R'de iz suren stop zaten zirve karinin %60'ina (1,0051) cekildi; kurulun 1,0035 hedefi
+  // daha gevsek oldugu icin yeni emir gerekmez. Sart: stop en az kurulun istedigi kadar siki ve JEV'e $0.
+  const icntAfterTighten = bot._test.lots.get('lot-icnt');
+  assert.ok(stopMoves > stopsBefore || icntAfterTighten.stopPx >= 1.0035, 'local stop tighten applied; stopPx=' + icntAfterTighten.stopPx);
+  assert.ok(icntAfterTighten.stopPx >= 1.0035, 'stop at least as tight as Free Committee target; stopPx=' + icntAfterTighten.stopPx);
 
   // 3) 25s later, Free Committee alarms EXIT_NOW (3/4) -> escalates ONLY endangered ICNTUSDT to JEV Referee!
   now += 25000;

@@ -51,6 +51,15 @@ test('R2544.258 (1) replays live ALGOUSDT & ZKUSDT: blocks low-conf JEV_TIGHTEN 
   assert.equal(sp.status().telemetry.weakTightenSkips, 1);
   assert.equal(algoLot.stopPx, 0.12034, 'weak JEV_TIGHTEN must NOT move stop');
 
+  // R2544.308 KAR MERDIVENI: zirve +1,13R >= 0,80R -> stop zirve karinin %60'i (0,12121). Gercek ALGO 08:29 LONG zirve 1,17R'den
+  // +0,60R ile kapandi; merdiven +0,70R'de kapatirdi. Merdiven acikken taban 0,6 x zirve, 0,12136 bogmasinin altinda kalir.
+  const dM = sp._test.desiredTrail(algoLot);
+  assert.ok(dM && dM.merdiven, 'Kar Merdiveni bagli olmali');
+  assert.equal(dM.phase, 'IZ_SUREN');
+  assert.ok(Math.abs(dM.wantPx - algoLot.entryPrice * (1 + 0.6 * 0.01569)) < 1e-9, 'merdiven tabani; got ' + dM.wantPx);
+  assert.ok(dM.wantPx < 0.12136);
+  sp._test.cikisGolge.merdivenKapali = { at: 1, neden: 'TEST' }; // asagidaki R258 nefes payi merdiven kapaliyken aynen gecerli
+
   // 2) desiredTrail during prePartialWindow (+1.13R < 1.20R) locks >= 32% of peak gain (~0.12068), NOT 0.12136!
   const d = sp._test.desiredTrail(algoLot);
   assert.ok(d, 'prePartialWindow should ratchet gently above BASABAS');
@@ -87,6 +96,13 @@ test('R2544.258 (2) replays live STRKUSDT post-partial Top-3 runner breathing ro
   strkRunner.bestPct = 0.03262; // +1.75R
   strkRunner.curPct = 0.0298;
 
+  // R2544.308 KAR MERDIVENI: zirve 1,75R -> taban 0,6 x 1,75 = 1,05R (0,06124). Eski 0,06145 bogmasinin altinda, nefes 0,70R.
+  const merdivenTrail = sp._test.desiredTrail(strkRunner);
+  assert.ok(merdivenTrail && merdivenTrail.merdiven);
+  assert.ok(Math.abs(merdivenTrail.wantPx - strkRunner.entryPrice * (1 + 0.6 * 0.03262)) < 1e-9, 'got ' + merdivenTrail.wantPx);
+  assert.ok(merdivenTrail.wantPx < 0.06145);
+  sp._test.cikisGolge.merdivenKapali = { at: 1, neden: 'TEST' }; // asagidaki R258 nefes payi merdiven kapaliyken
+
   // Normal runner trend: gap must be >= 0.92 * slPct (~0.06099), NOT choked at 0.06145!
   const runnerTrail = sp._test.desiredTrail(strkRunner);
   assert.ok(runnerTrail);
@@ -106,13 +122,13 @@ test('R2544.258 (2) replays live STRKUSDT post-partial Top-3 runner breathing ro
 });
 
 test('R2544.259 (3) version identity and root deploy script byte-parity', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.307-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.308-SPARTACUS');
   const rootDir = path.join(__dirname, '..');
   let outerRoot = rootDir;
   while (!fs.existsSync(path.join(outerRoot, 'JEV-DEPLOY.ps1')) && path.dirname(outerRoot) !== outerRoot) outerRoot = path.dirname(outerRoot);
-  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.307';/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.257-R2544\.307-JEV-Brain/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.307'/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.308';/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.258-R2544\.308-JEV-Brain/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.308'/);
   for (const name of ['JEV-DEPLOY.ps1', 'JEV-TEST-DEPLOY.ps1']) {
     const repoCopy = fs.readFileSync(path.join(rootDir, 'jev-brain', name), 'utf8');
     const diskCopy = fs.readFileSync(path.join(outerRoot, name), 'utf8');
@@ -120,7 +136,7 @@ test('R2544.259 (3) version identity and root deploy script byte-parity', () => 
       assert.equal(repoCopy, diskCopy, name + ' root copy must stay byte-identical to source copy');
     } else {
       // Isolated development clones must not compare against the user's live root scripts.
-      assert.match(repoCopy, /R2544\.307/);
+      assert.match(repoCopy, /R2544\.308/);
     }
   }
 });

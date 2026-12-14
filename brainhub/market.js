@@ -738,6 +738,7 @@ class StreamingMarket {
       bookReceivedAt:state.book?.receivedAt ?? null, bookUpdateId:state.book?.updateId ?? null,
       bookAsOf:state.book?.at || null, // R296: quote freshness is independent of the latest trade.
       ageMs,
+      eventLagMs:this.eventLag.ms, // R2544.308 A: hizalı saatin düzeltmesi (alıcı saati − Binance olay saati, 60 sn en küçük)
       bid:round(bid),
       ask:round(ask),
       spreadBps:mid ? round((ask - bid) / mid * 10000, 3) : null,

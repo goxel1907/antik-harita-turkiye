@@ -257,6 +257,14 @@ test('SPARTACUS Commander reviews a chart without a legacy setup and only its se
         assert.equal(leverageRequests,0);
         return;
       }
+      if(action==='UNSAFE_LEVERAGE'){
+        // R2544.308 C: kaldirac stopa guvenli degilse sunulabilir plan yok; JEV'e yalniz WAIT menusuyle gidilmez.
+        assert.equal(providerCalls,0);
+        assert.equal(buys+sells+stops,0);
+        assert.equal(leverageRequests,0);
+        assert.ok(scanner.status().telemetry.planYokAtlanan>=1);
+        return;
+      }
       assert.equal(providerCalls,1);
       assert.equal(symbol,'SOLUSDT');
       assert.ok(wire.state.coreMarketPacket.coreFrames['15m'].available);
@@ -276,11 +284,6 @@ test('SPARTACUS Commander reviews a chart without a legacy setup and only its se
       assert.equal(buys,['LONG','LIVE_MODE'].includes(action)?1:0);
       assert.equal(sells,action==='SHORT'?1:0);
       assert.equal(stops,['LONG','SHORT','LIVE_MODE'].includes(action)?1:0);
-      if(action==='UNSAFE_LEVERAGE'){
-        assert.deepEqual(Object.keys(wire.questions.decision.criteria),['WAIT']);
-        assert.equal(evidence.unavailableSides.LONG,'PANEL_LEVERAGE_UNSAFE_FOR_STOP');
-        assert.equal(leverageRequests,0);
-      }
       if(action==='LEVERAGE_REJECTED'){
         assert.equal(leverageRequests,1);
         assert.equal(scanner.status().telemetry.blocked.SPARTACUS_LEVERAGE_REJECTED,1);

@@ -178,7 +178,12 @@ test('R2544.247 scanTick prioritizes coins with executable LONG/SHORT plans befo
   await sp.scanTick();
   assert.deepEqual(reviewed, ['HASPLANUSDT'], 'scan 1 must review executable-plan coin first');
   await sp.scanTick();
-  assert.deepEqual(reviewed, ['HASPLANUSDT', 'NOPLANUSDT'], 'scan 2 falls back to remaining coins after tradable ones are reviewed');
+  // R2544.308 C: sunulabilir plani olmayan aday JEV'e yalniz WAIT menusuyle gitmez (14.12 olcumu: 269 cagrinin 17'si bostu).
+  assert.deepEqual(reviewed, ['HASPLANUSDT'], 'scan 2 must NOT spend a JEV call on a plans=[] coin');
+  assert.ok(sp.status().telemetry.planYokAtlanan >= 1);
+  const noPlanRow = sp.status().universe.find(u => u.sym === 'NOPLANUSDT');
+  assert.ok(noPlanRow, 'NOPLANUSDT evren satiri olmali');
+  assert.ok(noPlanRow.skipReason && noPlanRow.skipReason !== 'JEV_INCELENDI', 'plansiz aday nedenle atlanir: ' + noPlanRow.skipReason);
 });
 
 test('R2544.247 <=48KB wireRank=0 packets keep full research & advisories, while oversized fixtures fit <=48KB', () => {
