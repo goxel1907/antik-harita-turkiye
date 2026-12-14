@@ -138,6 +138,7 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
   // R2544.94: today's counters (calls / ok / ms, probes included: they spend quota too) and a quota flag read from the error text
   const mark = (id, ok, extra = {}) => { const h = health[id] || { ok:0, fail:0 }, today = dayOf(clock()), same = h.day === today, err = String(extra.error || '');
     health[id] = { ...h, ...extra, lastOk:ok, at:clock(), ok:(h.ok || 0) + (ok ? 1 : 0), fail:(h.fail || 0) + (ok ? 0 : 1), consecutiveFail:ok ? 0 : (h.consecutiveFail || 0) + 1,
+      ...(ok ? { quickTimeouts:0, lastQuickTimeoutAt:null } : {}),
       day:today, callsToday:(same ? h.callsToday || 0 : 0) + 1, okToday:(same ? h.okToday || 0 : 0) + (ok ? 1 : 0), msToday:(same ? h.msToday || 0 : 0) + (Number(extra.latencyMs) || 0),
       quota:ok ? null : quotaOf(err, clock()) || (h.quota || null) };
     // R2544.134 KOTA UYKUSU + BÜTÇE (09.11: Gemini 4 Argon 367 quota errors in a row, still asked 27 times today): a daily-pool member that
@@ -211,7 +212,11 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
     const p = r?.ok ? parse(r.text) : null, ok = !!p?.ok;
     // R2544.148: a KEŞİF forecast never touches the desk's health record (neither a bad answer nor a quota answer benches a desk member)
     if (noHealth) return { member:m.id, model:r?.model || null, ok, vote:ok ? p : null, ms:clock() - t0, error:ok ? null : String(r?.reason || p?.reason || 'FAILED').slice(0, 160), img:r?.img === true, compact:r?.compact === true, imgError:r?.imgError || null };
-    if (soft && !ok && /TIMEOUT/i.test(String(r?.reason || ''))) return { member:m.id, model:r?.model || null, ok:false, vote:null, ms:clock() - t0, error:'QUICK_TIMEOUT' };
+    if (soft && !ok && /TIMEOUT/i.test(String(r?.reason || ''))) {
+      const hPrev = health[m.id] || { ok:0, fail:0 };
+      health[m.id] = { ...hPrev, quickTimeouts:(hPrev.quickTimeouts || 0) + 1, lastQuickTimeoutAt:clock() };
+      return { member:m.id, model:r?.model || null, ok:false, vote:null, ms:clock() - t0, error:'QUICK_TIMEOUT' };
+    }
     mark(m.id, ok, { latencyMs:clock() - t0, model:r?.model || health[m.id]?.model || null, error:ok ? null : String(r?.reason || p?.reason || 'FAILED').slice(0, 200) });
     return { member:m.id, model:r?.model || null, ok, vote:ok ? p : null, ms:clock() - t0, error:ok ? null : String(r?.reason || p?.reason || 'FAILED').slice(0, 160),
       img:r?.img === true, compact:r?.compact === true, imgError:r?.imgError || null }; // R2544.115: did this member see the chart / the compact screen
@@ -231,9 +236,15 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
   // R2544.148 KEŞİF: every healthy member that passes `filter` answers the same question on its own (no seats, no debate, no majority);
   // the caller keeps each answer. A benched member (benched for its EXIT calls) still forecasts: that is a different skill and it is
   // measured separately. Daily-pool members keep their pace. A time-out here is slowness, never sickness (soft).
+  const QUICK_TIMEOUT_COOL_MS = 10 * 60000;
+  const quickCooling = m => {
+    const h = health[m.id];
+    return Boolean(h && (h.quickTimeouts || 0) >= 2 && Number.isFinite(h.lastQuickTimeoutAt) && clock() >= h.lastQuickTimeoutAt && clock() - h.lastQuickTimeoutAt < QUICK_TIMEOUT_COOL_MS);
+  };
   async function poll({ system, prompt, validate, parse, size:n = 99, filter = null, callTimeoutMs = null }) {
     const fastBounded = Number(callTimeoutMs) > 0;
-    const eligible = healthy().filter(m => (!fastBounded || !benched(m)) && paceOk(m) && (typeof filter !== 'function' || filter(m.id) === true));
+    const shortFastPoll = fastBounded && Number(callTimeoutMs) <= 8000;
+    const eligible = healthy().filter(m => (!fastBounded || !benched(m)) && (!shortFastPoll || !quickCooling(m)) && paceOk(m) && (typeof filter !== 'function' || filter(m.id) === true));
     let team;
     if (fastBounded) {
       const today = dayOf(clock());

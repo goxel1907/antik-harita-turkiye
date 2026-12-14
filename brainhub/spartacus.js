@@ -16,7 +16,8 @@ const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider'); // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.305-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.306-SPARTACUS';
+const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
 function spartacusBarrierEdge(p1R,stopPct,feeRt=0.0012){
@@ -274,6 +275,49 @@ function levelEvidence(plan,chart,x,sharedFirst){
     pool15mR:Number.isFinite(plan.nextLiqR)?plan.nextLiqR:null,closedTest,
     sweepAgainst:x?.mmTrapRisk?.adverseSweep??null,flowConflict:x?.flow?.windowConflict??null,advisoryOnly:true};
 }
+function buildSideComparisonEvidence({ plans = [], unavailableSides = {}, goxelLong = null, goxelShort = null, executionContexts = [], humanChart = null, kartalGoz = null } = {}) {
+  const forms = Array.isArray(humanChart?.formations) ? humanChart.formations : [];
+  const mlOfi5 = numOrNull(kartalGoz?.multiLevelBook?.ofi5s);
+  const mlD20 = numOrNull(kartalGoz?.multiLevelBook?.depth20Imbalance);
+  const summarizeSide = side => {
+    const opp = side === 'LONG' ? 'SHORT' : 'LONG';
+    const plan = (Array.isArray(plans) ? plans : []).find(p => p?.side === side) || null;
+    const gx = side === 'LONG' ? goxelLong : goxelShort;
+    const ec = (Array.isArray(executionContexts) ? executionContexts : []).find(x => x?.side === side) || null;
+    const confFor = forms.filter(f => f?.side === side && f?.status === 'CONFIRMED').map(f => `${f.tf}:${f.name}`).slice(0, 4);
+    const confAgainst = forms.filter(f => f?.side === opp && f?.status === 'CONFIRMED').map(f => `${f.tf}:${f.name}`).slice(0, 4);
+    const l2Support = (mlOfi5 === null && mlD20 === null) ? 'UNKNOWN' : (
+      side === 'LONG'
+        ? ((mlD20 !== null && mlD20 >= 0.03 && (mlOfi5 === null || mlOfi5 >= 0)) ? 'ALIGNED' : ((mlD20 !== null && mlD20 <= -0.02) || (mlOfi5 !== null && mlOfi5 <= -0.04) ? 'OPPOSED' : 'NEUTRAL'))
+        : ((mlD20 !== null && mlD20 <= -0.03 && (mlOfi5 === null || mlOfi5 <= 0)) ? 'ALIGNED' : ((mlD20 !== null && mlD20 >= 0.02) || (mlOfi5 !== null && mlOfi5 >= 0.04) ? 'OPPOSED' : 'NEUTRAL'))
+    );
+    return {
+      offered: Boolean(plan),
+      unavailableReason: plan ? null : (unavailableSides?.[side] ?? null),
+      stopBasis: plan?.stopBasis ?? null,
+      ownerTF: plan ? executionIdentity(plan).ownerTF : null,
+      stopPct: plan?.stopPct != null ? r4(plan.stopPct) : null,
+      feeR: plan?.feeR ?? null,
+      pool15mR: plan?.nextLiqR ?? null,
+      localRoomR: numOrNull(ec?.localTest?.roomR),
+      localClosedTest: ec?.localTest?.closedTest ?? null,
+      goxelAgainst: numOrNull(gx?.against),
+      confirmedFormationsFor: confFor,
+      confirmedFormationsAgainst: confAgainst,
+      mmTrapLevel: ec?.mmTrapRisk?.level ?? null,
+      mmTrapScore: numOrNull(ec?.mmTrapRisk?.score),
+      flowContradiction: ec?.flowContradiction?.active === true,
+      l2BookSupport: l2Support,
+      ofi5s: mlOfi5,
+      depth20Imbalance: mlD20
+    };
+  };
+  return {
+    LONG: summarizeSide('LONG'),
+    SHORT: summarizeSide('SHORT'),
+    semantics: 'SYMMETRIC_SIDE_BY_SIDE_EVIDENCE_JEV_DECIDES'
+  };
+}
 function commanderEntryContext({cand,jev,evidence}){
   const c=evidence?.chartNow||{};
   return {version:'SP_ENTRY_CONTEXT_V1',source:'SUPPLIED_ENTRY_EVIDENCE',snapshotId:evidence?.snapshotId??null,
@@ -530,7 +574,7 @@ function rawManageTrigger(l, { now = Date.now(), adversePulse = 0, snap = null, 
     barAt:adverseBars.map(tf=>tf+'@'+kartal.structure[tf].lastClosedAt).join('|')};
   // 4b) Second-level L1-OFI toxic reversal or profit-zone Kyle's Lambda absorption exhaustion
   const runnerSig = kartal?.runnerExitEvidence?.[s]?.state || null;
-  if (runnerSig === 'TOXIC_REVERSAL_ALERT') {
+  if (runnerSig === 'TOXIC_REVERSAL_ALERT' && !isUnconfirmedFlatOfiFlicker({ curR, bestR, side: s, b30, b120, kartal, executionContext })) {
     return { due: true, reason: 'EVENT_SECOND_OFI_REVERSAL', urgent: true, elapsedMs: elapsed };
   }
   if (curR >= 0.35 && runnerSig === 'ABSORPTION_EXHAUSTION') {
@@ -550,6 +594,28 @@ function rawManageTrigger(l, { now = Date.now(), adversePulse = 0, snap = null, 
 function jevPositionReviewDue(l, now, adversePulse = 0, eventCtx = null) {
   return evaluateFastManageTrigger(l, { now, adversePulse, ...(eventCtx || {}) }).due;
 }
+function isUnconfirmedFlatOfiFlicker({ curR, bestR, side, b30 = null, b120 = null, kartal = null, executionContext = null } = {}) {
+  const s = String(side || '').toUpperCase();
+  const isL = s === 'LONG', isS = s === 'SHORT';
+  if ((!isL && !isS) || !(curR > -0.15 && bestR < 0.25)) return false;
+  if (executionContext?.flowContradiction?.active === true) return false;
+  const adverseShortBar = ['1m', '3m'].some(tf => {
+    const bar = kartal?.structure?.[tf];
+    return bar?.valid && (bar.observations || []).some(st =>
+      (isL && (st === 'BREAK_DOWN' || st === 'HIGH_SWEEP_REJECT'))
+      || (isS && (st === 'BREAK_UP' || st === 'LOW_SWEEP_RECLAIM')));
+  });
+  if (adverseShortBar) return false;
+  const wantProg = isL ? 'BUY_PRICE_PROGRESS' : 'SELL_PRICE_PROGRESS';
+  const w30 = kartal?.windows?.['30s'], w120 = kartal?.windows?.['120s'];
+  const r30 = numOrNull(b30 ?? executionContext?.flowContradiction?.buyRatio30s ?? (w30?.valid ? w30?.buyRatio : null));
+  const r120 = numOrNull(b120 ?? executionContext?.flowContradiction?.buyRatio120s ?? (w120?.valid ? w120?.buyRatio : null));
+  const flowStillFavorable = (w30?.valid === true && w30.state === wantProg)
+    || (w120?.valid === true && w120.state === wantProg)
+    || (r30 !== null && (isL ? r30 >= 0.56 : r30 <= 0.44))
+    || (r120 !== null && (isL ? r120 >= 0.54 : r120 <= 0.46));
+  return flowStillFavorable;
+}
 function evaluateHybridRefereeDanger(lot, posRow = {}, revTrig = null) {
   const slPct = finite(lot?.slPct) || 0.01;
   const curR = (finite(lot?.curPct) || 0) / slPct;
@@ -560,11 +626,12 @@ function evaluateHybridRefereeDanger(lot, posRow = {}, revTrig = null) {
   const tg = posRow?.thesisGuard || {};
   const pg = posRow?.profitGuard || {};
   const flowBad = ec.flowContradiction?.active === true;
-  const trapHigh = ec.mmTrapRisk?.level === 'HIGH' || (finite(ec.mmTrapRisk?.score) ?? 0) >= 0.65;
+  const trapHigh = ec.mmTrapRisk?.level === 'HIGH' || (numOrNull(ec.mmTrapRisk?.score) ?? 0) >= 0.65;
   const structBreak = revTrig?.reason === 'EVENT_STRUCTURE_BREAK' || tg.thesisBroken === true;
   const execEmerg = tg.executionEmergency === true || lot?.stopAlgoId == null;
   const runnerState = kg.runnerExitEvidence?.[side]?.state || null;
-  const runnerAlert = runnerState === 'TOXIC_REVERSAL_ALERT' || (curR >= 0.35 && runnerState === 'ABSORPTION_EXHAUSTION');
+  const unconfirmedFlicker = runnerState === 'TOXIC_REVERSAL_ALERT' && isUnconfirmedFlatOfiFlicker({ curR, bestR, side, kartal: kg, executionContext: ec });
+  const runnerAlert = (!unconfirmedFlicker && runnerState === 'TOXIC_REVERSAL_ALERT') || (curR >= 0.35 && runnerState === 'ABSORPTION_EXHAUSTION');
   const giveback = bestR >= 0.45 && (bestR - curR) >= 0.25;
   const deepDrawdown = curR <= JEV_POSITION_REVIEW.stopProximityR;
   const adverseMomentum = (finite(pg.adversePulse) ?? 0) >= JEV_POSITION_REVIEW.adversePulse;
@@ -600,12 +667,13 @@ const finite = v => { const n = Number(v); return Number.isFinite(n) ? n : null;
 // R2544.272 ERKEN İPTAL (kullanıcı 08.12 onayı: "önerin bu ise ve güveniyorsan kur"): işlem +0,2R kâr görmeden −0,5R zarara inerse
 // borsadaki −1R stopu beklemeden kapanır. Ölçüm: gerçek 209 CANLI işlem (02–07.12), 1 dk mum yolu: net +95 $ (iki yarı +29 / +66 $),
 // komşu eşikler −0,4R +103 $, −0,6R +64 $. Kesilen her işlemin "kesilmeseydi" sonucu 4 saate kadar izlenir (erken-iptal-karne.json).
-const ERKEN_IPTAL = { cutR: 0.50, favR: 0.20, maxQuoteAgeMs: 5000, karneMs: 4 * 3600e3, karneCheckMs: 300e3, karneTickMs: 60e3, karneKeep: 500 };
+const ERKEN_IPTAL = { cutR: 0.50, favR: 0.20, minCutPct: 0.0056, maxCutR: 0.72, maxQuoteAgeMs: 5000, karneMs: 4 * 3600e3, karneCheckMs: 300e3, karneTickMs: 60e3, karneKeep: 500 };
 function erkenIptalGerekli(l, now = Date.now()) {
   if (!l || l.status !== 'OPEN' || !(finite(l.slPct) > 0) || l.partialDone === true) return false;
   if (!(finite(l.priceAt) > 0) || now - l.priceAt > ERKEN_IPTAL.maxQuoteAgeMs) return false;
   const bestR = (finite(l.bestPct) || 0) / l.slPct, curR = (finite(l.curPct) ?? 0) / l.slPct;
-  return bestR < ERKEN_IPTAL.favR && curR <= -ERKEN_IPTAL.cutR;
+  const effCutR = Math.min(ERKEN_IPTAL.maxCutR, Math.max(ERKEN_IPTAL.cutR, ERKEN_IPTAL.minCutPct / l.slPct));
+  return bestR < ERKEN_IPTAL.favR && curR <= -effCutR;
 }
 // R2544.273 GERİ ÇEKİLME GİRİŞİ (kullanıcı 08.12 onayı: "önerini kur … 4 saat TEST … her varyasyonu dene"): JEV onayından sonra hemen
 // girilmez; giriş fiyatından 0,2R daha iyi fiyata (LONG aşağı, SHORT yukarı) gelinirse girilir, 5 dk'da gelmezse sinyal atlanır.
@@ -4206,7 +4274,19 @@ function createSpartacus({
   // Kısmi kâr alma (kalan lot yeni miktarda stopla korunmaya devam eder)
   async function partialTakeProfit(l, reason = 'JEV_PARTIAL') {
     if (!l || l.status !== 'OPEN' || l.partialDone) return { ok: false, reason: 'PARTIAL_NOT_ELIGIBLE' };
-    const frac = l.top3Arena ? TOP3_TRAIL.partialFrac : TRAIL.partialFrac;
+    const baseFrac = l.top3Arena ? TOP3_TRAIL.partialFrac : TRAIL.partialFrac;
+    let frac = baseFrac;
+    if (reason === 'HIZ_TUKENISI_KISMI_KAR') {
+      frac = 0.45;
+    } else if (reason === 'OTO_KISMI_KAR') {
+      const snapNow = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(l.sym) : null;
+      const w30 = snapNow?.orderFlow?.windows?.['30s'];
+      const br30 = (w30?.trades >= 20 && w30?.coverageMs >= 24000 && Number.isFinite(snapNow?.cvdAsOf) && clock() - snapNow.cvdAsOf <= 5000)
+        ? numOrNull(w30.buyRatio)
+        : null;
+      const strongAlignedFlow = br30 !== null && (l.side === 'LONG' ? br30 >= 0.58 : br30 <= 0.42);
+      if (strongAlignedFlow) frac = 0.28;
+    }
     const partQty = floorStep(l.qty * frac, l.lotStep || 0.001);
     const remQty = floorStep(l.qty - (partQty || 0), l.lotStep || 0.001);
     if (!(partQty > 0) || !(remQty > 0) || remQty < (l.minQty || 0)) return { ok: false, reason: 'PARTIAL_QTY_TOO_SMALL' };
@@ -4570,19 +4650,26 @@ function createSpartacus({
     const autoPartialR = l.top3Arena ? TOP3_TRAIL.autoPartialAtR : TRAIL.autoPartialAtR;
     const prePartialWindow = !l.partialDone && bestR < autoPartialR && pg.pullbackRegime !== 'GENUINE_REVERSAL';
     const postPartialRunnerBand = Boolean(l.partialDone) && bestR < (l.top3Arena ? 3.00 : 2.20) && pg.pullbackRegime !== 'GENUINE_REVERSAL';
+    const w30Trail = snap?.orderFlow?.windows?.['30s'];
+    const buy30Trail = (w30Trail?.trades >= 25 && (w30Trail?.coverageMs ?? 30000) >= 24000) ? numOrNull(w30Trail.buyRatio) : null;
+    const opp30Trail = buy30Trail === null ? null : (l.side === 'SHORT' ? buy30Trail : 1 - buy30Trail);
+    const deadZoneFlowStall = (opp30Trail !== null && opp30Trail >= 0.60) || (numOrNull(pg.adversePulse) ?? 0) >= 0.36;
     const roiTrailActive = lev > 1 && bestRoi >= 0.24 && bestPct >= Math.max(0.0125, beBuf + 0.0040);
-    const midRatchetActive = lev > 1 && bestR >= 0.98 && bestPct >= beBuf + 0.0015;
+    const stallOrReversal = pg.velocityDecayStall === true || pg.pullbackRegime === 'GENUINE_REVERSAL' || deadZoneFlowStall;
+    const stallDeadZoneRatchet = lev > 1 && !l.partialDone && stallOrReversal && bestR >= 0.75 && bestR < 0.98 && bestPct >= beBuf + 0.0012;
+    const midRatchetActive = (lev > 1 && bestR >= 0.98 && bestPct >= beBuf + 0.0015) || stallDeadZoneRatchet;
     const roiBeActive = lev > 1 && l.slPct >= 0.018 && bestRoi >= 0.145 && bestPct >= 0.0110;
+    const stallEarlyBeActive = stallOrReversal && bestR >= (l.top3Arena ? 0.58 : 0.62) && (l.curPct || 0) >= beBuf + TRAIL.curRoomPct * 1.6;
     const useAdaptiveTrail = roiTrailActive || midRatchetActive || (l.top3Arena
       ? (bestR >= TOP3_TRAIL.trailStartR || (pg.minRetainFrac > 0 && bestR >= 1.25))
       : (bestR >= TRAIL.trailStartR || (pg.minRetainFrac > 0 && bestR >= 1.25 && (l.partialDone || pg.pullbackRegime === 'GENUINE_REVERSAL' || pg.volUnitPct !== null))));
     if (useAdaptiveTrail) {
       if (prePartialWindow) {
-        // Pre-partial (+0.95R..+1.20R/+1.35R): preserve runner breathing while ratcheting up cleanly
-        // when real-time multi-horizon tape velocity decays sharply (PROMUSDT +1.15R giveback fix).
+        // Pre-partial (+0.75R..+1.20R/+1.35R): preserve runner breathing while ratcheting up cleanly
+        // when real-time multi-horizon tape velocity decays sharply (EDEN +0.78R & PROM +1.15R giveback fix).
         const decayRetain = pg.velocityDecayStall
           ? clamp(0.46 + Math.max(0, pg.adversePulse - 0.32) * 0.45, 0.46, 0.62)
-          : 0.32;
+          : (stallDeadZoneRatchet ? 0.38 : 0.32);
         const preRetain = Math.max(
           roiTrailActive ? (bestRoi >= 0.35 && bestPct >= 0.0065 ? 0.55 : 0.45) : 0.32,
           decayRetain
@@ -4615,7 +4702,7 @@ function createSpartacus({
         lvlPct = Math.max(beBuf, bestPct * retainFrac, bestPct - gapPct);
         phase = 'IZ_SUREN';
       }
-    } else if (bestR >= (l.top3Arena ? TOP3_TRAIL.beAtR : TRAIL.beAtR) || roiBeActive) {
+    } else if (bestR >= (l.top3Arena ? TOP3_TRAIL.beAtR : TRAIL.beAtR) || roiBeActive || stallEarlyBeActive) {
       lvlPct = beBuf; phase = 'BASABAS';
     } else if ((l.stopPhase === 'KORUMA' || l.stopPhase === 'YARI_KORUMA') && bestR >= TOP3_TRAIL.yariKorumaTightBestR && curR >= 0.15) {
       lvlPct = TOP3_TRAIL.yariKorumaTightLvlFrac * l.slPct; phase = 'YARI_KORUMA';
@@ -5006,7 +5093,16 @@ function createSpartacus({
               const sinceRef = clock() - (lot.lastJevRefereeAt || 0);
               if (usedCalls >= maxCalls || sinceRef < effCoolMs) {
                 telemetry.hybridCooldownSkips = (telemetry.hybridCooldownSkips || 0) + 1;
-                if (usedCalls >= maxCalls && (danger.curR >= TRAIL.jevTightMinR || danger.bestR >= 0.65)) {
+                const lastCapBestR = numOrNull(lot.lastHybridCapTightenBestR);
+                const sinceCapTighten = clock() - (lot.lastHybridCapTightenAt || 0);
+                const canCapTighten = usedCalls >= maxCalls
+                  && danger.severeLocalDanger
+                  && (danger.curR >= TRAIL.jevTightMinR || danger.bestR >= 0.65)
+                  && sinceCapTighten >= 90_000
+                  && (lastCapBestR === null || danger.bestR >= lastCapBestR + 0.60);
+                if (canCapTighten) {
+                  lot.lastHybridCapTightenAt = clock();
+                  lot.lastHybridCapTightenBestR = danger.bestR;
                   telemetry.hybridLocalTightens = (telemetry.hybridLocalTightens || 0) + 1;
                   await applyJevManage(lot.id, 'TIGHTEN', {
                     now: clock(), reason: 'HYBRID_REFEREE_CAP_TIGHTEN', evidenceRef: 'FREE_COMMITTEE'
@@ -5142,6 +5238,19 @@ function createSpartacus({
                 if (lot && lot.status === 'OPEN' && pgAct?.pullbackRegime === 'GENUINE_REVERSAL' && bestRLot >= 1.15) {
                   const dTight = desiredTrail(lot);
                   if (dTight) await moveStop(lot, dTight.wantPx, dTight.phase, 'GERCEK_DONUS_KAR_KILIDI').catch(() => null);
+                }
+                if (lot && lot.status === 'OPEN' && lot.stopPhase === 'KORUMA'
+                    && posRow?.freeCommitteeAlarm?.majority === 'EXIT_NOW'
+                    && act.action === 'HOLD' && act.decision?.choice === 'HOLD_UNCERTAIN'
+                    && (numOrNull(act.decision?.confidence) ?? 1) < 0.38
+                    && bestRLot >= 0.45 && curRLot > -0.35) {
+                  const isL = lot.side === 'LONG';
+                  const beBufGuard = Math.max(TRAIL.beFeeBuf, slPctLot * TRAIL.beSlFrac);
+                  const canBe = (lot.curPct || 0) >= beBufGuard + TRAIL.curRoomPct * 1.6;
+                  const guardPct = canBe ? beBufGuard : (-0.22 * slPctLot);
+                  const guardPhase = canBe ? 'BASABAS' : 'YARI_KORUMA';
+                  const wantGuardPx = isL ? lot.entryPrice * (1 + guardPct) : lot.entryPrice * (1 - guardPct);
+                  await moveStop(lot, wantGuardPx, guardPhase, 'KURUL_ALARM_KORUMA').catch(() => null);
                 }
               }
             }
@@ -5622,10 +5731,20 @@ function createSpartacus({
     } : null;
     const evidenceKartalGoz = kartalGoz({symbol:sym,now:clock(),rank:uRow.rank,tier:uRow.tier,stream:liveSnapForPulse,frames,deriv,verifiedBook:{symbol:sym,...liveBook}});
     let firstClosed1m;
+    const builtExecutionContexts = plans.map((plan,idx)=>{
+      const x=executionContextEvidence({...plan,sym},frames,managementMicroContext(plan.side==='LONG'?longFlow:shortFlow,packedAt,sym,quoteVerifiedForFlow),packedAt,{omitCandles:idx>0,kartalGoz:evidenceKartalGoz,higherTrends:chartNow?.trends,formations:ev?.humanChart?.formations});
+      if(idx===0)firstClosed1m=x.closed1m;
+      return {...x,localTest:levelEvidence(plan,chartNow,x,firstClosed1m)};
+    });
+    const sideComparison = buildSideComparisonEvidence({
+      plans, unavailableSides, goxelLong, goxelShort,
+      executionContexts: builtExecutionContexts, humanChart: ev?.humanChart, kartalGoz: evidenceKartalGoz
+    });
     const evidence = {
       snapshotId:sym+':'+closedAt+':'+packedAt, source:'SPARTACUS_WINDOWS_PC',
       instrument,
       kartalGoz:evidenceKartalGoz,
+      sideComparison,
       unavailableSides,
       timing,
       chart:ev.humanChart,
@@ -5633,11 +5752,7 @@ function createSpartacus({
       strategies:(ev.all || []).map(({ side,setup,readout,structure15m,relativeVolume })=>({
         side,setup,readout,structure15m,relativeVolume
       })),
-      executionContexts:plans.map((plan,idx)=>{
-        const x=executionContextEvidence({...plan,sym},frames,managementMicroContext(plan.side==='LONG'?longFlow:shortFlow,packedAt,sym,quoteVerifiedForFlow),packedAt,{omitCandles:idx>0,kartalGoz:evidenceKartalGoz,higherTrends:chartNow?.trends,formations:ev?.humanChart?.formations});
-        if(idx===0)firstClosed1m=x.closed1m;
-        return {...x,localTest:levelEvidence(plan,chartNow,x,firstClosed1m)};
-      }),
+      executionContexts:builtExecutionContexts,
       positioningMatrix,
       institutionalFootprint,
       volatilePulse: volatilePulse.wire,
@@ -5939,14 +6054,47 @@ function createSpartacus({
       && (commVoters === 0 || commApprove > 0)
       && !(cand.side === 'LONG' && arenaDist?.postBlowoffDistribution)
       && (finite(jev.p1R) ?? 0) >= 0.52 && confVal >= 0.32;
-    const goxelConflict = confVal < 0.72 && !sameSideReversal && !predatorAligned && (
+    const candExecCtx = builtExecutionContexts.find(x => x?.side === cand.side) || null;
+    const oppPlanOffered = plans.some(p => p?.side === oppTrain);
+    const oppGx = cand.side === 'LONG' ? (goxelShort ?? gx?.S) : (goxelLong ?? gx?.L);
+    const oppGxAgainst = numOrNull(oppGx?.against);
+    const mlOfi5Now = numOrNull(evidenceKartalGoz?.multiLevelBook?.ofi5s);
+    const mlD20Now = numOrNull(evidenceKartalGoz?.multiLevelBook?.depth20Imbalance);
+    const l2BookOpposesCand = cand.side === 'LONG'
+      ? ((mlD20Now !== null && mlD20Now <= -0.02) || (mlOfi5Now !== null && mlOfi5Now <= -0.04))
+      : ((mlD20Now !== null && mlD20Now >= 0.02) || (mlOfi5Now !== null && mlOfi5Now >= 0.04));
+    const htfReversalPatternAgainstCand = chartForms.some(f =>
+      (f?.tf === '15m' || f?.tf === '1h')
+      && f?.side === oppTrain
+      && f?.status === 'CONFIRMED'
+      && (cand.side === 'LONG'
+        ? /SHOOTING_STAR|EVENING_STAR|BUY_SIDE_SWEEP_REJECT|BEARISH_ENGULFING|BEARISH_HARAMI|DARK_CLOUD|BREAKDOWN_CLOSE|RESISTANCE_REJECT/i.test(String(f?.name || ''))
+        : /HAMMER|MORNING_STAR|SELL_SIDE_SWEEP_RECLAIM|BULLISH_ENGULFING|BULLISH_HARAMI|PIERCING|BREAKOUT_CLOSE|SUPPORT_RECLAIM/i.test(String(f?.name || '')))
+    );
+    const candLocalRoomR = numOrNull(candExecCtx?.localTest?.roomR);
+    const rsi15EntryNow = numOrNull(coreMarketPacket?.coreFrames?.['15m']?.rsi14 ?? ev?.humanChart?.rsi15);
+    const severeGoxel4Conflict = gxAgainst >= 4 && confVal < 0.72 && (
+      candExecCtx?.flowContradiction?.active === true
+      || (cand.side === 'LONG' ? (ofiNow !== null && ofiNow < 0) : (ofiNow !== null && ofiNow > 0))
+      || (oppPlanOffered && oppGxAgainst === 0)
+    );
+    const confirmedHtfReversalBookConflict = gxAgainst >= 2 && confVal < 0.70
+      && htfReversalPatternAgainstCand
+      && l2BookOpposesCand
+      && (
+        (candLocalRoomR !== null && candLocalRoomR < 0.04)
+        || (oppPlanOffered && oppGxAgainst === 0)
+        || candExecCtx?.mmTrapRisk?.adverse3m === true
+        || (rsi15EntryNow !== null && (cand.side === 'LONG' ? rsi15EntryNow >= 66 : rsi15EntryNow <= 35))
+      );
+    const goxelConflict = severeGoxel4Conflict || confirmedHtfReversalBookConflict || (confVal < 0.72 && !sameSideReversal && !predatorAligned && (
       gxAgainst >= 4
       || (gxAgainst === 3 && !top3LeaderTrendBacked && !((trendBackedEntry || gxProClear || distShortConfirmedEarly) && (top3Arena || hasContinuationMicro || liveFlowAligned) && (confVal >= 0.46 || (confVal >= 0.33 && (finite(jev.p1R) ?? 0) >= 0.56))))
       || (gxAgainst === 2 && !top3LeaderTrendBacked && (
         (!hasContinuationMicro && confVal < (alignedTfsEarly >= 2 ? (gxProClear ? 0.42 : 0.48) : 0.65))
         || (takerFlow?.conflictingWindows === true && !strongContinuationMicro && !trendBackedEntry)
       ))
-    );
+    ));
     const committeeOpposed = commVoters >= 2 && commInfo.majority === oppTrain && commApprove === 0
       && !strongContinuationMicro && (finite(jev.confidence) ?? 0) < 0.65;
     const hasOpposing15mFormation = Array.isArray(ev?.humanChart?.formations)
@@ -6883,7 +7031,7 @@ function createSpartacus({
   };
 }
 
-module.exports = { provenClockLead, levelEvidence, normalizeCommanderTakerFlow, reviewEvent, acceptPositionQuote, stopCostEvidence, filledEntryRisk, correctLessonRisk, createShadowAndRegretStore, GERI_CEKILME, geriCekilmeFiyati, geriCekilmeVaryantlari, ERKEN_IPTAL, erkenIptalGerekli, erkenIptalSonuc, JEV_POSITION_REVIEW, evaluateFastManageTrigger, jevPositionReviewDue, evaluateHybridRefereeDanger, compute1mFormationAndSweep, computeMmTrapAndConsensus, spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
+module.exports = { numOrNull, isUnconfirmedFlatOfiFlicker, buildSideComparisonEvidence, provenClockLead, levelEvidence, normalizeCommanderTakerFlow, reviewEvent, acceptPositionQuote, stopCostEvidence, filledEntryRisk, correctLessonRisk, createShadowAndRegretStore, GERI_CEKILME, geriCekilmeFiyati, geriCekilmeVaryantlari, ERKEN_IPTAL, erkenIptalGerekli, erkenIptalSonuc, JEV_POSITION_REVIEW, evaluateFastManageTrigger, jevPositionReviewDue, evaluateHybridRefereeDanger, compute1mFormationAndSweep, computeMmTrapAndConsensus, spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
   parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext, shortFramePacket, arenaReviewSignal,
   commanderChartNow, buildCommanderPlans, buildTop3ArenaPlans, computeTop3MaxSafeLeverage, top3FloorLeverage, TOP3_LEV_FLOOR, detectTop3DistributionRegime, evaluateTop3ArenaSignal, isVerifiedFreshArenaTrigger, scoreCommanderOpportunity, enrichCommanderGoxel,
   isEligibleSpartacusUniverseRow, scoreEarlyTop3Ignition, scoreInstantVolatility, detectPredatorCounterTrap, computeVolatilePulseKinematics, computeMicropriceSignal, computePositioningTrapMatrix, computeInstitutionalFootprint, computeThesisGuard, computeAdaptiveProfitGuard, evaluateSettlementAndRolloverRegime, createLiveTop3Feed, createShadowAndRegretStore,
