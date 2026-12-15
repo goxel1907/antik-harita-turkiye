@@ -20,7 +20,7 @@ const roiAvciLib = require('./roi-avci'); // R2544.316 ROI AVCI ajanı
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.317-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.318-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -708,6 +708,12 @@ const KARA_KUTU = { surum: 'R2544.314', tickMs: 30e3, girisOnceMs: 60e3, girisSo
 // miktarla yeniden konur; konamazsa eklenen miktar hemen geri kapatılır (stopsuz miktar kalmaz). Yalnız ilk stop yerindeyken çalışır (kâr koruma,
 // kısmi kâr ya da ROI kademesi başladıysa lot büyütülmez). 15.12 LUMIA: plan 12.033,6 adet, dolan 4.272,9 (%35,5) → +0,36 $ yerine ≈ +1,0 $.
 const TAM_MARJ = { surum: 'R2544.317', kovalamaR: 0.25, pencereMs: 300e3, enCokDeneme: 3, tekrarMs: 3000 };
+// R2544.318 TETİK GÖLGESİ (yalnız kayıt; işlem açmaz, JEV'e gitmez, hiçbir kapıyı değiştirmez). 15.12 CANLI 248 dk: 1.342 arena tetiği → 406 JEV
+// incelemesi → 7 giriş; en büyük düşüş SPARTACUS_TRIGGER_CHANGED (813 kez; 650'si TETIK_YOK). Bu adaylar JEV'e hiç sorulmadan düşer.
+// Her biri (aynı coin + yön 15 dk'da bir kez) düştüğü anın taker fiyatıyla, AYNI arena plan kurucusunun stop/hedefiyle kaydedilir; 1 dk mumla 4 sa izlenir.
+// Sonuç PLAN sonucudur (canlı çıkış değil): 1R = stop mesafesi kadar lehte, plan = arena hedefi. Aynı mumda stop ve hedef → BELIRSIZ (lehte sayılmaz).
+// Mum sorguları arena turunu BEKLETMEZ (arka planda, tikte en çok 4 sorgu). Karşılaştırma: kalkan karnesindeki GIRILDI (girilen onaylar) 1R isabeti.
+const TETIK_GOLGE = { surum: 'R2544.318', ufukMs: 4 * 3600e3, ilkBakisMs: 6 * 60e3, bakisMs: 300e3, tikMs: 60e3, tikBasina: 4, ayniAdayMs: 15 * 60e3, keep: 400, veriYokMs: 6 * 3600e3 };
 const FREN = { surum: 'R2544.313', bekleMs: 300e3, payMs: 5000, enCokTekrar: 3, sonKeep: 40, karneMs: 4 * 3600e3, karneCheckMs: 300e3, karneKeep: 200, tekrarMs: 3000 };
 const MAKER_GIRIS = { bekleMs: 3000, yoklamaMs: 300, surum: 'R2544.312', payMs: 1500, enAzMs: 600, iptalSinirMs: 4000 }; // R2544.312: bekleme 15 dk sinyal mumunu geçmez (payMs iptal+sorgu+taker için), iptal döngüsü süre sınırlı
 const KAR_MERDIVENI = { esikR: 0.80, k: 0.60, karneMs: 4 * 3600e3, karneCheckMs: 300e3, karneTickMs: 60e3, karneKeep: 500, geriAlmaN: 30, upR: 0.50 };
@@ -868,6 +874,37 @@ function frenPlanSonuc(it, klines, now = Date.now()) {
   }
   if (now - it.at >= FREN.karneMs && rows.length) { const c = finite(rows[rows.length - 1][4]); if (c > 0) return { durum: 'DOLDU', sonuc: 'ACIK', netUsd: net(c) }; }
   return { durum: 'SURUYOR' };
+}
+// R2544.318: tetik gölgesi satırının plan sonucu (1 dk mum, temkinli). Stop vurulan mumda lehte hareket sayılmaz; aynı mumda stop + hedef → BELIRSIZ.
+function tetikGolgeSonuc(row, klines, now = Date.now()) {
+  const L = row?.side === 'LONG', b = isNum(row?.base) ? row.base : null, st = isNum(row?.stop) ? row.stop : null;
+  const t1 = isNum(row?.tp1R) ? row.tp1R : null, tg = isNum(row?.target) ? row.target : null;
+  if (!(b > 0 && st > 0 && t1 > 0) || !isNum(row?.at)) return { durum: 'VERI_YOK' };
+  const R = Math.abs(b - st); if (!(R > 0)) return { durum: 'VERI_YOK' };
+  const from = Math.floor(row.at / 60000) * 60000 + 60000, bitis = row.at + TETIK_GOLGE.ufukMs;
+  let mfe = 0, mae = 0, ilk1R = null, plan = null, dk1R = null, sonCl = null, sonAt = null, durdu = false;
+  for (const k of (Array.isArray(klines) ? klines : [])) {
+    const ot = Number(k?.[0]), hi = Number(k?.[2]), lo = Number(k?.[3]), cl = Number(k?.[4]);
+    if (!Number.isFinite(ot) || ot < from || !Number.isFinite(hi) || !Number.isFinite(lo)) continue;
+    if (ot >= bitis) break;
+    const vurS = L ? lo <= st : hi >= st, vur1 = L ? hi >= t1 : lo <= t1, vurT = tg !== null && (L ? hi >= tg : lo <= tg);
+    if (vurS) {
+      if (ilk1R === null) ilk1R = vur1 ? 'BELIRSIZ' : 'STOP';
+      if (plan === null) plan = vurT ? 'BELIRSIZ' : 'STOP';
+      mae = Math.max(mae, 1); durdu = true; break;
+    }
+    mfe = Math.max(mfe, (L ? hi - b : b - lo) / R); mae = Math.max(mae, (L ? b - lo : hi - b) / R);
+    if (vur1 && ilk1R === null) { ilk1R = 'HEDEF_1R'; dk1R = Math.round((ot - row.at) / 60000); }
+    if (vurT && plan === null) { plan = 'HEDEF'; durdu = true; break; }
+    if (Number.isFinite(cl)) { sonCl = cl; sonAt = ot; }
+  }
+  const tgR = tg !== null ? Math.abs(tg - b) / R : null;
+  const bitti = durdu || (now >= bitis && sonAt !== null && sonAt >= bitis - 5 * 60000);
+  if (!bitti) return { durum: 'SURUYOR', mfeR: r2(mfe), maeR: r2(mae), ilk1R };
+  if (ilk1R === null) ilk1R = 'ACIK';
+  if (plan === null) plan = 'ACIK';
+  const planR = plan === 'HEDEF' && tgR !== null ? tgR : plan === 'STOP' ? -1 : plan === 'ACIK' && sonCl !== null ? (L ? sonCl - b : b - sonCl) / R : null;
+  return { durum: 'DOLDU', ilk1R, plan, planR: planR === null ? null : r2(planR), mfeR: r2(mfe), maeR: r2(mae), dk1R };
 }
 // Kesilen işlemde plan (ilk stop / hedef) hangisine önce değerdi? Aynı mumda ikisi birden: HEDEF sayılır (kuralın lehine yazmamak için).
 function erkenIptalSonuc(it, klines, now = Date.now(), maxMs = ERKEN_IPTAL.karneMs) {
@@ -3785,6 +3822,12 @@ function createSpartacus({
     fs.renameSync(karaKutuFile + '.tmp', karaKutuFile); } catch {} };
   const frenDosyaYaz = () => { if (!frenFile) return; try { fs.mkdirSync(path.dirname(frenFile), { recursive: true }); fs.writeFileSync(frenFile + '.tmp', JSON.stringify({ surum: FREN.surum, TEST: fren.TEST, LIVE: fren.LIVE })); fs.renameSync(frenFile + '.tmp', frenFile); } catch {} };
   const frenSay = (k, m, olay = null) => { try { const K = frenMod(m); K[k] = (K[k] || 0) + 1; if (olay) { K.son.push({ at: clock(), olay: k, ...olay }); if (K.son.length > FREN.sonKeep) K.son.splice(0, K.son.length - FREN.sonKeep); } frenDosyaYaz(); } catch {} };
+  // R2544.318 TETİK GÖLGESİ durumu (dosya: spartacus/tetik-golge-karne.json)
+  const tetikGolgeFile = dataDir ? path.join(dataDir, 'spartacus', 'tetik-golge-karne.json') : null;
+  const tetikGolge = { rows: [], calisiyor: false, lastTickAt: -Infinity };
+  try { if (tetikGolgeFile && fs.existsSync(tetikGolgeFile)) { const j = JSON.parse(fs.readFileSync(tetikGolgeFile, 'utf8')); if (Array.isArray(j?.rows)) tetikGolge.rows = j.rows.slice(-TETIK_GOLGE.keep); } } catch {}
+  const tetikGolgeYaz = () => { if (!tetikGolgeFile) return; try { fs.mkdirSync(path.dirname(tetikGolgeFile), { recursive: true });
+    fs.writeFileSync(tetikGolgeFile + '.tmp', JSON.stringify({ surum: TETIK_GOLGE.surum, rows: tetikGolge.rows })); fs.renameSync(tetikGolgeFile + '.tmp', tetikGolgeFile); } catch {} };
   const gcKarneFile = dataDir ? path.join(dataDir, 'spartacus', 'geri-cekilme-karne.json') : null;
   if (gcKarneFile) try { const j = JSON.parse(fs.readFileSync(gcKarneFile, 'utf8')); if (Array.isArray(j.karne)) geriCekilme.karne = j.karne.slice(-GERI_CEKILME.karneKeep); if (j.sayac) Object.assign(geriCekilme.sayac, j.sayac); } catch {}
   function saveGcKarne() {
@@ -6584,6 +6627,68 @@ function createSpartacus({
     if (changed) frenDosyaYaz();
     return changed;
   }
+  // R2544.318 TETİK GÖLGESİ: düşen arena adayını AYNI plan kurucusuyla kaydet (işlem/JEV/kapı yok). plansFn yalnız yeni adayda çağrılır.
+  function tetikGolgeEkle({ sym, original, neden, at, book, plansFn }) {
+    const side = original?.side;
+    if (!sym || (side !== 'LONG' && side !== 'SHORT') || !isNum(at)) return null;
+    const mod = modeNow();
+    const eski = tetikGolge.rows.find(x => x.sym === sym && x.side === side && x.mode === mod && Math.abs(at - x.at) < TETIK_GOLGE.ayniAdayMs);
+    if (eski) { eski.tekrar = (eski.tekrar || 0) + 1; eski.nedenler = { ...(eski.nedenler || {}), [neden]: ((eski.nedenler || {})[neden] || 0) + 1 }; return eski; }
+    const L = side === 'LONG';
+    let plans = []; try { plans = typeof plansFn === 'function' ? (plansFn() || []) : []; } catch { plans = []; }
+    const plan = plans.find(p => p?.side === side && isNum(p.px) && isNum(p.stopPx) && p.px > 0 && p.stopPx > 0 && (L ? 1 : -1) * (p.px - p.stopPx) > 0) || null;
+    const taker = L ? book?.ask : book?.bid;
+    const base = isNum(taker) && taker > 0 ? taker : (plan ? plan.px : null);
+    const R = plan && isNum(base) ? (L ? base - plan.stopPx : plan.stopPx - base) : null;
+    const gecerli = Boolean(plan) && isNum(R) && R > 0;
+    const row = { id: `${sym}:${side}:${at}`, mode: mod, sym, side, agent: original?.agent || null, trigger: original?.trigger || null,
+      neden: neden || null, nedenler: { [neden || 'BILINMIYOR']: 1 }, trigAt: isNum(original?.at) ? original.at : null, at,
+      gecikmeSn: isNum(original?.at) ? Math.round((at - original.at) / 100) / 10 : null, base: isNum(base) ? base : null,
+      stop: gecerli ? plan.stopPx : null, target: gecerli && isNum(plan.targetPx) ? plan.targetPx : null,
+      tp1R: gecerli ? (L ? base + R : base - R) : null, stopPct: gecerli ? r4(R / base) : null,
+      targetR: gecerli && isNum(plan.targetPx) ? r2(Math.abs(plan.targetPx - base) / R) : null, stopBasis: plan?.stopBasis || null,
+      plan: gecerli, tekrar: 0, durum: gecerli ? 'BEKLIYOR' : 'PLAN_YOK' };
+    tetikGolge.rows.push(row);
+    if (tetikGolge.rows.length > TETIK_GOLGE.keep) tetikGolge.rows.splice(0, tetikGolge.rows.length - TETIK_GOLGE.keep);
+    telemetry.tetikGolgeEklenen = (telemetry.tetikGolgeEklenen || 0) + 1;
+    tetikGolgeYaz();
+    return row;
+  }
+  async function tetikGolgeTick(now = clock()) {
+    if (now - tetikGolge.lastTickAt < TETIK_GOLGE.tikMs) return false;
+    tetikGolge.lastTickAt = now;
+    const sira = tetikGolge.rows.filter(x => x.durum === 'BEKLIYOR' && now - x.at >= TETIK_GOLGE.ilkBakisMs
+      && (!x.lastCheckAt || now - x.lastCheckAt >= TETIK_GOLGE.bakisMs)).sort((a, b) => (a.lastCheckAt || 0) - (b.lastCheckAt || 0)).slice(0, TETIK_GOLGE.tikBasina);
+    let changed = false;
+    for (const row of sira) {
+      row.lastCheckAt = now; changed = true;
+      let k = null; try { k = await call('GET', '/fapi/v1/klines', { symbol: row.sym, interval: '1m', startTime: String(Math.floor(row.at / 60000) * 60000), limit: '260' }, false); } catch {}
+      const v = Array.isArray(k) ? tetikGolgeSonuc(row, k, now) : null;
+      if (v && v.durum === 'DOLDU') Object.assign(row, { durum: 'COZULDU', cozulduAt: now, ilk1R: v.ilk1R, planSonuc: v.plan, planR: v.planR, mfeR: v.mfeR, maeR: v.maeR, dk1R: v.dk1R });
+      else if (v && v.durum === 'SURUYOR') Object.assign(row, { mfeR: v.mfeR, maeR: v.maeR });
+      else if ((v && v.durum === 'VERI_YOK') || now - row.at > TETIK_GOLGE.veriYokMs) Object.assign(row, { durum: 'VERI_YOK', cozulduAt: now });
+    }
+    if (changed) tetikGolgeYaz();
+    return changed;
+  }
+  function tetikGolgeStatus() {
+    const mod = modeNow(), rows = tetikGolge.rows.filter(x => x.mode === mod);
+    const med = a => { const v = a.filter(isNum).sort((x, y) => x - y); return v.length ? r2(v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2) : null; };
+    const ozet = list => {
+      const coz = list.filter(x => x.durum === 'COZULDU'), say = k => coz.filter(x => x.ilk1R === k).length;
+      const h = say('HEDEF_1R'), pr = coz.map(x => x.planR).filter(isNum);
+      return { n: list.length, tekrar: list.reduce((t, x) => t + (x.tekrar || 0), 0), cozulen: coz.length, hedef1R: h, stop: say('STOP'), belirsiz: say('BELIRSIZ'), acik: say('ACIK'),
+        isabetPct: coz.length ? Math.round((h / coz.length) * 100) : null, planHedef: coz.filter(x => x.planSonuc === 'HEDEF').length,
+        ortPlanR: pr.length ? r2(pr.reduce((t, v) => t + v, 0) / pr.length) : null, medPlanR: med(pr), medMfeR: med(coz.map(x => x.mfeR)) };
+    };
+    const planli = rows.filter(x => x.plan), byNeden = {};
+    for (const n of [...new Set(planli.map(x => x.neden || 'BILINMIYOR'))]) byNeden[n] = ozet(planli.filter(x => (x.neden || 'BILINMIYOR') === n));
+    const girildi = alphaStore.gateSummary().GIRILDI || null;
+    return { surum: TETIK_GOLGE.surum, mod, toplam: ozet(planli), planYok: rows.length - planli.length, byNeden, gecikmeMedyanSn: med(rows.map(x => x.gecikmeSn)),
+      karsilastirma: { girildi1R: girildi },
+      son: rows.slice(-8).reverse().map(x => ({ sym: x.sym, side: x.side, agent: x.agent, neden: x.neden, at: x.at, gecikmeSn: x.gecikmeSn, tekrar: x.tekrar || 0, durum: x.durum, ilk1R: x.ilk1R || null, planR: isNum(x.planR) ? x.planR : null, mfeR: isNum(x.mfeR) ? x.mfeR : null })),
+      not: 'Yalnız kayıt: işlem açmaz, JEV\'e gitmez. PLAN sonucu (canlı çıkış değil): 1R = stop mesafesi kadar lehte; plan = arena hedefi; 1 dk mum, 4 sa; aynı mumda stop+hedef BELIRSIZ (lehte sayılmaz). Karşılaştırma GIRILDI: girilen onayların 1R isabeti (5 dk mum).' };
+  }
   function roiAvciStatus() { // R2544.316
     const mod = modeNow();
     const acik = [...lots.values()].filter(l => l.status === 'OPEN' && l.roiAvci).map(l => ({ sym: l.sym, side: l.side, L: l.leverage, adim: l.roiAvci.adim || 0,
@@ -6931,6 +7036,10 @@ function createSpartacus({
         uRow.skipReason='SPARTACUS_TRIGGER_CHANGED';
         block(uRow.skipReason,sym,{previous:originalTrigger.trigger,current:next?.trigger??null,neden,
           streamAgeMs:yas.ageMs,bookAgeMs:yas.bookAgeMs,tradeAgeMs:yas.tradeAgeMs,eventLagMs:isNum(snap?.eventLagMs)?snap.eventLagMs:null});
+        try { // R2544.318 TETİK GÖLGESİ: yalnız kayıt (aynı plan kurucusu, düştüğü anın taker fiyatı)
+          tetikGolgeEkle({ sym, original: { ...originalTrigger, sym }, neden, at: verifiedAt, book: liveBook,
+            plansFn: () => buildTop3ArenaPlans({ sym, frames, timing1m: context?.timingFrames?.['1m']?.candles || frames?.['1m'] || null, book: liveBook, cfg: policy, uRow, now: packedAt, blocked: {}, humanChart: ev?.humanChart, arenaSignal: originalTrigger }) });
+        } catch {}
         return false;
       }
     }
@@ -8051,6 +8160,7 @@ function createSpartacus({
       try { await frenKarneTick(now); } catch {} // R2544.313
       try { await karaKutuTick(now); } catch {} // R2544.314
       try { await gcKarneTick(now); } catch {} // R2544.273
+      if (!tetikGolge.calisiyor) { tetikGolge.calisiyor = true; tetikGolgeTick(now).catch(() => {}).finally(() => { tetikGolge.calisiyor = false; }); } // R2544.318: arena turunu bekletmez
 
       if (lots.size && typeof streamSnapshotOf === 'function') {
         for (const l of [...lots.values()]) {
@@ -8498,6 +8608,7 @@ function createSpartacus({
       erkenIptal: erkenIptalStatus(), // R2544.272
       cikisGolge: cikisGolgeStatus(), // R2544.308 G/F
       kalkanKarnesi: alphaStore.gateSummary(), // R2544.308 D
+      tetikGolge: tetikGolgeStatus(), // R2544.318
       komutanHiz: { kurulBeklemeMs: KURUL_BEKLEME_MS, postaMs: KOMUTAN_POSTA_MS, postaBekleyen: commanderMailbox ? { sym: commanderMailbox.args?.sym ?? null, at: commanderMailbox.at } : null }, // R2544.308 H
       geriCekilme: geriCekilmeStatus(), // R2544.273
       license: licenseGuard && typeof licenseGuard.status === 'function' ? licenseGuard.status() : null,
@@ -8510,11 +8621,11 @@ function createSpartacus({
     hasCommanderPending,
     hasCommanderExposure: () => hasCommanderPending() || [...lots.values()].some(l=>l.setup==='JEV_COMMANDER_15M'),
     readConfig: () => readConfig(root), setConfig: patch => { cfg = writeConfig(root, patch, clock()); return cfg; }, lossCheck, liveLoss,
-    _test: { tamMarjTamamla, tamMarjGerekli, lotlar: () => [...lots.values()], bboDogrula, bboKurtar, roiHuni, roiYonet, roiAvciState, roiAvciStatus, karaKutu, karaKutuEkle, karaKutuTick, karaKutuStatus, frenTick, frenKarneTick, frenStatus, fren, frenKaydet, frenPlanSonuc, makerStatus, makerGirisi, commanderPending, gelecekSonucYaz, gelecekOzet, gelecekSonuc, gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox, setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
+    _test: { tetikGolgeEkle, tetikGolgeTick, tetikGolgeStatus, tetikGolgeRows: () => tetikGolge.rows, tamMarjTamamla, tamMarjGerekli, lotlar: () => [...lots.values()], bboDogrula, bboKurtar, roiHuni, roiYonet, roiAvciState, roiAvciStatus, karaKutu, karaKutuEkle, karaKutuTick, karaKutuStatus, frenTick, frenKarneTick, frenStatus, fren, frenKaydet, frenPlanSonuc, makerStatus, makerGirisi, commanderPending, gelecekSonucYaz, gelecekOzet, gelecekSonuc, gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox, setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
   };
 }
 
-module.exports = { BBO_YEDEK, buildRoiAvciPlan, TERS_TREND, tepeUzaklikPct, KAR_MERDIVENI, CIK_COGUNLUK, KURUL_BEKLEME_MS, KOMUTAN_POSTA_MS, TETIK_AKIS, KURUL_BEKLENIYOR, tetikAkisYasi, tetikDegisimNedeni, gecerliPlanVar, tersTrendKapisi, cikisCogunlugu, karMerdiveniTabani, settleWithin, numOrNull, isUnconfirmedFlatOfiFlicker, buildSideComparisonEvidence, provenClockLead, levelEvidence, normalizeCommanderTakerFlow, reviewEvent, acceptPositionQuote, stopCostEvidence, filledEntryRisk, correctLessonRisk, createShadowAndRegretStore, GERI_CEKILME, geriCekilmeFiyati, geriCekilmeVaryantlari, ERKEN_IPTAL, erkenIptalGerekli, erkenIptalSonuc, JEV_POSITION_REVIEW, evaluateFastManageTrigger, jevPositionReviewDue, evaluateHybridRefereeDanger, compute1mFormationAndSweep, computeMmTrapAndConsensus, spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
+module.exports = { TETIK_GOLGE, tetikGolgeSonuc, BBO_YEDEK, buildRoiAvciPlan, TERS_TREND, tepeUzaklikPct, KAR_MERDIVENI, CIK_COGUNLUK, KURUL_BEKLEME_MS, KOMUTAN_POSTA_MS, TETIK_AKIS, KURUL_BEKLENIYOR, tetikAkisYasi, tetikDegisimNedeni, gecerliPlanVar, tersTrendKapisi, cikisCogunlugu, karMerdiveniTabani, settleWithin, numOrNull, isUnconfirmedFlatOfiFlicker, buildSideComparisonEvidence, provenClockLead, levelEvidence, normalizeCommanderTakerFlow, reviewEvent, acceptPositionQuote, stopCostEvidence, filledEntryRisk, correctLessonRisk, createShadowAndRegretStore, GERI_CEKILME, geriCekilmeFiyati, geriCekilmeVaryantlari, ERKEN_IPTAL, erkenIptalGerekli, erkenIptalSonuc, JEV_POSITION_REVIEW, evaluateFastManageTrigger, jevPositionReviewDue, evaluateHybridRefereeDanger, compute1mFormationAndSweep, computeMmTrapAndConsensus, spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
   parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext, shortFramePacket, arenaReviewSignal,
   commanderChartNow, buildCommanderPlans, buildTop3ArenaPlans, computeTop3MaxSafeLeverage, top3FloorLeverage, TOP3_LEV_FLOOR, detectTop3DistributionRegime, evaluateTop3ArenaSignal, isVerifiedFreshArenaTrigger, scoreCommanderOpportunity, enrichCommanderGoxel,
   isEligibleSpartacusUniverseRow, scoreEarlyTop3Ignition, scoreInstantVolatility, detectPredatorCounterTrap, computeVolatilePulseKinematics, computeMicropriceSignal, computePositioningTrapMatrix, computeInstitutionalFootprint, computeThesisGuard, computeAdaptiveProfitGuard, evaluateSettlementAndRolloverRegime, createLiveTop3Feed, createShadowAndRegretStore,
