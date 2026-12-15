@@ -327,7 +327,7 @@ test('R313 kaynak bağlantıları: Office düğmesi + satır, sunucu izin listes
   assert.match(src, /kovalamaFreni: frenStatus\(\)/);
   assert.match(srv, /'kovalamaFreni'/);
   const os2 = fs.readFileSync(path.join(__dirname, '..', 'office-dashboard', 'office-server.js'), 'utf8');
-  assert.match(os2, /'gelecekCanli', 'kovalamaFreni'\]\) if \(typeof b\[k\] === 'boolean'\)/, 'Office sunucusu fren anahtarını çekirdeğe geçirir');
+  assert.match(os2, /'gelecekCanli', 'kovalamaFreni', 'roiAvci'\]\) if \(typeof b\[k\] === 'boolean'\)/, 'Office sunucusu fren anahtarını çekirdeğe geçirir');
   assert.match(off, /id="spBtnFren"/);
   assert.match(off, /KOVALAMA FRENİ/);
   assert.match(off, /spSave\(\{kovalamaFreni:/);

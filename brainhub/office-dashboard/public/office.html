@@ -3182,7 +3182,11 @@ function spTekCati(sp){
   // R2544.313 KOVALAMA FRENİ karnesi: taker kalanı P0'ın kötü tarafına dolmaz; kaçan sinyal P0'a dönerse girer. Kaçanların "kovalasaydık" sonucu PLAN stop/hedefiyle (canlı çıkış değil).
   const F=sp?.kovalamaFreni,bf=sp?.byFren||{},gf=k=>{const g=bf[k];return g&&g.n?`${esc(g.n)} işlem ${usd(g.netUsd)}`:'—';};
   const fl=F?`🛑 KOVALAMA FRENİ ${F.acik?'AÇIK':'KAPALI'} ${F.mod==='LIVE'?'CANLI':'TEST'} (en çok ${esc(F.bekleDk??5)} dk bekler): tavanla giriş ${esc(F.tavan??0)} (kısmi ${esc(F.tavanKismi??0)}) • kaçtı→bekledi ${esc(F.kayit??0)} • dönünce girdi ${esc(F.dolan??0)} • dönmedi ${esc(F.dolmadi??0)} • önce stopa gitti ${esc(F.stopOnce??0)} • engel ${esc(F.engel??0)}${(F.bekleyen||[]).length?' • BEKLEYEN: '+F.bekleyen.map(b=>`${esc(b.sym)} ${esc(b.side)} @${esc(b.p0)} (${esc(b.kalanSn)} sn)`).join(', '):''} • kaçanlar "kovalasaydık" (plan, canlı çıkış değil): ${esc(F.kacan?.cozulen??0)}/${esc(F.kacan?.n??0)} çözüldü, stop ${esc(F.kacan?.stop??0)} / hedef ${esc(F.kacan?.hedef??0)}, ${usd(F.kacan?.planUsd||0)} • gerçek (giriş→çıkış): tavan ${gf('FREN_TAVAN')} / kısmi ${gf('FREN_KISMI')} / bekleyip giren ${gf('FREN_BEKLEDI')} / fren öncesi ${gf('FREN_YOK')}`:'';
-  return `<div class="an-mut" style="margin:6px 0;padding:6px 9px;border-radius:8px;background:rgba(43,214,123,.05);border:1px solid rgba(43,214,123,.25)">${zl}<br>${sl}<br>${ll}${kl?'<br>'+kl:''}${gl?'<br>'+gl:''}${ml?'<br>'+ml:''}${fl?'<br>'+fl:''}</div>`;
+  // R2544.315 ROI AVCI: Top 6 durum makinesi + kademe karnesi (gerçek dolar, canlı çıkış)
+  const R=sp?.roiAvci,br=sp?.byRoi||{},gr=k=>{const g=br[k];return g&&g.n?`${esc(g.n)} işlem ${usd(g.netUsd)}`:'—';};
+  const DUR={GERILIM_YOK:'sakin',SUPURME_BEKLENIYOR:'gerildi',KANIT_BEKLENIYOR:'süpürdü, kanıt yok',GERI_YUTMA_BEKLENIYOR:'süpürdü, geri yutma bekliyor',AKIS_BEKLENIYOR:'geri yuttu, akış bekliyor',ATESLENDI:'ateşlendi',TETIK:'TETİK',VERI_YOK:'veri yok',BICAK_KILIDI:'bıçak kilidi'};
+  const rl=R?`🎯 ROI AVCI ${R.acik?'AÇIK':'KAPALI'}: ${(R.top6||[]).map(x=>`${esc(String(x.sym||'').replace(/USDT$/,''))} ${esc(DUR[x.durum]||x.durum||'—')}${x.side?' '+esc(x.side):''}`).join(' • ')||'Top 6 bekleniyor'} • tetik ${esc(R.tetik??0)} • kademe ${esc(R.kademe??0)} • atlanan kalkan ${esc(R.kalkanAtlandi??0)}${(R.acikLot||[]).length?` • AÇIK: ${(R.acikLot||[]).map(l=>`${esc(String(l.sym).replace(/USDT$/,''))} ${esc(l.side)} ${esc(l.L)}x K${esc(l.adim)} ROI %${esc(l.roiSimdi??'—')}`).join(', ')}`:''}<br>&nbsp;&nbsp;karne (gerçek): K0 stop ${gr('ROI_K0')} • K1 ${gr('ROI_K1')} • K2+ ${gr('ROI_K2')}`:'';
+  return `<div class="an-mut" style="margin:6px 0;padding:6px 9px;border-radius:8px;background:rgba(43,214,123,.05);border:1px solid rgba(43,214,123,.25)">${zl}<br>${sl}<br>${ll}${kl?'<br>'+kl:''}${gl?'<br>'+gl:''}${ml?'<br>'+ml:''}${fl?'<br>'+fl:''}${rl?'<br>'+rl:''}</div>`;
 }
 function renderSpartacus(s){
   const el=document.getElementById('spartacusHost'),badge=document.getElementById('spBadge');if(!el)return;
@@ -3248,6 +3252,7 @@ function renderSpartacus(s){
     `<button type="button" id="spBtnCm" class="${cfg.committeeEnabled?'on':''}">Kurul: ${cfg.committeeEnabled?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnMaker" class="${cfg.makerGiris!==false?'on':''}" title="R2544.311: önce yalnız-bekleyen emir (en çok 3 sn), kalan taker">Maker giriş: ${cfg.makerGiris!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnFren" class="${cfg.kovalamaFreni!==false?'on':''}" title="R2544.313: taker kalanı sinyal anındaki fiyatın kötü tarafına dolmaz; fiyat kaçarsa en çok 5 dk geri dönmesi beklenir">Kovalama freni: ${cfg.kovalamaFreni!==false?'AÇIK':'KAPALI'}</button>`+
+    `<button type="button" id="spBtnRoi" class="${cfg.roiAvci!==false?'on':''}" title="R2544.315 ROI AVCI: Top 6'da süpürme + geri yutma dönüşü; kaldıraç 10–20x (stop ROI ≤ %45), çıkış 3 kademeli ROI merdiveni. SPARTACUS'un TEST/CANLI moduyla çalışır.">ROI AVCI: ${cfg.roiAvci!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnGelecek" class="${cfg.gelecekCanli!==false?'on':''}" title="R2544.311: GELECEK JEV'e kanıt + LİDER (kapalı: 30 sonuç kuralı)">GELECEK: ${cfg.gelecekCanli!==false?'CANLI':'GÖLGE'}</button>`+
     `<label>Marj <input id="spMargin" type="number" min="1" max="100000" step="any" value="${esc(margin)}"> $</label>`+
     `<label>Kaldıraç <input id="spLev" type="number" min="1" max="50" step="1" value="${esc(lev)}">x</label>`+
@@ -3456,6 +3461,7 @@ function renderSpartacus(s){
   wire('spBtnCm',()=>spSave({committeeEnabled:!cfg.committeeEnabled}));
   wire('spBtnMaker',()=>spSave({makerGiris:cfg.makerGiris===false}));
   wire('spBtnFren',()=>spSave({kovalamaFreni:cfg.kovalamaFreni===false})); // R2544.313
+  wire('spBtnRoi',()=>spSave({roiAvci:cfg.roiAvci===false})); // R2544.315
   wire('spBtnGelecek',()=>spSave({gelecekCanli:cfg.gelecekCanli===false}));
   const nb=document.getElementById('spBar');
   if(nb)nb.oninput=()=>{nb.dataset.dirty='1';const sv=document.getElementById('spSave');if(sv){sv.classList.add('on');sv.textContent='Kaydet • değişti';}};

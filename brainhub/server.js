@@ -2292,8 +2292,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.314',
-  currentOfficeVersion:'2.5.264-R2544.314-JEV-Brain',
+  currentRelease:'R2544.315',
+  currentOfficeVersion:'2.5.265-R2544.315-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -2397,7 +2397,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&u.pathname==='/live/spartacus'){return send(res,200,spartacus.status());}
     if(req.method==='POST'&&u.pathname==='/live/spartacus'){
       let body;try{body=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
-      const allow=['enabled','test','live','longEnabled','shortEnabled','jevEnabled','commanderScan','committeeEnabled','marginQuote','leverage','maxPositions','entryMode','maxSpreadBps','liveLossLimitUsd','makerGiris','gelecekCanli','kovalamaFreni'];
+      const allow=['enabled','test','live','longEnabled','shortEnabled','jevEnabled','commanderScan','committeeEnabled','marginQuote','leverage','maxPositions','entryMode','maxSpreadBps','liveLossLimitUsd','makerGiris','gelecekCanli','kovalamaFreni','roiAvci'];
       const p=body&&typeof body==='object'?Object.fromEntries(Object.entries(body).filter(([k])=>allow.includes(k))):{};
       if(!Object.keys(p).length)return send(res,400,{ok:false,error:'spartacus patch required'});
       const bad=[];
@@ -2405,7 +2405,7 @@ const server=http.createServer(async(req,res)=>{
       if('leverage' in p&&!(Number.isInteger(Number(p.leverage))&&Number(p.leverage)>=1&&Number(p.leverage)<=50))bad.push('kaldıraç 1-50x');
       if('maxPositions' in p&&!(Number.isInteger(Number(p.maxPositions))&&Number(p.maxPositions)>=1&&Number(p.maxPositions)<=20))bad.push('en çok lot 1-20');
       if('entryMode' in p&&!['SMART_LIMIT','MARKET'].includes(String(p.entryMode)))bad.push('giriş tipi');
-      for(const k of ['makerGiris','gelecekCanli','kovalamaFreni'])if(k in p&&typeof p[k]!=='boolean')bad.push(k+' açık/kapalı'); // R2544.311 / R2544.313
+      for(const k of ['makerGiris','gelecekCanli','kovalamaFreni','roiAvci'])if(k in p&&typeof p[k]!=='boolean')bad.push(k+' açık/kapalı'); // R2544.311 / R2544.313 / R2544.315
       if('liveLossLimitUsd' in p&&!(Number(p.liveLossLimitUsd)>=5&&Number(p.liveLossLimitUsd)<=1000))bad.push('CANLI zarar sınırı 5-1000 $'); // R2544.284
       if(bad.length)return send(res,400,{ok:false,error:'SPARTACUS_INVALID: '+bad.join(', ')});
       if(p.live===true||p.test===true){const lg=licenseGuard.canOpenNewTrades();if(!lg.ok)return send(res,403,{ok:false,error:lg.reason,reasons:[lg.reason],license:licenseGuard.status()});}
@@ -3454,7 +3454,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.314';
+const RUNTIME_RELEASE='R2544.315';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

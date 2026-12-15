@@ -37,7 +37,7 @@ const lesson = (id, netUsd, minAgo, mode = 'LIVE') => ({ id, mode, sym: 'YUSDT',
   exitAt: new Date(T0 - minAgo * 60e3).toISOString(), fillsVerified: true, grossUsd: netUsd + 0.4, feeUsd: 0.4, netUsd, rMultiple: netUsd / 8, why: 'STOP' });
 
 test('R2544.284 sürüm ve tek zarar sınırı ayarı: varsayılan 30 $, 5-1000 $ arası; CANLI anahtarı açıldığı an sayım başlar, eski tetik silinir', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.314-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.315-SPARTACUS');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r284c-'));
   let c = readConfig(root); assert.equal(c.liveLossLimitUsd, 30); assert.equal(c.liveAt, null); assert.equal(c.lossHitAt, null);
   assert.equal(writeConfig(root, { liveLossLimitUsd: 2 }).liveLossLimitUsd, 5); assert.equal(writeConfig(root, { liveLossLimitUsd: 5000 }).liveLossLimitUsd, 1000);
@@ -90,7 +90,7 @@ test('R2544.284 SEPET ajanı: SPARTACUS durumunda AL/SAT adayı ve sıra görün
 
 test('R2544.284 bağlantılar: SEPET emir açmaz (sunucu 409), BTC bağlamı pakete girmez, zarar sınırı Office ten ayarlanır ve CANLI onayında yazılı', () => {
   const srv = read('server.js'), osrv = read('office-dashboard/office-server.js'), html = read('office-dashboard/public/office.html'), sp = read('spartacus.js'), jd = read('jev-decision.js');
-  assert.match(srv, /SEPET_SPARTACUS_AJANI/); assert.match(srv, /Promise\.resolve\(null\),/); assert.match(srv, /'liveLossLimitUsd','makerGiris','gelecekCanli','kovalamaFreni'\];/); // R2544.311 maker giriş + GELECEK canlı anahtarları, R2544.313 kovalama freni
+  assert.match(srv, /SEPET_SPARTACUS_AJANI/); assert.match(srv, /Promise\.resolve\(null\),/); assert.match(srv, /'liveLossLimitUsd','makerGiris','gelecekCanli','kovalamaFreni','roiAvci'\];/); // R2544.315 ROI AVCI anahtarı da // R2544.311 maker giriş + GELECEK canlı anahtarları, R2544.313 kovalama freni
   assert.match(osrv, /'maxSpreadBps', 'liveLossLimitUsd'\]/);
   assert.doesNotMatch(sp, /bench15Pp|benchmarkComparison\(/, 'SPARTACUS kapılarında BTC kıyası yok');
   assert.doesNotMatch(jd, /BTC is context, not an automatic direction veto/);
