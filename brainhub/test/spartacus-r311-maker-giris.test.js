@@ -8,40 +8,45 @@ const path = require('node:path');
 const { createSpartacus, writeConfig } = require('../spartacus');
 const { BinanceLiveTransport, PaperExchange, writeTradingMode } = require('../binance-live-transport');
 
-function fixture({ maker = 'full', taker = 'fill', limit = false, book = { bid: 99.99, ask: 100.01, bq: 100, aq: 100 }, side = 'LONG', cfg = {}, stopFailFirst = false, makerPostErr = null, freshBook = null, readsFail = false } = {}) {
+function fixture({ maker = 'full', taker = 'fill', limit = false, book = { bid: 99.99, ask: 100.01, bq: 100, aq: 100 }, side = 'LONG', cfg = {}, stopFailFirst = false, makerPostErr = null, freshBook = null, readsFail = false, takerErr = null, stopAckLost = false, closedAt = null, makerPostDelayMs = 0, rttMs = 0, bookMs = 0 } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r311-maker-'));
   const dataDir = path.join(root, 'data');
   const at = Date.parse('2026-12-15T10:20:00+03:00');
   const policy = writeConfig(root, { commanderScan: true, test: true, live: true, marginQuote: 20, leverage: 10, entryMode: limit ? 'SMART_LIMIT' : 'MARKET', ...cfg });
-  const cand = { sym: 'SOLUSDT', side, setup: 'JEV_COMMANDER_15M', px: 100, stopPct: 0.01, targetPct: 0.02, closedAt: at - 300001 };
-  let offset = 0, pos = 0, mk = null, resolved = false, disarmed = false, stopTry = 0, readsDown = readsFail, tk = null;
+  const cand = { sym: 'SOLUSDT', side, setup: 'JEV_COMMANDER_15M', px: 100, stopPct: 0.01, targetPct: 0.02, closedAt: closedAt ?? at - 300001 };
+  let offset = 0, pos = 0, mk = null, resolved = false, disarmed = false, stopTry = 0, readsDown = readsFail, tk = null, tkDone = null, stopCancels = 0;
   const calls = [], stops = [];
   const S = side === 'LONG' ? 1 : -1;
   const opts = {
     root, dataDir, clock: () => at + offset, autoTimers: false, armed: () => !disarmed,
-    ...(freshBook ? { fetchBook: async () => freshBook } : {}), testMode: () => false,
+    ...(freshBook ? { fetchBook: async () => { offset += bookMs; return freshBook; } } : {}), testMode: () => false,
     credentials: () => ({ apiKey: 'UYDURMA', apiSecret: 'UYDURMA' }),
-    bekle: async ms => { offset += ms; if (ms >= 800) await new Promise(r => setImmediate(r)); }, // taze defter yarışı: hızlı gelen defter kazanır
+    bekle: ms => new Promise(r => setImmediate(() => { offset += ms; r(); })), // saat beklemenin SONUNDA ilerler: yarışı hızlı gelen defter kazanır
     transport: {
       async _fetchJson(method, endpoint, { params = {}, validateSizing } = {}) {
         calls.push({ method, endpoint, params: { ...params }, at: offset });
+        const izinVar = validateSizing ? validateSizing().ok : true; // gerçek istemci izni gönderimden hemen önce sınar
+        if (rttMs) offset += rttMs; // istek gidiş-dönüş süresi
         if (endpoint === '/fapi/v1/exchangeInfo') return { symbols: [{ symbol: cand.sym, filters: [
           { filterType: 'LOT_SIZE', stepSize: '0.001', minQty: '0.001' }, { filterType: 'PRICE_FILTER', tickSize: '0.01' }, { filterType: 'MIN_NOTIONAL', notional: '5' }] }] };
         if (endpoint === '/fapi/v1/leverage') return { leverage: 10 };
         if (endpoint === '/fapi/v1/order' && method === 'POST') {
-          assert.equal(validateSizing().ok, true);
+          assert.equal(izinVar, true);
           if (params.timeInForce === 'GTX') {
             assert.match(params.newClientOrderId, /^SPK/);
+            if (makerPostDelayMs) offset += makerPostDelayMs;
             if (makerPostErr) throw makerPostErr;
             if (maker === 'reject') throw Object.assign(new Error('post only'), { requestSent: true, body: { code: -5022 } });
             mk = { symbol: cand.sym, clientOrderId: params.newClientOrderId, orderId: 901, status: 'NEW', executedQty: '0', avgPrice: '0', price: params.price, qty: Number(params.quantity) };
             return { ...mk };
           }
           const q = Number(params.quantity);
+          if (takerErr) throw takerErr;
           if (taker === 'lost') { tk = { symbol: cand.sym, clientOrderId: params.newClientOrderId, orderId: 902, status: 'EXPIRED', executedQty: '0', avgPrice: '0' }; throw Object.assign(new Error('cevap kayboldu'), { requestSent: true }); }
           if (taker === 'zero') return { symbol: cand.sym, clientOrderId: params.newClientOrderId, orderId: 902, status: 'EXPIRED', executedQty: '0', avgPrice: '0' };
           pos += S * q;
-          return { symbol: cand.sym, clientOrderId: params.newClientOrderId, orderId: 902, status: 'FILLED', executedQty: String(q), avgPrice: side === 'LONG' ? '100.01' : '99.99' };
+          tkDone = { symbol: cand.sym, clientOrderId: params.newClientOrderId, orderId: 902, status: 'FILLED', executedQty: String(q), avgPrice: side === 'LONG' ? '100.01' : '99.99' };
+          return { ...tkDone };
         }
         if (endpoint === '/fapi/v1/order' && method === 'GET') {
           if (/^SPK/.test(params.origClientOrderId)) {
@@ -52,6 +57,7 @@ function fixture({ maker = 'full', taker = 'fill', limit = false, book = { bid: 
             if (mk.status === 'NEW' && maker === 'partial') { mk.status = 'PARTIALLY_FILLED'; mk.executedQty = '1'; mk.avgPrice = mk.price; pos += S * 1; }
             return { ...mk };
           }
+          if (tkDone && params.origClientOrderId === tkDone.clientOrderId) return { ...tkDone }; // gerçek borsa dolmuş emri sorguda döndürür
           if (tk) { if (!resolved) throw new Error('ağ yok'); return { ...tk }; }
           throw Object.assign(new Error('yok'), { body: { code: -2013 } });
         }
@@ -61,6 +67,7 @@ function fixture({ maker = 'full', taker = 'fill', limit = false, book = { bid: 
           mk.status = 'CANCELED'; return { ...mk };
         }
         if (endpoint === '/fapi/v1/algoOrder' && method === 'GET') {
+          if (stopAckLost && !resolved) throw new Error('ağ yok');
           if (!stops.length) throw Object.assign(new Error('yok'), { body: { code: -2013 } });
           const s = stops[stops.length - 1];
           return { symbol: cand.sym, clientAlgoId: s?.clientAlgoId, algoId: 71, algoStatus: 'NEW', side: side === 'LONG' ? 'SELL' : 'BUY', positionSide: 'BOTH', orderType: 'STOP_MARKET', quantity: String(s?.quantity), triggerPrice: String(s?.triggerPrice), reduceOnly: true };
@@ -68,13 +75,14 @@ function fixture({ maker = 'full', taker = 'fill', limit = false, book = { bid: 
         if (endpoint === '/fapi/v3/positionRisk') return pos ? [{ symbol: cand.sym, positionSide: 'BOTH', positionAmt: String(Number(pos.toPrecision(12))) }] : [];
         return {};
       },
-      async placeRunnerStop(stop) { stopTry++; if (stopFailFirst && stopTry === 1) return { ok: false, requestSent: true, reason: 'LOST_STOP_ACK' }; stops.push({ ...stop }); return { ok: true, algoId: 71 }; }
+      async cancelAlgoOrder() { stopCancels++; return { ok: true }; },
+      async placeRunnerStop(stop) { stopTry++; if (stopAckLost && stopTry === 1) { stops.push({ ...stop }); return { ok: false, requestSent: true, reason: 'TIMEOUT' }; } if (stopFailFirst && stopTry === 1) return { ok: false, requestSent: true, reason: 'LOST_STOP_ACK' }; stops.push({ ...stop }); return { ok: true, algoId: 71 }; }
     }
   };
   const open = sp => sp.openLot({ cand, book, signalClosedAt: cand.closedAt, entryStyle: limit ? 'SMART_LIMIT' : 'MARKET_NOW', leverageWant: 10, commanderPermit: { mode: 'LIVE', policy } });
   const lotFile = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'spartacus', 'spartacus-open.json'), 'utf8'));
   const lotRow = () => { const j = lotFile(); const rows = Array.isArray(j) ? j : (j.lots || Object.values(j)); return rows.find(r => r && r.sym === cand.sym); };
-  return { opts, open, calls, stops, lotRow, elapsed: () => offset, advance: ms => { offset += ms; }, resolve: () => { resolved = true; readsDown = false; }, setMaker: m => { maker = m; }, pos: () => pos, setPos: v => { pos = v; }, root, dataDir, stopTry: () => stopTry };
+  return { opts, open, calls, stops, lotRow, elapsed: () => offset, advance: ms => { offset += ms; }, stopCancels: () => stopCancels, resolve: () => { resolved = true; readsDown = false; }, setMaker: m => { maker = m; }, pos: () => pos, setPos: v => { pos = v; }, root, dataDir, stopTry: () => stopTry };
 }
 const posts = f => f.calls.filter(c => c.method === 'POST' && c.endpoint === '/fapi/v1/order');
 
@@ -406,4 +414,149 @@ test('R311 bulgu 5/15: anahtarlar Office ve çekirdekten kapanır, GELECEK kapat
   const html = fs.readFileSync(path.join(__dirname, '..', 'office-dashboard', 'public', 'office.html'), 'utf8');
   assert.ok(html.includes("wire('spBtnMaker',()=>spSave({makerGiris:cfg.makerGiris===false}))"));
   assert.ok(html.includes("wire('spBtnGelecek',()=>spSave({gelecekCanli:cfg.gelecekCanli===false}))"));
+});
+
+// ---- R2544.312: ikinci gözden geçirme + canlıda görülen sinyal kaybı ----
+const st312 = sp => sp.status().spartacus?.makerGiris || sp.status().makerGiris;
+
+test('R312 bulgu 1: maker kısmi + taker 4xx reddi (-4131, -2010, -1021, 429/-1003) → dolan kısım stopsuz beklemez, lot hemen stoplu', async () => {
+  for (const [http, code] of [[400, -4131], [400, -2010], [400, -1021], [429, -1003]]) {
+    const f = fixture({ maker: 'partial', takerErr: Object.assign(new Error('BINANCE_HTTP_' + http), { status: http, requestSent: true, body: { code } }) });
+    const sp = createSpartacus(f.opts);
+    const r = await f.open(sp);
+    assert.equal(r.ok, true, code + ' ' + JSON.stringify(r));
+    assert.equal(f.stops.length, 1, code + ': stop aynı çağrıda kondu');
+    assert.equal(f.stops[0].quantity, 1, code + ': stop dolan maker miktarına');
+    assert.equal(f.lotRow().makerGiris.tek, true);
+    assert.equal(sp.status().commanderPending.length, 0);
+  }
+});
+
+test('R312: yalnız taker 4xx reddi kesin red (bekleyen kayıt kalmaz); 5xx belirsiz kalır', async () => {
+  const f = fixture({ maker: 'none', takerErr: Object.assign(new Error('BINANCE_HTTP_400'), { status: 400, requestSent: true, body: { code: -2010 } }) });
+  const sp = createSpartacus(f.opts);
+  const r = await f.open(sp);
+  assert.equal(r.reason, 'SPARTACUS_ENTRY_REJECTED');
+  assert.equal(sp.status().commanderPending.length, 0);
+  assert.equal(f.stops.length, 0);
+  const g = fixture({ maker: 'none', takerErr: Object.assign(new Error('BINANCE_HTTP_503'), { status: 503, requestSent: true }) });
+  const sg = createSpartacus(g.opts);
+  const rg = await g.open(sg);
+  assert.equal(rg.reason, 'SPARTACUS_COMMANDER_ENTRY_PENDING', '5xx: emir oluşmuş olabilir, kurtarmaya kalır');
+});
+
+test('R312 tur-3 bulgu 1: yalnız-maker lotun stop onayı kayboldu, kullanıcı elle kapattı → işlem deftere girer, borsadaki stop iptal edilir (yetim stop yok)', async () => {
+  const f = fixture({ maker: 'full', stopAckLost: true });
+  const sp = createSpartacus(f.opts);
+  const r = await f.open(sp);
+  assert.equal(r.reason, 'SPARTACUS_COMMANDER_STOP_PENDING', JSON.stringify(r));
+  f.setPos(0); f.resolve();
+  const re = createSpartacus(f.opts);
+  for (let i = 0; i < 6 && (re.status().commanderPending.length || re.status().open.length); i++) { await re.manageTick(); f.advance(5000); }
+  assert.equal(re.status().commanderPending.length, 0, 'kurtarma takılmadı');
+  assert.equal(re.status().open.length, 0, 'lot dış kapanışla kapandı');
+  assert.ok(f.stopCancels() >= 1, 'borsadaki stop iptal edildi');
+});
+
+test('R312 (birleşik, R311 öncesi davranış): maker kısmi + taker, stop onayı kayboldu, kullanıcı kapattı → lot yok, kayıt kapanır', async () => {
+  const f = fixture({ maker: 'partial', stopAckLost: true });
+  const sp = createSpartacus(f.opts);
+  const r = await f.open(sp);
+  assert.equal(r.reason, 'SPARTACUS_COMMANDER_STOP_PENDING', JSON.stringify(r));
+  f.setPos(0); f.resolve();
+  const re = createSpartacus(f.opts);
+  await re.manageTick();
+  assert.equal(re.status().open.length, 0);
+  assert.equal(re.status().commanderPending.length, 0);
+});
+
+test('R312 bulgu 2 (karşı sınama): stop onayı kayboldu ama pozisyon duruyor → lot stoplu açılır', async () => {
+  const f = fixture({ maker: 'full', stopAckLost: true });
+  const sp = createSpartacus(f.opts);
+  await f.open(sp);
+  f.resolve();
+  const re = createSpartacus(f.opts);
+  await re.manageTick();
+  assert.equal(re.status().open.length, 1, 'pozisyon varken lot korunur');
+  assert.equal(re.status().commanderPending.length, 0);
+});
+
+test('R312 canlı bulgu: sinyal mumunun kapanmasına kalan süre yetmezse (varsayılan gecikmede < 2,7 sn) maker denenmez, taker hemen girer (sinyal kaybolmaz)', async () => {
+  const f = fixture({ maker: 'none' });
+  f.advance(600000 - 1800); // sinyal mumu 10:30'da kapanır; şimdi 10:29:58,2
+  const sp = createSpartacus(f.opts);
+  const r = await f.open(sp);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const p = posts(f);
+  assert.equal(p.length, 1);
+  assert.equal(p[0].params.type, 'MARKET');
+  assert.equal(st312(sp).atlandi, 1);
+  assert.equal(st312(sp).deneme, 0);
+});
+
+test('R312 canlı bulgu: mum kapanışına 3 sn kala bekleme kısalır, taker mum kapanmadan girer', async () => {
+  const f = fixture({ maker: 'none' });
+  f.advance(600000 - 3000); // şimdi 10:29:57
+  const sp = createSpartacus(f.opts);
+  const r = await f.open(sp);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const del = f.calls.find(c => c.method === 'DELETE');
+  assert.ok(del && del.at - 597000 <= 1800, 'iptal kısaltılmış sürede: ' + (del && del.at - 597000));
+  const p = posts(f);
+  assert.equal(p.length, 2);
+  assert.ok(p[1].at < 600000, 'taker mum kapanmadan: ' + (p[1].at - 597000));
+});
+
+test('R312 bulgu 3: borsa yavaşken iptal döngüsü süre sınırını aşmaz; netleşmezse taker gitmez', async () => {
+  const f = fixture({ maker: 'unknown' });
+  const sp = createSpartacus(f.opts);
+  const r = await f.open(sp);
+  assert.equal(r.reason, 'SPARTACUS_MAKER_STATE_UNKNOWN');
+  assert.equal(posts(f).length, 1, 'taker yok');
+  const iptal = f.calls.filter(c => c.method === 'DELETE');
+  assert.ok(iptal.length >= 1 && iptal.length <= 3);
+});
+
+test('R312 bulgu 4: yavaş red (istek 1,2 sn sonra gönderilemedi) → taze defter + kayma kapısı, kaçan fiyat kovalanmaz', async () => {
+  const f = fixture({ maker: 'none', makerPostDelayMs: 1200, makerPostErr: Object.assign(new Error('oran sınırı'), { requestSent: false }), freshBook: { bid: 100.6, ask: 100.62, bq: 100, aq: 100 } });
+  const sp = createSpartacus(f.opts);
+  const r = await f.open(sp);
+  assert.equal(r.reason, 'SPARTACUS_PRICE_DRIFT_STALE', JSON.stringify(r));
+  assert.equal(posts(f).length, 1, 'yalnız GTX denemesi; taker gitmedi');
+  assert.equal(st312(sp).red, 1);
+});
+
+test('R312 bulgu 7: makerGiris anahtarını değiştirmek uçuştaki girişi POLICY_CHANGED ile düşürmez', async () => {
+  const f = fixture({ maker: 'full' });
+  writeConfig(f.root, { makerGiris: false });
+  const sp = createSpartacus(f.opts);
+  const r = await f.open(sp);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const p = posts(f);
+  assert.equal(p.length, 1);
+  assert.equal(p[0].params.type, 'MARKET', 'anahtar kapalı → doğrudan taker');
+});
+
+test('R312 tur-3 bulgu 2: gerçek gecikmede (istek 250–400 ms, defter 300–600 ms) mum sonuna 2–6 sn kala gelen sinyal kaybolmaz', async () => {
+  const kayip = [];
+  for (const [rttMs, bookMs] of [[250, 600], [400, 300], [400, 600]]) {
+    for (let kalan = 2000; kalan <= 6000; kalan += 250) {
+      const f = fixture({ maker: 'none', rttMs, bookMs, freshBook: { bid: 99.99, ask: 100.01, bq: 100, aq: 100 } });
+      f.advance(600000 - kalan);
+      const sp = createSpartacus(f.opts);
+      const r = await f.open(sp);
+      const tk = posts(f).find(c => c.params.timeInForce !== 'GTX');
+      if (!r.ok || !tk || tk.at + rttMs / 2 >= 600000) kayip.push({ rttMs, bookMs, kalan, r: r.reason || r.ok, tk: tk && tk.at - 600000 });
+    }
+  }
+  assert.deepEqual(kayip, [], 'kaybolan sinyal: ' + JSON.stringify(kayip.slice(0, 5)));
+});
+
+test('R312 tur-3 bulgu 3: yavaş borsada iptal döngüsü sınırı iptalin başladığı andan sayılır; netleşmezse taker gitmez', async () => {
+  const f = fixture({ maker: 'unknown', rttMs: 1000, makerPostDelayMs: 5000 }); // GTX isteği oran sınırında 5 sn bekledi
+  const sp = createSpartacus(f.opts);
+  const r = await f.open(sp);
+  assert.equal(r.reason, 'SPARTACUS_MAKER_STATE_UNKNOWN');
+  assert.equal(posts(f).length, 1, 'taker yok');
+  assert.equal(f.calls.filter(c => c.method === 'DELETE').length, 2, 'ilk iptal + sınır dolmadan ikinci iptal; üçüncüsü sınırı aşacağı için yok');
 });
