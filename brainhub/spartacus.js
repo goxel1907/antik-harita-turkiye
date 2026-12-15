@@ -16,10 +16,11 @@ const preMoveLib = require('./premove');
 const {recordManagementExecution}=require('./spartacus-management-audit');
 const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider');
-const roiAvciLib = require('./roi-avci'); // R2544.315 ROI AVCI ajanı
+const roiAvciLib = require('./roi-avci'); // R2544.316 ROI AVCI ajanı
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
+const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.315-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.316-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -2094,7 +2095,7 @@ function buildRoiAvciPlan({ sym, book, cfg, arenaSignal, closedAt, blocked = {} 
   if (!roi || (side !== 'LONG' && side !== 'SHORT')) return [];
   if (long ? !cfg?.longEnabled : !cfg?.shortEnabled) { blocked[side] = 'OFFICE_DIRECTION_DISABLED'; return []; }
   const px = long ? finite(book?.ask) : finite(book?.bid);
-  const rp = roiAvciLib.planHesapla({ side, px, ignePx: roi.ignePx, a60: roi.a60, sigma5: roi.sigma5, cift: roi.cift });
+  const rp = roiAvciLib.planHesapla({ side, px, ignePx: roi.ignePx, a60: roi.a60, sigma5: roi.sigma5, atr1: roi.atr1, cift: roi.cift });
   if (!rp.ok) { blocked[side] = 'ROI_' + rp.neden; return []; }
   const k3 = rp.kademeler[2];
   return [{
@@ -2102,8 +2103,9 @@ function buildRoiAvciPlan({ sym, book, cfg, arenaSignal, closedAt, blocked = {} 
     ownerTF: '1m', stopBasis: 'ROI_IGNE_YAPISAL', closedAt, safeLev: rp.L,
     px, stopPct: rp.ds, stopPx: rp.stopPx, targetPct: k3.m, targetPx: k3.px,
     feeR: r4(0.0012 / rp.ds), nextLiqPx: null, nextLiqR: null,
-    roiAvci: { surum: rp.surum, L: rp.L, ds: rp.ds, Rs: rp.Rs, Rt: rp.Rt, cift: rp.cift, ignePx: roi.ignePx, seviye: roi.seviye, a60: roi.a60,
-      kademeler: rp.kademeler.map(k => ({ adim: k.adim, roi: k.roi, m: k.m, pay: k.pay })), enUzunMs: rp.enUzunMs },
+    roiAvci: { surum: rp.surum, sweepId: roi.sweepId || null, L: rp.L, ds: rp.ds, Rs: rp.Rs, Rt: rp.Rt, cift: rp.cift, ignePx: roi.ignePx, seviye: roi.seviye, a60: roi.a60,
+      supurmeSuresiSn: roi.supurmeSuresiSn ?? null, akisIslemSayisi: roi.akisIslemSayisi ?? null, golge: rp.golge || null, reaksiyon: roi.reaksiyon || null,
+      kademeler: rp.kademeler.map(k => ({ adim: k.adim, roi: k.roi, m: k.m, pay: k.pay, px: k.px })), enUzunMs: rp.enUzunMs },
     entryReasonTr: 'ROI AVCI • ' + rp.ozetTr
   }];
 }
@@ -3652,7 +3654,7 @@ function spartacusPartialEvidence(lot, entryRows, exitRows, observedAt) {
 function createSpartacus({
   root, dataDir = null, transport = null, credentials = () => null, credentialsReady = c => !!c,
   armed = () => false, testMode = () => true, topUp = async () => {}, symbolBusy = () => false,
-  fetchFrames = null, fetchBook = null, fetchServerTime = null, fetchUniverse = null, liveTop3Of = null, goxelCheck = null,
+  fetchFrames = null, fetchBook = null, radarStreamHealth = null, fetchServerTime = null, fetchUniverse = null, liveTop3Of = null, goxelCheck = null,
   microstructureOf = null, liquidationsOf = null, derivativesOf = null, warmSymbol = null, streamSnapshotOf = null, committeeVote = null, committeeManageVote = null, committeeStatus = null,
   jevEntry = null, jevCommander = null, commanderMarket = null, commanderResearch = null, commanderTradeFlow = null,
   commanderEntryAllowed = () => true,
@@ -3815,8 +3817,12 @@ function createSpartacus({
   let pendingUnreadable = false;
   let commanderCursor = 0;
   let knowledge = loadCleanKnowledge(dataDir);
-  const roiAvciState = new Map(); // R2544.315 ROI AVCI sembol başına süpürme durumu
+  const roiAvciState = new Map(); // R2544.316 ROI AVCI sembol başına süpürme durumu
   const roiKareOnbellek = new Map(); // R2544.315 ROI mum önbelleği (sembol → { at, frames })
+  const roiCalisan = new Set(); // R2544.316 lot başına kademe yürütme kilidi (yarış önleme)
+  const roiHuni = { benzersizAday: 0, veriReddi: 0, bboKurtarilan: 0, jevGiden: 0, acilanLot: 0 };
+  const bboInflight = new Map(), bboLastAt = new Map();
+  let lastArenaLoopProbeAt = 0;
   const top3ArenaState = { roiAvci: [], activeTop3: [], lastTriggerBySym: new Map(), triggersFired: 0, jevDispatches: 0, dryPlanSkips: 0, lastTickAt: null, leaderboardSource: null, leaderboardAgeMs: null };
   const telemetry = {
     startedAt: clock(), scans: 0, lastScanAt: null, lastUniverseCount: 0, setupsFound: 0,
@@ -3825,8 +3831,65 @@ function createSpartacus({
     evGate: { evOnly: 0, confidenceOnly: 0, both: 0, passed: 0 },
     jevEntryCalls: 0, jevManageCalls: 0, commanderPreflightBlocks: 0, noSetup15m: 0, barrierLocks: 0, candleEndSkips: 0, institutionalBlocks: 0,
     top3Triggers: 0, top3Entries: 0, top3SlotReserves: 0, runnerCarries: 0, fakeMoveShields: 0, markLagShields: 0,
-    chopCooldownSkips: 0, top3EskiKilitGirisleri: 0, erkenIptal: 0, stopMoveMarkClamps: 0, stopImmediateCloses: 0, weakTightenSkips: 0, entryShieldBlocks: 0, unbackedExecExitBlocks: 0
+    chopCooldownSkips: 0, top3EskiKilitGirisleri: 0, erkenIptal: 0, stopMoveMarkClamps: 0, stopImmediateCloses: 0, weakTightenSkips: 0, entryShieldBlocks: 0, unbackedExecExitBlocks: 0,
+    bboFallbackSavedCount: 0, bboFallbackTries: 0, bboFallbackRejects: 0, eventLoopLagMs: 0, eventLoopLagMaxMs: 0
   };
+  // R2544.316: BBO yedek doğrulaması — yalnız taze (<=1 sn), RTT<=500 ms, bid<ask ve pozitif derinlikli @bookTicker kabul edilir; lastPrice ASLA kullanılmaz.
+  function bboDogrula(q, now, eventLagMs = null) {
+    if (!q || !isNum(q.bid) || !isNum(q.ask) || !(q.bid > 0 && q.ask > q.bid)) return null;
+    const bq = finite(q.bq ?? q.bidQty), aq = finite(q.aq ?? q.askQty);
+    if (!(bq > 0 && aq > 0)) return null;
+    if (isNum(q.rttMs) && q.rttMs > BBO_YEDEK.maxRttMs) return null;
+    const hasRecv = isNum(q.receivedAt), hasEx = isNum(q.exchangeAt);
+    if (!hasRecv && !hasEx) return null;
+    let ageMs = null;
+    if (hasRecv) {
+      const recvAge = now - q.receivedAt;
+      if (recvAge < -50 || recvAge > BBO_YEDEK.maxAgeMs) return null;
+      ageMs = Math.max(0, recvAge);
+    }
+    if (hasEx) {
+      if (isNum(eventLagMs)) {
+        const exAge = (now - eventLagMs) - q.exchangeAt;
+        if (exAge < -250 || exAge > BBO_YEDEK.maxAgeMs) return null;
+        ageMs = ageMs === null ? Math.max(0, exAge) : Math.max(ageMs, Math.max(0, exAge));
+      } else if (hasRecv) {
+        if (q.receivedAt - q.exchangeAt > 3000 || q.exchangeAt - q.receivedAt > 2000) return null;
+      } else {
+        const rawExAge = now - q.exchangeAt;
+        if (rawExAge < -250 || rawExAge > BBO_YEDEK.maxAgeMs) return null;
+        ageMs = Math.max(0, rawExAge);
+      }
+    }
+    return { quote: { ...q, bq, aq, receivedAt: hasRecv ? q.receivedAt : now }, ageMs: ageMs ?? 0 };
+  }
+  async function bboKurtar(sym, now, eventLagMs = null, hazirQuote = null) {
+    const hazir = bboDogrula(hazirQuote, now, eventLagMs);
+    if (hazir) return { ok: true, ...hazir, source: 'BBO_LIVE_FRESH' };
+    if (typeof fetchBook !== 'function' || !sym) return null;
+    let task = bboInflight.get(sym);
+    if (!task) {
+      if (bboInflight.size >= BBO_YEDEK.maxConcurrent || now - (bboLastAt.get(sym) || -Infinity) < BBO_YEDEK.cooldownMs) return null;
+      bboLastAt.set(sym, now);
+      telemetry.bboFallbackTries = (telemetry.bboFallbackTries || 0) + 1;
+      const reqAt = clock();
+      task = Promise.resolve().then(() => fetchBook(sym, { fresh: true, bboFallback: true })).then(q => {
+        const recvAt = clock();
+        if (!q || typeof q !== 'object') return null;
+        return { ...q, rttMs: isNum(q.rttMs) ? q.rttMs : Math.max(0, recvAt - reqAt), receivedAt: isNum(q.receivedAt) ? q.receivedAt : recvAt };
+      }).catch(() => null).finally(() => bboInflight.delete(sym));
+      bboInflight.set(sym, task);
+    }
+    const raw = await task;
+    const v = bboDogrula(raw, clock(), eventLagMs);
+    if (!v) { telemetry.bboFallbackRejects = (telemetry.bboFallbackRejects || 0) + 1; return null; }
+    return { ok: true, ...v, source: 'BBO_REST_FALLBACK' };
+  }
+  function sonStopAtOf(sym, side = null) {
+    const m = modeNow(), nowMs = clock();
+    const arr = (stopHistoryBySym.get(sym) || []).filter(x => (!x.mode || x.mode === m) && (!side || x.side === side) && nowMs >= x.at);
+    return arr.length ? arr[arr.length - 1].at : null;
+  }
   // Each awaited dependency owns its correlation id. Parallel symbols cannot overwrite a shared stage.
   const operationActive=new Map(),operationFailures=new Map(),tracedErrors=new WeakMap();
   let lastOperationFailure=null,operationAuditErrors=0;
@@ -4626,10 +4689,20 @@ function createSpartacus({
       makerKaydet();
     } catch {}
     const commSum = committee ? committeeSupportForSide(committee, cand.side).summary : null;
+    // R2544.316: gerçek dolum fiyatı (ep) ve gerçekleşen kaldıraç (lev) ile ROI merdivenini yeniden ölçekle + iki fazlı tetik mührünü kapat.
+    const roiDolum = cand.roiAvci && Array.isArray(cand.roiAvci.kademeler)
+      ? { ...roiAvciLib.dolumdanYenidenHesapla(cand.roiAvci, { side: cand.side, entryPx: ep, lev, stopPx }), adim: 0, kilitStopPct: null, kademeDolum: {}, log: [] }
+      : null;
+    if (roiDolum) {
+      roiAvciLib.tetikMuhurle(roiAvciState.get(cand.sym), 'LOT_ACILDI', clock());
+      roiHuni.acilanLot = (roiHuni.acilanLot || 0) + 1;
+    }
+    const roiTargetPx = roiDolum?.kademeler?.[2]?.px > 0 ? tickPx(roiDolum.kademeler[2].px, f.tickSize, L ? 'up' : 'down') : null;
+    const finalTargetPx = roiTargetPx !== null ? roiTargetPx : (absTarget !== null ? tickPx(absTarget, f.tickSize, L ? 'up' : 'down') : tickPx(L ? ep * (1 + cand.targetPct) : ep * (1 - cand.targetPct), f.tickSize, L ? 'up' : 'down'));
     const lot = {
       id, sym: cand.sym, side: cand.side, setup: cand.setup, lane: cand.lane || 'STANDARD', top3Arena: cand.lane === 'TOP3_ARENA' || cand.top3Arena === true, mode, qty: executed, origQty: executed,
       stopBasis: cand.stopBasis || null, top3Agent: cand.top3Agent || null, top3Trigger: cand.top3Trigger || null, eskiKilit: cand.eskiKilit || null, geriCekilme: cand.geriCekilme || null,
-      ...(cand.roiAvci && Array.isArray(cand.roiAvci.kademeler) ? { roiAvci: { ...cand.roiAvci, adim: 0, log: [] } } : {}), // R2544.315 ROI merdiveni (kademe durumu lot dosyasında kalır)
+      ...(roiDolum ? { roiAvci: roiDolum } : {}),
       entryOrderId:entry?.orderId==null?null:String(entry.orderId),
       entryOrderIds: mkEk && mkEk.orderId != null ? [String(mkEk.orderId), ...(entry?.orderId == null ? [] : [String(entry.orderId)])] : null, // R2544.311
       makerGiris: mkGir ? { surum: MAKER_GIRIS.surum, oran: r4((pending.makerOnly ? executed : (finite(mkGir.executedQty) || 0)) / executed), fiyat: mkGir.price,
@@ -4637,7 +4710,7 @@ function createSpartacus({
       kovalamaFreni: pending?.fren ? { surum: FREN.surum, p0: pending.fren.p0, tavan: pending.fren.tavan, planQty: pending.fren.planQty, oran: r4(executed / pending.fren.planQty), // R2544.313
         bekledi: cand.fren && typeof cand.fren === 'object' ? { ilkP0: finite(cand.fren.p0), beklemeSn: Math.max(0, Math.round((clock() - (finite(cand.fren.at) ?? clock())) / 1000)), tekrar: finite(cand.fren.tekrar) ?? 0 } : null } : null,
       entryPrice: ep, signalPx: refPx, scanPx: cand.px, driftBps: driftBps ?? null, slippageBps, spreadBps: liqOk.spreadBps,
-      stopPx, initialStopPx: stopPx, targetPx: absTarget !== null ? tickPx(absTarget, f.tickSize, L ? 'up' : 'down') : tickPx(L ? ep * (1 + cand.targetPct) : ep * (1 - cand.targetPct), f.tickSize, L ? 'up' : 'down'),
+      stopPx, initialStopPx: stopPx, targetPx: finalTargetPx,
       nextLiqPx: cand.nextLiqPx ?? null, nextLiqR: cand.nextLiqR ?? null,
       entryReasonTr: cand.entryReasonTr || null, entryContext:cand.entryContext??null,
       p1R: evInfo?.p1R ?? finite(jev?.p1R), evR: evInfo?.evR ?? null, jevConf: evInfo?.confidence ?? finite(jev?.confidence),
@@ -4645,7 +4718,7 @@ function createSpartacus({
       oiDelta5m: derivatives?.oi?.delta5mPct ?? null, fundingPct: derivatives?.funding?.ratePct ?? null,
       ...(pending ? {entryClientOrderId:pending.clientOrderId,jevTraceId:jev?.entryTrace?.requestId??null} : {}),
       stopAlgoId: stop.ok ? stop.algoId : null, tickSize: f.tickSize, lotStep: f.lotStep, minQty: f.minQty,
-      hedge: hm, leverage: lev, marginQuote: marginQuote, plannedSlPct:cand.stopPct, slPct: slPctEff, tpPct: absTarget !== null ? Math.abs(absTarget - ep) / ep : cand.targetPct,
+      hedge: hm, leverage: lev, marginQuote: marginQuote, plannedSlPct:cand.stopPct, slPct: slPctEff, tpPct: finalTargetPx > 0 ? Math.abs(finalTargetPx - ep) / ep : cand.targetPct,
       fillType, openedAt: clock(), bestPx: ep, bestPct: 0, worstPct: 0, curPx: ep, curPct: 0,
       stopPhase: 'KORUMA', stopMoves: 0, partialDone: false, lastMoveAt: 0,
       stopHistory: [], jevManageLog: [],
@@ -4976,59 +5049,127 @@ function createSpartacus({
       quantityVerified:partialOrder.status==='FILLED'&&finite(partialOrder.executedQty)===partQty,remQty,order:partialOrder,stopUpdate };
   }
 
-  // R2544.315 ROI AVCI merdiveni: K1 (%25) → stop +%4 ROI; K2 (%45) → stop K1 fiyatına; K3 (%30) hedefte ya da iz süren stopta kapanır.
-  // Kademe emirleri mevcut kısmi kâr yolu gibi MARKET reduceOnly; stop her kademede kalan miktarla yeniden konur (MARK fiyatı).
+  // R2544.316 ROI AVCI merdiveni: lot başına yürütme kilidi, kilitStopPct kalıcı stop tekrarı, belirsiz executedQty=0 koruması ve kademeDolum kısmi tamamlama.
   async function roiYonet(l) {
     if (!l || l.status !== 'OPEN' || !l.roiAvci || !currentPositionPrice(l, clock())) return null;
-    const now = clock(), r = l.roiAvci, karar = roiAvciLib.yonetimKarari(l, now);
-    if (!karar) return null;
-    const L = l.side === 'LONG', d = L ? 1 : -1, step = l.lotStep || 0.001, ep = l.entryPrice;
-    if (karar.tip === 'KAPAT') { const cr = await closeLot(l, karar.neden); return { ...karar, sonuc: cr }; }
-    if (karar.tip === 'KADEME') {
-      if (r.bekleyenAdim === karar.adim && now - (r.bekleyenAt || 0) < 3000) return null; // aynı kademe emri 3 sn içinde tekrar gönderilmez
-      // Merdiven Binance adımına bölünür: 3 parça (%25/%45/%30) → 2 parça (%40/%60: K2 kalanı kapatır) → 1 parça (K1 yalnız stopu kilitler, K2 kapatır).
-      const parca = roiAvciLib.merdivenMiktarlari(finite(l.origQty) || l.qty, step, l.minQty || step);
-      if (karar.adim === 2 && parca.length < 3) { const cr = await closeLot(l, 'ROI_HEDEF'); return { ...karar, tamKapandi: true, sonuc: cr }; }
-      const q = karar.adim === 1 ? (parca.length >= 2 ? parca[0] : 0) : parca[1];
-      const kalan = floorStep(l.qty - (q || 0), step);
-      if (!(kalan > 0) || kalan < (l.minQty || 0)) { const cr = await closeLot(l, 'ROI_HEDEF'); return { ...karar, tamKapandi: true, sonuc: cr }; }
-      let emir = null;
-      if (q > 0 && q >= (l.minQty || 0)) {
-        r.bekleyenAdim = karar.adim; r.bekleyenAt = now;
-        const cid = 'SPR' + karar.adim + l.id;
-        try {
-          const ack = await call('POST', '/fapi/v1/order', {
-            symbol: l.sym, side: L ? 'SELL' : 'BUY', positionSide: l.hedge ? l.side : 'BOTH',
-            type: 'MARKET', quantity: String(q), ...(l.hedge ? {} : { reduceOnly: 'true' }),
-            newClientOrderId: cid, newOrderRespType: 'RESULT'
-          });
-          emir = { orderId: ack?.orderId ?? null, status: ack?.status ?? null, executedQty: finite(ack?.executedQty), avgPrice: finite(ack?.avgPrice) };
-        } catch (e) {
-          // Cevap kaybolduysa (zaman aşımı) emir borsada dolmuş olabilir; aynı kimlikle yeniden gönderim reddedilir. Önce kimlikle sorgula.
-          const qr = await checkedOrderQuery('/fapi/v1/order', { symbol: l.sym, origClientOrderId: cid }, credentials()).catch(() => ({ row: null }));
-          const row = qr?.row, ex = finite(row?.executedQty);
-          if (!(row && ex > 0 && ['FILLED', 'PARTIALLY_FILLED', 'EXPIRED', 'CANCELED'].includes(row.status))) {
-            r.hata = String(e?.message || e).slice(0, 100); saveOpen(); return { ok: false, reason: r.hata };
-          }
-          emir = { orderId: row.orderId ?? null, status: row.status, executedQty: ex, avgPrice: finite(row.avgPrice), kurtarildi: true };
+    if (roiCalisan.has(l.id)) return null;
+    roiCalisan.add(l.id);
+    try {
+      const now = clock(), r = l.roiAvci;
+      const L = l.side === 'LONG', d = L ? 1 : -1, step = l.lotStep || 0.001, minQ = l.minQty || step, ep = l.entryPrice;
+      // 1) Önceki kademede dolum olup stop taşıması başarısız kaldıysa, yeni kademe beklemeden kilitli stopu yeniden dene.
+      if (isNum(r.kilitStopPct)) {
+        const kilitWant = ep * (1 + d * r.kilitStopPct), tol = Math.max(1e-8, (l.tickSize || 1e-6) * 1.1);
+        const kilitEksik = L ? !(isNum(l.stopPx) && l.stopPx >= kilitWant - tol) : !(isNum(l.stopPx) && l.stopPx <= kilitWant + tol);
+        if (kilitEksik && now - (r.kilitRetryAt || 0) >= 1500) {
+          r.kilitRetryAt = now;
+          await moveStop(l, kilitWant, r.kilitFaz || 'BASABAS', 'ROI_KILIT_TEKRAR').catch(() => null);
         }
-        l.qty = kalan;
       }
-      const roiAn = r2((l.curPct || 0) * (l.leverage || 10) * 100);
-      r.adim = karar.adim; r.bekleyenAdim = null;
-      if (!Array.isArray(r.log)) r.log = [];
-      r.log.push({ adim: karar.adim, at: now, qty: q > 0 && q >= (l.minQty || 0) ? q : 0, px: l.curPx ?? null, roiPct: roiAn, emir });
-      saveOpen();
-      const stopSonuc = await moveStop(l, ep * (1 + d * karar.stopPct), karar.faz, 'ROI_KADEME_' + karar.adim).catch(() => ({ ok: false, reason: 'STOP_UPDATE_EXCEPTION' }));
-      telemetry.roiAvciKademe = (telemetry.roiAvciKademe || 0) + 1;
-      journal('SPARTACUS_ROI_KADEME', l.sym, { id: l.id, mode: l.mode, side: l.side, adim: karar.adim, kapanan: q, kalan: l.qty, roiPct: roiAn, stop: stopSonuc?.stopPx ?? null, emir });
-      return { ...karar, kapanan: q, kalan: l.qty, stopSonuc };
+      const karar = roiAvciLib.yonetimKarari(l, now);
+      if (!karar) return null;
+      if (karar.tip === 'KAPAT') { const cr = await closeLot(l, karar.neden); return { ...karar, sonuc: cr }; }
+      if (karar.tip === 'KADEME') {
+        if (r.bekleyenAdim === karar.adim && now - (r.bekleyenAt || 0) < 3000) return null;
+        const parca = roiAvciLib.merdivenMiktarlari(finite(l.origQty) || l.qty, step, minQ);
+        if (karar.adim === 2 && parca.length < 3) { const cr = await closeLot(l, 'ROI_HEDEF'); return { ...karar, tamKapandi: true, sonuc: cr }; }
+        const hedefQ = karar.adim === 1 ? (parca.length >= 2 ? parca[0] : 0) : parca[1];
+        if (!r.kademeDolum || typeof r.kademeDolum !== 'object') r.kademeDolum = {};
+        const kd = r.kademeDolum[karar.adim] || { targetQty: hedefQ, filledQty: 0, remainingQty: hedefQ, parcaSay: 0 };
+        const q = hedefQ > 0 ? floorStep(Math.max(0, kd.targetQty - (finite(kd.filledQty) || 0)), step) : 0;
+        const kalanTahmini = floorStep(l.qty - (q || 0), step);
+        if (hedefQ > 0 && (!(kalanTahmini > 0) || kalanTahmini < (l.minQty || 0))) {
+          const cr = await closeLot(l, 'ROI_HEDEF'); return { ...karar, tamKapandi: true, sonuc: cr };
+        }
+        let emir = null, dolan = 0;
+        if (q > 0 && q >= (l.minQty || 0)) {
+          if (!r.deneme || typeof r.deneme !== 'object') r.deneme = {};
+          const dn = r.deneme[karar.adim] || 0;
+          if (dn >= 3) return null;
+          const ps = kd.parcaSay || 0;
+          r.bekleyenAdim = karar.adim; r.bekleyenAt = now;
+          const ek = (dn ? 'r' + dn : '') + (ps ? 'p' + ps : '');
+          const cid = 'SPR' + karar.adim + ek + l.id;
+          try {
+            const ack = await call('POST', '/fapi/v1/order', {
+              symbol: l.sym, side: L ? 'SELL' : 'BUY', positionSide: l.hedge ? l.side : 'BOTH',
+              type: 'MARKET', quantity: String(q), ...(l.hedge ? {} : { reduceOnly: 'true' }),
+              newClientOrderId: cid, newOrderRespType: 'RESULT'
+            });
+            emir = { orderId: ack?.orderId ?? null, status: ack?.status ?? null, executedQty: finite(ack?.executedQty), avgPrice: finite(ack?.avgPrice) };
+          } catch (e) {
+            const qr = await checkedOrderQuery('/fapi/v1/order', { symbol: l.sym, origClientOrderId: cid }, credentials()).catch(() => ({ row: null }));
+            const row = qr?.row, ex = finite(row?.executedQty);
+            if (!(row && ex !== null && ex >= 0 && ['FILLED', 'PARTIALLY_FILLED', 'EXPIRED', 'CANCELED'].includes(row.status))) {
+              r.hata = String(e?.message || e).slice(0, 100); saveOpen(); return { ok: false, reason: r.hata };
+            }
+            emir = { orderId: row.orderId ?? null, status: row.status, executedQty: ex, avgPrice: finite(row.avgPrice), kurtarildi: true };
+          }
+          // R2544.316: executedQty tanımsız/NaN gelirse ASLA q varsayma; önce kimlikle sorgula, hâlâ belirsizse 0 say (hayalet bakiye düşümü yasak!).
+          if (emir && !isNum(emir.executedQty)) {
+            const qr2 = await checkedOrderQuery('/fapi/v1/order', { symbol: l.sym, origClientOrderId: cid }, credentials()).catch(() => ({ row: null }));
+            const ex2 = finite(qr2?.row?.executedQty);
+            if (ex2 !== null && ex2 >= 0) emir = { ...emir, status: qr2.row.status ?? emir.status, executedQty: ex2, avgPrice: finite(qr2.row.avgPrice) ?? emir.avgPrice, kurtarildi: true };
+          }
+          if (!emir || !isNum(emir.executedQty) || emir.executedQty < 0) {
+            r.hata = 'ROI_KADEME_BELIRSIZ'; saveOpen();
+            journal('SPARTACUS_ROI_KADEME_BELIRSIZ', l.sym, { id: l.id, adim: karar.adim, emir });
+            return { ok: false, reason: 'ROI_KADEME_BELIRSIZ', emir };
+          }
+          dolan = floorStep(Math.min(emir.executedQty, q), step);
+          if (!(dolan > 0)) {
+            r.deneme[karar.adim] = dn + 1; r.hata = 'ROI_KADEME_DOLMADI'; saveOpen();
+            journal('SPARTACUS_ROI_KADEME_DOLMADI', l.sym, { id: l.id, adim: karar.adim, deneme: dn + 1, emir });
+            return { ok: false, reason: 'ROI_KADEME_DOLMADI', emir };
+          }
+          l.qty = floorStep(l.qty - dolan, step);
+          kd.filledQty = floorStep((finite(kd.filledQty) || 0) + dolan, step);
+          kd.remainingQty = floorStep(Math.max(0, kd.targetQty - kd.filledQty), step);
+          kd.parcaSay = ps + 1;
+          r.kademeDolum[karar.adim] = kd;
+        }
+        const tamam = hedefQ <= 0 || !(kd.remainingQty >= minQ);
+        const roiAn = r2((l.curPct || 0) * (l.leverage || 10) * 100);
+        if (!Array.isArray(r.log)) r.log = [];
+        r.log.push({ adim: karar.adim, at: now, qty: dolan, ...(dolan > 0 && dolan < q ? { planQty: q, kismi: !tamam } : {}), px: l.curPx ?? null, roiPct: roiAn, emir });
+        if (tamam) {
+          r.adim = karar.adim; r.bekleyenAdim = null;
+          r.kilitStopPct = isNum(r.kilitStopPct) ? Math.max(r.kilitStopPct, karar.stopPct) : karar.stopPct;
+          r.kilitFaz = karar.faz; r.kilitRetryAt = now;
+          saveOpen();
+          const stopSonuc = await moveStop(l, ep * (1 + d * karar.stopPct), karar.faz, 'ROI_KADEME_' + karar.adim).catch(() => ({ ok: false, reason: 'STOP_UPDATE_EXCEPTION' }));
+          telemetry.roiAvciKademe = (telemetry.roiAvciKademe || 0) + 1;
+          journal('SPARTACUS_ROI_KADEME', l.sym, { id: l.id, mode: l.mode, side: l.side, adim: karar.adim, kapanan: dolan, kalan: l.qty, roiPct: roiAn, stop: stopSonuc?.stopPx ?? null, emir });
+          return { ...karar, kismi: false, kapanan: dolan, kalan: l.qty, stopSonuc };
+        }
+        // Kısmi kademe dolumu: r.adim ilerlemez (kalan dilim 3 sn sonra tamamlanır), ancak borsadaki stop miktarı yeni l.qty ile (aynı stopPx'te) senkronlanır.
+        saveOpen();
+        let stopSync = { ok: false, reason: 'STOP_SYNC_SKIPPED' };
+        const creds = credentials();
+        if (credentialsReady(creds) && isNum(l.stopPx) && l.stopPx > 0 && transport && typeof transport.placeRunnerStop === 'function') {
+          const nextIdx = (l.stopMoves || 0) + 1, oldAlgo = l.stopAlgoId;
+          const ns = await transport.placeRunnerStop({ symbol: l.sym, side: l.side, hedgeMode: l.hedge, quantity: l.qty, triggerPrice: l.stopPx, clientAlgoId: 'SPS' + l.id + 'q' + nextIdx, credentials: creds }).catch(() => null);
+          if (ns?.ok) {
+            if (oldAlgo !== null && oldAlgo !== undefined && oldAlgo !== ns.algoId) await transport.cancelAlgoOrder({ algoId: oldAlgo, credentials: creds }).catch(() => null);
+            l.stopAlgoId = ns.algoId; l.stopMoves = nextIdx; saveOpen();
+            stopSync = { ok: true, stopPx: l.stopPx, algoId: ns.algoId, quantity: l.qty };
+          }
+        }
+        journal('SPARTACUS_ROI_KADEME_KISMI', l.sym, { id: l.id, mode: l.mode, side: l.side, adim: karar.adim, kapanan: dolan, kalanKademe: kd.remainingQty, kalanLot: l.qty, roiPct: roiAn, emir, stopSync });
+        return { ...karar, kismi: true, kapanan: dolan, kalanKademe: kd.remainingQty, kalan: l.qty, stopSonuc: stopSync };
+      }
+      if (karar.tip === 'IZ' && now - (l.lastMoveAt || 0) >= TRAIL.moveCoolMs) {
+        const want = ep * (1 + d * karar.stopPct), minAdim = ep * Math.max(0.0015, (l.slPct || 0.02) * 0.10);
+        if (L ? want - l.stopPx >= minAdim : l.stopPx - want >= minAdim) {
+          r.kilitStopPct = isNum(r.kilitStopPct) ? Math.max(r.kilitStopPct, karar.stopPct) : karar.stopPct;
+          r.kilitFaz = 'IZ_SUREN'; r.kilitRetryAt = now; saveOpen();
+          return moveStop(l, want, 'IZ_SUREN', 'ROI_IZ').catch(() => null);
+        }
+      }
+      return null;
+    } finally {
+      roiCalisan.delete(l.id);
     }
-    if (karar.tip === 'IZ' && now - (l.lastMoveAt || 0) >= TRAIL.moveCoolMs) {
-      const want = ep * (1 + d * karar.stopPct), minAdim = ep * Math.max(0.0015, (l.slPct || 0.02) * 0.10);
-      if (L ? want - l.stopPx >= minAdim : l.stopPx - want >= minAdim) return moveStop(l, want, 'IZ_SUREN', 'ROI_IZ').catch(() => null);
-    }
-    return null;
   }
 
   async function closeLot(l, why) {
@@ -5115,12 +5256,13 @@ function createSpartacus({
       id: l.id, mode: l.mode, sym: l.sym, side: l.side, setup: l.setup, lane: l.lane || 'STANDARD', top3Arena: l.top3Arena === true, fillType: l.fillType,
       stopBasis: l.stopBasis || null, top3Agent: l.top3Agent || null, top3Trigger: l.top3Trigger || null, eskiKilit: l.eskiKilit || null, geriCekilme: l.geriCekilme || null, sepetAjan: l.sepetAjan || null, lider: l.lider || null, gelecek: l.gelecek || null, makerGiris: l.makerGiris || null, kovalamaFreni: l.kovalamaFreni || null,
       entryAt: new Date(l.openedAt).toISOString(), exitAt: new Date(now).toISOString(),
-      ...(l.roiAvci ? { roiAvci: { surum: l.roiAvci.surum ?? null, L: l.roiAvci.L ?? null, ds: l.roiAvci.ds ?? null, Rs: l.roiAvci.Rs ?? null, Rt: l.roiAvci.Rt ?? null, cift: l.roiAvci.cift === true,
-        adim: l.roiAvci.adim ?? 0, log: Array.isArray(l.roiAvci.log) ? l.roiAvci.log.slice(0, 3) : [], kalkan: Array.isArray(l.roiAvci.kalkan) ? l.roiAvci.kalkan.map(k => k.ad) : [] } } : {}), // R2544.315
+      ...(l.roiAvci ? { roiAvci: { surum: l.roiAvci.surum ?? null, sweepId: l.roiAvci.sweepId ?? null, L: l.roiAvci.L ?? null, ds: l.roiAvci.ds ?? null, Rs: l.roiAvci.Rs ?? null, Rt: l.roiAvci.Rt ?? null, cift: l.roiAvci.cift === true,
+        adim: l.roiAvci.adim ?? 0, netRoi: fillsVerified ? roiAvciLib.netRoi(net, l.marginQuote) : null, golge: l.roiAvci.golge ?? null, reaksiyon: l.roiAvci.reaksiyon ?? null,
+        log: Array.isArray(l.roiAvci.log) ? l.roiAvci.log.slice(0, 4) : [], kalkan: Array.isArray(l.roiAvci.kalkan) ? l.roiAvci.kalkan.map(k => typeof k === 'string' ? k : k?.ad).filter(Boolean) : [] } } : {}), // R2544.316
       sec: Math.round((now - l.openedAt) / 100) / 10, entry: l.entryPrice,exitExact:fillsVerified?exit:null, exit: fillsVerified?rPx(exit):null,
       exitTiming:{exchangeStopTriggerAt:exitEvidence?.triggerAt??null,localCloseAttemptAt:l.closeOrder?l.lastTry??null:null,
         firstExitFillAt:exitTimes.length?Math.min(...exitTimes):null,lastExitFillAt:exitTimes.length?Math.max(...exitTimes):null},
-      stopCosts:stopCostEvidence(l, fillsVerified&&!l.partialDone&&['STOP','KAR_STOPU'].includes(why)?exit:null,exitQty),
+      stopCosts:stopCostEvidence(l, fillsVerified&&!l.partialDone&&!(Array.isArray(l.roiAvci?.log)&&l.roiAvci.log.some(x=>x?.qty>0))&&['STOP','KAR_STOPU'].includes(why)?exit:null,exitQty),
       initialStop: l.initialStopPx ?? l.stopPx, finalStop: l.stopPx, target: l.targetPx ?? null,
       stopPhase: l.stopPhase || 'KORUMA', stopMoves: l.stopMoves || 0, partialDone: l.partialDone === true,
       partialExecution: l.partialDone ? {
@@ -6266,12 +6408,26 @@ function createSpartacus({
     if (changed) frenDosyaYaz();
     return changed;
   }
-  function roiAvciStatus() { // R2544.315
+  function roiAvciStatus() { // R2544.316
+    const mod = modeNow();
     const acik = [...lots.values()].filter(l => l.status === 'OPEN' && l.roiAvci).map(l => ({ sym: l.sym, side: l.side, L: l.leverage, adim: l.roiAvci.adim || 0,
-      kademeler: (l.roiAvci.kademeler || []).map(k => k.roi), roiSimdi: isNum(l.curPct) ? r2(l.curPct * (l.leverage || 10) * 100) : null, kalkan: (l.roiAvci.kalkan || []).map(k => k.ad) }));
-    return { surum: roiAvciLib.ROI_AVCI.surum, acik: cfg?.roiAvci !== false, top6: top3ArenaState.roiAvci || [], tetik: telemetry.roiAvciTetik || 0,
-      kademe: telemetry.roiAvciKademe || 0, kalkanAtlandi: telemetry.roiKalkanAtlandi || 0, acikLot: acik,
-      kural: 'Top 6 • |60 dk| ≥ %7,5 (ya da 15 dk ≥ %4,5 ve 60 dk ≥ %6,5) • 15 dk tepe/dip süpürmesi + tasfiye patlaması ya da hacim doruğu • %38 geri yutma + 60 sn akış dönüşü → dönüş yönünde giriş. Stop iğnenin ötesi, kaldıraç 10–20x (stop ROI ≤ %45), çıkış K1 %25 / K2 %45 / K3 %30.' };
+      kilitStopPct: l.roiAvci.kilitStopPct ?? null, kademeler: (l.roiAvci.kademeler || []).map(k => k.roi),
+      roiSimdi: isNum(l.curPct) ? r2(l.curPct * (l.leverage || 10) * 100) : null, kalkan: (l.roiAvci.kalkan || []).map(k => typeof k === 'string' ? k : k?.ad).filter(Boolean) }));
+    const kapananRoi = brain.all().filter(x => x && x.roiAvci && (!x.mode || x.mode === mod));
+    const karne = roiAvciLib.karneHesapla(kapananRoi);
+    const sh = typeof radarStreamHealth === 'function' ? radarStreamHealth() : null;
+    const akisSaglik = sh ? {
+      publicShardSize: sh.publicShardSize ?? 0, freshSymbols: sh.freshSymbols ?? null, subscribedSymbols: sh.subscribedSymbols ?? null,
+      lastBookTickerAt: sh.lastBookTickerAt ?? null, lastDepthMsgAt: sh.lastDepthMsgAt ?? null,
+      puGapCount: sh.localL2?.puGapCount ?? 0, snapshotResyncCount: sh.localL2?.snapshotResyncCount ?? 0, resyncWaitMs: sh.localL2?.resyncWaitMs ?? null,
+      eventLoopLagMs: telemetry.eventLoopLagMs ?? 0, eventLoopLagMaxMs: telemetry.eventLoopLagMaxMs ?? 0
+    } : { eventLoopLagMs: telemetry.eventLoopLagMs ?? 0, eventLoopLagMaxMs: telemetry.eventLoopLagMaxMs ?? 0 };
+    return {
+      surum: roiAvciLib.ROI_AVCI.surum, acik: cfg?.roiAvci !== false, top6: top3ArenaState.roiAvci || [],
+      tetik: telemetry.roiAvciTetik || 0, kademe: telemetry.roiAvciKademe || 0, kalkanAtlandi: telemetry.roiKalkanAtlandi || 0,
+      bboKurtarilan: telemetry.bboFallbackSavedCount || 0, huni: { ...roiHuni }, karne, kalkanKarne: karne.kalkanKarne, akisSaglik, acikLot: acik,
+      kural: 'Top 6 • |60 dk| ≥ %7,5 (ya da 15 dk ≥ %4,5 ve 60 dk ≥ %6,5) • 15 dk tepe/dip süpürmesi + tasfiye patlaması ya da hacim doruğu (açık 1 dk dahil) • %38 geri yutma + 60 sn akış dönüşü → iki fazlı mühürle JEV. Stop iğnenin ötesi (1m ATR+sigma), kaldıraç 10–20x (stop ROI ≤ %45), çıkış K1 %25 / K2 %45 / K3 %30.'
+    };
   }
   function frenStatus() {
     const mod = modeNow(), K = frenMod(mod), coz = K.kacan.filter(x => x.plan && x.plan.sonuc !== 'VERI_YOK');
@@ -6483,7 +6639,7 @@ function createSpartacus({
       ? (book.bid + book.ask) / 2
       : (finite(core15?.close) ?? finite(ev?.humanChart?.fiboOte?.equilibrium));
     const freshEvidenceStartedAt = clock();
-    const [liveBook, longFlow, shortFlow, latestLiq, tradeFlow, refreshedTimingFrames] = await Promise.all([
+    const [liveBook0, longFlow, shortFlow, latestLiq, tradeFlow, refreshedTimingFrames] = await Promise.all([
       available(fetchBook, sym, { fresh:true }),
       available(microstructureOf, sym, 'LONG', deriv),
       available(microstructureOf, sym, 'SHORT', deriv),
@@ -6491,6 +6647,7 @@ function createSpartacus({
       available(commanderTradeFlow, sym, clock()),
       available(fetchFrames, sym, { fresh:true })
     ]);
+    let liveBook = liveBook0;
     if(refreshedTimingFrames) frames=refreshedTimingFrames;
     const freshEvidenceReadyAt = clock();
     let packedAt = clock();
@@ -6564,12 +6721,29 @@ function createSpartacus({
       // Match the existing discovery policy. Synthetic rank is never written to evidence.
       const extra=!isTop3Row(uRow);
       const row=extra ? extraRadarRow(uRow) : uRow;
-      const snap=typeof streamSnapshotOf==='function' ? streamSnapshotOf(sym) : null;
+      let snap=typeof streamSnapshotOf==='function' ? streamSnapshotOf(sym) : null;
       const verifiedAt = clock();
       // R2544.308 A: yerel saat (clock) Binance olay saatiyle (snap.asOf) çıkarılmaz; yaş akışın hizalı saatinden (snap.ageMs) okunur.
-      const yas = tetikAkisYasi(snap);
+      let yas = tetikAkisYasi(snap);
+      // R2544.316: işlem akışı taze (ageMs<=12s, tradeAgeMs<=5s) olup yalnız WS defteri >3s geciktiyse (KITAP_BAYAT), <=1s BBO (@bookTicker) yedeğiyle kurtar!
+      if (yas.neden === 'KITAP_BAYAT') {
+        const bbo = await bboKurtar(sym, verifiedAt, snap?.eventLagMs, liveBook);
+        if (bbo?.ok) {
+          const q = bbo.quote;
+          const bboGate = liquidityCheck({ ...q, l2DepthUsd: longFlow?.l2DepthUsd ?? shortFlow?.l2DepthUsd ?? null, notional: policy.marginQuote * policy.leverage, cfg: policy });
+          if (bboGate.ok) {
+            liveBook = q;
+            const alignedNow = isNum(snap?.asOf) && isNum(snap?.ageMs) ? snap.asOf + snap.ageMs : verifiedAt;
+            snap = { ...snap, bid: q.bid, ask: q.ask, bookAsOf: alignedNow - bbo.ageMs, bookReceivedAt: q.receivedAt, bookSource: bbo.source };
+            yas = { ok: true, neden: null, ageMs: yas.ageMs, bookAgeMs: bbo.ageMs, tradeAgeMs: yas.tradeAgeMs, bookSource: bbo.source };
+            telemetry.bboFallbackSavedCount = (telemetry.bboFallbackSavedCount || 0) + 1;
+            if (originalTrigger.agent === 'ROI_AVCI') roiHuni.bboKurtarilan = (roiHuni.bboKurtarilan || 0) + 1;
+          }
+        }
+      }
+      const evalMid = liveBook?.bid > 0 && liveBook?.ask >= liveBook.bid ? (liveBook.bid + liveBook.ask) / 2 : null;
       const next = yas.ok && (!snap?.symbol || snap.symbol===sym)
-        ? (originalTrigger.agent === 'ROI_AVCI' ? roiAvciLib.tetikTaze(roiAvciState.get(sym), verifiedAt) // R2544.315: ROI tetiği kendi durum makinesinden (45 sn ömür)
+        ? (originalTrigger.agent === 'ROI_AVCI' ? roiAvciLib.tetikTaze(roiAvciState.get(sym), verifiedAt, evalMid) // R2544.316: ROI tetiği fiyat ve 45 sn sabit ömürle doğrulanır (henüz mühürlenmez)
           : evaluateTop3ArenaSignal({sym,uRow:row,snap,deriv,humanChart:ev.humanChart,frames,cfg:policy,now:verifiedAt})) : null;
       arenaSignal=arenaReviewSignal(originalTrigger,next,verifiedAt);
       const duplicate = Boolean(arenaSignal) && isDuplicateArenaTrigger(sym,arenaSignal,(liveBook.bid+liveBook.ask)/2,packedAt);
@@ -6577,6 +6751,7 @@ function createSpartacus({
         const neden = tetikDegisimNedeni({ yas, original:originalTrigger, next, extra, arenaSignal, duplicate });
         if (!telemetry.tetikDegisimNeden) telemetry.tetikDegisimNeden = {};
         telemetry.tetikDegisimNeden[neden] = (telemetry.tetikDegisimNeden[neden] || 0) + 1;
+        if (originalTrigger.agent === 'ROI_AVCI') roiHuni.veriReddi = (roiHuni.veriReddi || 0) + 1;
         uRow.skipReason='SPARTACUS_TRIGGER_CHANGED';
         block(uRow.skipReason,sym,{previous:originalTrigger.trigger,current:next?.trigger??null,neden,
           streamAgeMs:yas.ageMs,bookAgeMs:yas.bookAgeMs,tradeAgeMs:yas.tradeAgeMs,eventLagMs:isNum(snap?.eventLagMs)?snap.eventLagMs:null});
@@ -6807,8 +6982,16 @@ function createSpartacus({
     }
     const preflightBlocked = jev?.entryTrace?.status === 'PREFLIGHT_BLOCKED';
     if (preflightBlocked) telemetry.commanderPreflightBlocks++;
-    if (jev?.called === true) { telemetry.jevCalls++; telemetry.jevEntryCalls++; }
+    if (jev?.called === true) {
+      telemetry.jevCalls++; telemetry.jevEntryCalls++;
+      if (arenaSignal?.agent === 'ROI_AVCI') roiHuni.jevGiden = (roiHuni.jevGiden || 0) + 1;
+    }
     if (jev?.called !== false) reviewedCandles.set(sym, closedAt);
+    // R2544.316 iki fazlı mühür: ROI AVCI sinyali JEV'e gerçekten ulaşıp geçerli hüküm (WAIT veya APPROVE) aldığında mühürlenir;
+    // JEV öncesi veri/bütçe/preflight düşüşlerinde mühürlenmez (45 sn içinde yeniden denenir).
+    if (jev?.ok && arenaSignal?.agent === 'ROI_AVCI') {
+      roiAvciLib.tetikMuhurle(roiAvciState.get(sym), 'JEV_' + (jev.decision || 'KARAR'), clock());
+    }
     lastJevVerdict = { at:clock(), sym, decision:jev?.ok?jev.decision:'UNAVAILABLE',
       side:jev?.side??null, reason:jev?.reason??null, requestBytes:jev?.requestBytes??null,
       snapshotId:evidence.snapshotId, traceId:jev?.entryTrace?.requestId??null, preflightBlocked,
@@ -7880,13 +8063,19 @@ function createSpartacus({
       }
       top3ArenaState.activeTop3 = arenaSummaries;
 
-      // R2544.315 ROI AVCI — Top 6'da aşırı gerilme → 15 dk tepe/dip süpürmesi → geri yutma + akış dönüşü. Durum makinesi her turda
-      // çalışır (süpürme kaçmasın); JEV'e gönderim yalnız canDispatch iken. Eski Top-3 ajanlarından SONRA çalışır: aynı turda ikisi
-      // birden ateşlerse eski ajan önce gider (eski davranış hiç değişmez); radar ek havuzundan ÖNCE çalışır.
+      // R2544.316: hafif event-loop gecikme ölçümü (ek zamanlayıcı yok; mevcut 2,5 sn arena turu üzerinden)
+      if (lastArenaLoopProbeAt > 0 && now >= lastArenaLoopProbeAt) {
+        const drift = Math.max(0, now - lastArenaLoopProbeAt - 2500);
+        if (drift < 60000) {
+          telemetry.eventLoopLagMs = drift;
+          telemetry.eventLoopLagMaxMs = Math.max(telemetry.eventLoopLagMaxMs || 0, drift);
+        }
+      }
+      lastArenaLoopProbeAt = now;
+      // R2544.316 ROI AVCI — Top 6'da aşırı gerilme → 15 dk tepe/dip süpürmesi → geri yutma + akış dönüşü. Durum makinesi her turda
+      // çalışır (süpürme kaçmasın); iki fazlı mühür sayesinde JEV öncesi veri/meşguliyet düşüşleri sinyali 20 dk kilitlemez.
       if (cfg.roiAvci && typeof streamSnapshotOf === 'function' && typeof fetchFrames === 'function') {
         const roiRows = lastUniverse.filter(u => u && u.tier === 'TOP6' && (finite(u.rank) ?? 99) <= 6 && /^[A-Z0-9]{1,28}USDT$/.test(u.sym)).slice(0, 6);
-        // Mumlar her turda çekilmez: tarama önbelleği (chartsBySym) ya da ROI önbelleği bu dakikanın 1 dk kapanışını taşıyorsa o kullanılır;
-        // eksikse en çok 10 sn'de bir çekilir (2,5 sn'lik turda borsa yükü artmaz).
         const roiGuncel = f => Array.isArray(f?.['1m']) && f['1m'].at(-1)?.closeTime === expectedFrameClose('1m', now);
         const roiFrames = await Promise.all(roiRows.map(async u => {
           const c = chartsBySym.get(u.sym)?.frames, r = roiKareOnbellek.get(u.sym);
@@ -7899,15 +8088,25 @@ function createSpartacus({
         const roiOzet = [];
         for (let i = 0; i < roiRows.length; i++) {
           const u = roiRows[i], fr = roiFrames[i], snapR = streamSnapshotOf(u.sym);
-          const midR = snapR?.bid > 0 && snapR?.ask >= snapR.bid ? (snapR.bid + snapR.ask) / 2 : null;
+          let midR = snapR?.bid > 0 && snapR?.ask >= snapR.bid ? (snapR.bid + snapR.ask) / 2 : null;
+          if (midR === null && snapR && (finite(snapR.cvdTrades120s) > 0 || snapR.orderFlow)) {
+            const bboMid = await bboKurtar(u.sym, now, snapR?.eventLagMs, null);
+            if (bboMid?.ok) midR = (bboMid.quote.bid + bboMid.quote.ask) / 2;
+          }
           let st = roiAvciState.get(u.sym);
           if (!st) { st = {}; roiAvciState.set(u.sym, st); }
-          let sigR = roiAvciLib.tetikDegerlendir(st, { sym: u.sym, now, mid: midR, k1: fr?.['1m'], k5: fr?.['5m'], snap: snapR });
+          const k1Base = Array.isArray(fr?.['1m']) ? fr['1m'] : null;
+          const forming1 = fr?.observations?.['1m']?.forming;
+          const k1WithForming = k1Base && forming1 && isNum(forming1.closeTime) && forming1.closeTime >= now && k1Base.at(-1)?.openTime !== forming1.openTime
+            ? [...k1Base, forming1] : k1Base;
+          const tahminiYon = st.supurme?.yon || (midR > 0 && k1Base && k1Base.length >= 60 ? (midR >= k1Base[k1Base.length - 60].open ? 'SHORT' : 'LONG') : null);
+          let sigR = roiAvciLib.tetikDegerlendir(st, { sym: u.sym, now, mid: midR, k1: k1WithForming, k5: fr?.['5m'], snap: snapR, stopAt: sonStopAtOf(u.sym, tahminiYon) });
           if (sigR.triggered) {
             telemetry.roiAvciTetik = (telemetry.roiAvciTetik || 0) + 1;
-            journal('SPARTACUS_ROI_TETIK', u.sym, { side: sigR.side, roi: sigR.roi, canDispatch, mode: modeNow() });
-          } else if (st.sonSinyal && st.gonderilen !== st.sonSinyal.at) {
-            const taze = roiAvciLib.tetikTaze(st, now, midR); // gönderilemeyen tetik 45 sn içinde, geri yutma bozulmadıysa yeniden denenir
+            roiHuni.benzersizAday = (roiHuni.benzersizAday || 0) + 1;
+            journal('SPARTACUS_ROI_TETIK', u.sym, { side: sigR.side, sweepId: sigR.sweepId, roi: sigR.roi, canDispatch, mode: modeNow() });
+          } else if (st.sonSinyal && !st.supurme?.atildi) {
+            const taze = roiAvciLib.tetikTaze(st, now, midR); // mühürlenmemiş tetik 45 sn sabit ömür içinde, fiyat bozulmadıysa her turda yeniden denenir
             if (taze) sigR = taze;
           }
           roiOzet.push({ sym: u.sym, rank: u.rank, durum: sigR.triggered ? 'TETIK' : sigR.durum, side: sigR.side || st.supurme?.yon || null,
@@ -7916,13 +8115,12 @@ function createSpartacus({
           const cdR = symbolCooldownInfo(u.sym, sigR.side, true, now);
           if (cdR.lastAt > 0 && now - cdR.lastAt < cdR.cdMs) { u.skipReason = 'ROI_SOGUMA'; continue; }
           if (isDuplicateArenaTrigger(u.sym, sigR, midR, now)) continue;
-          st.gonderilen = st.sonSinyal?.at ?? now;
           const bookR = typeof fetchBook === 'function' ? await fetchBook(u.sym, { fresh: true }).catch(() => null)
-            : (midR ? { bid: snapR.bid, ask: snapR.ask, receivedAt: now, exchangeAt: snapR.asOf ?? now } : null);
-          if (!bookR || !fr) continue;
+            : (midR ? { bid: snapR.bid, ask: snapR.ask, bq: 1, aq: 1, receivedAt: now, exchangeAt: snapR.asOf ?? now } : null);
+          if (!bookR || !fr) { roiHuni.veriReddi = (roiHuni.veriReddi || 0) + 1; continue; }
           const livePxR = bookR.bid > 0 && bookR.ask >= bookR.bid ? (bookR.bid + bookR.ask) / 2 : midR;
           const evR = evaluateCandidate({ sym: u.sym, frames: fr, ticker: { symbol: u.sym, priceChangePercent: u.chg24, lastPrice: livePxR }, cfg, now });
-          if (!evR?.humanChart) { u.skipReason = 'SPARTACUS_CHART_NOT_CURRENT'; continue; }
+          if (!evR?.humanChart) { u.skipReason = 'SPARTACUS_CHART_NOT_CURRENT'; roiHuni.veriReddi = (roiHuni.veriReddi || 0) + 1; continue; }
           const derivR = derivCache.get(u.sym)?.val || (typeof derivativesOf === 'function' ? await derivativesOf(u.sym).catch(() => null) : null);
           const liqR = typeof liquidationsOf === 'function' ? await liquidationsOf(u.sym, livePxR).catch(() => null) : null;
           telemetry.top3Triggers++;
@@ -8136,11 +8334,11 @@ function createSpartacus({
     hasCommanderPending,
     hasCommanderExposure: () => hasCommanderPending() || [...lots.values()].some(l=>l.setup==='JEV_COMMANDER_15M'),
     readConfig: () => readConfig(root), setConfig: patch => { cfg = writeConfig(root, patch, clock()); return cfg; }, lossCheck, liveLoss,
-    _test: { roiYonet, roiAvciState, roiAvciStatus, karaKutu, karaKutuEkle, karaKutuTick, karaKutuStatus, frenTick, frenKarneTick, frenStatus, fren, frenKaydet, frenPlanSonuc, makerStatus, makerGirisi, commanderPending, gelecekSonucYaz, gelecekOzet, gelecekSonuc, gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox, setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
+    _test: { bboDogrula, bboKurtar, roiHuni, roiYonet, roiAvciState, roiAvciStatus, karaKutu, karaKutuEkle, karaKutuTick, karaKutuStatus, frenTick, frenKarneTick, frenStatus, fren, frenKaydet, frenPlanSonuc, makerStatus, makerGirisi, commanderPending, gelecekSonucYaz, gelecekOzet, gelecekSonuc, gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox, setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
   };
 }
 
-module.exports = { buildRoiAvciPlan, TERS_TREND, tepeUzaklikPct, KAR_MERDIVENI, CIK_COGUNLUK, KURUL_BEKLEME_MS, KOMUTAN_POSTA_MS, TETIK_AKIS, KURUL_BEKLENIYOR, tetikAkisYasi, tetikDegisimNedeni, gecerliPlanVar, tersTrendKapisi, cikisCogunlugu, karMerdiveniTabani, settleWithin, numOrNull, isUnconfirmedFlatOfiFlicker, buildSideComparisonEvidence, provenClockLead, levelEvidence, normalizeCommanderTakerFlow, reviewEvent, acceptPositionQuote, stopCostEvidence, filledEntryRisk, correctLessonRisk, createShadowAndRegretStore, GERI_CEKILME, geriCekilmeFiyati, geriCekilmeVaryantlari, ERKEN_IPTAL, erkenIptalGerekli, erkenIptalSonuc, JEV_POSITION_REVIEW, evaluateFastManageTrigger, jevPositionReviewDue, evaluateHybridRefereeDanger, compute1mFormationAndSweep, computeMmTrapAndConsensus, spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
+module.exports = { BBO_YEDEK, buildRoiAvciPlan, TERS_TREND, tepeUzaklikPct, KAR_MERDIVENI, CIK_COGUNLUK, KURUL_BEKLEME_MS, KOMUTAN_POSTA_MS, TETIK_AKIS, KURUL_BEKLENIYOR, tetikAkisYasi, tetikDegisimNedeni, gecerliPlanVar, tersTrendKapisi, cikisCogunlugu, karMerdiveniTabani, settleWithin, numOrNull, isUnconfirmedFlatOfiFlicker, buildSideComparisonEvidence, provenClockLead, levelEvidence, normalizeCommanderTakerFlow, reviewEvent, acceptPositionQuote, stopCostEvidence, filledEntryRisk, correctLessonRisk, createShadowAndRegretStore, GERI_CEKILME, geriCekilmeFiyati, geriCekilmeVaryantlari, ERKEN_IPTAL, erkenIptalGerekli, erkenIptalSonuc, JEV_POSITION_REVIEW, evaluateFastManageTrigger, jevPositionReviewDue, evaluateHybridRefereeDanger, compute1mFormationAndSweep, computeMmTrapAndConsensus, spartacusRiskEvidence, spartacusPartialEvidence, commanderDerivatives, commanderDerivativePair,
   parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, spartacusFrameContext, shortFramePacket, arenaReviewSignal,
   commanderChartNow, buildCommanderPlans, buildTop3ArenaPlans, computeTop3MaxSafeLeverage, top3FloorLeverage, TOP3_LEV_FLOOR, detectTop3DistributionRegime, evaluateTop3ArenaSignal, isVerifiedFreshArenaTrigger, scoreCommanderOpportunity, enrichCommanderGoxel,
   isEligibleSpartacusUniverseRow, scoreEarlyTop3Ignition, scoreInstantVolatility, detectPredatorCounterTrap, computeVolatilePulseKinematics, computeMicropriceSignal, computePositioningTrapMatrix, computeInstitutionalFootprint, computeThesisGuard, computeAdaptiveProfitGuard, evaluateSettlementAndRolloverRegime, createLiveTop3Feed, createShadowAndRegretStore,

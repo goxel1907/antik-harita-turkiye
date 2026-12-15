@@ -438,14 +438,21 @@ function observedDepthQuote(state,now,sampledAt) {
 }
 
 class StreamingMarket {
-  constructor({ WebSocketImpl = (typeof WebSocket === 'function' ? WebSocket : null), now = () => Date.now(), maxSymbols = 80, localL2MaxSymbols = 6, localL2BurstSlots = 2 } = {}) {
+  constructor({ WebSocketImpl = (typeof WebSocket === 'function' ? WebSocket : null), now = () => Date.now(), maxSymbols = 80, localL2MaxSymbols = 6, localL2BurstSlots = 2, publicShardSize = 0 } = {}) {
     this.WebSocketImpl = WebSocketImpl;
     this.now = now;
+    // R2544.316: Binance public/ws bağlantı başına akışı kısıyor. 28 sembolün bookTicker+depth20@100ms'i tek bağlantıdayken (15.12 aynı anda ölçüm)
+    // mesajların %47-71'i 3 sn'den geç geldi (p90 14,7-24 sn), aynı semboller 7'li bağlantılarda depth20 p99 1,7 sn. publicShardSize>0 iken
+    // bookTicker ve depth20 AYRI bağlantılara, her bağlantıda en çok publicShardSize sembol olacak şekilde bölünür; defterin tepesi iki kaynağın tazesinden okunur.
+    this.publicShardSize = Number.isInteger(publicShardSize) && publicShardSize > 0 ? publicShardSize : 0;
+    const bolunmus = this.publicShardSize > 0;
     this.channels = {
-      public:{ endpoint:FUTURES_WS, streams:['bookTicker','depth20@100ms'], ws:null, connecting:false, timer:null, retryMs:1000 },
+      public:{ endpoint:FUTURES_WS, streams:bolunmus ? ['bookTicker'] : ['bookTicker','depth20@100ms'], ws:null, connecting:false, timer:null, retryMs:1000,
+        ...(bolunmus ? { kind:'book', symbols:new Set() } : {}) },
       // R2544.72: markPrice@1s - the TEST paper exchange triggers stop/TP on the MARK price like Binance (workingType MARK_PRICE)
       market:{ endpoint:FUTURES_MARKET_WS, streams:['aggTrade','forceOrder','markPrice@1s'], ws:null, connecting:false, timer:null, retryMs:1000 }
     };
+    if (bolunmus) this.channels.depth = this._newShardChannel('depth');
     this.stopped = false;
     this.states = new Map();
     this.subscribed = new Set();
@@ -457,6 +464,8 @@ class StreamingMarket {
     this.liquidationWindowMs = 15 * 60 * 1000;
     this.staleMs = 15000;
     this.eventLag = { buckets:new Map(), ms:null, samples:0 };
+    this.lastBookTickerAt = null;
+    this.lastDepthMsgAt = null;
     this.localL2 = new LocalL2Manager({
       WebSocketImpl:this.WebSocketImpl,
       now:this.now,
@@ -486,6 +495,35 @@ class StreamingMarket {
     this.eventLag.ms = this.eventLag.samples >= 20 && min !== null ? Math.max(-3000, Math.min(1500, min)) : null;
   }
   alignedNow(now = this.now()) { return this.eventLag.ms === null ? now : now - this.eventLag.ms; }
+  // R2544.316: bölünmüş public bağlantılar. Sembol, kendi türündeki (book | depth) en az dolu bağlantıya atanır; dolu ise yeni bağlantı açılır.
+  _newShardChannel(kind) {
+    return { endpoint:FUTURES_WS, streams:kind === 'book' ? ['bookTicker'] : ['depth20@100ms'], ws:null, connecting:false, timer:null, retryMs:1000, kind, symbols:new Set() };
+  }
+  _assignShards(symbol) {
+    if (!this.publicShardSize) return;
+    for (const kind of ['book', 'depth']) {
+      const list = Object.values(this.channels).filter(c => c.kind === kind);
+      if (list.some(c => c.symbols.has(symbol))) continue;
+      let ch = list.filter(c => c.symbols.size < this.publicShardSize).sort((a, b) => a.symbols.size - b.symbols.size)[0];
+      if (!ch) { ch = this._newShardChannel(kind); this.channels[(kind === 'book' ? 'public' : 'depth') + list.length] = ch; }
+      ch.symbols.add(symbol);
+    }
+  }
+  _unassignShards(symbol) { for (const c of Object.values(this.channels)) c.symbols?.delete(symbol); }
+  // R2544.316: bağlantı başına mesaj sayısı ve hizalı gecikme (alış − olay saati − saat farkı); bayat akışın hangi bağlantıda olduğu görülür.
+  _noteChannelMessage(channel, msg) {
+    channel.msgs = (channel.msgs || 0) + 1;
+    const d = msg?.data && typeof msg.data === 'object' ? msg.data : msg;
+    if (typeof d?.E !== 'number' || this.eventLag.ms === null) return;
+    if (!channel.lagRing) { channel.lagRing = new Array(256).fill(null); channel.lagIdx = 0; }
+    channel.lagRing[channel.lagIdx] = this.now() - this.eventLag.ms - d.E; channel.lagIdx = (channel.lagIdx + 1) % channel.lagRing.length;
+  }
+  _channelHealth(c) {
+    const lags = (c.lagRing || []).filter(x => typeof x === 'number').sort((a, b) => a - b);
+    const q = p => lags.length ? Math.round(lags[Math.min(lags.length - 1, Math.floor(lags.length * p))]) : null;
+    return { endpoint:c.endpoint, connected:c.ws?.readyState === 1, kind:c.kind || null, streams:c.streams, symbols:c.symbols ? c.symbols.size : this.subscribed.size,
+      msgs:c.msgs || 0, opens:c.opens || 0, lagP50Ms:q(0.5), lagP90Ms:q(0.9), lagMaxMs:lags.length ? Math.round(lags.at(-1)) : null };
+  }
   setProtectedSymbols(symbols){
     const clean=[...(Array.isArray(symbols)||symbols instanceof Set?symbols:[])]
       .map(s=>String(s||'').toUpperCase()).filter(validSymbol);
@@ -509,6 +547,7 @@ class StreamingMarket {
           .sort((a,b)=>(a.lastRequestedAt||0)-(b.lastRequestedAt||0)||a.symbol.localeCompare(b.symbol))[0];
         if (!victim) return null; // optional stream unavailable; REST evidence still runs
         this.sendSubscriptions([victim.symbol], 'UNSUBSCRIBE');
+        this._unassignShards(victim.symbol); // R2544.316
         this.states.delete(victim.symbol); this.subscribed.delete(victim.symbol); this.evictions++;
       }
       this.states.set(symbol, {
@@ -521,6 +560,7 @@ class StreamingMarket {
     this.states.get(symbol).lastRequestedAt=this.now();
     const added=!this.subscribed.has(symbol);
     this.subscribed.add(symbol);
+    this._assignShards(symbol); // R2544.316
     this.connect();
     if(added && options?.deferSend !== true)this.subscribeSymbols([symbol]);
     return this.states.get(symbol);
@@ -544,7 +584,7 @@ class StreamingMarket {
     for (const channel of Object.values(this.channels)) this.connectChannel(channel);
   }
   connectChannel(channel) {
-    if (this.stopped || !this.WebSocketImpl || channel.ws || channel.connecting || !this.subscribed.size) return;
+    if (this.stopped || !this.WebSocketImpl || channel.ws || channel.connecting || !this.subscribed.size || (channel.symbols && !channel.symbols.size)) return;
     channel.connecting = true;
     let ws;
     try { ws = new this.WebSocketImpl(channel.endpoint); }
@@ -557,6 +597,7 @@ class StreamingMarket {
     on('open', () => {
       if (this.stopped || channel.ws !== ws) return;
       channel.openedAt = this.now();
+      channel.opens = (channel.opens || 0) + 1;
       channel.connecting = false;
       channel.retryMs = 1000;
       this.sendSubscriptions([...this.subscribed], 'SUBSCRIBE', channel);
@@ -569,7 +610,9 @@ class StreamingMarket {
         else if (raw instanceof ArrayBuffer) raw = Buffer.from(raw).toString('utf8');
         else if (ArrayBuffer.isView(raw)) raw = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString('utf8');
         if (this.stopped || channel.ws !== ws) return;
-        this.ingest(typeof raw === 'string' ? JSON.parse(raw) : raw);
+        const msg = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        this._noteChannelMessage(channel, msg); // R2544.316
+        this.ingest(msg);
       } catch { }
     });
     on('error', () => { });
@@ -581,7 +624,7 @@ class StreamingMarket {
     });
   }
   scheduleReconnect(channel) {
-    if (this.stopped || !this.WebSocketImpl || !this.subscribed.size || channel.timer) return;
+    if (this.stopped || !this.WebSocketImpl || !this.subscribed.size || channel.timer || (channel.symbols && !channel.symbols.size)) return;
     const delay = Math.min(channel.retryMs, 30000);
     channel.retryMs = Math.min(delay * 2, 30000);
     channel.timer = setTimeout(() => {
@@ -598,7 +641,8 @@ class StreamingMarket {
     for (const channel of onlyChannel ? [onlyChannel] : Object.values(this.channels)) {
       const ws = channel.ws;
       if (ws?.readyState !== 1 || typeof ws.send !== 'function') continue;
-      const params = symbols.flatMap(symbol => channel.streams.map(s => `${symbol.toLowerCase()}@${s}`));
+      const own = channel.symbols ? symbols.filter(symbol => channel.symbols.has(symbol)) : symbols; // R2544.316: bölünmüş bağlantı yalnız kendi sembolleri
+      const params = own.flatMap(symbol => channel.streams.map(s => `${symbol.toLowerCase()}@${s}`));
       if (params.length) try { ws.send(JSON.stringify({method, params, id:this.subscriptionId++})); } catch { }
     }
   }
@@ -623,9 +667,12 @@ class StreamingMarket {
     if (finite(data.E) !== null) this._noteEventLag(now - finite(data.E), now);
     state.lastEventAt = Math.max(state.lastEventAt, eventAt || now);
     if (eventType === 'bookTicker') {
+      this.lastBookTickerAt = now;
       const bid = finite(data.b), ask = finite(data.a), bidQty = finite(data.B), askQty = finite(data.A);
       if (bid > 0 && ask > bid && Number.isSafeInteger(finite(data.E)??finite(data.T)) && eventAt>0) {
-        state.book = { bid, ask, bidQty, askQty, at:eventAt || now, receivedAt:now, updateId:finite(data.u) };
+        // R2544.316: bölünmüş düzende defterin tepesi iki kaynaktan (bookTicker | depth20) gelir; daha eski olay saatli mesaj tazeyi ezmez.
+        if (!this.publicShardSize || !(state.book?.at > eventAt))
+          state.book = { bid, ask, bidQty, askQty, at:eventAt || now, receivedAt:now, updateId:finite(data.u), src:'BOOKTICKER' };
         if(!state.lastBookHistoryAt || (eventAt||now)-state.lastBookHistoryAt>=100){
           state.bookHistory.push({at:eventAt||now,updateId:finite(data.u),bid,ask,bidQty:Math.max(0,bidQty||0),askQty:Math.max(0,askQty||0)});
           state.lastBookHistoryAt=eventAt||now;
@@ -633,9 +680,13 @@ class StreamingMarket {
         }
       }
     } else if (eventType === 'depthUpdate') {
+      this.lastDepthMsgAt = now;
       const h=state.depthBestHistory,prev=h.at(-1);
       const q=depthBest20(data,data.E??data.T);
       const aligned=this.alignedNow(now);
+      // R2544.316: bölünmüş düzende depth20'nin en iyi alış/satışı bookTicker'dan tazeyse defterin tepesi olur (bookTicker seli geciktiğinde fiyat bayatlamaz).
+      if(this.publicShardSize && q && q.at<=Math.max(now,aligned) && !(state.book?.at>=q.at))
+        state.book={bid:q.bid,ask:q.ask,bidQty:q.bidQty,askQty:q.askQty,at:q.at,receivedAt:now,updateId:q.updateId,src:'DEPTH20'};
       if(q && q.at<=Math.max(now,aligned) && aligned-q.at<=5000){
         if(prev && q.at-prev.at>1500)h.length=0;
         h.push({...q,receivedAt:now});
@@ -735,7 +786,7 @@ class StreamingMarket {
       websocketAvailable:Boolean(this.WebSocketImpl),
       connected,
       asOf:lastAt || null,
-      bookReceivedAt:state.book?.receivedAt ?? null, bookUpdateId:state.book?.updateId ?? null,
+      bookReceivedAt:state.book?.receivedAt ?? null, bookUpdateId:state.book?.updateId ?? null, bookSource:state.book?.src ?? null,
       bookAsOf:state.book?.at || null, // R296: quote freshness is independent of the latest trade.
       ageMs,
       eventLagMs:this.eventLag.ms, // R2544.308 A: hizalı saatin düzeltmesi (alıcı saati − Binance olay saati, 60 sn en küçük)
@@ -800,7 +851,10 @@ class StreamingMarket {
       freshSymbols:fresh,
       warmingOrStaleSymbols:warming,
       endpoint:FUTURES_WS,
-      channels:Object.fromEntries(Object.entries(this.channels).map(([name,c]) => [name,{endpoint:c.endpoint,connected:c.ws?.readyState===1}])),
+      channels:Object.fromEntries(Object.entries(this.channels).map(([name,c]) => [name,this._channelHealth(c)])), // R2544.316: bağlantı başına gecikme
+      publicShardSize:this.publicShardSize,
+      lastBookTickerAt:this.lastBookTickerAt,
+      lastDepthMsgAt:this.lastDepthMsgAt,
       localL2:this.localL2.health(),
       clockAlignment:{ eventLagMs:this.eventLag.ms, samples:this.eventLag.samples, method:'ROLLING_60S_MIN_RECEIVE_MINUS_EVENT_TIME', boundsMs:[-3000,1500] },
       publicOnly:true

@@ -1987,10 +1987,11 @@ async function spartacusFetchUniverse(c){
   return out;
 }
 const spFrameCache=new Map(),spHtfCache=new Map();
-let spBulkBook={at:0,map:new Map()},spBulkPending=null;
-async function spartacusFetchBook(sym,{fresh=false,position=false}={}){
+let spBulkBook={at:0,map:new Map()},spBulkPending=null,spBboBackoffUntil=0;
+async function spartacusFetchBook(sym,{fresh=false,position=false,bboFallback=false}={}){
   const s=String(sym||'').toUpperCase(),now=Date.now();
-  if(!fresh){
+  if(bboFallback&&now<spBboBackoffUntil)return null;
+  if(!fresh&&!bboFallback){
     if(now-spBulkBook.at>4000||!spBulkBook.map.size){
       if(!spBulkPending) spBulkPending=(async()=>{
         try{
@@ -2007,10 +2008,13 @@ async function spartacusFetchBook(sym,{fresh=false,position=false}={}){
     const hit=spBulkBook.map.get(s);
     if(hit && Date.now()-spBulkBook.at<=4000)return hit;
   }
-  const res=await fetch('https://fapi.binance.com/fapi/v1/ticker/bookTicker?symbol='+encodeURIComponent(s),{signal:AbortSignal.timeout(position?1800:6000)});
+  const reqAt=Date.now();
+  const res=await fetch('https://fapi.binance.com/fapi/v1/ticker/bookTicker?symbol='+encodeURIComponent(s),{signal:AbortSignal.timeout(bboFallback?500:position?1800:6000)});
+  if(res.status===429||res.status===418){spBboBackoffUntil=Date.now()+15000;return null;}
   if(!res.ok)return null;
-  const row=await res.json();
-  const quote=parseSpartacusBookTicker(row,s,Date.now());
+  const row=await res.json(),recvAt=Date.now();
+  const quote=parseSpartacusBookTicker(row,s,recvAt);
+  if(quote)quote.rttMs=Math.max(0,recvAt-reqAt);
   return position&&quote?{...quote,symbol:s}:quote;
 }
 async function spartacusFetchFrames(sym, { fresh = false } = {}){
@@ -2048,7 +2052,7 @@ async function spartacusFetchFrames(sym, { fresh = false } = {}){
 }
 const {buildMarketMakerEvidence}=require('./market-maker-evidence');
 const spRadarStream=typeof market.StreamingMarket==='function'
-  ? new market.StreamingMarket({maxSymbols:28,localL2MaxSymbols:8,localL2BurstSlots:4})
+  ? new market.StreamingMarket({maxSymbols:28,localL2MaxSymbols:8,localL2BurstSlots:4,publicShardSize:7})
   : market.marketStream;
 function spartacusMicrostructure(sym,side,deriv=null){
   try{
@@ -2228,6 +2232,7 @@ const spartacus=createSpartacus({
   liveTop3Of:c=>{try{return spLiveTop3.snapshot(c?.minQuoteVolume??15e6);}catch{return null;}},
   fetchFrames:spartacusFetchFrames,
   fetchBook:spartacusFetchBook,
+  radarStreamHealth:()=>{try{return spRadarStream?.health?.()||null;}catch{return null;}},
   fetchServerTime:async()=>{
     const response=await fetch('https://fapi.binance.com/fapi/v1/time',{cache:'no-store',signal:AbortSignal.timeout(800)});
     return response.ok?(await response.json()).serverTime:null;
@@ -2292,8 +2297,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.315',
-  currentOfficeVersion:'2.5.265-R2544.315-JEV-Brain',
+  currentRelease:'R2544.316',
+  currentOfficeVersion:'2.5.266-R2544.316-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -3454,7 +3459,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.315';
+const RUNTIME_RELEASE='R2544.316';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

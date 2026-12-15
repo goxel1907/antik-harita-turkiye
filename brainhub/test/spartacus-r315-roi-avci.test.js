@@ -109,11 +109,13 @@ test('R315 tetik SHORT: gerilim → süpürme + tasfiye patlaması → geri yutm
   assert.ok(c.roi.a60 >= 0.075);
   const d = R.tetikDegerlendir(st, { sym: 'XUSDT', now: T + 42000, mid: 108, k1: k, snap: snap({ br: 0.40 }) });
   assert.equal(d.triggered, false);
-  assert.equal(d.durum, 'ATESLENDI');
-  // 45 sn içinde taze tetik; geri yutma bozulursa (fiyat seviyenin üstüne döndü) düşer; ömür bitince düşer
+  assert.equal(d.durum, 'BEKLIYOR', 'R316 iki fazlı mühür: JEV hükmü öncesi BEKLIYOR kalır, tetikTaze yeniden dener');
+  // 45 sn içinde taze tetik; geri yutma bozulursa (fiyat seviyenin üstüne döndü) düşer; ömür bitince düşer; mühürlenince ATESLENDI olur
   assert.equal(R.tetikTaze(st, T + 60000, 108).side, 'SHORT');
   assert.equal(R.tetikTaze(st, T + 60000, 108.9), null);
   assert.equal(R.tetikTaze(st, T + 90000, 108), null);
+  assert.equal(R.tetikMuhurle(st, 'JEV_KARAR', T + 61000), true);
+  assert.equal(R.tetikDegerlendir(st, { sym: 'XUSDT', now: T + 62000, mid: 108, k1: k, snap: snap({ br: 0.40 }) }).durum, 'ATESLENDI');
 });
 
 test('R315 tetik LONG ayna: aşağı süpürme + long tasfiyesi + alış akışı → LONG', () => {
@@ -312,9 +314,9 @@ test('R315 bağlantılar: ayar anahtarı, Office düğmesi, sunucu izin listesi,
   assert.ok(off.includes("wire('spBtnRoi',()=>spSave({roiAvci:cfg.roiAvci===false}))"));
   assert.ok(src('manage.ps1').includes("'roi-avci.js'"));
   assert.ok(src('jev-brain/JEV-DEPLOY.ps1').includes("'roi-avci.js'"));
-  assert.match(sp, /const SPARTACUS_VERSION = 'R2544\.315-SPARTACUS'/);
-  assert.match(src('server.js'), /const RUNTIME_RELEASE='R2544\.315';/);
-  assert.match(src('office-dashboard/office-server.js'), /2\.5\.265-R2544\.315-JEV-Brain/);
+  assert.match(sp, /const SPARTACUS_VERSION = 'R2544\.316-SPARTACUS'/);
+  assert.match(src('server.js'), /const RUNTIME_RELEASE='R2544\.316';/);
+  assert.match(src('office-dashboard/office-server.js'), /2\.5\.266-R2544\.316-JEV-Brain/);
 });
 
 test('R315 ROI kalkan atlama kaydı adaya yazılır; ROI olmayan adayda kalkan aynen çalışır', () => {
@@ -440,4 +442,42 @@ test('R315 kademe emri cevabı kaybolursa kimlikle sorgulanır; borsada dolmuşs
   assert.equal(lot.qty, 6);
   assert.equal(lot.roiAvci.log[0].emir.kurtarildi, true);
   assert.equal(reducePosts(f).length, 1, 'ikinci emir gönderilmedi');
+});
+
+test('R316 aday: kademe emri kısmi dolarsa lot miktarı DOLAN miktara göre düşer; hiç dolmazsa merdiven ilerlemez, yeni kimlikle yeniden denenir', async () => {
+  for (const durum of ['KISMI', 'SIFIR']) {
+    const f = fixture();
+    const asil = f.opts.transport._fetchJson;
+    let ilk = true;
+    f.opts.transport._fetchJson = async (m, ep, o = {}) => {
+      const p = o.params || {};
+      if (ep === '/fapi/v1/order' && m === 'POST' && /^SPR1/.test(p.newClientOrderId || '') && ilk) {
+        ilk = false;
+        if (durum === 'KISMI') { await asil(m, ep, { ...o, params: { ...p, quantity: '1' } }); return { status: 'EXPIRED', executedQty: '1', avgPrice: '98', orderId: 5, clientOrderId: p.newClientOrderId }; }
+        return { status: 'EXPIRED', executedQty: '0', avgPrice: '0', orderId: 6, clientOrderId: p.newClientOrderId };
+      }
+      return asil(m, ep, o);
+    };
+    const sp = createSpartacus(f.opts);
+    await sp.openLot({ cand: { ...f.plan }, book: { bid: 100, ask: 100.01 }, signalClosedAt: f.plan.closedAt, entryStyle: 'MARKET_NOW', leverageWant: 20, commanderPermit: f.permit });
+    const lot = [...sp._test.lots.values()][0];
+    const K = lot.roiAvci.kademeler;
+    f.cur.ask = Math.round(lot.entryPrice * (1 - K[0].m - 0.001) * 100) / 100; f.cur.bid = f.cur.ask - 0.01; sp.onPrice('SOLUSDT', f.cur.bid, f.cur.ask);
+    const a = await sp._test.roiYonet(lot);
+    if (durum === 'KISMI') {
+      assert.equal(a.adim, 1, JSON.stringify(a));
+      assert.equal(lot.qty, 7, 'kalan = 8 − dolan 1 (plan 2 değil)');
+      assert.equal(lot.roiAvci.log[0].qty, 1);
+      assert.equal(lot.roiAvci.log[0].planQty, 2);
+    } else {
+      assert.equal(a.ok, false); assert.equal(a.reason, 'ROI_KADEME_DOLMADI');
+      assert.equal(lot.roiAvci.adim, 0); assert.equal(lot.qty, 8);
+      f.advance(3100); sp.onPrice('SOLUSDT', f.cur.bid, f.cur.ask);
+      const b = await sp._test.roiYonet(lot);
+      assert.equal(b.adim, 1, JSON.stringify(b));
+      const ids = reducePosts(f).map(x => x.params.newClientOrderId);
+      assert.ok(ids.some(x => /^SPR1r1sp/.test(x)), JSON.stringify(ids));
+      assert.equal(lot.qty, 6);
+    }
+  }
 });

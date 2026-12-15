@@ -83,7 +83,7 @@ function makeClusteredChartFixture() {
 }
 
 test('R2544.307 (1) renderTradingViewSvg draws crisp vector SVG with zero overlapping right-rail price callouts and enforces R236 liquidation guard', () => {
-  assert.equal(sp.SPARTACUS_VERSION, 'R2544.315-SPARTACUS');
+  assert.equal(sp.SPARTACUS_VERSION, 'R2544.316-SPARTACUS');
   const fixture = makeClusteredChartFixture();
   const svg = market.renderTradingViewSvg(fixture, 'annotated', { position: fixture.position });
   assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="1640" height="810"/);
