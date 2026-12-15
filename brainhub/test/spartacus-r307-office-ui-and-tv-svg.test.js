@@ -116,7 +116,7 @@ test('R2544.307 (2) Office Dashboard Tek Çatı SPARTACUS cards: vector chart fo
 
   // 1. Server & Office Server vector SVG chart contract
   assert.match(srv, /renderTradingViewSvg/);
-  assert.match(offSrv, /OFFICE_VERSION = '2\.5\.265-R2544\.315-JEV-Brain'/);
+  assert.match(offSrv, /OFFICE_VERSION = '2\.5\.266-R2544\.316-JEV-Brain'/);
   assert.match(offSrv, /get\('format'\)\s*===\s*'svg'/);
 
   // 2. Full <script> syntax compilation check + Active vs unused card rules in office.html
