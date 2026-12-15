@@ -20,7 +20,7 @@ const roiAvciLib = require('./roi-avci'); // R2544.316 ROI AVCI ajanı
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.316-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.317-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -703,6 +703,11 @@ const ERKEN_IPTAL = { cutR: 0.50, favR: 0.20, minCutPct: 0.0056, maxCutR: 0.72, 
 // ve frenden kaçan her sinyalin giriş (−60 sn → +300 sn) ve çıkış (−30 sn → +10 sn) bandı imzasız, herkese açık uçtan okunur, gzip dosyaya yazılır.
 // Emir yolu DEĞİŞMEZ: komutan meşgulken ya da bekleyen emir varken okumaz; 429/418'de 10 dk dinlenir; tikte en çok 6 sayfa (ağırlık 120).
 const KARA_KUTU = { surum: 'R2544.314', tickMs: 30e3, girisOnceMs: 60e3, girisSonraMs: 300e3, cikisOnceMs: 30e3, cikisSonraMs: 10e3, sayfaTik: 6, sayfaPencere: 12, gecikmeMs: 20e3, sonMs: 44 * 3600e3, bekleyenKeep: 300, hataSiniri: 5, dinlenMs: 600e3, sonKeep: 20 };
+// R2544.317 TAM MARJ (sabit kural 1: marj küçülmez). Giriş (maker + IOC tavanı) planlanan miktarın tamamını doldurmadıysa eksik kısım hemen MARKET ile
+// tamamlanır. Tek sınır kovalama: fiyat P0'dan stop mesafesinin %25'inden fazla kaçtıysa beklenir, 5 dk içinde geri gelirse tamamlanır. Stop yeni toplam
+// miktarla yeniden konur; konamazsa eklenen miktar hemen geri kapatılır (stopsuz miktar kalmaz). Yalnız ilk stop yerindeyken çalışır (kâr koruma,
+// kısmi kâr ya da ROI kademesi başladıysa lot büyütülmez). 15.12 LUMIA: plan 12.033,6 adet, dolan 4.272,9 (%35,5) → +0,36 $ yerine ≈ +1,0 $.
+const TAM_MARJ = { surum: 'R2544.317', kovalamaR: 0.25, pencereMs: 300e3, enCokDeneme: 3, tekrarMs: 3000 };
 const FREN = { surum: 'R2544.313', bekleMs: 300e3, payMs: 5000, enCokTekrar: 3, sonKeep: 40, karneMs: 4 * 3600e3, karneCheckMs: 300e3, karneKeep: 200, tekrarMs: 3000 };
 const MAKER_GIRIS = { bekleMs: 3000, yoklamaMs: 300, surum: 'R2544.312', payMs: 1500, enAzMs: 600, iptalSinirMs: 4000 }; // R2544.312: bekleme 15 dk sinyal mumunu geçmez (payMs iptal+sorgu+taker için), iptal döngüsü süre sınırlı
 const KAR_MERDIVENI = { esikR: 0.80, k: 0.60, karneMs: 4 * 3600e3, karneCheckMs: 300e3, karneTickMs: 60e3, karneKeep: 500, geriAlmaN: 30, upR: 0.50 };
@@ -4634,7 +4639,7 @@ function createSpartacus({
   }
 
   // Giriş yürütmesi: SMART_LIMIT (8bps kayma korumalı limit) veya MARKET (gerçek dolum doğrulamalı + ayrıntılı giriş/çıkış kaydı)
-  async function recordEntryFill({ cand, entry, refPx, t0, hm, id, mode, lev, f, liqOk, committee, driftBps, evInfo, jev, micro, derivatives, goxel, fillType, creds, marginQuote, pending = null }) {
+  async function recordEntryFill({ cand, entry, refPx, t0, hm, id, mode, lev, f, liqOk, committee, driftBps, evInfo, jev, micro, derivatives, goxel, fillType, creds, marginQuote, pending = null, planQty = null }) {
     const L = cand.side === 'LONG';
     let executed = finite(entry?.executedQty);
     if (!(executed > 0)) return block('SPARTACUS_FILL_UNCLEAR', cand.sym);
@@ -4701,6 +4706,7 @@ function createSpartacus({
     const finalTargetPx = roiTargetPx !== null ? roiTargetPx : (absTarget !== null ? tickPx(absTarget, f.tickSize, L ? 'up' : 'down') : tickPx(L ? ep * (1 + cand.targetPct) : ep * (1 - cand.targetPct), f.tickSize, L ? 'up' : 'down'));
     const lot = {
       id, sym: cand.sym, side: cand.side, setup: cand.setup, lane: cand.lane || 'STANDARD', top3Arena: cand.lane === 'TOP3_ARENA' || cand.top3Arena === true, mode, qty: executed, origQty: executed,
+      planQty: isNum(pending?.planQty) && pending.planQty > 0 ? pending.planQty : (isNum(planQty) && planQty > 0 ? planQty : null), minNotional: isNum(f.minNotional) ? f.minNotional : null, // R2544.317 TAM MARJ
       stopBasis: cand.stopBasis || null, top3Agent: cand.top3Agent || null, top3Trigger: cand.top3Trigger || null, eskiKilit: cand.eskiKilit || null, geriCekilme: cand.geriCekilme || null,
       ...(roiDolum ? { roiAvci: roiDolum } : {}),
       entryOrderId:entry?.orderId==null?null:String(entry.orderId),
@@ -4881,7 +4887,7 @@ function createSpartacus({
         const fillType = useLimit || frenAcik ? 'LIMIT' : 'MARKET';
         const clientOrderId = (useLimit || frenAcik ? 'SPL' : 'SPM') + id;
         const pending = { cand, refPx, t0, dispatchAt: clock(), hm, id, mode, lev, f, liqOk, committee, driftBps, evInfo, jev,
-          micro, derivatives, goxel, fillType, qty, clientOrderId, marginQuote: cfg.marginQuote,
+          micro, derivatives, goxel, fillType, qty, planQty: qty, clientOrderId, marginQuote: cfg.marginQuote, // R2544.317 planQty: maker p.qty'yi küçültür, plan ayrı saklanır
           ...(frenAcik ? { fren: { p0: refPx, tavan: frenTavan, planQty: qty } } : {}) };
         // R2544.311 ALG-1: önce yalnız-bekleyen emir (en çok MAKER_GIRIS.bekleMs), kalan taker.
         if (cfg.makerGiris !== false) {
@@ -4914,6 +4920,10 @@ function createSpartacus({
         };
         const emirSonucu = await sendCommanderOrder(pending, params, entryRequest, dispatchBlock, creds);
         if (frenAcik) frenSonuc(pending, emirSonucu, book);
+        if (emirSonucu?.ok && emirSonucu.id) { // R2544.317 TAM MARJ: kısmi dolumda eksik kısım beklemeden tamamlanır
+          const lt = lots.get(emirSonucu.id);
+          if (lt && tamMarjGerekli(lt)) await tamMarjTamamla(lt, 'GIRIS').catch(e => { lastError = 'spTamMarj: ' + String(e?.message || e).slice(0, 80); });
+        }
         return emirSonucu;
       }
       let entry = null, fillType = 'MARKET';
@@ -4944,7 +4954,7 @@ function createSpartacus({
         }
       }
 
-      return await recordEntryFill({ cand, entry, refPx, t0, hm, id, mode, lev, f, liqOk, committee, driftBps, evInfo, jev, micro, derivatives, goxel, fillType, creds, marginQuote: cfg.marginQuote });
+      return await recordEntryFill({ cand, entry, refPx, t0, hm, id, mode, lev, f, liqOk, committee, driftBps, evInfo, jev, micro, derivatives, goxel, fillType, creds, marginQuote: cfg.marginQuote, planQty: qty });
     } catch (e) { lastError = String(e?.message || e).slice(0, 120); return block('SPARTACUS_OPEN_ERROR', cand.sym, lastError); }
     finally { inflight.delete(cand.sym); inflightNonTop3.delete(cand.sym); commanderInflight.delete(cand.sym); }
   }
@@ -5009,6 +5019,171 @@ function createSpartacus({
   }
 
   // Kısmi kâr alma (kalan lot yeni miktarda stopla korunmaya devam eder)
+  // ---------- R2544.317 TAM MARJ ----------
+  const tamMarjCalisan = new Set(); // lot başına tek yürütme (giriş sonrası çağrı ile yönetim döngüsü yarışmaz)
+  function tamMarjEksik(l) {
+    const step = isNum(l?.lotStep) && l.lotStep > 0 ? l.lotStep : 0.001;
+    if (!(isNum(l?.planQty) && l.planQty > 0 && isNum(l?.qty) && l.qty > 0)) return 0;
+    return floorStep(l.planQty - l.qty + step * 1e-6, step) || 0;
+  }
+  function tamMarjGerekli(l, now = clock()) {
+    if (!l || l.status !== 'OPEN' || !(isNum(l.planQty) && l.planQty > 0)) return false;
+    const t = l.tamMarj && typeof l.tamMarj === 'object' ? l.tamMarj : null;
+    if (t && (t.bitti || t.belirsiz)) return false;
+    if (t?.bekleyenCid) return true; // gönderilmiş emrin sonucu netleşmeli (pencere/aşama ne olursa olsun)
+    if ((l.stopMoves || 0) > 0 || l.partialDone || (l.roiAvci && (l.roiAvci.adim || 0) > 0)) return false;
+    if (!(isNum(l.openedAt) && now - l.openedAt <= TAM_MARJ.pencereMs)) return false;
+    const e = tamMarjEksik(l);
+    return e > 0 && e >= (isNum(l.minQty) ? l.minQty : 0);
+  }
+  async function tamMarjSorgu(l, cid, creds) {
+    const q = await checkedOrderQuery('/fapi/v1/order', { symbol: l.sym, origClientOrderId: cid }, creds).catch(() => ({ row: null }));
+    if (q?.absent) return { absent: true };
+    const row = q?.row;
+    const ex = row && row.executedQty != null && row.executedQty !== '' ? Number(row.executedQty) : NaN;
+    if (row && ['FILLED', 'PARTIALLY_FILLED', 'EXPIRED', 'EXPIRED_IN_MATCH', 'CANCELED', 'REJECTED'].includes(row.status) && Number.isFinite(ex) && ex >= 0) return { row };
+    return { unknown: true };
+  }
+  async function tamMarjPozisyon(l, creds) { // borsadaki pozisyon (yön işaretli; LONG +, SHORT +). Okunamazsa null.
+    const rows = await signedOrderQuery('/fapi/v3/positionRisk', { symbol: l.sym }, creds).catch(() => null);
+    if (!Array.isArray(rows)) return null;
+    const row = rows.find(r => r.symbol === l.sym && r.positionSide === (l.hedge ? l.side : 'BOTH'));
+    if (!row) return rows.length === 0 ? 0 : null;
+    const amt = row.positionAmt == null || row.positionAmt === '' ? NaN : Number(row.positionAmt);
+    return Number.isFinite(amt) ? (l.side === 'LONG' ? 1 : -1) * amt : null;
+  }
+  async function tamMarjTamamla(l, kaynak = 'YONETIM') {
+    if (!l || tamMarjCalisan.has(l.id)) return null;
+    tamMarjCalisan.add(l.id);
+    try {
+      const now = clock(), L = l.side === 'LONG';
+      if (!l.tamMarj || typeof l.tamMarj !== 'object') l.tamMarj = { surum: TAM_MARJ.surum, planQty: l.planQty, ilkQty: l.qty, ilkOran: r4(l.qty / l.planQty), deneme: 0, dolan: 0, log: [] };
+      const t = l.tamMarj;
+      if (t.bitti || t.belirsiz) return null;
+      const creds = credentials(); if (!credentialsReady(creds)) return { ok: false, reason: 'BINANCE_CREDENTIALS_REQUIRED' };
+      let row = null, istenen = isNum(t.bekleyenQty) ? t.bekleyenQty : null;
+      if (t.bekleyenCid) {
+        // Önceki gönderimin cevabı kayboldu (zaman aşımı / yeniden başlatma): aynı kimlikle sorgulanır, körlemesine yeniden gönderilmez.
+        const q = await tamMarjSorgu(l, t.bekleyenCid, creds);
+        if (q.absent) { t.bekleyenCid = null; t.bekleyenQty = null; saveOpen(); return { ok: false, reason: 'TAM_MARJ_EMIR_YOK' }; }
+        if (!q.row) return { ok: false, reason: 'TAM_MARJ_BELIRSIZ_BEKLE' };
+        row = q.row;
+      } else {
+        if (isNum(t.sonDenemeAt) && now - t.sonDenemeAt < TAM_MARJ.tekrarMs) return null;
+        if ((t.deneme || 0) >= TAM_MARJ.enCokDeneme) { t.bitti = true; t.neden = 'DENEME_SINIRI'; saveOpen(); return null; }
+        const eksik = tamMarjEksik(l);
+        if (!(eksik > 0) || eksik < (isNum(l.minQty) ? l.minQty : 0)) { t.bitti = true; t.neden = 'TAMAM'; saveOpen(); return null; }
+        let b = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(l.sym) : null;
+        if (!(isNum(b?.bid) && b.bid > 0 && isNum(b?.ask) && b.ask >= b.bid) || !(isNum(b?.ageMs) && b.ageMs <= 1500)) {
+          b = typeof fetchBook === 'function' ? await fetchBook(l.sym, { fresh: true, position: true }).catch(() => null) : null;
+        }
+        const bid = isNum(b?.bid) ? b.bid : null, ask = isNum(b?.ask) ? b.ask : null;
+        if (!(bid > 0 && ask >= bid)) return { ok: false, reason: 'TAM_MARJ_DEFTER_YOK' };
+        const px = L ? ask : bid;
+        const p0 = isNum(l.signalPx) && l.signalPx > 0 ? l.signalPx : l.entryPrice;
+        const stop0 = isNum(l.initialStopPx) && l.initialStopPx > 0 ? l.initialStopPx : l.stopPx;
+        const R1 = Math.abs(p0 - stop0);
+        t.sonDenemeAt = now;
+        if (!(R1 > 0)) { t.bitti = true; t.neden = 'PLAN_YOK'; saveOpen(); return null; }
+        if (L ? px <= stop0 : px >= stop0) return { ok: false, reason: 'TAM_MARJ_STOP_BOLGESI' };
+        if (eksik * px < (isNum(l.minNotional) && l.minNotional > 0 ? l.minNotional : 5)) { t.bitti = true; t.neden = 'MIN_NOTIONAL'; saveOpen(); return null; }
+        const kovR = r4((L ? px - p0 : p0 - px) / R1);
+        if (kovR > TAM_MARJ.kovalamaR) {
+          t.bekliyor = { kovR, px, at: now }; telemetry.tamMarjBekleme = (telemetry.tamMarjBekleme || 0) + 1; saveOpen();
+          return { ok: false, reason: 'TAM_MARJ_KOVALAMA_BEKLE', kovR };
+        }
+        // Borsadaki pozisyon lotla aynı olmalı: stop az önce çalıştıysa ya da başka bir emir pozisyonu değiştirdiyse stopsuz miktar açılmaz.
+        const posNow = await tamMarjPozisyon(l, creds);
+        if (posNow === null) return { ok: false, reason: 'TAM_MARJ_POZISYON_OKUNAMADI' };
+        if (Math.abs(posNow - l.qty) > (isNum(l.lotStep) ? l.lotStep : 0.001) / 2) {
+          t.bitti = true; t.neden = 'POZISYON_UYUSMUYOR'; t.pozisyon = posNow; saveOpen();
+          journal('SPARTACUS_TAM_MARJ_POZISYON', l.sym, { id: l.id, mode: l.mode, lotQty: l.qty, pozisyon: posNow });
+          return { ok: false, reason: 'TAM_MARJ_POZISYON_UYUSMUYOR' };
+        }
+        if (l.status !== 'OPEN') return { ok: false, reason: 'TAM_MARJ_LOT_KAPANDI' };
+        t.deneme = (t.deneme || 0) + 1;
+        const cid = 'SPT' + l.id + 'n' + t.deneme;
+        t.bekleyenCid = cid; t.bekleyenQty = eksik; t.sonKovR = kovR; istenen = eksik;
+        if (!saveOpen()) { t.bekleyenCid = null; t.bekleyenQty = null; return { ok: false, reason: 'TAM_MARJ_KAYIT_YOK' }; } // kurtarma kimliği diske yazılmadan emir gitmez
+        try {
+          row = await call('POST', '/fapi/v1/order', { symbol: l.sym, side: L ? 'BUY' : 'SELL', positionSide: l.hedge ? l.side : 'BOTH',
+            type: 'MARKET', quantity: String(eksik), newClientOrderId: cid, newOrderRespType: 'RESULT' });
+        } catch (e) {
+          if (kesinRed(e)) {
+            t.bekleyenCid = null; t.bekleyenQty = null; t.hata = String(e?.message || e).slice(0, 100); saveOpen();
+            journal('SPARTACUS_TAM_MARJ_RED', l.sym, { id: l.id, mode: l.mode, eksik, hata: t.hata });
+            return { ok: false, reason: 'TAM_MARJ_RED' };
+          }
+          return { ok: false, reason: 'TAM_MARJ_BELIRSIZ_BEKLE' }; // sonraki tik kimlikle sorgular
+        }
+        const ex0 = row && row.executedQty != null && row.executedQty !== '' ? Number(row.executedQty) : NaN;
+        if (!(Number.isFinite(ex0) && ex0 >= 0)) { // cevapta dolum yoksa varsayılmaz: kimlikle sorgulanır
+          const q = await tamMarjSorgu(l, cid, creds);
+          if (!q.row) return { ok: false, reason: 'TAM_MARJ_BELIRSIZ_BEKLE' };
+          row = q.row;
+        }
+      }
+      const exHam = Number(row.executedQty);
+      const ex = Math.min(isNum(istenen) && istenen > 0 ? istenen : exHam, exHam);
+      t.bekleyenCid = null; t.bekleyenQty = null;
+      if (!(ex > 0)) { saveOpen(); journal('SPARTACUS_TAM_MARJ_DOLMADI', l.sym, { id: l.id, mode: l.mode, status: row.status ?? null }); return { ok: false, reason: 'TAM_MARJ_DOLMADI' }; }
+      if (l.status !== 'OPEN') { // tamamlama sürerken lot başka yoldan kapandı (ör. JEV ÇIK): eklenen miktar sahipsiz kalmaz
+        let geri = null;
+        try { geri = await call('POST', '/fapi/v1/order', { symbol: l.sym, side: L ? 'SELL' : 'BUY', positionSide: l.hedge ? l.side : 'BOTH', type: 'MARKET', quantity: String(ex),
+          ...(l.hedge ? {} : { reduceOnly: 'true' }), newClientOrderId: 'SPU' + l.id + 'k' + (t.deneme || 0), newOrderRespType: 'RESULT' }); } catch (e) { geri = { hata: String(e?.message || e).slice(0, 100) }; }
+        t.bitti = true; t.neden = 'LOT_KAPANDI_GERI_ALINDI'; saveOpen();
+        journal('SPARTACUS_TAM_MARJ_GERI', l.sym, { id: l.id, mode: l.mode, eklenen: ex, geri, neden: 'LOT_KAPANDI' });
+        return { ok: false, reason: 'TAM_MARJ_LOT_KAPANDI' };
+      }
+      const avgHam = Number(row.avgPrice);
+      const avg = Number.isFinite(avgHam) && avgHam > 0 ? avgHam : (isNum(l.curPx) && l.curPx > 0 ? l.curPx : l.entryPrice);
+      const yeniQty = Number((l.qty + ex).toPrecision(12));
+      const yeniEp = (l.entryPrice * l.qty + avg * ex) / yeniQty;
+      // Stop önce yeni toplam miktarla aynı tetikte konur; onaylanınca eski iptal. Konamazsa eklenen miktar geri kapatılır (stopsuz miktar kalmaz).
+      t.stopNo = (t.stopNo || 0) + 1;
+      const ns = await transport.placeRunnerStop({ symbol: l.sym, side: l.side, hedgeMode: l.hedge, quantity: yeniQty, triggerPrice: l.stopPx, clientAlgoId: 'SPS' + l.id + 't' + t.stopNo, credentials: creds }).catch(() => null);
+      if (!ns?.ok) {
+        let geri = null;
+        try {
+          geri = await call('POST', '/fapi/v1/order', { symbol: l.sym, side: L ? 'SELL' : 'BUY', positionSide: l.hedge ? l.side : 'BOTH', type: 'MARKET', quantity: String(ex),
+            ...(l.hedge ? {} : { reduceOnly: 'true' }), newClientOrderId: 'SPU' + l.id + 'n' + t.stopNo, newOrderRespType: 'RESULT' });
+        } catch (e) { geri = { hata: String(e?.message || e).slice(0, 100) }; }
+        const geriEx = geri && geri.executedQty != null && geri.executedQty !== '' ? Number(geri.executedQty) : NaN;
+        t.bitti = true; t.neden = 'STOP_KONAMADI_GERI_ALINDI'; t.log.push({ at: now, kaynak, qty: ex, px: avg, geri: Number.isFinite(geriEx) ? geriEx : null });
+        if (!(Number.isFinite(geriEx) && geriEx >= ex - (l.lotStep || 0) / 2)) {
+          // Geri alma doğrulanamadı: pozisyon eski stop miktarından büyük olabilir → giriş kuralıyla aynı: stopsuz lot yaşamaz, tamamı kapatılır.
+          t.neden = 'STOP_KONAMADI_KAPATILDI'; l.qty = yeniQty; l.origQty = yeniQty; saveOpen();
+          journal('SPARTACUS_TAM_MARJ_STOPSUZ', l.sym, { id: l.id, mode: l.mode, eklenen: ex, geri, stop: ns?.reason || null });
+          await closeLot(l, 'STOP_KONAMADI').catch(() => null);
+          return { ok: false, reason: 'TAM_MARJ_STOP_KONAMADI_KAPATILDI' };
+        }
+        saveOpen(); journal('SPARTACUS_TAM_MARJ_GERI', l.sym, { id: l.id, mode: l.mode, eklenen: ex, geri: geriEx, stop: ns?.reason || null });
+        return { ok: false, reason: 'TAM_MARJ_STOP_KONAMADI' };
+      }
+      const oldAlgo = l.stopAlgoId;
+      l.stopAlgoId = ns.algoId;
+      l.qty = yeniQty; l.origQty = yeniQty; l.entryPrice = yeniEp;
+      l.slPct = Math.abs(yeniEp - l.stopPx) / yeniEp;
+      if (isNum(l.targetPx) && l.targetPx > 0) l.tpPct = Math.abs(l.targetPx - yeniEp) / yeniEp;
+      if (isNum(l.bestPx) && l.bestPx > 0) l.bestPct = Math.max(0, (L ? l.bestPx - yeniEp : yeniEp - l.bestPx) / yeniEp);
+      if (isNum(l.curPx) && l.curPx > 0) l.curPct = (L ? l.curPx - yeniEp : yeniEp - l.curPx) / yeniEp;
+      if (row.orderId != null) {
+        const ids = Array.isArray(l.entryOrderIds) && l.entryOrderIds.length ? l.entryOrderIds.map(String) : (l.entryOrderId != null ? [String(l.entryOrderId)] : []);
+        l.entryOrderIds = [...new Set([...ids, String(row.orderId)])]; // kapanış ve kısmi kâr doğrulaması tamamlama dolumunun komisyonunu da sayar
+      }
+      if (l.roiAvci && Array.isArray(l.roiAvci.kademeler)) l.roiAvci = roiAvciLib.dolumdanYenidenHesapla(l.roiAvci, { side: l.side, entryPx: yeniEp, lev: l.leverage, stopPx: l.stopPx });
+      t.dolan = Number(((t.dolan || 0) + ex).toPrecision(12)); t.oran = r4(yeniQty / l.planQty); t.bekliyor = null;
+      t.log.push({ at: now, kaynak, qty: ex, px: avg, kovR: t.sonKovR ?? null, orderId: row.orderId == null ? null : String(row.orderId) });
+      const kalan = tamMarjEksik(l);
+      if (!(kalan > 0) || kalan < (isNum(l.minQty) ? l.minQty : 0)) { t.bitti = true; t.neden = 'TAMAM'; }
+      telemetry.tamMarjDolan = (telemetry.tamMarjDolan || 0) + 1;
+      saveOpen();
+      if (oldAlgo !== null && oldAlgo !== undefined && oldAlgo !== ns.algoId) await transport.cancelAlgoOrder({ algoId: oldAlgo, credentials: creds }).catch(() => null);
+      pushDecision({ at: clock(), sym: l.sym, side: l.side, setup: l.setup, lane: l.lane, action: 'TAM_MARJ', reason: `tam marj: +${ex} adet (${kaynak}), oran %${Math.round((t.oran || 0) * 100)}` });
+      journal('SPARTACUS_TAM_MARJ', l.sym, { id: l.id, mode: l.mode, side: l.side, kaynak, eklenen: ex, px: avg, qty: yeniQty, planQty: l.planQty, oran: t.oran, entry: yeniEp, kovR: t.sonKovR ?? null });
+      return { ok: true, eklenen: ex, qty: yeniQty, entryPrice: yeniEp, oran: t.oran };
+    } finally { tamMarjCalisan.delete(l.id); }
+  }
   async function partialTakeProfit(l, reason = 'JEV_PARTIAL') {
     if (!l || l.status !== 'OPEN' || l.partialDone) return { ok: false, reason: 'PARTIAL_NOT_ELIGIBLE' };
     const baseFrac = l.top3Arena ? TOP3_TRAIL.partialFrac : TRAIL.partialFrac;
@@ -5255,7 +5430,7 @@ function createSpartacus({
     const rec = {
       id: l.id, mode: l.mode, sym: l.sym, side: l.side, setup: l.setup, lane: l.lane || 'STANDARD', top3Arena: l.top3Arena === true, fillType: l.fillType,
       stopBasis: l.stopBasis || null, top3Agent: l.top3Agent || null, top3Trigger: l.top3Trigger || null, eskiKilit: l.eskiKilit || null, geriCekilme: l.geriCekilme || null, sepetAjan: l.sepetAjan || null, lider: l.lider || null, gelecek: l.gelecek || null, makerGiris: l.makerGiris || null, kovalamaFreni: l.kovalamaFreni || null,
-      entryAt: new Date(l.openedAt).toISOString(), exitAt: new Date(now).toISOString(),
+      entryAt: new Date(l.openedAt).toISOString(), exitAt: new Date(now).toISOString(), planQty: isNum(l.planQty) ? l.planQty : null, tamMarj: l.tamMarj || null, // R2544.317 TAM MARJ
       ...(l.roiAvci ? { roiAvci: { surum: l.roiAvci.surum ?? null, sweepId: l.roiAvci.sweepId ?? null, L: l.roiAvci.L ?? null, ds: l.roiAvci.ds ?? null, Rs: l.roiAvci.Rs ?? null, Rt: l.roiAvci.Rt ?? null, cift: l.roiAvci.cift === true,
         adim: l.roiAvci.adim ?? 0, netRoi: fillsVerified ? roiAvciLib.netRoi(net, l.marginQuote) : null, golge: l.roiAvci.golge ?? null, reaksiyon: l.roiAvci.reaksiyon ?? null,
         log: Array.isArray(l.roiAvci.log) ? l.roiAvci.log.slice(0, 4) : [], kalkan: Array.isArray(l.roiAvci.kalkan) ? l.roiAvci.kalkan.map(k => typeof k === 'string' ? k : k?.ad).filter(Boolean) : [] } } : {}), // R2544.316
@@ -5771,6 +5946,7 @@ function createSpartacus({
           continue;
         }
         if (erkenIptalGerekli(l, clock())) { await closeLot(l, 'ERKEN_IPTAL').catch(() => null); continue; } // R2544.272
+        if (tamMarjGerekli(l)) { await tamMarjTamamla(l, 'YONETIM').catch(e => { lastError = 'spTamMarj: ' + String(e?.message || e).slice(0, 80); }); if (!stillOpen(l)) continue; } // R2544.317
         // R2544.221/R2544.267: +1.20R (Top-3 +1.35R) veya >=+0.95R tepe sonrası belirgin kinematik hız tükenişinde otomatik kısmi kâr al!
         const bestRNow = l.slPct > 0 ? (l.bestPct || 0) / l.slPct : 0;
         const curRNow = l.slPct > 0 ? (l.curPct || 0) / l.slPct : 0;
@@ -8334,7 +8510,7 @@ function createSpartacus({
     hasCommanderPending,
     hasCommanderExposure: () => hasCommanderPending() || [...lots.values()].some(l=>l.setup==='JEV_COMMANDER_15M'),
     readConfig: () => readConfig(root), setConfig: patch => { cfg = writeConfig(root, patch, clock()); return cfg; }, lossCheck, liveLoss,
-    _test: { bboDogrula, bboKurtar, roiHuni, roiYonet, roiAvciState, roiAvciStatus, karaKutu, karaKutuEkle, karaKutuTick, karaKutuStatus, frenTick, frenKarneTick, frenStatus, fren, frenKaydet, frenPlanSonuc, makerStatus, makerGirisi, commanderPending, gelecekSonucYaz, gelecekOzet, gelecekSonuc, gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox, setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
+    _test: { tamMarjTamamla, tamMarjGerekli, lotlar: () => [...lots.values()], bboDogrula, bboKurtar, roiHuni, roiYonet, roiAvciState, roiAvciStatus, karaKutu, karaKutuEkle, karaKutuTick, karaKutuStatus, frenTick, frenKarneTick, frenStatus, fren, frenKaydet, frenPlanSonuc, makerStatus, makerGirisi, commanderPending, gelecekSonucYaz, gelecekOzet, gelecekSonuc, gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox, setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
   };
 }
 

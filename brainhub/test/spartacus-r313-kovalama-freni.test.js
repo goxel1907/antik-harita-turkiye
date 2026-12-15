@@ -209,10 +209,13 @@ test('R313 kısmi maker + fiyat kaçtı: dolan maker kısmı stoplu lot olur (ye
   await f.giris(sp);
   const lot = f.lotRows()[0];
   assert.ok(lot, 'kısmi lot');
-  assert.equal(lot.qty, 1);
-  assert.ok(f.stops.length >= 1 && f.stops[f.stops.length - 1].quantity === 1, 'stop dolan miktara');
+  // R2544.317 TAM MARJ: fiyat P0'dan yalnız ≈0,03R kaçtı (sınır 0,25R) → eksik kısım MARKET ile tamamlanır, marj küçülmez.
+  assert.equal(lot.qty, 1.999);
+  assert.equal(lot.tamMarj.ilkOran, 0.5003, 'tamamlamadan önce yalnız maker kısmı (1 / 1,999)');
+  assert.equal(lot.tamMarj.oran, 1);
+  assert.ok(f.stops.length >= 2 && f.stops[f.stops.length - 1].quantity === 1.999, 'stop tam miktara yeniden kondu');
   const d = durum(sp);
-  assert.equal(d.tavanKismi, 1);
+  assert.equal(d.tavanKismi, 1, 'IOC kısmi sayacı (tamamlamadan önceki durum) korunur');
   assert.equal(d.kayit, 0);
   assert.equal(d.bekleyen.length, 0);
 });
