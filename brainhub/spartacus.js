@@ -6,6 +6,7 @@
 //   3. Parçalanmış adalar -> 9TF SMC (engine.js) + Fibo (fibo-zones.js) + Grafik Okuma (chart-readout.js) + Mikroyapı + 24s Likidasyon + Goxel 9-Ekran + Ücretsiz Kurul + Temizlenmiş GitHub Bilgi + Kalıcı Birleşik Otopsi Beyni + JEV Son Karar TEK makinede birleşir.
 //   4. Çift yönlü (LONG + SHORT), kullanıcının kendi marj ve kaldıracı (sabit kural 1-2; tasfiye her zaman stoptan sonra), zorunlu 60 sn kesmesi yok: başa baş + iz süren stop + JEV HOLD/TIGHTEN/PARTIAL_TP/EXIT_NOW.
 //   5. TEST = CANLI (aynı kod yolu); TEST ve CANLI anahtarları varsayılan KAPALI (karar kullanıcıda).
+const zlib = require('node:zlib'); // R2544.314 kara kutu
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 const engine = require('./engine'), chartReadoutLib = require('./chart-readout'), fiboLib = require('./fibo-zones'), paCore = require('./pa-core');
 const { safeLeverage, filtersOf } = require('./anlik-yurutucu');
@@ -17,7 +18,7 @@ const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spart
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider');
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.313-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.314-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -695,6 +696,11 @@ const ERKEN_IPTAL = { cutR: 0.50, favR: 0.20, minCutPct: 0.0056, maxCutR: 0.72, 
 // kaçtıysa (kayma > 0) n216 isabet %36, ort −0,17R, −172 $; kaçmadıysa n198 isabet %49, −0,01R (iki yarıda, LONG/SHORT ve 12.07 hariç aynı).
 // Kural: komutan girişinde taker kalanı P0'ın (openLot defterindeki taker fiyatı: LONG ask / SHORT bid) kötü tarafına dolmaz (IOC tavanı = P0).
 // Hiç dolmazsa sinyal komutanı bekletmeden fren listesine yazılır; fiyat P0'a dönerse aynı onayla girilir (en çok bekleMs ya da sinyal mumu sonu).
+// R2544.314 KARA KUTU: Binance saniyelik işlem bandını (aggTrades) zamanla aramada yalnız son 2 gün verir (-4166), emir defteri geçmişini hiç vermez.
+// 15.12 gerçekçi simülasyonunda dakikalık mumun iyimser sınırı saniyelik gerçekten 45 $ saptı (aynı 28 işlem). Bu yüzden her kapanan SPARTACUS işleminin
+// ve frenden kaçan her sinyalin giriş (−60 sn → +300 sn) ve çıkış (−30 sn → +10 sn) bandı imzasız, herkese açık uçtan okunur, gzip dosyaya yazılır.
+// Emir yolu DEĞİŞMEZ: komutan meşgulken ya da bekleyen emir varken okumaz; 429/418'de 10 dk dinlenir; tikte en çok 6 sayfa (ağırlık 120).
+const KARA_KUTU = { surum: 'R2544.314', tickMs: 30e3, girisOnceMs: 60e3, girisSonraMs: 300e3, cikisOnceMs: 30e3, cikisSonraMs: 10e3, sayfaTik: 6, sayfaPencere: 12, gecikmeMs: 20e3, sonMs: 44 * 3600e3, bekleyenKeep: 300, hataSiniri: 5, dinlenMs: 600e3, sonKeep: 20 };
 const FREN = { surum: 'R2544.313', bekleMs: 300e3, payMs: 5000, enCokTekrar: 3, sonKeep: 40, karneMs: 4 * 3600e3, karneCheckMs: 300e3, karneKeep: 200, tekrarMs: 3000 };
 const MAKER_GIRIS = { bekleMs: 3000, yoklamaMs: 300, surum: 'R2544.312', payMs: 1500, enAzMs: 600, iptalSinirMs: 4000 }; // R2544.312: bekleme 15 dk sinyal mumunu geçmez (payMs iptal+sorgu+taker için), iptal döngüsü süre sınırlı
 const KAR_MERDIVENI = { esikR: 0.80, k: 0.60, karneMs: 4 * 3600e3, karneCheckMs: 300e3, karneTickMs: 60e3, karneKeep: 500, geriAlmaN: 30, upR: 0.50 };
@@ -3735,6 +3741,17 @@ function createSpartacus({
   const frenFile = dataDir ? path.join(dataDir, 'spartacus', 'kovalama-freni-karne.json') : null;
   try { if (frenFile && fs.existsSync(frenFile)) { const j = JSON.parse(fs.readFileSync(frenFile, 'utf8')); fren.TEST = frenTemiz(j?.TEST); fren.LIVE = frenTemiz(j?.LIVE); } } catch {}
   const frenMod = m => fren[m === 'LIVE' ? 'LIVE' : 'TEST'];
+  // R2544.314 KARA KUTU durumu: bekleyenler kalıcı (bant satırları değil; yeniden başlatmada pencere baştan okunur), kayıtlar gün klasörüne gzip.
+  const karaKutu = { pending: [], sayac: { kayit: 0, eksik: 0, hata: 0, veriYok: 0, satir: 0, bayt: 0 }, son: [], lastTickAt: -Infinity, dinlenUntil: 0 };
+  const karaKutuDir = dataDir ? path.join(dataDir, 'spartacus', 'kara-kutu') : null;
+  const karaKutuFile = karaKutuDir ? path.join(karaKutuDir, 'kara-kutu-bekleyen.json') : null;
+  try { if (karaKutuFile && fs.existsSync(karaKutuFile)) { const j = JSON.parse(fs.readFileSync(karaKutuFile, 'utf8'));
+    if (Array.isArray(j.pending)) karaKutu.pending = j.pending.filter(x => x && typeof x === 'object' && x.id && x.sym).slice(-KARA_KUTU.bekleyenKeep).map(x => ({ ...x, pencereler: (x.pencereler || []).map(w => ({ ad: w.ad, from: w.from, to: w.to, fromId: null, sayfa: 0, rows: [], bitti: false, tam: false })) }));
+    if (j.sayac && typeof j.sayac === 'object') for (const k of Object.keys(karaKutu.sayac)) if (typeof j.sayac[k] === 'number') karaKutu.sayac[k] = j.sayac[k];
+    if (Array.isArray(j.son)) karaKutu.son = j.son.slice(-KARA_KUTU.sonKeep); } } catch {}
+  const karaKutuYaz = () => { if (!karaKutuFile) return; try { fs.mkdirSync(karaKutuDir, { recursive: true });
+    fs.writeFileSync(karaKutuFile + '.tmp', JSON.stringify({ surum: KARA_KUTU.surum, sayac: karaKutu.sayac, son: karaKutu.son, pending: karaKutu.pending.map(x => ({ ...x, pencereler: x.pencereler.map(w => ({ ad: w.ad, from: w.from, to: w.to })) })) }));
+    fs.renameSync(karaKutuFile + '.tmp', karaKutuFile); } catch {} };
   const frenDosyaYaz = () => { if (!frenFile) return; try { fs.mkdirSync(path.dirname(frenFile), { recursive: true }); fs.writeFileSync(frenFile + '.tmp', JSON.stringify({ surum: FREN.surum, TEST: fren.TEST, LIVE: fren.LIVE })); fs.renameSync(frenFile + '.tmp', frenFile); } catch {} };
   const frenSay = (k, m, olay = null) => { try { const K = frenMod(m); K[k] = (K[k] || 0) + 1; if (olay) { K.son.push({ at: clock(), olay: k, ...olay }); if (K.son.length > FREN.sonKeep) K.son.splice(0, K.son.length - FREN.sonKeep); } frenDosyaYaz(); } catch {} };
   const gcKarneFile = dataDir ? path.join(dataDir, 'spartacus', 'geri-cekilme-karne.json') : null;
@@ -3950,6 +3967,71 @@ function createSpartacus({
   }
   const call = (m, ep, params, signed = true) => observeOperation(m+' '+ep,params?.symbol||null,()=>exchangeResponse(m, ep, { params, credentials: credentials(), signed }));
   const hasCommanderPending = () => pendingUnreadable || commanderPending.size > 0 || commanderInflight.size > 0;
+  // R2544.314 KARA KUTU: kayıt kuyruğa girer; tik pencereleri sayfa sayfa (fromId ile) okur. Zaman araması yalnız İLK sayfada (2 gün sınırı).
+  function karaKutuEkle(o) {
+    try {
+      if (!karaKutuDir || !o || !o.id || !o.sym) return false;
+      const entryAt = typeof o.entryAt === 'number' ? o.entryAt : Date.parse(o.entryAt), exitAt = o.exitAt == null ? null : (typeof o.exitAt === 'number' ? o.exitAt : Date.parse(o.exitAt));
+      if (!(entryAt > 0)) return false;
+      if (karaKutu.pending.some(x => x.id === o.id && x.tur === o.tur)) return false;
+      const pencereler = [{ ad: 'giris', from: entryAt - KARA_KUTU.girisOnceMs, to: entryAt + KARA_KUTU.girisSonraMs }];
+      if (exitAt > 0) pencereler.push({ ad: 'cikis', from: exitAt - KARA_KUTU.cikisOnceMs, to: exitAt + KARA_KUTU.cikisSonraMs });
+      const hazirAt = Math.max(...pencereler.map(w => w.to)) + KARA_KUTU.gecikmeMs;
+      karaKutu.pending.push({ ...o, entryAt, exitAt: exitAt > 0 ? exitAt : null, hazirAt, hata: 0, pencereler: pencereler.map(w => ({ ...w, fromId: null, sayfa: 0, rows: [], bitti: false, tam: false })) });
+      if (karaKutu.pending.length > KARA_KUTU.bekleyenKeep) { const at = karaKutu.pending.splice(0, karaKutu.pending.length - KARA_KUTU.bekleyenKeep); karaKutu.sayac.veriYok += at.length; }
+      karaKutuYaz(); return true;
+    } catch { return false; }
+  }
+  function karaKutuBitir(it, now) {
+    const tam = it.pencereler.every(w => w.tam), gun = new Date(it.entryAt).toISOString().slice(0, 10);
+    const kayit = { surum: KARA_KUTU.surum, yazildi: now, ...Object.fromEntries(Object.entries(it).filter(([k]) => !['pencereler', 'hazirAt', 'hata'].includes(k))),
+      bicim: ['T', 'p', 'q', 'saticiSaldirdi'], pencereler: Object.fromEntries(it.pencereler.map(w => [w.ad, { from: w.from, to: w.to, tam: w.tam, n: w.rows.length, rows: w.rows }])) };
+    const dosya = path.join(karaKutuDir, gun, String(it.tur || 'ISLEM') + '-' + String(it.id).replace(/[^A-Za-z0-9_-]/g, '_') + '.json.gz');
+    fs.mkdirSync(path.dirname(dosya), { recursive: true });
+    const buf = zlib.gzipSync(Buffer.from(JSON.stringify(kayit)));
+    fs.writeFileSync(dosya + '.tmp', buf); fs.renameSync(dosya + '.tmp', dosya);
+    const satir = it.pencereler.reduce((a, w) => a + w.rows.length, 0);
+    karaKutu.sayac.kayit++; if (!tam) karaKutu.sayac.eksik++; karaKutu.sayac.satir += satir; karaKutu.sayac.bayt += buf.length;
+    karaKutu.son.push({ at: now, id: it.id, tur: it.tur, mode: it.mode, sym: it.sym, satir, tam, kB: Math.round(buf.length / 102.4) / 10 });
+    if (karaKutu.son.length > KARA_KUTU.sonKeep) karaKutu.son.splice(0, karaKutu.son.length - KARA_KUTU.sonKeep);
+  }
+  async function karaKutuTick(now = clock()) {
+    if (!karaKutuDir || !karaKutu.pending.length || now - karaKutu.lastTickAt < KARA_KUTU.tickMs || now < karaKutu.dinlenUntil) return false;
+    if (commanderBusy || hasCommanderPending()) return false; // emir yolu önce
+    karaKutu.lastTickAt = now; let changed = false, sayfa = 0;
+    for (const it of [...karaKutu.pending]) if (now - it.entryAt > KARA_KUTU.sonMs) { karaKutu.pending = karaKutu.pending.filter(x => x !== it); karaKutu.sayac.veriYok++; changed = true; }
+    const it = karaKutu.pending.find(x => now >= x.hazirAt);
+    if (!it) { if (changed) karaKutuYaz(); return changed; }
+    for (const w of it.pencereler) {
+      while (!w.bitti && sayfa < KARA_KUTU.sayfaTik) {
+        const params = w.fromId != null ? { symbol: it.sym, fromId: String(w.fromId), limit: '1000' } : { symbol: it.sym, startTime: String(w.from), endTime: String(w.to), limit: '1000' };
+        let j;
+        try { j = await call('GET', '/fapi/v1/aggTrades', params, false); }
+        catch (e) {
+          const m = String(e?.message || e) + ' ' + String(e?.body?.code ?? '') + ' ' + String(e?.status ?? '');
+          if (/\b(429|418)\b|-1003|RATE_LIMIT|too many/i.test(m)) karaKutu.dinlenUntil = now + KARA_KUTU.dinlenMs;
+          karaKutu.sayac.hata++; it.hata++;
+          if (/-4166/.test(m) || it.hata >= KARA_KUTU.hataSiniri) { karaKutu.pending = karaKutu.pending.filter(x => x !== it); karaKutu.sayac.veriYok++; }
+          karaKutuYaz(); return true;
+        }
+        sayfa++; w.sayfa++;
+        const arr = Array.isArray(j) ? j : [];
+        for (const a of arr) { const T = typeof a?.T === 'number' ? a.T : null, p = Number(a?.p), q = Number(a?.q);
+          if (T !== null && T >= w.from && T <= w.to && p > 0 && q > 0) w.rows.push([T, p, q, a.m ? 1 : 0]); }
+        const last = arr.length ? arr[arr.length - 1] : null;
+        if (arr.length < 1000 || !last || typeof last.T !== 'number' || last.T > w.to || typeof last.a !== 'number') { w.bitti = true; w.tam = true; }
+        else { w.fromId = last.a + 1; if (w.sayfa >= KARA_KUTU.sayfaPencere) { w.bitti = true; w.tam = false; } }
+      }
+      if (!w.bitti) break;
+    }
+    if (it.pencereler.every(w => w.bitti)) { try { karaKutuBitir(it, now); } catch { karaKutu.sayac.hata++; } karaKutu.pending = karaKutu.pending.filter(x => x !== it); }
+    karaKutuYaz(); return true;
+  }
+  function karaKutuStatus() {
+    return { surum: KARA_KUTU.surum, bekleyen: karaKutu.pending.length, ...karaKutu.sayac, mB: Math.round(karaKutu.sayac.bayt / 104857.6) / 10,
+      dinleniyor: karaKutu.dinlenUntil > clock(), son: karaKutu.son.slice(-5), klasor: karaKutuDir ? 'data/spartacus/kara-kutu' : null,
+      not: 'Yalnız kayıt: emir yolunu değiştirmez. Binance saniyelik bandı 2 günde siler; simülasyon bu kayıtla saniyesi saniyesine yapılır.' };
+  }
   // R2544.272 erken iptal karnesi: kesilen işlemin sonrası Binance 1 dk mumlarıyla (imzasız, herkese açık) dakikada en çok bir kez, kesim başına 5 dk'da bir okunur.
   async function erkenKarneTick(now = clock()) {
     if (!erkenKarne.pending.length || now - erkenKarne.lastTickAt < ERKEN_IPTAL.karneTickMs) return false;
@@ -5016,6 +5098,7 @@ function createSpartacus({
     saveOpen();
     if (dir) try { fs.appendFileSync(path.join(dir, 'spartacus-' + new Date(now).toISOString().slice(0, 10) + '.jsonl'), JSON.stringify(rec) + '\n'); } catch {}
     const lesson = brain.record(rec);
+    karaKutuEkle({ tur: 'ISLEM', id: l.id, mode: l.mode, sym: l.sym, side: l.side, setup: l.setup, entryAt: l.openedAt, exitAt: now, entry: l.entryPrice, exit: rec.exit, initialStop: rec.initialStop, finalStop: rec.finalStop, target: rec.target, why, netUsd: rec.netUsd ?? null, slippageBps: l.slippageBps ?? null, fillType: l.fillType || null }); // R2544.314
     alphaStore.recordEarlyExit(rec);
     journal('SPARTACUS_KAPANDI', l.sym, { ...rec, autopsyTr: lesson?.autopsyTr || null });
     if (rec.fillsVerified) {
@@ -6003,6 +6086,7 @@ function createSpartacus({
       K.kacan.push({ id: p.id, sym: p.sym, side: p.side, at: p.at, p0: p.p0, base, stopAbs: p.stopAbs, targetAbs: p.targetAbs, notional: frenNotional(p.args), neden, plan: null, cozuldu: null });
       if (K.kacan.length > FREN.karneKeep) K.kacan.splice(0, K.kacan.length - FREN.karneKeep);
       frenDosyaYaz();
+      karaKutuEkle({ tur: 'KACAN', id: p.id, mode: p.mode, sym: p.sym, side: p.side, entryAt: p.at, exitAt: null, p0: p.p0, base, stopAbs: p.stopAbs, targetAbs: p.targetAbs, neden }); // R2544.314
     } catch {}
   }
   function frenKaydet(a) {
@@ -7494,6 +7578,7 @@ function createSpartacus({
       try { await geriCekilmeTick(now); } catch (e) { lastError = 'spGeriCekilme: ' + String(e?.message || e).slice(0, 80); } // R2544.273
       try { await frenTick(now); } catch (e) { lastError = 'spFren: ' + String(e?.message || e).slice(0, 80); } // R2544.313
       try { await frenKarneTick(now); } catch {} // R2544.313
+      try { await karaKutuTick(now); } catch {} // R2544.314
       try { await gcKarneTick(now); } catch {} // R2544.273
 
       if (lots.size && typeof streamSnapshotOf === 'function') {
@@ -7862,7 +7947,7 @@ function createSpartacus({
       recentTrades: brain.all().slice(-15).reverse(),
       stats: { TEST: testDig.total, LIVE: liveDig.total, ALL: allDig.total },
       legacy: allDig.legacy,
-      bySide: allDig.bySide, bySetup: allDig.bySetup, byStopBasis: allDig.byStopBasis, byAgent: allDig.byAgent, byExit: allDig.byExit, bySepet: allDig.bySepet, byLider: allDig.byLider, byGelecek: allDig.byGelecek, byMaker: allDig.byMaker, byFren: allDig.byFren, lider: lider.status(), gelecek: gelecekStatus(), makerGiris: makerStatus(), kovalamaFreni: frenStatus(), kronos: kronosAjan && typeof kronosAjan.durum === 'function' ? kronosAjan.durum() : null,
+      bySide: allDig.bySide, bySetup: allDig.bySetup, byStopBasis: allDig.byStopBasis, byAgent: allDig.byAgent, byExit: allDig.byExit, bySepet: allDig.bySepet, byLider: allDig.byLider, byGelecek: allDig.byGelecek, byMaker: allDig.byMaker, byFren: allDig.byFren, lider: lider.status(), gelecek: gelecekStatus(), makerGiris: makerStatus(), kovalamaFreni: frenStatus(), karaKutu: karaKutuStatus(), kronos: kronosAjan && typeof kronosAjan.durum === 'function' ? kronosAjan.durum() : null,
       sepetAjan: (() => { const v = sepetView(); return v ? { at: v.at ?? null, long: v.long ?? null, short: v.short ?? null, by: v.by ?? null, sira: (v.sira || []).slice(0, 12), incelenen: telemetry.sepetAdayIncelendi || 0, karneCanli: liveDig.bySepet } : null; })(),
       zararSiniri: { limitUsd: cfg.liveLossLimitUsd, canliAcildi: cfg.liveAt, tetiklendi: cfg.lossHitAt, tetikUsd: cfg.lossHitUsd, simdi: lastLoss || liveLoss() },
       recentAutopsies: allDig.recentAutopsies, recentDecisions: recentDecisions.slice(-15).reverse(),
@@ -7884,7 +7969,7 @@ function createSpartacus({
     hasCommanderPending,
     hasCommanderExposure: () => hasCommanderPending() || [...lots.values()].some(l=>l.setup==='JEV_COMMANDER_15M'),
     readConfig: () => readConfig(root), setConfig: patch => { cfg = writeConfig(root, patch, clock()); return cfg; }, lossCheck, liveLoss,
-    _test: { frenTick, frenKarneTick, frenStatus, fren, frenKaydet, frenPlanSonuc, makerStatus, makerGirisi, commanderPending, gelecekSonucYaz, gelecekOzet, gelecekSonuc, gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox, setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
+    _test: { karaKutu, karaKutuEkle, karaKutuTick, karaKutuStatus, frenTick, frenKarneTick, frenStatus, fren, frenKaydet, frenPlanSonuc, makerStatus, makerGirisi, commanderPending, gelecekSonucYaz, gelecekOzet, gelecekSonuc, gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox, setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
   };
 }
 
