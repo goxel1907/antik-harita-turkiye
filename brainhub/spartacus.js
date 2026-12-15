@@ -20,7 +20,7 @@ const roiAvciLib = require('./roi-avci'); // R2544.316 ROI AVCI ajanı
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.318-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.319-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -4262,7 +4262,9 @@ function createSpartacus({
           son: all.slice(-5).reverse().map(x => ({ sym: x.sym, side: x.side, at: x.exitAt, sonuc: x.sonuc, dk: x.dk ?? null, tepeUzaklikPct: x.tepeUzaklikPct ?? null })),
           not: 'İsabet = kesilen işlemin planı 1R hedefe stoptan önce ulaştı mı (1 dk mum, 4 saat). Tepe uzaklığı = son 20 kapanmış 5 dk mumun tepesinden (SHORT) / dibinden (LONG) yüzde uzaklık.' }; })(),
       cikisCogunluk: { kural: `HOLD_* seçildi, ÇIK toplamı > TUT toplamı ve lot ≤ ${CIK_COGUNLUK.maxR}R ise çık`, ...ozet('CIK_COGUNLUK'),
-        not: 'Fark = gerçek çıkış − tutulsaydı (borsadaki stop ya da plan hedefi; 4 saat). Artı ise çıkmak kazandırdı.' }
+        not: 'Fark = gerçek çıkış − tutulsaydı (borsadaki stop ya da plan hedefi; 4 saat). Artı ise çıkmak kazandırdı.' },
+      erkenBasabas: { kural: `zirve 1R'ye varmadan stop başabaşa çekildi (Top-3 ${TOP3_TRAIL.beAtR}R / akış durgun ${0.58}R) ve o stopla kapandı`, ...ozet('ERKEN_BASABAS'), // R2544.319
+        not: 'Fark = gerçek çıkış − stop ilk yerinde kalsaydı (ilk stop ya da plan hedefi; 4 saat; açık kalırsa son fiyat). Artı ise erken başabaş kazandırdı. Belirsiz mumda alternatif lehine sayılır. Yalnız ölçüm: kural kendiliğinden değişmez.' }
     };
   }
   function erkenIptalStatus() {
@@ -5538,6 +5540,14 @@ function createSpartacus({
           exitAt: now, exitPx: rPx(exit), grossUsd: r4(grossAt(exit)), bestR: rec.mfeR, merdivenStopPx: l.stopPx });
         telemetry.karMerdiveniCikis = (telemetry.karMerdiveniCikis || 0) + 1;
       }
+      // R2544.319 ERKEN BAŞABAŞ karnesi (yalnız ölçüm, kural değişmez): stop zirve 1R'ye varmadan başabaşa çekildi ve o stopla kapandıysa
+      // alternatif = stop ilk yerinde kalsaydı (ilk stop ya da plan hedefi, 4 sa). Fark = gerçek çıkış − alternatif; artı ise erken başabaş kazandırdı.
+      if (!mAttr && ['KAR_STOPU', 'STOP'].includes(why) && l.stopPhase === 'BASABAS' && isNum(rec.mfeR) && rec.mfeR < 1 && fillsVerified && qx > 0
+          && isNum(rec.initialStop) && rec.initialStop > 0 && isNum(rec.target) && rec.target > 0) {
+        cikisGolgeEkle({ tur: 'ERKEN_BASABAS', id: l.id, mode: l.mode, sym: l.sym, side: l.side, entry: l.entryPrice, stop: rec.initialStop, target: rec.target, qty: qx,
+          exitAt: now, exitPx: rPx(exit), grossUsd: r4(grossAt(exit)), bestR: rec.mfeR, rMultiple: rec.rMultiple });
+        telemetry.erkenBasabasCikis = (telemetry.erkenBasabasCikis || 0) + 1;
+      }
       if (why === 'JEV_CIK' && l.lastJev?.reason === 'EXIT_GROUP_MAJORITY' && fillsVerified && qx > 0) {
         const tg = finite(l.targetPx) > 0 ? finite(l.targetPx) : (Lx ? l.entryPrice * (1 + l.slPct) : l.entryPrice * (1 - l.slPct));
         cikisGolgeEkle({ tur: 'CIK_COGUNLUK', id: l.id, mode: l.mode, sym: l.sym, side: l.side, entry: l.entryPrice, stop: l.stopPx, target: tg, qty: qx,
@@ -6701,6 +6711,7 @@ function createSpartacus({
       publicShardSize: sh.publicShardSize ?? 0, freshSymbols: sh.freshSymbols ?? null, subscribedSymbols: sh.subscribedSymbols ?? null,
       lastBookTickerAt: sh.lastBookTickerAt ?? null, lastDepthMsgAt: sh.lastDepthMsgAt ?? null,
       puGapCount: sh.localL2?.puGapCount ?? 0, snapshotResyncCount: sh.localL2?.snapshotResyncCount ?? 0, resyncWaitMs: sh.localL2?.resyncWaitMs ?? null,
+      puMismatchCount: sh.localL2?.puMismatchCount ?? null, bridgeFailCount: sh.localL2?.bridgeFailCount ?? null, fastReseedCount: sh.localL2?.fastReseedCount ?? null, resyncWaitMaxMs: sh.localL2?.resyncWaitMaxMs ?? null, // R2544.319
       eventLoopLagMs: telemetry.eventLoopLagMs ?? 0, eventLoopLagMaxMs: telemetry.eventLoopLagMaxMs ?? 0
     } : { eventLoopLagMs: telemetry.eventLoopLagMs ?? 0, eventLoopLagMaxMs: telemetry.eventLoopLagMaxMs ?? 0 };
     return {
@@ -8144,6 +8155,10 @@ function createSpartacus({
   async function top3ArenaTick() {
     if (arenaTicking) return { ok: true, skipped: true };
     arenaTicking = true;
+    // R2544.319 TUR ÖLÇÜMÜ (yalnız ölçüm): 15.12 arena turu bir kez 21,2 sn gecikti; hangi bölümün sürdüğü bilinmiyordu.
+    // Bölümler: karne (ölçüm tikleri), giris (geri çekilme + fren girişleri), arena (Top 3 inceleme; komutan ayrıca), roi (ROI AVCI + sonrası).
+    const tur = { bas: clock(), son: clock(), parca: {}, komutan: 0 };
+    const turNokta = ad => { const t = clock(); tur.parca[ad] = (tur.parca[ad] || 0) + Math.max(0, t - tur.son); tur.son = t; };
     try {
       cfg = readConfig(root);
       const now = clock();
@@ -8155,12 +8170,15 @@ function createSpartacus({
       }
       try { await erkenKarneTick(now); } catch {} // R2544.272
       try { await cikisGolgeTick(now); } catch {} // R2544.308 G/F
+      turNokta('karne');
       try { await geriCekilmeTick(now); } catch (e) { lastError = 'spGeriCekilme: ' + String(e?.message || e).slice(0, 80); } // R2544.273
       try { await frenTick(now); } catch (e) { lastError = 'spFren: ' + String(e?.message || e).slice(0, 80); } // R2544.313
+      turNokta('giris');
       try { await frenKarneTick(now); } catch {} // R2544.313
       try { await karaKutuTick(now); } catch {} // R2544.314
       try { await gcKarneTick(now); } catch {} // R2544.273
       if (!tetikGolge.calisiyor) { tetikGolge.calisiyor = true; tetikGolgeTick(now).catch(() => {}).finally(() => { tetikGolge.calisiyor = false; }); } // R2544.318: arena turunu bekletmez
+      turNokta('karne');
 
       if (lots.size && typeof streamSnapshotOf === 'function') {
         for (const l of [...lots.values()]) {
@@ -8344,11 +8362,14 @@ function createSpartacus({
         const liq = typeof liquidationsOf === 'function' ? await liquidationsOf(sym, livePx).catch(() => null) : null;
         telemetry.top3Triggers++;
         top3ArenaState.triggersFired++;
+        const tKom = clock();
         const ok = await reviewWithCommander({ sym, uRow, ev, frames, book, candidateAt: now, deriv: freshDeriv, liq, top3Arena: true, arenaSignal: confirmedSig });
+        tur.komutan += Math.max(0, clock() - tKom); // R2544.319
         if (ok) dispatched = sym;
       }
       top3ArenaState.activeTop3 = arenaSummaries;
 
+      turNokta('arena');
       // R2544.316: hafif event-loop gecikme ölçümü (ek zamanlayıcı yok; mevcut 2,5 sn arena turu üzerinden)
       if (lastArenaLoopProbeAt > 0 && now >= lastArenaLoopProbeAt) {
         const drift = Math.max(0, now - lastArenaLoopProbeAt - 2500);
@@ -8467,13 +8488,25 @@ function createSpartacus({
           const liqV = typeof liquidationsOf === 'function' ? await liquidationsOf(u.sym, livePxV).catch(() => null) : null;
           telemetry.top3Triggers++;
           top3ArenaState.triggersFired++;
+          const tKomV = clock();
           const okV = await reviewWithCommander({ sym: u.sym, uRow: u, ev: evV, frames: framesV, book: bookV, candidateAt: now, deriv: derivV, liq: liqV, top3Arena: true, arenaSignal: confSig });
+          tur.komutan += Math.max(0, clock() - tKomV); // R2544.319
           if (okV) dispatched = u.sym;
         }
       }
       return { ok: true, top3Count: top3Rows.length, dispatched };
     } catch (e) { lastError = loopFailure(e, 'top3ArenaTick'); return { ok: false, error: lastError }; }
-    finally { arenaTicking = false; }
+    finally {
+      arenaTicking = false;
+      try { // R2544.319 TUR ÖLÇÜMÜ
+        turNokta('roi');
+        const toplam = Math.max(0, clock() - tur.bas), A = telemetry.arenaTur || (telemetry.arenaTur = { surum: 'R2544.319', n: 0, sonMs: 0, enCokMs: 0, uzun5sn: 0, parcaEnCok: {}, sonUzun: null });
+        A.n++; A.sonMs = toplam; A.enCokMs = Math.max(A.enCokMs || 0, toplam);
+        const parca = { ...tur.parca, komutan: tur.komutan };
+        for (const [k, v] of Object.entries(parca)) A.parcaEnCok[k] = Math.max(A.parcaEnCok[k] || 0, Math.round(v));
+        if (toplam > 5000) { A.uzun5sn++; A.sonUzun = { at: tur.bas, toplamMs: Math.round(toplam), parca: Object.fromEntries(Object.entries(parca).map(([k, v]) => [k, Math.round(v)])) }; }
+      } catch {}
+    }
   }
 
   function hasOpen(sym) {

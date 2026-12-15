@@ -2962,7 +2962,7 @@ function spBuildVisualTheater(sp,binWallet){
       stat:open.length?`Aktif: ${open.map(x=>`${String(x.sym||'').replace(/USDT$/,'')} ${x.leverage??'—'}x`).join(' · ')}`:`Panel: ${margin}$×${lev}x = ${(margin*lev).toFixed(0)}$ • Tavan ≤%21`},
     {id:'trail',name:'5. Kâr Kilidi & İz Süren',role:'Yarı Koruma → +1R Kilit',color:'#2bd67b',spin:'sp-spin-cw',cls:open.some(o=>o.stopMoves>0||o.partialDone)?'active':'idle',
       plain:'İşlem kâra geçtiğinde önce Başabaş kilitler, +1.20R/+1.35R kısmi kârı cebine koyar ve kalan taşıyıcı lota 3R-4R dalgası için nefes alanı bırakır.',
-      stat:`${tel.stopMoves??0} stop taşıma • ${tel.partialTps??0} kısmi kâr • Kasa ${binWallet!=null?Number(binWallet).toFixed(2)+'$':'—'}`},
+      stat:`${tel.stopMoves??0} stop taşıma • ${tel.partialTps??0} kısmi kâr • Kasa ${binWallet!=null?Number(binWallet).toFixed(2)+'$':'—'} • erken başabaş karnesi ${(()=>{const b=sp.cikisGolge?.erkenBasabas;return b?`${b.cikis??0} çıkış / ${b.cozulen??0} çözülen • fark ${b.cozulen?((b.netEtkiUsd>=0?'+':'')+Number(b.netEtkiUsd||0).toFixed(2)+'$'):'—'} (artı: erken başabaş kazandırdı)`:'—';})()}`}, // R2544.319
     {id:'erken',name:'6. Erken İptal',role:'+0,2R görmeden −0,5R → kapat',color:'#ef4444',spin:'sp-spin-ccw',cls:running?'active guard':'idle',
       plain:'İşlem hiç +0,2R kâr görmeden −0,5R zarara inerse borsadaki −1R stopu beklemeden kapanır. Kesilen her işlemin "kesilmeseydi ne olurdu" karnesi tutulur.',
       stat:(()=>{const e=sp.erkenIptal||{};return `${e.kesilen??0} kesim • ${e.stopOlacakti??0} stop / ${e.hedefeGidecekti??0} hedef${e.bekleyen?` / ${e.bekleyen} bekliyor`:''} • net ${e.cozulen?((e.netEtkiUsd>=0?'+':'')+Number(e.netEtkiUsd||0).toFixed(2)+'$'):'—'}`;})()},
