@@ -12,7 +12,8 @@ function fixture({ maker = 'full', taker = 'fill', limit = false, book = { bid: 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r311-maker-'));
   const dataDir = path.join(root, 'data');
   const at = Date.parse('2026-12-15T10:20:00+03:00');
-  const policy = writeConfig(root, { commanderScan: true, test: true, live: true, marginQuote: 20, leverage: 10, entryMode: limit ? 'SMART_LIMIT' : 'MARKET', ...cfg });
+  // R2544.313: bu dosya R311/R312 maker davranışını eski taker ile sınar (fren kapalı); fren açık yol test/spartacus-r313-kovalama-freni.test.js
+  const policy = writeConfig(root, { commanderScan: true, test: true, live: true, marginQuote: 20, leverage: 10, entryMode: limit ? 'SMART_LIMIT' : 'MARKET', kovalamaFreni: false, ...cfg });
   const cand = { sym: 'SOLUSDT', side, setup: 'JEV_COMMANDER_15M', px: 100, stopPct: 0.01, targetPct: 0.02, closedAt: closedAt ?? at - 300001 };
   let offset = 0, pos = 0, mk = null, resolved = false, disarmed = false, stopTry = 0, readsDown = readsFail, tk = null, tkDone = null, stopCancels = 0;
   const calls = [], stops = [];
@@ -408,9 +409,9 @@ test('R311 bulgu 5/15: anahtarlar Office ve çekirdekten kapanır, GELECEK kapat
   assert.equal(sp._test.gelecekTerfi().terfi, false, '60 sn önbellek beklenmez');
   assert.equal(sp.status().makerGiris.acik, false);
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  assert.ok(server.includes("'liveLossLimitUsd','makerGiris','gelecekCanli']"));
+  assert.ok(server.includes("'liveLossLimitUsd','makerGiris','gelecekCanli','kovalamaFreni']")); // R2544.313 fren anahtarı da
   const os2 = fs.readFileSync(path.join(__dirname, '..', 'office-dashboard', 'office-server.js'), 'utf8');
-  assert.ok(os2.includes("'committeeEnabled', 'makerGiris', 'gelecekCanli']"));
+  assert.ok(os2.includes("'committeeEnabled', 'makerGiris', 'gelecekCanli', 'kovalamaFreni']")); // R2544.313
   const html = fs.readFileSync(path.join(__dirname, '..', 'office-dashboard', 'public', 'office.html'), 'utf8');
   assert.ok(html.includes("wire('spBtnMaker',()=>spSave({makerGiris:cfg.makerGiris===false}))"));
   assert.ok(html.includes("wire('spBtnGelecek',()=>spSave({gelecekCanli:cfg.gelecekCanli===false}))"));

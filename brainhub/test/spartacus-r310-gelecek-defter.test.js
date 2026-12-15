@@ -69,7 +69,7 @@ test('kaynak bağlantıları: aday anahtarı, lot alanı, ders alanı, durum ve 
   const src = fs.readFileSync(path.join(__dirname, '..', 'spartacus.js'), 'utf8');
   assert.match(src, /cand\.gelecekKey = sym \+ ':' \+ closedAt;/);
   assert.match(src, /gelecekKey: cand\.gelecekKey \|\| null, gelecek: cand\.gelecekKey \? gelecekOzet\(gelecekSonuc\.get\(cand\.gelecekKey\)\?\.pl, cand\.side\) : null/);
-  assert.match(src, /lider: l\.lider \|\| null, gelecek: l\.gelecek \|\| null, makerGiris: l\.makerGiris \|\| null,\n      entryAt:/); // R2544.311 ders kaydına maker girişi
+  assert.match(src, /lider: l\.lider \|\| null, gelecek: l\.gelecek \|\| null, makerGiris: l\.makerGiris \|\| null, kovalamaFreni: l\.kovalamaFreni \|\| null,\n      entryAt:/); // R2544.311 ders kaydına maker girişi, R2544.313 kovalama freni
   assert.match(src, /byGelecek: allDig\.byGelecek/);
   assert.match(src, /gelecekSonucYaz\(sym \+ ':' \+ closedAt,/);
   const office = fs.readFileSync(path.join(__dirname, '..', 'office-dashboard', 'public', 'office.html'), 'utf8');

@@ -3179,7 +3179,10 @@ function spTekCati(sp){
   const M=sp?.makerGiris; // R2544.311 ALG-1 maker giriş karnesi (gerçek dolumlar)
   const bm=sp?.byMaker||{},gm=k=>{const g=bm[k];return g&&g.n?`${esc(g.n)} işlem ${usd(g.netUsd)}`:'—';};
   const ml=M?`💧 MAKER GİRİŞ ${M.acik?'AÇIK':'KAPALI'} ${M.mod==='LIVE'?'CANLI':'TEST'} (en çok ${esc((M.bekleMs||0)/1000)} sn): deneme ${esc(M.deneme??0)} • tam ${esc(M.tam??0)} • kısmi ${esc(M.kismi??0)} • dolmadı ${esc(M.bos??0)} • red ${esc(M.red??0)} • belirsiz ${esc(M.belirsiz??0)} • maker payı ${M.makerPayPct==null?'—':'%'+esc(M.makerPayPct)} • ort. kayma ${M.ortKaymaBps==null?'—':esc(M.ortKaymaBps)+' bps'} • komisyon farkı ${usd(M.tasarrufUsd||0)} • fiyat farkı ${usd(M.fiyatFarkUsd||0)} • giriş net ${usd(M.netUsd||0)} • gerçek (giriş→çıkış): tam ${gm('MAKER_TAM')} / kısmi ${gm('MAKER_KISMI')} / dolmadı ${gm('MAKER_DOLMADI')}`:'';
-  return `<div class="an-mut" style="margin:6px 0;padding:6px 9px;border-radius:8px;background:rgba(43,214,123,.05);border:1px solid rgba(43,214,123,.25)">${zl}<br>${sl}<br>${ll}${kl?'<br>'+kl:''}${gl?'<br>'+gl:''}${ml?'<br>'+ml:''}</div>`;
+  // R2544.313 KOVALAMA FRENİ karnesi: taker kalanı P0'ın kötü tarafına dolmaz; kaçan sinyal P0'a dönerse girer. Kaçanların "kovalasaydık" sonucu PLAN stop/hedefiyle (canlı çıkış değil).
+  const F=sp?.kovalamaFreni,bf=sp?.byFren||{},gf=k=>{const g=bf[k];return g&&g.n?`${esc(g.n)} işlem ${usd(g.netUsd)}`:'—';};
+  const fl=F?`🛑 KOVALAMA FRENİ ${F.acik?'AÇIK':'KAPALI'} ${F.mod==='LIVE'?'CANLI':'TEST'} (en çok ${esc(F.bekleDk??5)} dk bekler): tavanla giriş ${esc(F.tavan??0)} (kısmi ${esc(F.tavanKismi??0)}) • kaçtı→bekledi ${esc(F.kayit??0)} • dönünce girdi ${esc(F.dolan??0)} • dönmedi ${esc(F.dolmadi??0)} • önce stopa gitti ${esc(F.stopOnce??0)} • engel ${esc(F.engel??0)}${(F.bekleyen||[]).length?' • BEKLEYEN: '+F.bekleyen.map(b=>`${esc(b.sym)} ${esc(b.side)} @${esc(b.p0)} (${esc(b.kalanSn)} sn)`).join(', '):''} • kaçanlar "kovalasaydık" (plan, canlı çıkış değil): ${esc(F.kacan?.cozulen??0)}/${esc(F.kacan?.n??0)} çözüldü, stop ${esc(F.kacan?.stop??0)} / hedef ${esc(F.kacan?.hedef??0)}, ${usd(F.kacan?.planUsd||0)} • gerçek (giriş→çıkış): tavan ${gf('FREN_TAVAN')} / kısmi ${gf('FREN_KISMI')} / bekleyip giren ${gf('FREN_BEKLEDI')} / fren öncesi ${gf('FREN_YOK')}`:'';
+  return `<div class="an-mut" style="margin:6px 0;padding:6px 9px;border-radius:8px;background:rgba(43,214,123,.05);border:1px solid rgba(43,214,123,.25)">${zl}<br>${sl}<br>${ll}${kl?'<br>'+kl:''}${gl?'<br>'+gl:''}${ml?'<br>'+ml:''}${fl?'<br>'+fl:''}</div>`;
 }
 function renderSpartacus(s){
   const el=document.getElementById('spartacusHost'),badge=document.getElementById('spBadge');if(!el)return;
@@ -3244,6 +3247,7 @@ function renderSpartacus(s){
     `<button type="button" id="spBtnCommander" aria-pressed="${cfg.commanderScan===true}" class="${cfg.commanderScan?'on':''}">JEV YÖN SEÇİMİ ${cfg.commanderScan?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnCm" class="${cfg.committeeEnabled?'on':''}">Kurul: ${cfg.committeeEnabled?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnMaker" class="${cfg.makerGiris!==false?'on':''}" title="R2544.311: önce yalnız-bekleyen emir (en çok 3 sn), kalan taker">Maker giriş: ${cfg.makerGiris!==false?'AÇIK':'KAPALI'}</button>`+
+    `<button type="button" id="spBtnFren" class="${cfg.kovalamaFreni!==false?'on':''}" title="R2544.313: taker kalanı sinyal anındaki fiyatın kötü tarafına dolmaz; fiyat kaçarsa en çok 5 dk geri dönmesi beklenir">Kovalama freni: ${cfg.kovalamaFreni!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnGelecek" class="${cfg.gelecekCanli!==false?'on':''}" title="R2544.311: GELECEK JEV'e kanıt + LİDER (kapalı: 30 sonuç kuralı)">GELECEK: ${cfg.gelecekCanli!==false?'CANLI':'GÖLGE'}</button>`+
     `<label>Marj <input id="spMargin" type="number" min="1" max="100000" step="any" value="${esc(margin)}"> $</label>`+
     `<label>Kaldıraç <input id="spLev" type="number" min="1" max="50" step="1" value="${esc(lev)}">x</label>`+
@@ -3451,6 +3455,7 @@ function renderSpartacus(s){
   wire('spBtnCommander',()=>spSave({commanderScan:!cfg.commanderScan}));
   wire('spBtnCm',()=>spSave({committeeEnabled:!cfg.committeeEnabled}));
   wire('spBtnMaker',()=>spSave({makerGiris:cfg.makerGiris===false}));
+  wire('spBtnFren',()=>spSave({kovalamaFreni:cfg.kovalamaFreni===false})); // R2544.313
   wire('spBtnGelecek',()=>spSave({gelecekCanli:cfg.gelecekCanli===false}));
   const nb=document.getElementById('spBar');
   if(nb)nb.oninput=()=>{nb.dataset.dirty='1';const sv=document.getElementById('spSave');if(sv){sv.classList.add('on');sv.textContent='Kaydet • değişti';}};

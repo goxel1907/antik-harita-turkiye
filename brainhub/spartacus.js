@@ -17,7 +17,7 @@ const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spart
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider');
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 
-const SPARTACUS_VERSION = 'R2544.312-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.313-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -481,7 +481,7 @@ function managementMicroContext(m,now,expectedSym=null,quoteVerified=null){
 const JEV_EDGE_VERSION = 2;
 const DEFAULT_CFG = {
   enabled: true,
-  makerGiris: true, gelecekCanli: true, // R2544.311
+  makerGiris: true, gelecekCanli: true, kovalamaFreni: true, // R2544.311 / R2544.313
   test: false,
   live: false,
   longEnabled: true,
@@ -691,6 +691,11 @@ const ERKEN_IPTAL = { cutR: 0.50, favR: 0.20, minCutPct: 0.0056, maxCutR: 0.72, 
 // Giriş önce yalnız-bekleyen (GTX) emirle denenir: makas ≥ 2 tick ise en iyi fiyatın bir tick içi, değilse en iyi fiyat. En çok bekleMs beklenir,
 // kısmi dolumda beklenmez; iptal sonrası son durum SORGULANIR (iptal cevabına güvenilmez). Kalan miktar mevcut taker yolundan girer (her sinyal girer).
 // Durum netleşmezse taker gönderilmez (çift pozisyon yok); kayıt kurtarma döngüsüne kalır, dolan kısım stoplu lot olur.
+// R2544.313 KOVALAMA FRENİ (kullanıcı 15.12 "evet hazırla direk canlıya monte et"): 414 CANLI işlemde fiyat sinyal ile dolum arasında bizden
+// kaçtıysa (kayma > 0) n216 isabet %36, ort −0,17R, −172 $; kaçmadıysa n198 isabet %49, −0,01R (iki yarıda, LONG/SHORT ve 12.07 hariç aynı).
+// Kural: komutan girişinde taker kalanı P0'ın (openLot defterindeki taker fiyatı: LONG ask / SHORT bid) kötü tarafına dolmaz (IOC tavanı = P0).
+// Hiç dolmazsa sinyal komutanı bekletmeden fren listesine yazılır; fiyat P0'a dönerse aynı onayla girilir (en çok bekleMs ya da sinyal mumu sonu).
+const FREN = { surum: 'R2544.313', bekleMs: 300e3, payMs: 5000, enCokTekrar: 3, sonKeep: 40, karneMs: 4 * 3600e3, karneCheckMs: 300e3, karneKeep: 200, tekrarMs: 3000 };
 const MAKER_GIRIS = { bekleMs: 3000, yoklamaMs: 300, surum: 'R2544.312', payMs: 1500, enAzMs: 600, iptalSinirMs: 4000 }; // R2544.312: bekleme 15 dk sinyal mumunu geçmez (payMs iptal+sorgu+taker için), iptal döngüsü süre sınırlı
 const KAR_MERDIVENI = { esikR: 0.80, k: 0.60, karneMs: 4 * 3600e3, karneCheckMs: 300e3, karneTickMs: 60e3, karneKeep: 500, geriAlmaN: 30, upR: 0.50 };
 // F BÖLÜNMÜŞ ÇIK: JEV HOLD_* seçti ama ÇIK etiketlerinin olasılık toplamı TUT toplamından büyük ve lot ≤ −0,20R ise ÇIK uygulanır.
@@ -799,6 +804,9 @@ function erkenIptalGerekli(l, now = Date.now()) {
 const GERI_CEKILME = { kR: 0.20, waitMs: 300e3, karneMs: 4 * 3600e3, karneCheckMs: 300e3, karneKeep: 400,
   varyantlar: [[0, 0], [0.10, 300e3], [0.15, 300e3], [0.20, 300e3], [0.25, 300e3], [0.30, 300e3], [0.20, 900e3], [0.30, 900e3]] };
 const GECICI_ENGEL = new Set(['SPARTACUS_SPREAD_TOO_WIDE', 'SPARTACUS_THIN_BOOK', 'SPARTACUS_FRESH_BOOK_MISSING', 'SPARTACUS_PRICE_DRIFT_STALE', 'SPARTACUS_LIMIT_UNFILLED']);
+// R2544.313: fren tetiğinde geçici engel → bekleme süresi içinde yeniden denenir (komutan/kurtarma meşgul, lot yeri dolu, defter/makas geçici).
+// IOC yine dolmadıysa (LIMIT_UNFILLED) karar frenKaydet'indir (aynı P0 ile tekrar ya da tekrar sınırında düşer); burada yeniden yazılmaz.
+const FREN_GECICI = new Set([...[...GECICI_ENGEL].filter(r => r !== 'SPARTACUS_LIMIT_UNFILLED'), 'SPARTACUS_COMMANDER_RECOVERY_REQUIRED', 'SPARTACUS_MAX_POSITIONS', 'SPARTACUS_TOP3_SLOT_RESERVED', 'SPARTACUS_SYMBOL_BUSY', 'SPARTACUS_COMMANDER_PERSIST_FAILED']);
 const gcKey = (kR, waitMs) => kR === 0 ? 'HEMEN' : `${kR.toFixed(2)}R/${Math.round(waitMs / 60000)}dk`;
 function geriCekilmeFiyati(side, base, stopAbs, kR) {
   const b = finite(base), st = finite(stopAbs); if (!(b > 0 && st > 0)) return null;
@@ -832,6 +840,21 @@ function geriCekilmeVaryantlari(it, klines, now = Date.now()) {
     out[key] = res ? { durum: 'DOLDU', sonuc: res.sonuc, dolumPx: Math.round(lp * 1e8) / 1e8, netUsd: Math.round((g(res.px) - fee) * 1e4) / 1e4 } : { durum: 'DOLDU_SURUYOR', dolumPx: Math.round(lp * 1e8) / 1e8 };
   }
   return out;
+}
+// R2544.313: frenin kaçırdığı sinyal "kovalasaydık" (kovalanacak fiyattan hemen giriş) plan stop / hedefinden hangisine önce değerdi?
+// Aynı 1 dk mumda ikisi birden: HEDEF sayılır (frenin lehine yazmamak için). Ücret: işlem tutarının %0,1'i (iki taker). Canlı çıkış değil.
+function frenPlanSonuc(it, klines, now = Date.now()) {
+  const L = it.side === 'LONG', st = finite(it.stopAbs), tg = finite(it.targetAbs), base = finite(it.base), notional = finite(it.notional) || 0;
+  if (!(st > 0 && tg > 0 && base > 0 && notional > 0)) return { durum: 'VERI_YOK' };
+  const from = Math.floor(it.at / 60000) * 60000 + 60000, rows = (Array.isArray(klines) ? klines : []).filter(k => finite(k?.[0]) >= from);
+  const q = notional / base, fee = notional * 0.001, net = px => Math.round(((L ? px - base : base - px) * q - fee) * 1e4) / 1e4;
+  for (const k of rows) {
+    const hi = finite(k[2]), lo = finite(k[3]); if (hi === null || lo === null) continue;
+    if (L ? hi >= tg : lo <= tg) return { durum: 'DOLDU', sonuc: 'HEDEF', netUsd: net(tg) };
+    if (L ? lo <= st : hi >= st) return { durum: 'DOLDU', sonuc: 'STOP', netUsd: net(st) };
+  }
+  if (now - it.at >= FREN.karneMs && rows.length) { const c = finite(rows[rows.length - 1][4]); if (c > 0) return { durum: 'DOLDU', sonuc: 'ACIK', netUsd: net(c) }; }
+  return { durum: 'SURUYOR' };
 }
 // Kesilen işlemde plan (ilk stop / hedef) hangisine önce değerdi? Aynı mumda ikisi birden: HEDEF sayılır (kuralın lehine yazmamak için).
 function erkenIptalSonuc(it, klines, now = Date.now(), maxMs = ERKEN_IPTAL.karneMs) {
@@ -906,6 +929,7 @@ function normalizeConfig(raw = {}) {
     jevEnabled: c.jevEnabled !== false,
     commanderScan: c.commanderScan === true,
     makerGiris: c.makerGiris !== false, // R2544.311 ALG-1 maker-öncelikli giriş (varsayılan açık)
+    kovalamaFreni: c.kovalamaFreni !== false, // R2544.313 kovalama freni (varsayılan açık)
     gelecekCanli: c.gelecekCanli !== false, // R2544.311 GELECEK JEV kanıtı + LİDER (varsayılan açık)
     top3IgnitionEnabled: c.top3IgnitionEnabled === true,
     committeeEnabled: c.committeeEnabled !== false,
@@ -3505,6 +3529,7 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
       // R2544.310 GELECEK karnesi gerçek dolarla: simülasyon seçilen yön için başabaşın üstünde mi (lehte) altında mı (karşı) dedi
       // R2544.311 maker girişinin gerçek sonucu (canlı giriş + canlı çıkış): tam / kısmi / dolmadı / maker'sız
       byMaker: groupBy(x => !x.makerGiris || !isNum(x.makerGiris.oran) ? 'MAKER_YOK' : x.makerGiris.oran >= 0.999 ? 'MAKER_TAM' : x.makerGiris.oran > 0 ? 'MAKER_KISMI' : 'MAKER_DOLMADI'),
+      byFren: groupBy(x => !x.kovalamaFreni ? 'FREN_YOK' : x.kovalamaFreni.bekledi ? 'FREN_BEKLEDI' : (isNum(x.kovalamaFreni.oran) && x.kovalamaFreni.oran < 0.999 ? 'FREN_KISMI' : 'FREN_TAVAN')), // R2544.313
       byGelecek: groupBy(x => (!x.gelecek || !isNum(x.gelecek.p)) ? 'GELECEK_YOKTU' : (x.gelecek.lehte ? 'GELECEK_LEHTE' : 'GELECEK_KARSI')),
       bySepet: groupBy(x => !x.sepetAjan ? 'SEPET_YOKTU' : (x.sepetAjan.pick === x.side ? 'SEPET_AYNI_YON' : (x.sepetAjan.pick ? 'SEPET_TERS_YON' : 'SEPET_SECMEDI'))),
       byExit: groupBy(x => x.why),
@@ -3703,6 +3728,15 @@ function createSpartacus({
   if (erkenKarneFile) try { const j = JSON.parse(fs.readFileSync(erkenKarneFile, 'utf8')); if (Array.isArray(j.pending)) erkenKarne.pending = j.pending.slice(-50); if (Array.isArray(j.done)) erkenKarne.done = j.done.slice(-ERKEN_IPTAL.karneKeep); } catch {}
   // R2544.273 geri çekilme: bekleyen girişler (bellek; yeniden başlatmada düşer = sinyal atlanmış sayılır) + varyant karnesi (kalıcı)
   const geriCekilme = { pending: new Map(), sayac: { kayit: 0, dolan: 0, dolmadi: 0, stopOnce: 0, engel: 0, teyitsiz: 0 }, karne: [], lastTickAt: -Infinity };
+  // R2544.313 KOVALAMA FRENİ: bekleyen girişler bellekte (yeniden başlatmada düşer); sayaçlar + kaçan sinyallerin plan sonucu kalıcı, TEST/CANLI ayrı.
+  const frenBos = () => ({ tavan: 0, tavanKismi: 0, kayit: 0, tekrar: 0, dolan: 0, dolmadi: 0, stopOnce: 0, engel: 0, son: [], kacan: [] });
+  const frenTemiz = o => { const b = frenBos(); if (o && typeof o === 'object') for (const k of Object.keys(b)) { if (k === 'son' || k === 'kacan') b[k] = Array.isArray(o[k]) ? o[k].filter(x => x && typeof x === 'object').slice(-FREN.karneKeep) : []; else if (typeof o[k] === 'number' && Number.isFinite(o[k])) b[k] = o[k]; } return b; };
+  const fren = { pending: new Map(), TEST: frenBos(), LIVE: frenBos(), lastTickAt: -Infinity };
+  const frenFile = dataDir ? path.join(dataDir, 'spartacus', 'kovalama-freni-karne.json') : null;
+  try { if (frenFile && fs.existsSync(frenFile)) { const j = JSON.parse(fs.readFileSync(frenFile, 'utf8')); fren.TEST = frenTemiz(j?.TEST); fren.LIVE = frenTemiz(j?.LIVE); } } catch {}
+  const frenMod = m => fren[m === 'LIVE' ? 'LIVE' : 'TEST'];
+  const frenDosyaYaz = () => { if (!frenFile) return; try { fs.mkdirSync(path.dirname(frenFile), { recursive: true }); fs.writeFileSync(frenFile + '.tmp', JSON.stringify({ surum: FREN.surum, TEST: fren.TEST, LIVE: fren.LIVE })); fs.renameSync(frenFile + '.tmp', frenFile); } catch {} };
+  const frenSay = (k, m, olay = null) => { try { const K = frenMod(m); K[k] = (K[k] || 0) + 1; if (olay) { K.son.push({ at: clock(), olay: k, ...olay }); if (K.son.length > FREN.sonKeep) K.son.splice(0, K.son.length - FREN.sonKeep); } frenDosyaYaz(); } catch {} };
   const gcKarneFile = dataDir ? path.join(dataDir, 'spartacus', 'geri-cekilme-karne.json') : null;
   if (gcKarneFile) try { const j = JSON.parse(fs.readFileSync(gcKarneFile, 'utf8')); if (Array.isArray(j.karne)) geriCekilme.karne = j.karne.slice(-GERI_CEKILME.karneKeep); if (j.sayac) Object.assign(geriCekilme.sayac, j.sayac); } catch {}
   function saveGcKarne() {
@@ -3901,6 +3935,7 @@ function createSpartacus({
     try {
       cfg = writeConfig(root, { live: false, lossHitAt: new Date(clock()).toISOString(), lossHitUsd: L.total }, clock());
       for (const [k, p] of [...geriCekilme.pending.entries()]) if (p.mode === 'LIVE') { geriCekilme.pending.delete(k); gcKarneCanli(p.id, { durum: 'IPTAL_ZARAR_SINIRI', at: clock() }); }
+      for (const [k, p] of [...fren.pending.entries()]) if (p.mode === 'LIVE') { fren.pending.delete(k); frenSay('engel', 'LIVE', { sym: p.sym, side: p.side, p0: p.p0, neden: 'ZARAR_SINIRI' }); } // R2544.313
       const closed = [];
       for (const l of [...lots.values()]) if (l.mode === 'LIVE' && l.status === 'OPEN') { const r = await closeLot(l, 'ZARAR_SINIRI'); closed.push({ sym: l.sym, side: l.side, ok: !!r.ok, netUsd: r.netUsd ?? null }); }
       journal('SPARTACUS_ZARAR_SINIRI', null, { ...L, closed, action: 'CANLI_ANAHTARI_KAPANDI' });
@@ -4490,6 +4525,8 @@ function createSpartacus({
       entryOrderIds: mkEk && mkEk.orderId != null ? [String(mkEk.orderId), ...(entry?.orderId == null ? [] : [String(entry.orderId)])] : null, // R2544.311
       makerGiris: mkGir ? { surum: MAKER_GIRIS.surum, oran: r4((pending.makerOnly ? executed : (finite(mkGir.executedQty) || 0)) / executed), fiyat: mkGir.price,
         makasTick: mkGir.spreadTicks ?? null, durum: mkGir.status ?? null, tek: pending.makerOnly === true } : null,
+      kovalamaFreni: pending?.fren ? { surum: FREN.surum, p0: pending.fren.p0, tavan: pending.fren.tavan, planQty: pending.fren.planQty, oran: r4(executed / pending.fren.planQty), // R2544.313
+        bekledi: cand.fren && typeof cand.fren === 'object' ? { ilkP0: finite(cand.fren.p0), beklemeSn: Math.max(0, Math.round((clock() - (finite(cand.fren.at) ?? clock())) / 1000)), tekrar: finite(cand.fren.tekrar) ?? 0 } : null } : null,
       entryPrice: ep, signalPx: refPx, scanPx: cand.px, driftBps: driftBps ?? null, slippageBps, spreadBps: liqOk.spreadBps,
       stopPx, initialStopPx: stopPx, targetPx: absTarget !== null ? tickPx(absTarget, f.tickSize, L ? 'up' : 'down') : tickPx(L ? ep * (1 + cand.targetPct) : ep * (1 - cand.targetPct), f.tickSize, L ? 'up' : 'down'),
       nextLiqPx: cand.nextLiqPx ?? null, nextLiqR: cand.nextLiqR ?? null,
@@ -4522,7 +4559,7 @@ function createSpartacus({
   }
 
   // R2544.312: makerGiris / gelecekCanli anahtarını açıp kapamak uçuştaki girişi (JEV kararı, maker beklemesi) iptal etmez.
-  const izinOzu = c => { const { makerGiris, gelecekCanli, ...r } = c || {}; return JSON.stringify(r); };
+  const izinOzu = c => { const { makerGiris, gelecekCanli, kovalamaFreni, ...r } = c || {}; return JSON.stringify(r); }; // R2544.313: fren anahtarı da
   function hasCommanderPermission(permit) {
     if (!permit) return true;
     const current = readConfig(root);
@@ -4650,10 +4687,15 @@ function createSpartacus({
       const capBps = useLimit ? computeMicropriceSignal(book, cand.side).recommendedIocCapBps : 8;
       const limitPx = useLimit ? tickPx(L ? book.ask * (1 + capBps / 1e4) : book.bid * (1 - capBps / 1e4), f.tickSize, L ? 'up' : 'down') : null;
       if (commanderPermit) {
-        const fillType = useLimit ? 'LIMIT' : 'MARKET';
-        const clientOrderId = (useLimit ? 'SPL' : 'SPM') + id;
+        // R2544.313 KOVALAMA FRENİ: taker kalanı P0'ın (bu defterdeki taker fiyatı) kötü tarafına dolmaz. IOC tavanı = P0; hiç dolmazsa fren listesi.
+        const frenAcik = cfg.kovalamaFreni !== false;
+        const ilkP0 = finite(cand.fren?.p0); // fren yeniden girişi: tavan ilk P0'ı hiçbir zaman aşmaz
+        const frenTavan = frenAcik ? tickPx(ilkP0 > 0 ? (L ? Math.min(refPx, ilkP0) : Math.max(refPx, ilkP0)) : refPx, f.tickSize, L ? 'down' : 'up') : null;
+        const fillType = useLimit || frenAcik ? 'LIMIT' : 'MARKET';
+        const clientOrderId = (useLimit || frenAcik ? 'SPL' : 'SPM') + id;
         const pending = { cand, refPx, t0, dispatchAt: clock(), hm, id, mode, lev, f, liqOk, committee, driftBps, evInfo, jev,
-          micro, derivatives, goxel, fillType, qty, clientOrderId, marginQuote: cfg.marginQuote };
+          micro, derivatives, goxel, fillType, qty, clientOrderId, marginQuote: cfg.marginQuote,
+          ...(frenAcik ? { fren: { p0: refPx, tavan: frenTavan, planQty: qty } } : {}) };
         // R2544.311 ALG-1: önce yalnız-bekleyen emir (en çok MAKER_GIRIS.bekleMs), kalan taker.
         if (cfg.makerGiris !== false) {
           const mk = await makerGirisi(pending, book, dispatchBlock, creds, signalClosedAt !== null ? signalClosedAt + 1 + FRAME_MS['15m'] : null);
@@ -4676,12 +4718,16 @@ function createSpartacus({
         if (pending.maker) pending.dispatchAt = clock(); // taker gönderim zamanı: 'emir yok' penceresi (45 sn) bundan sayılır
         const capT = pending.maker && useLimit ? computeMicropriceSignal(book, cand.side).recommendedIocCapBps : capBps;
         const limitPxT = pending.maker && useLimit ? tickPx(L ? book.ask * (1 + capT / 1e4) : book.bid * (1 - capT / 1e4), f.tickSize, L ? 'up' : 'down') : limitPx;
+        // R2544.313: fren açıkken tavan P0 (akıllı limit tavanı daha sıkıysa o) → defterde P0'ın ötesine yürünmez.
+        const tavanPx = frenAcik ? (useLimit ? (L ? Math.min(limitPxT, frenTavan) : Math.max(limitPxT, frenTavan)) : frenTavan) : limitPxT;
         const params = {
           symbol: cand.sym, side: L ? 'BUY' : 'SELL', positionSide: hm ? cand.side : 'BOTH',
           type: fillType, quantity: String(pending.qty), newClientOrderId: clientOrderId, newOrderRespType: 'RESULT',
-          ...(useLimit ? { timeInForce: 'IOC', price: String(limitPxT) } : {})
+          ...(useLimit || frenAcik ? { timeInForce: 'IOC', price: String(tavanPx) } : {})
         };
-        return await sendCommanderOrder(pending, params, entryRequest, dispatchBlock, creds);
+        const emirSonucu = await sendCommanderOrder(pending, params, entryRequest, dispatchBlock, creds);
+        if (frenAcik) frenSonuc(pending, emirSonucu, book);
+        return emirSonucu;
       }
       let entry = null, fillType = 'MARKET';
 
@@ -4898,7 +4944,7 @@ function createSpartacus({
     const now = clock();
     const rec = {
       id: l.id, mode: l.mode, sym: l.sym, side: l.side, setup: l.setup, lane: l.lane || 'STANDARD', top3Arena: l.top3Arena === true, fillType: l.fillType,
-      stopBasis: l.stopBasis || null, top3Agent: l.top3Agent || null, top3Trigger: l.top3Trigger || null, eskiKilit: l.eskiKilit || null, geriCekilme: l.geriCekilme || null, sepetAjan: l.sepetAjan || null, lider: l.lider || null, gelecek: l.gelecek || null, makerGiris: l.makerGiris || null,
+      stopBasis: l.stopBasis || null, top3Agent: l.top3Agent || null, top3Trigger: l.top3Trigger || null, eskiKilit: l.eskiKilit || null, geriCekilme: l.geriCekilme || null, sepetAjan: l.sepetAjan || null, lider: l.lider || null, gelecek: l.gelecek || null, makerGiris: l.makerGiris || null, kovalamaFreni: l.kovalamaFreni || null,
       entryAt: new Date(l.openedAt).toISOString(), exitAt: new Date(now).toISOString(),
       sec: Math.round((now - l.openedAt) / 100) / 10, entry: l.entryPrice,exitExact:fillsVerified?exit:null, exit: fillsVerified?rPx(exit):null,
       exitTiming:{exchangeStopTriggerAt:exitEvidence?.triggerAt??null,localCloseAttemptAt:l.closeOrder?l.lastTry??null:null,
@@ -5937,6 +5983,123 @@ function createSpartacus({
       varyantlar: agg, enIyi: ranked.length ? { varyant: ranked[0][0], netUsd: ranked[0][1].netUsd } : null, sinyal: geriCekilme.karne.length,
       not: 'Her onaylı sinyalde bütün varyantlar gerçek 1 dk fiyat yolunda gölgede ölçülür (sinyal dakikası hariç, dolum için fiyat limitin ötesine geçmeli). Canlı/TEST emri yalnız ayar varyantı.' };
   }
+  // ---------- R2544.313 KOVALAMA FRENİ ----------
+  // IOC tavanla verilen sonucu sayar; hiç dolmadıysa yeniden giriş için P0 ve kovalanacak fiyatı sonuca ekler (kaydı executeApprovedEntry yapar).
+  function frenSonuc(p, sonuc, book) {
+    try {
+      const K = frenMod(p.mode); K.tavan = (K.tavan || 0) + 1;
+      if (sonuc?.ok && sonuc.id) { const lot = lots.get(sonuc.id); if (lot && finite(lot.qty) < finite(p.fren?.planQty) - p.f.lotStep / 2) K.tavanKismi = (K.tavanKismi || 0) + 1; }
+      if (sonuc && sonuc.ok === false && sonuc.reason === 'SPARTACUS_LIMIT_UNFILLED') {
+        const L = p.cand.side === 'LONG'; sonuc.fren = { p0: p.fren.p0, kovalaPx: finite(L ? book?.ask : book?.bid) };
+      }
+      frenDosyaYaz();
+    } catch {}
+  }
+  function frenNotional(args) { return (finite(cfg.marginQuote) || 20) * (finite(args?.levWant) || finite(cfg.leverage) || 10); }
+  // Kaçan (dolmayan / önce stopa giden) sinyal: "kovalasaydık" plan sonucu sonradan 1 dk mumlarla yazılır (canlı çıkış değil, plan stop/hedef).
+  function frenKacanEkle(p, neden) {
+    try {
+      const K = frenMod(p.mode), base = finite(p.kovalaPx) ?? finite(p.p0);
+      K.kacan.push({ id: p.id, sym: p.sym, side: p.side, at: p.at, p0: p.p0, base, stopAbs: p.stopAbs, targetAbs: p.targetAbs, notional: frenNotional(p.args), neden, plan: null, cozuldu: null });
+      if (K.kacan.length > FREN.karneKeep) K.kacan.splice(0, K.kacan.length - FREN.karneKeep);
+      frenDosyaYaz();
+    } catch {}
+  }
+  function frenKaydet(a) {
+    const { sym, uRow, cand } = a, now = clock(), L = cand.side === 'LONG', mod = modeNow();
+    const once = cand.fren && typeof cand.fren === 'object' ? cand.fren : null;
+    const p0 = finite(once?.p0) ?? finite(a.p0);
+    if (!(p0 > 0)) return false;
+    const tekrar = once ? (finite(once.tekrar) ?? 0) + 1 : 0;
+    const stopAbs = finite(once?.stopAbs) ?? (finite(cand.stopPx) > 0 ? finite(cand.stopPx) : (L ? cand.px * (1 - cand.stopPct) : cand.px * (1 + cand.stopPct)));
+    const targetAbs = finite(once?.targetAbs) ?? (finite(cand.targetPx) > 0 ? finite(cand.targetPx) : (L ? cand.px * (1 + cand.targetPct) : cand.px * (1 - cand.targetPct)));
+    const sinyalSonu = Number.isFinite(a.signalClosedAt) ? a.signalClosedAt + 1 + FRAME_MS['15m'] - FREN.payMs : Infinity;
+    const expiresAt = finite(once?.expiresAt) ?? Math.min(now + FREN.bekleMs, sinyalSonu);
+    const kovalaPx = finite(once?.kovalaPx) ?? finite(a.kovalaPx);
+    const kayit = { id: once?.id || ('fr' + now.toString(36) + sym.slice(0, 6)), sym, side: cand.side, p0, kovalaPx, stopAbs, targetAbs, at: finite(once?.at) ?? now, expiresAt, tekrar, mode: mod,
+      args: { sym, uRow, cand, jev: a.jev, evInfo: a.evInfo, gx: a.gx, micro: a.micro, liq: a.liq, deriv: a.deriv, comm: a.comm, entryStyle: a.entryStyle, levWant: a.levWant, commanderPermit: a.commanderPermit } };
+    if (tekrar > FREN.enCokTekrar || !(expiresAt > now + 1000) || !(stopAbs > 0 && targetAbs > 0)) {
+      const neden = tekrar > FREN.enCokTekrar ? 'TEKRAR_SINIRI' : !(stopAbs > 0 && targetAbs > 0) ? 'PLAN_YOK' : 'SURE_YOK';
+      frenSay('dolmadi', mod, { sym, side: cand.side, p0, kovalaPx, neden }); frenKacanEkle(kayit, neden);
+      if (uRow) uRow.skipReason = 'KOVALAMA_FRENI_KACTI';
+      return false;
+    }
+    fren.pending.set(sym, kayit);
+    frenSay(once ? 'tekrar' : 'kayit', mod, once ? null : { sym, side: cand.side, p0, kovalaPx, kalanSn: Math.round((expiresAt - now) / 1000) });
+    if (uRow) uRow.skipReason = 'KOVALAMA_FRENI_BEKLIYOR';
+    pushDecision({ at: now, sym, side: cand.side, setup: cand.setup, action: 'CHASE_BRAKE_WAIT', reason: `kovalama freni: fiyat ${rPx(p0)} seviyesine dönerse girilecek (en çok ${Math.max(1, Math.round((expiresAt - now) / 60000))} dk)` });
+    journal('SPARTACUS_KOVALAMA_FRENI_BEKLIYOR', sym, { side: cand.side, p0, kovalaPx, expiresAt, tekrar, mode: mod });
+    return true;
+  }
+  async function frenTick(now = clock()) {
+    for (const p of [...fren.pending.values()]) {
+      if (p.nextTryAt && now < p.nextTryAt && now < p.expiresAt) continue;
+      if (p.mode !== modeNow() || !enabledNow(cfg) || !armed() || cfg.kovalamaFreni === false) {
+        fren.pending.delete(p.sym); frenSay('engel', p.mode, { sym: p.sym, side: p.side, p0: p.p0, neden: 'ANAHTAR' }); continue;
+      }
+      if (hasOpen(p.sym)) { fren.pending.delete(p.sym); frenSay('engel', p.mode, { sym: p.sym, side: p.side, p0: p.p0, neden: 'LOT_VAR' }); continue; }
+      const L = p.side === 'LONG';
+      let snap = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(p.sym) : null;
+      if (!(snap?.bid > 0 && snap.ask >= snap.bid) || finite(snap.ageMs) > 3000) snap = typeof fetchBook === 'function' ? await fetchBook(p.sym).catch(() => null) : null;
+      const bid = finite(snap?.bid), ask = finite(snap?.ask);
+      if (bid > 0 && ask >= bid) {
+        if (L ? bid <= p.stopAbs : ask >= p.stopAbs) { fren.pending.delete(p.sym); frenSay('stopOnce', p.mode, { sym: p.sym, side: p.side, p0: p.p0 }); frenKacanEkle(p, 'STOP_ONCE'); continue; }
+        if (L ? ask <= p.p0 : bid >= p.p0) {
+          if (commanderBusy || hasCommanderPending()) { p.nextTryAt = clock() + FREN.tekrarMs; continue; } // komutan meşgul: sıradaki tikte
+          const fb = typeof fetchBook === 'function' ? await fetchBook(p.sym, { fresh: true }).catch(() => null) : null;
+          const fbid = finite(fb?.bid), fask = finite(fb?.ask);
+          if (!(fbid > 0 && fask >= fbid)) continue;
+          const px = L ? fask : fbid;
+          if (!(L ? px <= p.p0 : px >= p.p0)) continue; // taze defter teyit etmedi: bekleme sürer
+          fren.pending.delete(p.sym);
+          const stopPct = Math.max(finite(cfg.minStopPct) || 0.0055, L ? (px - p.stopAbs) / px : (p.stopAbs - px) / px);
+          const targetPct = L ? (p.targetAbs - px) / px : (px - p.targetAbs) / px;
+          if (!(stopPct > 0 && targetPct > 0)) { frenSay('engel', p.mode, { sym: p.sym, side: p.side, p0: p.p0, neden: 'PLAN_GECERSIZ' }); continue; }
+          const c0 = p.args.cand;
+          const cand = { ...c0, px, stopPct, targetPct, stopPx: p.stopAbs, targetPx: p.targetAbs,
+            entryReasonTr: `${String(c0.entryReasonTr || 'JEV Komutan').replace(/ • kovalama freni.*$/, '')} • kovalama freni (${Math.round((now - p.at) / 1000)} sn)`,
+            fren: { id: p.id, p0: p.p0, kovalaPx: p.kovalaPx, at: p.at, expiresAt: p.expiresAt, tekrar: p.tekrar, stopAbs: p.stopAbs, targetAbs: p.targetAbs } };
+          const tAt = clock();
+          commanderBusy = true; // R2544.313: yeniden giriş sırasında gelen komutan tetiği posta kutusunda bekler (kaybolmaz)
+          try { await executeApprovedEntry({ ...p.args, sym: p.sym, cand, signalClosedAt: null, geriCekilmeTetik: true }); }
+          finally { commanderBusy = false; komutanPostasiniIsle(); }
+          if (hasOpen(p.sym)) { frenSay('dolan', p.mode, { sym: p.sym, side: p.side, p0: p.p0, beklemeSn: Math.round((now - p.at) / 1000), tekrar: p.tekrar }); continue; }
+          if (fren.pending.has(p.sym)) continue; // IOC yine dolmadı → aynı P0 ile yeniden yazıldı (tekrar sayacı)
+          const lb = lastBlockBySym.get(p.sym), neden = lb && lb.at >= tAt ? lb.reason : (p.args.uRow?.skipReason || null);
+          if (neden === 'SPARTACUS_LIMIT_UNFILLED') continue; // frenKaydet saydı (tekrar sınırı / süre yok)
+          if (FREN_GECICI.has(neden) && clock() < p.expiresAt) { p.nextTryAt = clock() + FREN.tekrarMs; p.sonEngel = neden; fren.pending.set(p.sym, p); continue; }
+          frenSay('engel', p.mode, { sym: p.sym, side: p.side, p0: p.p0, neden: neden || 'BILINMIYOR' });
+          continue;
+        }
+      }
+      if (now >= p.expiresAt) { fren.pending.delete(p.sym); frenSay('dolmadi', p.mode, { sym: p.sym, side: p.side, p0: p.p0, kovalaPx: p.kovalaPx, neden: 'SURE_DOLDU' }); frenKacanEkle(p, 'DOLMADI'); }
+    }
+  }
+  async function frenKarneTick(now = clock()) {
+    if (now - fren.lastTickAt < 60e3) return false;
+    fren.lastTickAt = now; let changed = false;
+    for (const K of [fren.TEST, fren.LIVE]) for (const it of K.kacan) {
+      if (it.cozuldu || now - it.at < 6 * 60e3) continue;
+      if (it.lastCheckAt && now - it.lastCheckAt < FREN.karneCheckMs) continue; // kaçan başına en çok 5 dk'da bir sorgu
+      it.lastCheckAt = now; changed = true;
+      let k = null; try { k = await call('GET', '/fapi/v1/klines', { symbol: it.sym, interval: '1m', startTime: String(Math.floor(it.at / 60000) * 60000), limit: '260' }, false); } catch {}
+      const v = Array.isArray(k) ? frenPlanSonuc(it, k, now) : null;
+      if (v && v.durum === 'DOLDU') { it.plan = { sonuc: v.sonuc, netUsd: v.netUsd }; it.cozuldu = now; }
+      else if ((v && v.durum === 'VERI_YOK') || now - it.at > FREN.karneMs + 2 * 3600e3) { it.plan = { sonuc: 'VERI_YOK', netUsd: 0 }; it.cozuldu = now; } // 6 sa sonra hâlâ yoksa kapanır
+    }
+    if (changed) frenDosyaYaz();
+    return changed;
+  }
+  function frenStatus() {
+    const mod = modeNow(), K = frenMod(mod), coz = K.kacan.filter(x => x.plan && x.plan.sonuc !== 'VERI_YOK');
+    return { surum: FREN.surum, mod, acik: cfg?.kovalamaFreni !== false, bekleDk: FREN.bekleMs / 60000,
+      tavan: K.tavan, tavanKismi: K.tavanKismi, kayit: K.kayit, tekrar: K.tekrar, dolan: K.dolan, dolmadi: K.dolmadi, stopOnce: K.stopOnce, engel: K.engel,
+      bekleyen: [...fren.pending.values()].filter(p => p.mode === mod).map(p => ({ sym: p.sym, side: p.side, p0: p.p0, kalanSn: Math.max(0, Math.round((p.expiresAt - clock()) / 1000)) })),
+      kacan: { n: K.kacan.length, cozulen: coz.length, stop: coz.filter(x => x.plan.sonuc === 'STOP').length, hedef: coz.filter(x => x.plan.sonuc === 'HEDEF').length, acik: coz.filter(x => x.plan.sonuc === 'ACIK').length,
+        planUsd: r2(coz.reduce((s, x) => s + (finite(x.plan.netUsd) || 0), 0)) },
+      son: K.son.slice(-8).reverse(),
+      not: 'Taker kalanı sinyal anındaki taker fiyatının (P0) kötü tarafına dolmaz (IOC tavanı). Hiç dolmazsa en çok 5 dk (ya da sinyal mumu sonu) P0 beklenir. Kaçan sinyallerin "kovalasaydık" sonucu PLAN stop/hedefiyle (canlı çıkış değil) yazılır; gerçek sonuç defterde byFren.' };
+  }
   async function executeApprovedEntry({ sym, uRow, cand, signalClosedAt, jev, evInfo, gx, micro, liq, deriv, comm, entryStyle, levWant, commanderPermit = null, geriCekilmeTetik = false }) {
     // Giriş yürütmesi (TEST = CANLI; anahtar kapalıysa yalnız karar kaydedilir, emir gitmez)
     if (!enabledNow(cfg) || !armed()) {
@@ -5986,6 +6149,7 @@ function createSpartacus({
       ? await Promise.resolve().then(() => microstructureOf(sym, cand.side, deriv)).catch(() => null)
       : null;
     const order = await openLot({ cand, book: bNow, l2DepthUsd: orderMicro?.l2DepthUsd, goxel: gx, micro, liq, derivatives: deriv, committee: comm, jev, evInfo, driftBps, entryStyle, leverageWant: levWant, signalClosedAt, commanderPermit });
+    if (order.reason === 'SPARTACUS_LIMIT_UNFILLED' && order.fren) { frenKaydet({ sym, uRow, cand, signalClosedAt, jev, evInfo, gx, micro, liq, deriv, comm, entryStyle, levWant, commanderPermit, p0: order.fren.p0, kovalaPx: order.fren.kovalaPx }); return; } // R2544.313
     if (order.reason === 'SPARTACUS_CLOSED_15M_STALE') uRow.skipReason = '15M_MUM_YENILENDI';
     if (order.reason === 'SPARTACUS_COMMANDER_POLICY_CHANGED') uRow.skipReason = 'JEV_AYAR_DEGISTI';
   }
@@ -7328,6 +7492,8 @@ function createSpartacus({
       try { await erkenKarneTick(now); } catch {} // R2544.272
       try { await cikisGolgeTick(now); } catch {} // R2544.308 G/F
       try { await geriCekilmeTick(now); } catch (e) { lastError = 'spGeriCekilme: ' + String(e?.message || e).slice(0, 80); } // R2544.273
+      try { await frenTick(now); } catch (e) { lastError = 'spFren: ' + String(e?.message || e).slice(0, 80); } // R2544.313
+      try { await frenKarneTick(now); } catch {} // R2544.313
       try { await gcKarneTick(now); } catch {} // R2544.273
 
       if (lots.size && typeof streamSnapshotOf === 'function') {
@@ -7696,7 +7862,7 @@ function createSpartacus({
       recentTrades: brain.all().slice(-15).reverse(),
       stats: { TEST: testDig.total, LIVE: liveDig.total, ALL: allDig.total },
       legacy: allDig.legacy,
-      bySide: allDig.bySide, bySetup: allDig.bySetup, byStopBasis: allDig.byStopBasis, byAgent: allDig.byAgent, byExit: allDig.byExit, bySepet: allDig.bySepet, byLider: allDig.byLider, byGelecek: allDig.byGelecek, byMaker: allDig.byMaker, lider: lider.status(), gelecek: gelecekStatus(), makerGiris: makerStatus(), kronos: kronosAjan && typeof kronosAjan.durum === 'function' ? kronosAjan.durum() : null,
+      bySide: allDig.bySide, bySetup: allDig.bySetup, byStopBasis: allDig.byStopBasis, byAgent: allDig.byAgent, byExit: allDig.byExit, bySepet: allDig.bySepet, byLider: allDig.byLider, byGelecek: allDig.byGelecek, byMaker: allDig.byMaker, byFren: allDig.byFren, lider: lider.status(), gelecek: gelecekStatus(), makerGiris: makerStatus(), kovalamaFreni: frenStatus(), kronos: kronosAjan && typeof kronosAjan.durum === 'function' ? kronosAjan.durum() : null,
       sepetAjan: (() => { const v = sepetView(); return v ? { at: v.at ?? null, long: v.long ?? null, short: v.short ?? null, by: v.by ?? null, sira: (v.sira || []).slice(0, 12), incelenen: telemetry.sepetAdayIncelendi || 0, karneCanli: liveDig.bySepet } : null; })(),
       zararSiniri: { limitUsd: cfg.liveLossLimitUsd, canliAcildi: cfg.liveAt, tetiklendi: cfg.lossHitAt, tetikUsd: cfg.lossHitUsd, simdi: lastLoss || liveLoss() },
       recentAutopsies: allDig.recentAutopsies, recentDecisions: recentDecisions.slice(-15).reverse(),
@@ -7718,7 +7884,7 @@ function createSpartacus({
     hasCommanderPending,
     hasCommanderExposure: () => hasCommanderPending() || [...lots.values()].some(l=>l.setup==='JEV_COMMANDER_15M'),
     readConfig: () => readConfig(root), setConfig: patch => { cfg = writeConfig(root, patch, clock()); return cfg; }, lossCheck, liveLoss,
-    _test: { makerStatus, makerGirisi, commanderPending, gelecekSonucYaz, gelecekOzet, gelecekSonuc, gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox, setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
+    _test: { frenTick, frenKarneTick, frenStatus, fren, frenKaydet, frenPlanSonuc, makerStatus, makerGirisi, commanderPending, gelecekSonucYaz, gelecekOzet, gelecekSonuc, gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox, setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
   };
 }
 
