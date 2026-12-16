@@ -3677,7 +3677,7 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
   }
   function lessonViews(){return lessons.map(raw=>{const x=correctLessonRisk(raw);
     const auto=buildAutopsy(x);return {...x,exitAttribution:spartacusExitAttribution(x),verdict:auto.verdict,diagnosis:auto.diagnosis,autopsyTr:auto.lineTr};});}
-  return { record, digest, jevContext, buildAdvisories, archiveSummary, all: lessonViews, statsOf };
+  return { record, digest, jevContext, buildAdvisories, archiveSummary, all: lessonViews, rows: () => lessons, statsOf }; // R2544.324 rows: ham kayıt (otopsi kurmadan, ucuz)
 }
 
 // R235: display evidence only; never changes order direction, quantity or risk policy.
@@ -6915,7 +6915,7 @@ function createSpartacus({
   // enKotuMarjPct: en kötü kapanışın marja oranı (%); R ölçüsü boyuttan bağımsız olduğu için payın etkisi dolar/marj ile ölçülür.
   function kaymaPayiStatus() {
     const out = { surum: KAYMA_PAYI.surum, payPct: r2(KAYMA_PAYI.pay * 100), formul: 'kaldıraç tavanı = 0,21 / (stop + 0,003); 10x taban, tasfiye sınırı ve marj değişmez' };
-    let all = []; try { all = brain.all(); } catch { all = []; }
+    let all = []; try { all = typeof brain.rows === 'function' ? brain.rows() : brain.all(); } catch { all = []; } // ham kayıt: her durum isteğinde otopsi kurulmaz
     for (const mod of ['LIVE', 'TEST']) {
       const a = all.filter(x => x && x.mode === mod && x.kaymaPayi && x.fillsVerified !== false && Number.isFinite(x.netUsd)
         && isNum(x.leverage) && x.leverage > 0 && isNum(x.kaymaPayi.eskiLev));

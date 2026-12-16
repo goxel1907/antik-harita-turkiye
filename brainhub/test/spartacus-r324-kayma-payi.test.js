@@ -28,9 +28,10 @@ test('R2544.324 formül: BASED %0,89 stop 23x → 17x; pay 0 eski formülle bire
 });
 
 const T0 = Date.parse('2026-12-16T08:44:00Z');
-function harness({ brMax = 25, marginQuote = 33 } = {}) {
+function harness({ brMax = 25, marginQuote = 33, lessons = null } = {}) {
   const box = { now: T0, levCalls: [], orders: [] };
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r324-'));
+  if (lessons) { const d = path.join(root, 'data', 'spartacus'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'spartacus-lessons.json'), JSON.stringify(lessons)); }
   writeConfig(root, { commanderScan: true, test: true, live: false, committeeEnabled: false, jevEnabled: false, marginQuote, leverage: 10, maxPositions: 1 });
   const sp = createSpartacus({
     root, dataDir: path.join(root, 'data'), clock: () => box.now, autoTimers: false, testMode: () => true, armed: () => true,
@@ -82,9 +83,21 @@ test('R2544.324 borsa üst sınırı (12x) payın altındaysa borsa sınırı; g
 });
 
 test('R2544.324 karne: payın küçülttüğü kapanışlarda gerçek net ile eski kaldıraçla net yan yana, marja oranla en kötü', () => {
-  const h = harness();
-  const kay = h.sp.status().kaymaPayi;
+  const k = (id, extra) => ({ id, mode: 'LIVE', sym: 'BASEDUSDT', side: 'LONG', setup: 'JEV_COMMANDER_15M', lane: 'TOP3_ARENA', top3Arena: true, why: 'STOP',
+    fillsVerified: true, marginQuote: 33, exitAt: '2026-12-16T08:55:11.369Z', ...extra });
+  const h = harness({ lessons: [
+    k('a', { leverage: 17, netUsd: -11.26, rMultiple: -2.25, kaymaPayi: { surum: 'R2544.324', payPct: 0.3, stopPct: 0.009, eskiLev: 23, istenenLev: 17, lev: 17 } }),
+    k('b', { leverage: 14, netUsd: 7, rMultiple: 1.2, why: 'KAR_STOPU', kaymaPayi: { surum: 'R2544.324', payPct: 0.3, stopPct: 0.012, eskiLev: 17, istenenLev: 14, lev: 14 } }),
+    k('c', { leverage: 10, netUsd: -6, rMultiple: -1, kaymaPayi: { surum: 'R2544.324', payPct: 0.3, stopPct: 0.025, eskiLev: 10, istenenLev: 10, lev: 10 } }),
+    k('d', { leverage: 10, netUsd: 3, rMultiple: 0.5 }),
+    k('e', { mode: 'TEST', leverage: 17, netUsd: -5, rMultiple: -1, kaymaPayi: { surum: 'R2544.324', payPct: 0.3, stopPct: 0.009, eskiLev: 23, istenenLev: 17, lev: 17 } })
+  ] });
+  const st = h.sp.status(), kay = st.kaymaPayi;
   assert.equal(kay.surum, 'R2544.324'); assert.equal(kay.payPct, 0.3);
-  assert.equal(kay.LIVE.n, 0); assert.equal(kay.LIVE.kucultulen, 0);
-  assert.ok(h.sp.status().byKayma !== undefined, 'byKayma grubu snapshot\'ta');
+  assert.equal(kay.LIVE.n, 3, 'payı kaydı olan 3 CANLI işlem (d payısız)'); assert.equal(kay.LIVE.kucultulen, 2);
+  assert.equal(kay.LIVE.gercekUsd, -4.26);
+  assert.equal(kay.LIVE.eskiKaldiracUsd, Math.round((-11.26 * 23 / 17 + 7 * 17 / 14) * 100) / 100, 'eski ≈ net × eskiLev / lev');
+  assert.equal(kay.LIVE.enKotuMarjPct, Math.round(-11.26 / 33 * 10000) / 100); assert.equal(kay.LIVE.eskiEnKotuMarjPct, Math.round(-11.26 * 23 / 17 / 33 * 10000) / 100);
+  assert.equal(kay.LIVE.son[0].sym, 'BASEDUSDT'); assert.equal(kay.TEST.kucultulen, 1, 'TEST ayrı sayılır');
+  assert.equal(st.byKayma.PAY_KUCULTTU.n, 3); assert.equal(st.byKayma.PAY_ETKISIZ.n, 1); assert.equal(st.byKayma.PAY_YOK.n, 1);
 });
