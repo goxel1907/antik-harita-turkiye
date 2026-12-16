@@ -243,7 +243,9 @@ test('R2544.259 (4) Portable C# Admin EXE interop, Legal Consent, Clock-Rollback
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jev-lic-r259-'));
   const exeOutDir = path.join(tmpDir, 'admin-selftest');
-  execFileSync(adminExe, ['--self-test', exeOutDir], { windowsHide: true, timeout: 15000 });
+  // R2544.322 (16.12 kurulum JEV_DEPLOY_FAILED): EXE öz-sınaması bu PC'de 6,3–15,6 sn sürüyor; 15 sn sınırı 15,01 sn'de kesti.
+  // Sınama işlevi aynı; yalnız süre payı 60 sn.
+  execFileSync(adminExe, ['--self-test', exeOutDir], { windowsHide: true, timeout: 60000 });
 
   const pubJwk = JSON.parse(fs.readFileSync(path.join(exeOutDir, 'license-public-key.json'), 'utf8'));
   const csharpToken = fs.readFileSync(path.join(exeOutDir, 'sample-token.txt'), 'utf8').trim();
