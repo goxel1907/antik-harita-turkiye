@@ -133,8 +133,8 @@ test('R321 kaynak bağlantıları: zamanlayıcı, ayar anahtarı, Office düğme
   assert.match(sp, /setInterval\(\(\) => \{ ilk20Tick\(\)/);
   assert.match(sp, /ilk20Kural: c\.ilk20Kural !== false/);
   assert.match(sp, /ilk20Kural: _i20, \.\.\.r \} = c/, 'anahtar uçuştaki girişi iptal etmez');
-  assert.match(src('server.js'), /'top6ModelMarj','ilk20Kural'\]/);
-  assert.match(src('office-dashboard/office-server.js'), /'top6Model', 'ilk20Kural'\]\) if \(typeof b\[k\] === 'boolean'\)/);
+  assert.match(src('server.js'), /'top6ModelMarj','ilk20Kural'[\],]/); // R2544.325: ardından 'atesleme' gelebilir
+  assert.match(src('office-dashboard/office-server.js'), /'top6Model', 'ilk20Kural'(?:, '[A-Za-z0-9]+')*\]\) if \(typeof b\[k\] === 'boolean'\)/);
   const html = src('office-dashboard/public/office.html');
   assert.match(html, /id="spBtnIlk20"/); assert.match(html, /wire\('spBtnIlk20',\(\)=>spSave\(\{ilk20Kural:cfg\.ilk20Kural===false\}\)\)/);
   assert.match(html, /⏱ İLK 20 SN/);
