@@ -307,16 +307,16 @@ test('R315 bağlantılar: ayar anahtarı, Office düğmesi, sunucu izin listesi,
   for (const k of ['KURUMSAL_AKIS', 'GIRIS_KALKANI', 'MIKRO_TUZAK', 'TERS_TREND']) assert.ok(sp.includes(`roiKalkanAtla(cand, '${k}'`), k);
   assert.ok(sp.includes("originalTrigger.agent === 'ROI_AVCI' ? roiAvciLib.tetikTaze("));
   assert.ok(sp.includes("if (arenaSignal?.agent === 'ROI_AVCI') return buildRoiAvciPlan("));
-  assert.ok(src('server.js').includes("'kovalamaFreni','roiAvci']"));
-  assert.ok(src('office-dashboard/office-server.js').includes("'kovalamaFreni', 'roiAvci']"));
+  assert.ok(src('server.js').includes("'kovalamaFreni','roiAvci','top6Model'"));
+  assert.ok(src('office-dashboard/office-server.js').includes("'kovalamaFreni', 'roiAvci', 'top6Model'"));
   const off = src('office-dashboard/public/office.html');
   assert.ok(off.includes('id="spBtnRoi"'));
   assert.ok(off.includes("wire('spBtnRoi',()=>spSave({roiAvci:cfg.roiAvci===false}))"));
   assert.ok(src('manage.ps1').includes("'roi-avci.js'"));
   assert.ok(src('jev-brain/JEV-DEPLOY.ps1').includes("'roi-avci.js'"));
-  assert.match(sp, /const SPARTACUS_VERSION = 'R2544\.319-SPARTACUS'/);
-  assert.match(src('server.js'), /const RUNTIME_RELEASE='R2544\.319';/);
-  assert.match(src('office-dashboard/office-server.js'), /2\.5\.269-R2544\.319-JEV-Brain/);
+  assert.match(sp, /const SPARTACUS_VERSION = 'R2544\.320-SPARTACUS'/);
+  assert.match(src('server.js'), /const RUNTIME_RELEASE='R2544\.320';/);
+  assert.match(src('office-dashboard/office-server.js'), /2\.5\.270-R2544\.320-JEV-Brain/);
 });
 
 test('R315 ROI kalkan atlama kaydı adaya yazılır; ROI olmayan adayda kalkan aynen çalışır', () => {

@@ -3191,7 +3191,16 @@ function spTekCati(sp){
   const TG=sp?.tetikGolge,tt=TG?.toplam||{},tgi=TG?.karsilastirma?.girildi1R;
   const TGN={TETIK_YOK:'tetik kayboldu',ISLEM_BAYAT:'işlem akışı bayat',AJAN_DEGISTI:'ajan değişti',YON_DEGISTI:'yön döndü',SKOR:'skor düştü',MUKERRER:'mükerrer',KITAP_BAYAT:'defter bayat',BAYAT:'akış bayat'};
   const tgl=TG?`⏱ TETİK GÖLGESİ (JEV'e gitmeden düşenler, yalnız kayıt): ${esc(tt.n??0)} aday (+${esc(tt.tekrar??0)} tekrar, plansız ${esc(TG.planYok??0)}) • düşüş gecikmesi ortanca ${TG.gecikmeMedyanSn==null?'—':esc(TG.gecikmeMedyanSn)+' sn'} • çözülen ${esc(tt.cozulen??0)}: 1R önce ${esc(tt.hedef1R??0)} / stop önce ${esc(tt.stop??0)} / belirsiz ${esc(tt.belirsiz??0)} / 4 sa açık ${esc(tt.acik??0)} → <b>1R isabeti ${tt.isabetPct==null?'—':'%'+esc(tt.isabetPct)}</b> (girilenler ${tgi&&tgi.isabetPct!=null?'%'+esc(tgi.isabetPct)+' / '+esc(tgi.cozulen)+' çözülen':'—'}) • plan R ortanca ${tt.medPlanR==null?'—':esc(tt.medPlanR)} • ${Object.entries(TG.byNeden||{}).map(([k,v])=>`${esc(TGN[k]||k)} ${esc(v.n)}${v.isabetPct!=null?' (%'+esc(v.isabetPct)+')':''}`).join(' • ')||'neden yok'} <span class="an-mut">(plan sonucu, canlı çıkış değil)</span>`:'';
-  return `<div class="an-mut" style="margin:6px 0;padding:6px 9px;border-radius:8px;background:rgba(43,214,123,.05);border:1px solid rgba(43,214,123,.25)">${zl}<br>${sl}<br>${ll}${kl?'<br>'+kl:''}${gl?'<br>'+gl:''}${ml?'<br>'+ml:''}${fl?'<br>'+fl:''}${rl?'<br>'+rl:''}${tgl?'<br>'+tgl:''}</div>`;
+  // R2544.320 TOP6-MODEL: saatlik model seçimi + açık lotlar + karne (canlı sonuç ile aynı seçimin simülasyonu yan yana)
+  const T6=sp?.top6Model,t6s=T6?.son,t6k=T6?.karne||{},t6b=T6?.bekleyen;
+  const t6sure=ms=>{const d=Number(ms)-Date.now();return d>0?Math.floor(d/3600e3)+' sa '+Math.floor(d%3600e3/60e3)+' dk':'doldu';};
+  const t6l=T6?`🤖 TOP6-MODEL ${T6.acikMi?'AÇIK':'KAPALI'}${T6.durduruldu?' • <b class="bad">OTO DURDU: '+esc(T6.durduruldu.neden)+'</b> (Office\'te kapatıp açınca sıfırlanır)':''} • marj <b>${esc(T6.marj)} $</b> × 10x • `+
+    `son saat: ${t6s?(t6s.durum==='HAZIR'?(t6s.adaylar||[]).slice(0,3).map(a=>`${esc(String(a.sym).replace(/USDT$/,''))} ${esc(a.side)} %${a.puan==null?'—':(a.puan*100).toFixed(2)}`).join(' • ')+' (eşik %0,6)':'<b class="bad">'+esc(t6s.hata||t6s.durum)+'</b>'):'hesap bekleniyor'}`+
+    `${t6b?` • seçim ${esc(String(t6b.sym).replace(/USDT$/,''))} ${esc(t6b.side)} %${(Number(t6b.puan)*100).toFixed(2)} → ${esc(t6b.durum)}${t6b.sonuc?.neden?' ('+esc(t6b.sonuc.neden)+')':''}`:''}`+
+    `${(T6.acik||[]).length?' • açık: '+T6.acik.map(l=>`${esc(String(l.sym).replace(/USDT$/,''))} ${esc(l.side)} ${l.curPct==null?'—':((l.curPct>=0?'+':'')+(l.curPct*100).toFixed(2)+'%')} (kalan ${t6sure(l.sureSonuAt)})`).join(' • '):''}`+
+    ` • karne ${esc(t6k.n??0)} işlem ${usd(t6k.netUsd)} (ortanca ${usd(t6k.ortanca)}, en iyi hariç ${usd(t6k.enIyiHaric)}) • aynı işlemlerde simülasyon ${usd(t6k.simUsd)} / gerçek ${usd(t6k.gercekAyniIslemler)} (${esc(t6k.simCozulen??0)} çözülen)`+
+    ` • sıra geçmişi ${esc(T6.siraGecmisi?.saat??0)} sa${T6.siraGecmisi?.eksikSon120?' (eksik '+esc(T6.siraGecmisi.eksikSon120)+')':''}`:'';
+  return `<div class="an-mut" style="margin:6px 0;padding:6px 9px;border-radius:8px;background:rgba(43,214,123,.05);border:1px solid rgba(43,214,123,.25)">${zl}<br>${sl}<br>${ll}${kl?'<br>'+kl:''}${gl?'<br>'+gl:''}${ml?'<br>'+ml:''}${fl?'<br>'+fl:''}${rl?'<br>'+rl:''}${tgl?'<br>'+tgl:''}${t6l?'<br>'+t6l:''}</div>`;
 }
 function renderSpartacus(s){
   const el=document.getElementById('spartacusHost'),badge=document.getElementById('spBadge');if(!el)return;
@@ -3258,9 +3267,11 @@ function renderSpartacus(s){
     `<button type="button" id="spBtnMaker" class="${cfg.makerGiris!==false?'on':''}" title="R2544.311: önce yalnız-bekleyen emir (en çok 3 sn), kalan taker">Maker giriş: ${cfg.makerGiris!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnFren" class="${cfg.kovalamaFreni!==false?'on':''}" title="R2544.313: taker kalanı sinyal anındaki fiyatın kötü tarafına dolmaz; fiyat kaçarsa en çok 5 dk geri dönmesi beklenir">Kovalama freni: ${cfg.kovalamaFreni!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnRoi" class="${cfg.roiAvci!==false?'on':''}" title="R2544.315 ROI AVCI: Top 6'da süpürme + geri yutma dönüşü; kaldıraç 10–20x (stop ROI ≤ %45), çıkış 3 kademeli ROI merdiveni. SPARTACUS'un TEST/CANLI moduyla çalışır.">ROI AVCI: ${cfg.roiAvci!==false?'AÇIK':'KAPALI'}</button>`+
+    `<button type="button" id="spBtnTop6" class="${cfg.top6Model!==false?'on':''}" title="R2544.320 TOP6-MODEL: eğitilen model her saat başı Top 12'den tek coin + yön seçer (puan > %0,6). Stop %7, hedef %14, en çok 48 saat, 10x, en çok 2 lot (SPARTACUS lot sınırından ayrı). JEV veto edemez. Marj = TOP6 marj kutusu.">TOP6-MODEL: ${cfg.top6Model!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnGelecek" class="${cfg.gelecekCanli!==false?'on':''}" title="R2544.311: GELECEK JEV'e kanıt + LİDER (kapalı: 30 sonuç kuralı)">GELECEK: ${cfg.gelecekCanli!==false?'CANLI':'GÖLGE'}</button>`+
     `<label>Marj <input id="spMargin" type="number" min="1" max="100000" step="any" value="${esc(margin)}"> $</label>`+
     `<label>Kaldıraç <input id="spLev" type="number" min="1" max="50" step="1" value="${esc(lev)}">x</label>`+
+    `<label title="R2544.320: TOP6-MODEL lot marjı (senin rakamın; sistem küçültmez). Kaldıraç 10x.">TOP6 marj <input id="spTop6Marj" type="number" min="1" max="100000" step="any" value="${esc(cfg.top6ModelMarj??50)}"> $</label>`+
     `<label>En çok poz <input id="spMax" type="number" min="1" max="20" step="1" value="${esc(cfg.maxPositions??2)}"></label>`+
     `<label>Maks spread <input id="spSpread" type="number" min="2" max="25" step="1" value="${esc(cfg.maxSpreadBps??8)}"> bps</label>`+
     `<label>Giriş <select id="spEntry"><option value="SMART_LIMIT"${cfg.entryMode==='SMART_LIMIT'?' selected':''}>Akıllı Limit (8bps koruma)</option><option value="MARKET"${cfg.entryMode==='MARKET'?' selected':''}>Piyasa (MARKET)</option></select></label>`+
@@ -3467,6 +3478,7 @@ function renderSpartacus(s){
   wire('spBtnMaker',()=>spSave({makerGiris:cfg.makerGiris===false}));
   wire('spBtnFren',()=>spSave({kovalamaFreni:cfg.kovalamaFreni===false})); // R2544.313
   wire('spBtnRoi',()=>spSave({roiAvci:cfg.roiAvci===false})); // R2544.315
+  wire('spBtnTop6',()=>spSave({top6Model:cfg.top6Model===false})); // R2544.320
   wire('spBtnGelecek',()=>spSave({gelecekCanli:cfg.gelecekCanli===false}));
   const nb=document.getElementById('spBar');
   if(nb)nb.oninput=()=>{nb.dataset.dirty='1';const sv=document.getElementById('spSave');if(sv){sv.classList.add('on');sv.textContent='Kaydet • değişti';}};
@@ -3475,7 +3487,8 @@ function renderSpartacus(s){
     leverage:Number(document.getElementById('spLev').value),
     maxPositions:Number(document.getElementById('spMax').value),
     maxSpreadBps:Number(document.getElementById('spSpread').value),
-    entryMode:document.getElementById('spEntry').value
+    entryMode:document.getElementById('spEntry').value,
+    top6ModelMarj:Number(document.getElementById('spTop6Marj')?.value)||undefined // R2544.320
   }));
   // TradingView-style interactive chart controls (sıfır DOM yıkımı, anlık ön yükleme)
   const symSel=document.getElementById('spTvSym');
