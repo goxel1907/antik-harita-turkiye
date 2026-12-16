@@ -13,7 +13,7 @@ const HOUR = 3600e3;
 const TOP6 = Object.freeze({
   surum: 'R2544.320', stopPct: 0.07, hedefPct: 0.14, sureMs: 48 * HOUR, maxLot: 2, kaldirac: 10, tasfiyePct: 0.075,
   esik: 0.006, maliyet: 0.003, minQv: 15e6, adayN: 12, minGecerli: 18,
-  mumLimit: 1000, gecmisLimit: 199, gecmisSaat: 120, gecmisMinQv: 2e6, gecmisAraMs: 150, gecmisTekrarMs: 30 * 60e3,
+  mumLimit: 1000, gecmisLimit: 199, gecmisSaat: 120, gecmisMinQv: 2e6, gecmisAraMs: 150, gecmisTekrarMs: 30 * 60e3, gecmisHataTekrarMs: 2 * 60e3,
   basGecikmeMs: 3000, girisPencereMs: 15 * 60e3, hesapTekrarMs: 60e3, hesapDeneme: 3,
   pyZamanAsimiMs: 120e3, tickerTazeMs: 5 * 60e3, bilgiYasMs: 6 * HOUR, otoDurdurN: 40, varsayilanMarj: 50,
   karneTut: 400, siraTut: 240
@@ -91,7 +91,7 @@ function createTop6Model({ kok = 'C:/JEV-Brain/top6-model', dataDir = null, tick
   log = () => {}, journal = () => {}, autoTimers = true, python = null, bekle = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
   const file = dataDir ? path.join(dataDir, 'spartacus', 'top6-model.json') : null;
   const isDir = dataDir ? path.join(dataDir, 'spartacus', 'top6-model') : null;
-  let restGet = null, timer = null, calisiyor = false, bilgi = { at: 0, map: new Map() }, sonGecmisAt = 0;
+  let restGet = null, timer = null, calisiyor = false, bilgi = { at: 0, map: new Map() }, sonGecmisAt = 0, sonGecmisHata = false;
   const bos = () => ({ surum: TOP6.surum, siralar: {}, son: null, bekleyen: null, gecmis: [], karne: [], durduruldu: null, sifirAt: 0,
     sayac: { hesap: 0, hata: 0, secim: 0, acilan: 0, engel: 0, gecmisDolum: 0 } });
   let st = bos();
@@ -135,8 +135,9 @@ function createTop6Model({ kok = 'C:/JEV-Brain/top6-model', dataDir = null, tick
   async function gecmisDoldur(now, sem) {
     const h = Math.floor(now / HOUR) - 1, eksik = eksikSaatler(h);
     if (!eksik.length) return { ok: true, eksik: 0 };
-    if (now - sonGecmisAt < TOP6.gecmisTekrarMs) return { ok: false, eksik: eksik.length, neden: 'BEKLIYOR' };
-    sonGecmisAt = now;
+    // R2544.323: başarısız doldurma (yeniden açılış sonrası mum hatası / ticker yok) 2 dk sonra yeniden denenir; 30 dk yalnız başarılı turdan sonra.
+    if (now - sonGecmisAt < (sonGecmisHata ? TOP6.gecmisHataTekrarMs : TOP6.gecmisTekrarMs)) return { ok: false, eksik: eksik.length, neden: 'BEKLIYOR' };
+    sonGecmisAt = now; sonGecmisHata = true;
     const adaylar = tazeTicker(now, sem).filter(r => r.qv24 >= TOP6.gecmisMinQv).map(r => r.sym);
     if (adaylar.length < TOP6.minGecerli) return { ok: false, eksik: eksik.length, neden: 'TICKER_YOK' };
     const veri = new Map(); let hata = 0;
@@ -150,6 +151,7 @@ function createTop6Model({ kok = 'C:/JEV-Brain/top6-model', dataDir = null, tick
       const rows = []; for (const [s, m] of veri) { const x = mumR24(m, j); if (x) rows.push({ sym: s, ...x }); }
       const r = siralaSaat(rows); if (r) { st.siralar[j] = { top: r.top, kaynak: 'MUM' }; dolan++; }
     }
+    sonGecmisHata = false;
     st.sayac.gecmisDolum += dolan; kaydet();
     journal('TOP6_MODEL_GECMIS', null, { sembol: adaylar.length, eksik: eksik.length, dolan });
     return { ok: true, eksik: eksik.length, dolan };
@@ -179,6 +181,19 @@ function createTop6Model({ kok = 'C:/JEV-Brain/top6-model', dataDir = null, tick
     if (!sr) { st.son = { saat: h, at: now, durum: 'HATA', hata: 'SIRALAMA_YOK', deneme: (st.son?.saat === h ? st.son.deneme || 0 : 0) + 1 }; st.sayac.hata++; kaydet(); return st.son; }
     if (!st.siralar[h]) st.siralar[h] = { top: sr.top, kaynak: 'TICKER' };
     await gecmisDoldur(now, sem).catch(() => null);
+    // R2544.323 (16.12 11:10 kurulum sonrası): sıra geçmişi (son 120 sa) eksikken model eğitimdeki özellikleri göremez
+    // (top6_sure / top12_sure / sira_1once / sira_4once yanlış). O saat seçim yapılmaz; pencere içinde 1 dk'da bir yeniden denenir.
+    const eksikOnce = eksikSaatler(h).length;
+    if (eksikOnce > 0) {
+      st.sayac.gecmisEksik = (st.sayac.gecmisEksik || 0) + 1;
+      st.son = { saat: h, at: now, bittiAt: clock(), durum: 'GECMIS_EKSIK', hata: `SIRA GEÇMİŞİ EKSİK (${eksikOnce} sa): seçim yapılmadı, doldurma yeniden deneniyor`,
+        deneme: (st.son?.saat === h ? st.son.deneme || 0 : 0) + 1, sureMs: null, eksikSira: eksikOnce, genel: sr.genel, adaylar: [], secim: null };
+      if (st.gecmis[st.gecmis.length - 1]?.saat !== h || st.gecmis[st.gecmis.length - 1]?.durum !== 'GECMIS_EKSIK')
+        st.gecmis.push({ saat: h, durum: 'GECMIS_EKSIK', secim: null, enIyi: null, hata: st.son.hata });
+      kaydet();
+      journal('TOP6_MODEL_SAAT', null, { saat: h, durum: 'GECMIS_EKSIK', eksikSira: eksikOnce });
+      return st.son;
+    }
     const adaylar = sr.top.map((s, i) => ({ sym: s, sira: i + 1, top6_sure: kosu(st.siralar, s, h, 6), top12_sure: kosu(st.siralar, s, h, 12),
       sira_1once: siraOf(st.siralar, s, h - 1), sira_4once: siraOf(st.siralar, s, h - 4), ilkSaat: sem.get(s)?.ilkSaat ?? null }));
     const istenen = [...new Set([...sr.top, 'BTCUSDT'])], mumlar = {}, fonlama = {};
@@ -221,7 +236,7 @@ function createTop6Model({ kok = 'C:/JEV-Brain/top6-model', dataDir = null, tick
       if (!sem?.size) return null;
       const h = Math.floor(now / HOUR) - 1, gecen = now - (h + 1) * HOUR;
       const son = st.son?.saat === h ? st.son : null;
-      const tekrar = son && son.durum === 'HATA' && son.deneme < TOP6.hesapDeneme && now - son.at >= TOP6.hesapTekrarMs;
+      const tekrar = son && ((son.durum === 'HATA' && son.deneme < TOP6.hesapDeneme) || son.durum === 'GECMIS_EKSIK') && now - son.at >= TOP6.hesapTekrarMs; // R2544.323
       if (gecen >= TOP6.basGecikmeMs && gecen < TOP6.girisPencereMs && (!son || tekrar)) return await saatlik(now, sem);
       if (!son || gecen >= TOP6.girisPencereMs) await gecmisDoldur(now, sem).catch(() => null); // saat dışında: eksik geçmişi doldur
       return null;
