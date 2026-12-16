@@ -203,12 +203,12 @@ test('R2544.251 top3ArenaTick dispatches #1 CKBUSDT immediately at coin max safe
   assert.equal(tickRes.dispatched, 'CKBUSDT');
   assert.equal(jevCalls, 1);
   assert.ok(sentPacket.state.record.evidence.top3Arena.active);
-  assert.equal(postedLevs[0], 17); // 1.20% min structural stop unlocks 17x safe leverage (higher than panel 13x!)
+  assert.equal(postedLevs[0], 14); // 1.20% min structural stop: R2544.324 kayma payı ile 0,21/(0,012+0,003)=14x (önce 17x)
   const openRows = sp.status().open;
   assert.equal(openRows.length, 2);
   const ckb = openRows.find(x => x.sym === 'CKBUSDT');
   assert.equal(ckb.top3Arena, true);
-  assert.equal(ckb.leverage, 17);
+  assert.equal(ckb.leverage, 14); // R2544.324 kayma payı (önce 17)
 
   // Now test VIP slot reservation directly when only 1 standard lot is open: a 2nd non-Top3 lot must be blocked with SPARTACUS_TOP3_SLOT_RESERVED
   sp._test.lots.delete(ckb.id);

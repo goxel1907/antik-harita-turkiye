@@ -411,7 +411,7 @@ test('R311 bulgu 5/15: anahtarlar Office ve çekirdekten kapanır, GELECEK kapat
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   assert.ok(server.includes("'liveLossLimitUsd','makerGiris','gelecekCanli','kovalamaFreni','roiAvci','top6Model','top6ModelMarj'")); // R2544.320 TOP6 / R2544.313 fren / R2544.316 ROI AVCI anahtarı da
   const os2 = fs.readFileSync(path.join(__dirname, '..', 'office-dashboard', 'office-server.js'), 'utf8');
-  assert.ok(os2.includes("'committeeEnabled', 'makerGiris', 'gelecekCanli', 'kovalamaFreni', 'roiAvci', 'top6Model'")); // R2544.313 / R2544.316 / R2544.323
+  assert.ok(os2.includes("'committeeEnabled', 'makerGiris', 'gelecekCanli', 'kovalamaFreni', 'roiAvci', 'top6Model'")); // R2544.313 / R2544.316 / R2544.324
   const html = fs.readFileSync(path.join(__dirname, '..', 'office-dashboard', 'public', 'office.html'), 'utf8');
   assert.ok(html.includes("wire('spBtnMaker',()=>spSave({makerGiris:cfg.makerGiris===false}))"));
   assert.ok(html.includes("wire('spBtnGelecek',()=>spSave({gelecekCanli:cfg.gelecekCanli===false}))"));
