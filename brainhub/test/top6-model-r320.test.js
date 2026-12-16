@@ -239,8 +239,8 @@ test('R320 kaynak denetimi: JEV yönetimi dışı, kurulum listeleri, Office dü
   assert.equal((sp.match(/if \(l\.top6Model\) \{ await top6Yonet\(l\)/g) || []).length, 2, 'yönetim döngüsü + arena döngüsü');
   assert.ok(src('manage.ps1').includes("'top6-model.js'"));
   assert.ok(src('jev-brain/JEV-DEPLOY.ps1').includes("'top6-model.js'"));
-  assert.match(src('server.js'), /'roiAvci','top6Model','top6ModelMarj'\]/);
-  assert.match(src('office-dashboard/office-server.js'), /'roiAvci', 'top6Model'\]\) if \(typeof b\[k\] === 'boolean'\)/);
+  assert.match(src('server.js'), /'roiAvci','top6Model','top6ModelMarj'/);
+  assert.match(src('office-dashboard/office-server.js'), /'roiAvci', 'top6Model'[^\]]*\]\) if \(typeof b\[k\] === 'boolean'\)/);
   assert.match(src('office-dashboard/office-server.js'), /'liveLossLimitUsd', 'top6ModelMarj'\]/);
   const html = src('office-dashboard/public/office.html');
   assert.match(html, /id="spBtnTop6"/); assert.match(html, /id="spTop6Marj"/); assert.match(html, /top6ModelMarj:Number\(document\.getElementById\('spTop6Marj'\)/);

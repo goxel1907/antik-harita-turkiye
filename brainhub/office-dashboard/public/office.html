@@ -3200,7 +3200,11 @@ function spTekCati(sp){
     `${(T6.acik||[]).length?' • açık: '+T6.acik.map(l=>`${esc(String(l.sym).replace(/USDT$/,''))} ${esc(l.side)} ${l.curPct==null?'—':((l.curPct>=0?'+':'')+(l.curPct*100).toFixed(2)+'%')} (kalan ${t6sure(l.sureSonuAt)})`).join(' • '):''}`+
     ` • karne ${esc(t6k.n??0)} işlem ${usd(t6k.netUsd)} (ortanca ${usd(t6k.ortanca)}, en iyi hariç ${usd(t6k.enIyiHaric)}) • aynı işlemlerde simülasyon ${usd(t6k.simUsd)} / gerçek ${usd(t6k.gercekAyniIslemler)} (${esc(t6k.simCozulen??0)} çözülen)`+
     ` • sıra geçmişi ${esc(T6.siraGecmisi?.saat??0)} sa${T6.siraGecmisi?.eksikSon120?' (eksik '+esc(T6.siraGecmisi.eksikSon120)+')':''}`:'';
-  return `<div class="an-mut" style="margin:6px 0;padding:6px 9px;border-radius:8px;background:rgba(43,214,123,.05);border:1px solid rgba(43,214,123,.25)">${zl}<br>${sl}<br>${ll}${kl?'<br>'+kl:''}${gl?'<br>'+gl:''}${ml?'<br>'+ml:''}${fl?'<br>'+fl:''}${rl?'<br>'+rl:''}${tgl?'<br>'+tgl:''}${t6l?'<br>'+t6l:''}</div>`;
+  // R2544.321 İLK 20 SN: kesilen lotların gerçek sonucu + plana bırakılsaydı farkı (plan, canlı yönetim değil)
+  const I2=sp?.ilk20,i2k=sp?.cikisGolge?.ilk20||{},i2g=I2?.grup||{},i2s=I2?.sayac||{},i2gg=k=>{const g=i2g[k];return g&&g.n?`${esc(g.n)} işlem ${usd(g.netUsd)}`:'—';};
+  const i2l=I2?`⏱ İLK 20 SN ${I2.acik?'AÇIK':'KAPALI'} (20 sn'de işlem fiyatı hiç lehe geçmediyse kapat): bakılan ${esc(Object.values(i2s).reduce((a,v)=>a+(Number(v)||0),0))} • artı gördü ${esc(i2s.ARTI_GORDU??0)} • artı yok ${esc(i2s.ARTI_YOK??0)} • veri yok/eksik/hata ${esc((i2s.VERI_YOK??0)+(i2s.EKSIK??0)+(i2s.HATA??0))}`+
+    ` • kesilen (gerçek) ${i2gg('KESILDI')} • tutulan (gerçek) ${i2gg('ARTI_GORDU')}${i2g.KESILECEKTI_KURAL_KAPALI?' • kural kapalıyken kesilecekti '+i2gg('KESILECEKTI_KURAL_KAPALI'):''} • plana bırakılsaydı farkı ${usd(i2k.netEtkiUsd)} (${esc(i2k.cozulen??0)} çözülen, ${esc(i2k.bekleyen??0)} bekliyor)${I2.kapatmaHata?' • <b class="bad">kapatma hatası '+esc(I2.kapatmaHata)+'</b>':''}`:'';
+  return `<div class="an-mut" style="margin:6px 0;padding:6px 9px;border-radius:8px;background:rgba(43,214,123,.05);border:1px solid rgba(43,214,123,.25)">${zl}<br>${sl}<br>${ll}${kl?'<br>'+kl:''}${gl?'<br>'+gl:''}${ml?'<br>'+ml:''}${fl?'<br>'+fl:''}${rl?'<br>'+rl:''}${tgl?'<br>'+tgl:''}${t6l?'<br>'+t6l:''}${i2l?'<br>'+i2l:''}</div>`;
 }
 function renderSpartacus(s){
   const el=document.getElementById('spartacusHost'),badge=document.getElementById('spBadge');if(!el)return;
@@ -3268,6 +3272,7 @@ function renderSpartacus(s){
     `<button type="button" id="spBtnFren" class="${cfg.kovalamaFreni!==false?'on':''}" title="R2544.313: taker kalanı sinyal anındaki fiyatın kötü tarafına dolmaz; fiyat kaçarsa en çok 5 dk geri dönmesi beklenir">Kovalama freni: ${cfg.kovalamaFreni!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnRoi" class="${cfg.roiAvci!==false?'on':''}" title="R2544.315 ROI AVCI: Top 6'da süpürme + geri yutma dönüşü; kaldıraç 10–20x (stop ROI ≤ %45), çıkış 3 kademeli ROI merdiveni. SPARTACUS'un TEST/CANLI moduyla çalışır.">ROI AVCI: ${cfg.roiAvci!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnTop6" class="${cfg.top6Model!==false?'on':''}" title="R2544.320 TOP6-MODEL: eğitilen model her saat başı Top 12'den tek coin + yön seçer (puan > %0,6). Stop %7, hedef %14, en çok 48 saat, 10x, en çok 2 lot (SPARTACUS lot sınırından ayrı). JEV veto edemez. Marj = TOP6 marj kutusu.">TOP6-MODEL: ${cfg.top6Model!==false?'AÇIK':'KAPALI'}</button>`+
+    `<button type="button" id="spBtnIlk20" class="${cfg.ilk20Kural!==false?'on':''}" title="R2544.321 İLK 20 SN: girişten sonraki ilk 20 sn'deki gerçek işlem fiyatları hiç giriş fiyatının lehine geçmediyse lot kapanır (TOP6-MODEL ve ROI AVCI hariç). Ölçüm: 403 CANLI işlemde +55,52 $.">İlk 20 sn: ${cfg.ilk20Kural!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnGelecek" class="${cfg.gelecekCanli!==false?'on':''}" title="R2544.311: GELECEK JEV'e kanıt + LİDER (kapalı: 30 sonuç kuralı)">GELECEK: ${cfg.gelecekCanli!==false?'CANLI':'GÖLGE'}</button>`+
     `<label>Marj <input id="spMargin" type="number" min="1" max="100000" step="any" value="${esc(margin)}"> $</label>`+
     `<label>Kaldıraç <input id="spLev" type="number" min="1" max="50" step="1" value="${esc(lev)}">x</label>`+
@@ -3479,6 +3484,7 @@ function renderSpartacus(s){
   wire('spBtnFren',()=>spSave({kovalamaFreni:cfg.kovalamaFreni===false})); // R2544.313
   wire('spBtnRoi',()=>spSave({roiAvci:cfg.roiAvci===false})); // R2544.315
   wire('spBtnTop6',()=>spSave({top6Model:cfg.top6Model===false})); // R2544.320
+  wire('spBtnIlk20',()=>spSave({ilk20Kural:cfg.ilk20Kural===false})); // R2544.321
   wire('spBtnGelecek',()=>spSave({gelecekCanli:cfg.gelecekCanli===false}));
   const nb=document.getElementById('spBar');
   if(nb)nb.oninput=()=>{nb.dataset.dirty='1';const sv=document.getElementById('spSave');if(sv){sv.classList.add('on');sv.textContent='Kaydet • değişti';}};
