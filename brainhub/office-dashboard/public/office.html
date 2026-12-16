@@ -3277,11 +3277,20 @@ function renderSpartacus(s){
     `<label>Marj <input id="spMargin" type="number" min="1" max="100000" step="any" value="${esc(margin)}"> $</label>`+
     `<label>Kaldıraç <input id="spLev" type="number" min="1" max="50" step="1" value="${esc(lev)}">x</label>`+
     `<label title="R2544.320: TOP6-MODEL lot marjı (senin rakamın; sistem küçültmez). Kaldıraç 10x.">TOP6 marj <input id="spTop6Marj" type="number" min="1" max="100000" step="any" value="${esc(cfg.top6ModelMarj??50)}"> $</label>`+
+    `<label title="R2544.322: SPARTACUS CANLI zarar sınırı (senin rakamın, 5–1000 $). CANLI'nın açıldığı andan itibaren gerçekleşen + açık lot sonucu (ücret dahil) bu rakama ulaşınca yeni giriş durur, CANLI lotlar kapanır ve CANLI anahtarı kapanır.">Zarar sınırı <input id="spLossLim" type="number" min="5" max="1000" step="any" value="${esc(cfg.liveLossLimitUsd??30)}"> $</label>`+
     `<label>En çok poz <input id="spMax" type="number" min="1" max="20" step="1" value="${esc(cfg.maxPositions??2)}"></label>`+
     `<label>Maks spread <input id="spSpread" type="number" min="2" max="25" step="1" value="${esc(cfg.maxSpreadBps??8)}"> bps</label>`+
     `<label>Giriş <select id="spEntry"><option value="SMART_LIMIT"${cfg.entryMode==='SMART_LIMIT'?' selected':''}>Akıllı Limit (8bps koruma)</option><option value="MARKET"${cfg.entryMode==='MARKET'?' selected':''}>Piyasa (MARKET)</option></select></label>`+
     `<button type="button" id="spSave" class="save">Kaydet</button>`+
     `<span class="an-mut">Pozisyon: <b>${notional.toFixed(0)} $</b> • gerçek 1R riski: işlem planındaki giriş–SL mesafesine göre değişir • komisyon ≈ ${estFee} $</span>`+
+    (()=>{ // R2544.322: TOP6 stopu kalan zarar bütçesine sığıyor mu? (yalnız bilgi; karar kullanıcının)
+      if(cfg.top6Model===false)return '';
+      const lim=Number(cfg.liveLossLimitUsd??30),zt=Number(sp.zararSiniri?.simdi?.total),kalan=lim+(Number.isFinite(zt)&&zt<0&&cfg.live===true?zt:0);
+      const t6n=(Number(cfg.top6ModelMarj)||50)*10,t6s=t6n*0.07+t6n*0.001;
+      if(!(kalan<t6s))return '';
+      const kes=Math.max(0,(kalan-t6n*0.001)/t6n*100);
+      return `<span class="an-mut" style="color:#fbbf24">⚠ Kalan CANLI zarar bütçesi ${kalan.toFixed(2)} $ &lt; 1 TOP6 stopu ≈ ${t6s.toFixed(2)} $ (${(t6n/10).toFixed(0)} $ × 10x × %7 + ücret): TOP6 lotu %7 stopa varmadan ≈ %${kes.toFixed(1)} aleyhte kapanır ve CANLI anahtarı kapanır. Zarar sınırı senin rakamın.</span>`;
+    })()+
     `</div>`;
 
   // 3) 8 ÇARK ŞERİDİ
@@ -3494,7 +3503,8 @@ function renderSpartacus(s){
     maxPositions:Number(document.getElementById('spMax').value),
     maxSpreadBps:Number(document.getElementById('spSpread').value),
     entryMode:document.getElementById('spEntry').value,
-    top6ModelMarj:Number(document.getElementById('spTop6Marj')?.value)||undefined // R2544.320
+    top6ModelMarj:Number(document.getElementById('spTop6Marj')?.value)||undefined, // R2544.320
+    liveLossLimitUsd:Number(document.getElementById('spLossLim')?.value)||undefined // R2544.322
   }));
   // TradingView-style interactive chart controls (sıfır DOM yıkımı, anlık ön yükleme)
   const symSel=document.getElementById('spTvSym');
