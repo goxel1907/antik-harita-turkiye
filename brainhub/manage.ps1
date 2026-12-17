@@ -298,7 +298,8 @@ function Test-Brain([string]$BrainRoot, [switch]$IncludeDeep, [switch]$SkipExter
         $global = Invoke-RestMethod -Uri 'http://127.0.0.1:8787/context/global' -Headers $headers -TimeoutSec 90
         if (-not $global.ok -or -not $global.btc.available -or -not $global.eth.available) { throw 'BTC/ETH global baglam testi gecmedi.' }
     }
-    $learn = Invoke-RestMethod -Uri 'http://127.0.0.1:8787/learning' -Headers $headers -TimeoutSec 5
+    # R2544.328: journal büyüdükçe (17.12: 396k satır) GROUP BY kind,outcome tam tarama ~1,3 sn sürüyor; sunucu açılış yükü altında 5 sn yetmiyordu (17.12 17:10 deploy geri alındı). 30 sn güvenli sınır.
+    $learn = Invoke-RestMethod -Uri 'http://127.0.0.1:8787/learning' -Headers $headers -TimeoutSec 30
     if (-not $learn.ok) { throw 'SQLite learning testi gecmedi.' }
     if ($IncludeDeep) {
         if (-not $routes.localVisionEnabled) {
