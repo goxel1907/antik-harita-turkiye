@@ -84,7 +84,7 @@ test('R321 uçtan uca: 20 sn\'de hiç lehe geçmedi → 21,5 sn\'de MARKET ile k
 
 test('R321 lehe geçtiyse tutulur; veri yok / borsa hatası / eksik sayfa → hiçbir şey yapılmaz', async () => {
   const durumlar = [
-    ['ARTI_GORDU', p => [{ a: 1, p: '100.02', q: '1', T: Number(p.startTime) + 5000 }]],
+    ['ARTI_GORDU', p => [{ a: 1, p: '100.2', q: '1', T: Number(p.startTime) + 5000 }]], // R2544.327: lehte en az +0,05R
     ['VERI_YOK', () => []],
     ['HATA', () => { throw Object.assign(new Error('zaman aşımı'), { status: 0 }); }],
     ['EKSIK', p => Array.from({ length: 1000 }, (_, i) => ({ a: i + 1, p: '99.9', q: '1', T: Number(p.startTime) }))] // aynı ms'de 1000 işlem: ilerleme yok
@@ -132,7 +132,7 @@ test('R321 kaynak bağlantıları: zamanlayıcı, ayar anahtarı, Office düğme
   const sp = src('spartacus.js');
   assert.match(sp, /setInterval\(\(\) => \{ ilk20Tick\(\)/);
   assert.match(sp, /ilk20Kural: c\.ilk20Kural !== false/);
-  assert.match(sp, /ilk20Kural: _i20, \.\.\.r \} = c/, 'anahtar uçuştaki girişi iptal etmez');
+  assert.match(sp, /ilk20Kural: _i20, erkenKismi: _ek, \.\.\.r \} = c/, 'anahtar uçuştaki girişi iptal etmez');
   assert.match(src('server.js'), /'top6ModelMarj','ilk20Kural'[\],]/); // R2544.325: ardından 'atesleme' gelebilir
   assert.match(src('office-dashboard/office-server.js'), /'top6Model', 'ilk20Kural'(?:, '[A-Za-z0-9]+')*\]\) if \(typeof b\[k\] === 'boolean'\)/);
   const html = src('office-dashboard/public/office.html');

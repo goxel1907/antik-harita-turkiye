@@ -194,7 +194,7 @@ test('R2544.257 (2) seeds recent STOPs on startup and enforces 45m / 90m anti-ch
 test('R2544.257 (3 & 4) tightens +0.60R YARI_KORUMA (-0.14R) / +0.66R BASABAS, clamps markPrice & closes profit on -2021', async () => {
   let now = Date.parse('2026-12-06T12:35:00Z');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r257-stopmove-'));
-  writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, jevEnabled: false, marginQuote: 15, leverage: 15 });
+  writeConfig(root, { geriCekilmeR: 0,  commanderScan: true, test: true, live: false, jevEnabled: false, marginQuote: 15, leverage: 15, erkenKismi: false }); // R2544.327: eski yol
 
   let lastStopSent = null, stopBehavior = 'OK', closeOrders = 0, bookBid = 100.20, posAmtMock = '10';
   const sp = createSpartacus({
@@ -269,13 +269,13 @@ test('R2544.257 (3 & 4) tightens +0.60R YARI_KORUMA (-0.14R) / +0.66R BASABAS, c
 });
 
 test('R2544.257 (5) version identity and root deploy script byte-parity', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.326-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.327-SPARTACUS');
   const rootDir = path.join(__dirname, '..');
   let outerRoot = rootDir;
   while (!fs.existsSync(path.join(outerRoot, 'JEV-DEPLOY.ps1')) && path.dirname(outerRoot) !== outerRoot) outerRoot = path.dirname(outerRoot);
-  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.326';/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.276-R2544\.326-JEV-Brain/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.326'/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.327';/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.277-R2544\.327-JEV-Brain/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.327'/);
   const html = fs.readFileSync(path.join(rootDir, 'office-dashboard', 'public', 'office.html'), 'utf8');
   assert.match(html, /TESTERE_SOGUMA/);
   assert.match(html, /\+0\.50R\/\+0\.66R/);
@@ -286,8 +286,8 @@ test('R2544.257 (5) version identity and root deploy script byte-parity', () => 
       assert.equal(repoCopy, diskCopy, name + ' root copy must stay byte-identical to source copy');
     } else {
       // Isolated development clones must not compare against the user's live root scripts.
-      assert.match(repoCopy, /R2544\.326/);
+      assert.match(repoCopy, /R2544\.327/);
     }
-    assert.match(repoCopy, /R2544\.326/);
+    assert.match(repoCopy, /R2544\.327/);
   }
 });

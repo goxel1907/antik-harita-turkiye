@@ -63,11 +63,11 @@ test('R2544.324 giriş: BASED geometrisinde lot 17x açılır (eski formül 23x)
   const lot = [...h.sp._test.lots.values()][0];
   assert.ok(lot, 'lot açıldı: ' + JSON.stringify(r));
   assert.equal(top3FloorLeverage(basedCand().stopPct), 23, 'eski formül 23x verirdi');
-  assert.equal(lot.leverage, 17, 'kayma paylı kaldıraç');
-  assert.ok(h.box.levCalls.every(x => x <= 17 && x >= 10), 'borsaya 17x üstü istenmedi: ' + h.box.levCalls.join(','));
+  assert.equal(lot.leverage, 16, 'kayma paylı kaldıraç + R2544.327 makas payı (1 tik ≈ 2 bps → 17x→16x)');
+  assert.ok(h.box.levCalls.every(x => x <= 16 && x >= 10), 'borsaya 17x üstü istenmedi: ' + h.box.levCalls.join(','));
   assert.equal(lot.marginQuote, 33, 'marj kullanıcının rakamı');
-  assert.ok(Math.abs(lot.qty * lot.entryPrice - 33 * 17) < 1, 'pozisyon ≈ 33 × 17 = 561 $: ' + lot.qty * lot.entryPrice);
-  assert.deepEqual(lot.kaymaPayi, { surum: 'R2544.324', payPct: 0.3, stopPct: 0.009, eskiLev: 23, istenenLev: 17, lev: 17 });
+  assert.ok(Math.abs(lot.qty * lot.entryPrice - 33 * 16) < 1, 'pozisyon ≈ 33 × 16 = 528 $ (marj değişmedi): ' + lot.qty * lot.entryPrice);
+  assert.deepEqual(lot.kaymaPayi, { surum: 'R2544.324', payPct: 0.3, stopPct: 0.009, eskiLev: 23, istenenLev: 16, lev: 16 });
 });
 
 test('R2544.324 borsa üst sınırı (12x) payın altındaysa borsa sınırı; geniş stopta (%2,5) 10x değişmez', async () => {

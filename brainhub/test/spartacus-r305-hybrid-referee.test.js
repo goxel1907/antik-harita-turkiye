@@ -136,7 +136,7 @@ test('R305 (2) Local danger -> Free Committee HOLD/TIGHTEN stays $0, while Free 
   const home = mkTmp('r305-referee-');
   fs.mkdirSync(path.join(home, 'config'), { recursive: true });
   fs.writeFileSync(path.join(home, 'config', 'jev.json'), '{"enabled":true}');
-  sp.writeConfig(home, { enabled: true, test: true, live: false, jevEnabled: true, committeeEnabled: true, jevManageMode: 'REFEREE', jevManageMaxCalls: 2, jevManageCooldownSec: 180 });
+  sp.writeConfig(home, { enabled: true, test: true, live: false, jevEnabled: true, committeeEnabled: true, jevManageMode: 'REFEREE', jevManageMaxCalls: 2, jevManageCooldownSec: 180, erkenKismi: false }); // R2544.327: eski yol
 
   let now = Date.parse('2026-12-14T01:00:00.000Z');
   let sentWireBodies = [];

@@ -147,7 +147,7 @@ test('R2544.253 blocks post-blowoff falling-knife LONGs (CKB -11.7% off 24h peak
 test('R2544.253 ROI-aware profit lock secures BASABAS at +14% ROI on wide stops (IDOL) and IZ_SUREN >=45% retention at +27% ROI (STRK)', async () => {
   const nowBase = Date.parse('2026-12-05T19:10:00Z');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r253-roi-'));
-  writeConfig(root, { enabled: true, test: true, live: false, jevEnabled: false, marginQuote: 20, leverage: 13 });
+  writeConfig(root, { enabled: true, test: true, live: false, jevEnabled: false, marginQuote: 20, leverage: 13, erkenKismi: false }); // R2544.327: eski yol
   const stopMoves = [];
   const sp = createSpartacus({
     root, dataDir: path.join(root, 'data'), clock: () => nowBase, autoTimers: false, testMode: () => true, armed: () => true,

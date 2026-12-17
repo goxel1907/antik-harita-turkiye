@@ -212,7 +212,7 @@ test('R2544.260 (4) mobileStatus projects appUpdate & jev-spartacus build output
       notesTr: 'Ok'
     }
   });
-  assert.equal(m.mobileFeatures, 'R2544.326');
+  assert.equal(m.mobileFeatures, 'R2544.327');
   assert.equal(m.appUpdate.apkVersion, '9.5.150');
   assert.ok(Buffer.byteLength(JSON.stringify(m), 'utf8') < 48000, 'R240 48KB payload cap');
 
@@ -243,7 +243,7 @@ test('R2544.260 (4) mobileStatus projects appUpdate & jev-spartacus build output
   const pub = JSON.parse(fs.readFileSync(pubKeyFile, 'utf8'));
   const verified = verifyUpdateManifest(mf, pub);
   assert.equal(verified.ok, true, 'Real built jev-update-manifest.json must verify against license-public-key.json');
-  assert.equal(verified.payload.pcRelease, 'R2544.326');
+  assert.equal(verified.payload.pcRelease, 'R2544.327');
   assert.equal(verified.payload.apkVersion, '9.5.155');
 
   const actualSha = crypto.createHash('sha256').update(fs.readFileSync(updZip)).digest('hex').toUpperCase();

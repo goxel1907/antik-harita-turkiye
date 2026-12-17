@@ -203,12 +203,12 @@ test('R2544.251 top3ArenaTick dispatches #1 CKBUSDT immediately at coin max safe
   assert.equal(tickRes.dispatched, 'CKBUSDT');
   assert.equal(jevCalls, 1);
   assert.ok(sentPacket.state.record.evidence.top3Arena.active);
-  assert.equal(postedLevs[0], 14); // 1.20% min structural stop: R2544.325 kayma payı ile 0,21/(0,012+0,003)=14x (önce 17x)
+  assert.equal(postedLevs[0], 13); // R2544.327 likidite kaldıracı: makas 2x ek kayma payı 14x→13x (marj aynı). Önce: 1.20% min structural stop: R2544.325 kayma payı ile 0,21/(0,012+0,003)=14x (önce 17x)
   const openRows = sp.status().open;
   assert.equal(openRows.length, 2);
   const ckb = openRows.find(x => x.sym === 'CKBUSDT');
   assert.equal(ckb.top3Arena, true);
-  assert.equal(ckb.leverage, 14); // R2544.325 kayma payı (önce 17)
+  assert.equal(ckb.leverage, 13); // R2544.325 kayma payı (önce 17)
 
   // Now test VIP slot reservation directly when only 1 standard lot is open: a 2nd non-Top3 lot must be blocked with SPARTACUS_TOP3_SLOT_RESERVED
   sp._test.lots.delete(ckb.id);
@@ -247,7 +247,7 @@ test('R2544.251 fixes ALGO/XLM/PARTI early exits and carries Top-3 wave profits 
   // Case 3: manageTick refuses PARTIAL_TP at +0.46R (PARTIUSDT scenario) and carries protected Top-3 runner instead of low-conf EXIT_NOW
   let now = nowBase;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r251-carry-'));
-  writeConfig(root, { geriCekilmeR: 0,  enabled: true, test: true, live: false, jevEnabled: true, marginQuote: 25, leverage: 25, entryMode: 'MARKET' });
+  writeConfig(root, { geriCekilmeR: 0,  enabled: true, test: true, live: false, jevEnabled: true, marginQuote: 25, leverage: 25, entryMode: 'MARKET', erkenKismi: false }); // R2544.327: eski iz süren yol (erken kısmi kapalı) korunur
   let manageChoice = 'PARTIAL_PROFIT', manageConf = 0.25, partialOrders = 0, exitOrders = 0, liveBid = 100.46;
   const sp = createSpartacus({
     root, dataDir: path.join(root, 'data'), clock: () => now, autoTimers: false, testMode: () => true, armed: () => true,
