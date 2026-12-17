@@ -297,9 +297,9 @@ test('R2544.325 uçtan uca: JEV BEKLE derse işlem yok, kart "TAKİP EDİLİYOR"
 test('R2544.325 kurulum ve Office: yeni dosya iki kurulum listesinde; anahtar ayar izinlerinde; yanıp sönen TESPİT EDİLDİ kartı üst panelde', () => {
   for (const f of ['manage.ps1', path.join('jev-brain', 'JEV-DEPLOY.ps1')]) assert.match(fs.readFileSync(path.join(root, f), 'utf8'), /'atesleme-ajanlari\.js'/, f);
   const srv = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
-  assert.match(srv, /const allow=\[[^\]]*'ilk20Kural','atesleme'\];\s*\n\s*const p=body/);
-  assert.match(srv, /'top6Model','ilk20Kural','atesleme'\]\)if\(k in p&&typeof p\[k\]!=='boolean'\)/);
-  assert.match(fs.readFileSync(path.join(root, 'office-dashboard', 'office-server.js'), 'utf8'), /'ilk20Kural', 'atesleme'\]\) if \(typeof b\[k\] === 'boolean'\)/);
+  assert.match(srv, /const allow=\[[^\]]*'ilk20Kural','atesleme'(?:,'erkenKismi')?\];\s*\n\s*const p=body/);
+  assert.match(srv, /'top6Model','ilk20Kural','atesleme'(?:,'erkenKismi')?\]\)if\(k in p&&typeof p\[k\]!=='boolean'\)/);
+  assert.match(fs.readFileSync(path.join(root, 'office-dashboard', 'office-server.js'), 'utf8'), /'ilk20Kural', 'atesleme'(?:, 'erkenKismi')?\]\) if \(typeof b\[k\] === 'boolean'\)/);
   const html = fs.readFileSync(path.join(root, 'office-dashboard', 'public', 'office.html'), 'utf8');
   assert.match(html, /el\.innerHTML=heroHtml\+spAteslemeKart\(sp\)\+walletStrip/);
   assert.match(html, /@keyframes spAtesBlink/);
