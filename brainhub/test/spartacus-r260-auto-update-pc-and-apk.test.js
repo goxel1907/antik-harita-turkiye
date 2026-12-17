@@ -230,8 +230,8 @@ test('R2544.260 (4) mobileStatus projects appUpdate & jev-spartacus build output
   assert.doesNotMatch(updScript, /\r\n/, 'JEV-CLIENT-UPDATE.ps1 must keep LF');
 
   const suiteDir = 'C:\\JEV-Brain\\dist-installer\\jev-spartacus';
-  const setupExe = path.join(suiteDir, '1-Musteri-PC-Kurulum-EXE', 'JEV-Brain-Kurulum-R2544.326.exe');
-  const updZip = path.join(suiteDir, '2-Otomatik-Guncelleme-Merkezi-PC-ve-APK', 'JEV-Brain-Guncelleme-R2544.326.zip');
+  const setupExe = path.join(suiteDir, '1-Musteri-PC-Kurulum-EXE', 'JEV-Brain-Kurulum-R2544.327.exe');
+  const updZip = path.join(suiteDir, '2-Otomatik-Guncelleme-Merkezi-PC-ve-APK', 'JEV-Brain-Guncelleme-R2544.327.zip');
   const manifestFile = path.join(suiteDir, '2-Otomatik-Guncelleme-Merkezi-PC-ve-APK', 'jev-update-manifest.json');
   const pubKeyFile = path.join(rootDir, 'license-public-key.json');
 
