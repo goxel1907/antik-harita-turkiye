@@ -13,8 +13,8 @@ const { createSpartacus, writeConfig, SPARTACUS_VERSION, buildAteslemePlan, isEl
 const root = path.join(__dirname, '..');
 
 test('R2544.325 sürüm ve sabit eşikler (önceden yazıldı, kanıt değil)', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.325-SPARTACUS');
-  assert.equal(A.ATESLEME.surum, 'R2544.325');
+  assert.match(SPARTACUS_VERSION, /^R2544\.32[5-9]-SPARTACUS$/); // R2544.326+ ATEŞLEME'yi korur
+  assert.match(A.ATESLEME.surum, /^R2544\.32[5-9]$/);
   assert.deepEqual(A.ATESLEME.ates, { pencereMs: 600000, fiyat: 0.08, minHacim: 1.5e6 });
   assert.deepEqual(A.ATESLEME.kivilcim, { pencereMs: 300000, hacimKat: 6, fiyat: 0.02, minHacim: 0.3e6 });
   assert.equal(A.ATESLEME.maxLot, 1);

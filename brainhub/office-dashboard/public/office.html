@@ -390,6 +390,9 @@ details.fold188>summary{cursor:pointer;list-style:none;padding:6px 0}details.fol
 .sp-ates .jev{padding:2px 8px;border-radius:999px;font-weight:800;background:#1d1424;border:1px solid #6b4a8a;color:#e9d5ff}
 .sp-ates .jev.ok{background:#0f2a1c;border-color:#2bd67b;color:#9ff5c6}.sp-ates .jev.wait{background:#2a2410;border-color:#f5b942;color:#ffe3a3}
 .sp-ates .gr{flex-basis:100%;color:#ffd9b0;font-weight:500}
+.sp-t10box{margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(20,10,30,.45);border:1px solid rgba(255,180,100,.45);font:500 12px system-ui,sans-serif;color:#ffe8cc;display:flex;flex-direction:column;gap:4px}
+.sp-t10{border-collapse:collapse;width:100%;margin-top:4px;font-size:11.5px}.sp-t10 th,.sp-t10 td{padding:3px 6px;border-top:1px dashed rgba(255,180,100,.3);text-align:left;white-space:nowrap}
+.sp-t10 th{color:#ffb35c;font-weight:800}.sp-t10 .L{color:#2bd67b;font-weight:900}.sp-t10 .S{color:#ff6b6b;font-weight:900}
 .sp-ates.idle{border:1px dashed #4a3a2a;background:#120f0c;color:#bfa58a;font-weight:500}
 .cc-pill{display:inline-flex;align-items:center;gap:6px;font:700 12px system-ui,sans-serif;padding:5px 10px;border-radius:999px;background:#0d1020;border:1px solid #262c48;color:#cfd5ee}
 .cc-pill b{color:#fff}.cc-pill i{width:8px;height:8px;border-radius:50%;background:#5b6170;display:inline-block}
@@ -3173,6 +3176,28 @@ const SP_POSITION_CHARTS=spCreatePositionCharts({formatPrice:spFmtPx});
 // R2544.284 tek çatı: CANLI zarar sınırı (-30 $) + SEPET ajanının son seçimi ve sırası
 const SP_SEPET_TR={SEPET_AYNI_YON:'SEPET aynı yönü seçmişti',SEPET_TERS_YON:'SEPET ters yönü seçmişti',SEPET_SECMEDI:'SEPET sırasında, seçmemişti',SEPET_YOKTU:'SEPET görüşü yoktu'};
 // R2544.325 ATEŞLEME AJANLARI kartı: KIVILCIM (takip) / ATEŞ / İKİNCİ DALGA (JEV'e gerekçeli aday). Tespit varken yanıp söner.
+// R2544.326 ATEŞLEME → TOP 10 KARNESİ: yakalanan coinlerin kaçı SPARTACUS Top 10'una (24 sa yükselen, hacim ≥ 15 M $) girdi; ters yön:
+// Top 10'a giren coinlerin kaçını ATEŞLEME önceden yakaladı. Kayıttır, kâr ölçüsü değildir.
+function spAtesTop10(T){
+  if(!T||!T.genel)return '';
+  const nm=x=>esc(String(x||'').replace(/USDT$/,'')),G=T.genel,K=T.kapsama||{};
+  const pct=v=>v==null||!Number.isFinite(Number(v))?'—':(Number(v)>=0?'+':'−')+'%'+Math.abs(Number(v)*100).toFixed(1).replace('.',',');
+  const dk=v=>v==null||!Number.isFinite(Number(v))?'—':(Number(v)>=90?(Number(v)/60).toFixed(1).replace('.',',')+' sa':Math.round(Number(v))+' dk');
+  const hm=t=>t?esc(new Date(t).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'})):'—';
+  const AD={KIVILCIM:'KIVILCIM',ATES:'ATEŞ',IKINCI_DALGA:'İKİNCİ DALGA'};
+  const oran=x=>`${esc(x.girdi??0)}/${esc((x.girdi??0)+(x.girmedi??0))}${x.oranPct!=null?' (%'+esc(String(x.oranPct).replace('.',','))+')':''}`;
+  const ozet=`Yakalanan <b>${esc(G.n??0)}</b> coin • yakalandığında zaten Top 10'daydı <b>${esc(G.zaten??0)}</b> • <b style="color:#2bd67b">sonradan Top 10'a girdi ${oran(G)}</b> • girmedi <b>${esc(G.girmedi??0)}</b> • izleniyor <b>${esc(G.izleniyor??0)}</b>`+
+    (G.girdi?` • girenlerde ortanca <b>${dk(G.girisDkOrtanca)}</b> sonra, fiyat <b>${pct(G.girisFiyatOrtanca)}</b>`:'')+` • Top 3'e çıkan <b>${esc(G.top3??0)}</b>`;
+  const aj=['ATES','IKINCI_DALGA','KIVILCIM'].map(a=>{const x=T.byAjan?.[a]||{};return `${AD[a]}: ${esc(x.n??0)} coin, zaten ${esc(x.zaten??0)}, girdi ${oran(x)}`;}).join(' • ');
+  const ters=`Ters yön: Top 10'a yeni giren coin <b>${esc(K.giren??0)}</b> • ATEŞLEME'nin önceden yakaladığı <b>${esc(K.yakalanan??0)}</b>${K.oranPct!=null?' (%'+esc(String(K.oranPct).replace('.',','))+')':''}${K.yakalanan?' • ortanca '+dk(K.onceDkOrtanca)+' önce':''}`+
+    ((T.sonGiren||[]).length?' — son girenler: '+T.sonGiren.slice(0,6).map(g=>`${nm(g.sym)} ${esc(g.sira)}. ${g.yakalandi?'✅':'✖'}`).join(', '):'');
+  const sira=(r,v)=>v===false?'?':(r==null?'listede yok':esc(r)+'.');
+  const durum=k=>k.zaten?'<span style="color:#f5b942">zaten Top 10</span>':(k.girisAt?`<b style="color:#2bd67b">✅ ${dk(k.girisDk)} sonra girdi (${esc(k.girisSira)}.)${k.fiyatFark!=null?' '+pct(k.fiyatFark):''}</b>`:(k.bitti?'<span style="color:#ff6b6b">✖ 24 sa\'te girmedi</span>':'⏳ izleniyor'));
+  const tab=(T.son||[]).length?`<table class="sp-t10"><tr><th>Coin</th><th>İlk yakalayan</th><th>Saat</th><th>Yakalandığında sıra</th><th>Top 10</th><th>En iyi sıra</th><th>Tespit</th></tr>`+
+    T.son.slice(0,8).map(k=>`<tr><td><b>${nm(k.sym)}</b></td><td>${esc(AD[k.ilkAjan]||k.ilkAjan)} <span class="${k.ilkSide==='LONG'?'L':'S'}">${k.ilkSide==='LONG'?'▲':'▼'}</span></td><td>${hm(k.ilkAt)}</td><td>${sira(k.sira0,k.siraVar)}</td><td>${durum(k)}</td><td>${k.enIyiSira==null?'—':esc(k.enIyiSira)+'.'}</td><td>${esc(k.tespitN??1)}</td></tr>`).join('')+'</table>':'';
+  return `<div class="sp-t10box"><div style="font-weight:900;color:#fff">📈 ATEŞLEME → TOP 10 KARNESİ <span style="font-weight:500;opacity:.8">(${esc(T.tanim||'')}${T.ilkAt?' • ilk kayıt '+hm(T.ilkAt):''})</span></div>`+
+    `<div>${ozet}</div><div style="opacity:.9">${aj}</div><div style="opacity:.9">${ters}</div>${tab}</div>`;
+}
 function spAteslemeKart(sp){
   const A=sp?.atesleme; if(!A)return '';
   const nm=x=>esc(String(x||'').replace(/USDT$/,'')),pct=v=>v==null||!Number.isFinite(Number(v))?'—':(Number(v)>=0?'+':'−')+'%'+Math.abs(Number(v)*100).toFixed(1).replace('.',',');
@@ -3185,7 +3210,7 @@ function spAteslemeKart(sp){
   const kart=Array.isArray(A.kart)?A.kart:[], karne=A.golgeKarne||{}, g=A.gercek||{};
   const ks=['KIVILCIM','ATES','IKINCI_DALGA'].map(k=>{const x=karne[k]||{};return `${k==='ATES'?'ATEŞ':k==='IKINCI_DALGA'?'İKİNCİ DALGA':'KIVILCIM'} ${esc(x.n??0)} (lehte ortanca ${pct(x.lehteOrtanca)}, aleyhte ${pct(x.aleyhteOrtanca)}${x.erkenGorulen?', 15 M\'den '+esc(x.erkenDkOrtanca)+' dk / '+pct(x.erkenFiyatOrtanca)+' önce':''})`;}).join(' • ');
   const gl=['LIVE','TEST'].map(m=>{const x=g[m]||{};return x.n?`${m==='LIVE'?'CANLI':'TEST'} ${esc(x.n)} işlem ${Number(x.netUsd)>=0?'+':''}${esc(Number(x.netUsd||0).toFixed(2))} $`:'';}).filter(Boolean).join(' • ')||'henüz kapanan ATEŞLEME işlemi yok';
-  const alt=`<div style="margin-top:6px;font-size:11.5px;opacity:.85">${A.acik?'AÇIK':'<b class="bad">KAPALI</b>'} • izlenen ${esc(A.izlenen??0)} coin (15 M hacim sınırı yok) • JEV'e giden ${esc(A.jevGiden??0)} • gölge karne (4 sa, plan değil, kayıt): ${ks} • gerçek: ${esc(gl)}</div>`;
+  const alt=`<div style="margin-top:6px;font-size:11.5px;opacity:.85">${A.acik?'AÇIK':'<b class="bad">KAPALI</b>'} • izlenen ${esc(A.izlenen??0)} coin (15 M hacim sınırı yok) • JEV'e giden ${esc(A.jevGiden??0)} • gölge karne (4 sa, plan değil, kayıt): ${ks} • gerçek: ${esc(gl)}</div>`+(typeof spAtesTop10==='function'?spAtesTop10(A.top10):'');
   if(!kart.length)return `<div class="sp-ates idle">🔥 ATEŞLEME AJANLARI (KIVILCIM • ATEŞ • İKİNCİ DALGA): şu an tespit yok.${alt}</div>`;
   const blink=kart.some(t=>t.ajan!=='KIVILCIM'&&t.yasSn<=600);
   const rows=kart.slice(0,6).map(t=>{const jd=JD[t.jevDurum]||['',esc(t.jevDurum||'')];

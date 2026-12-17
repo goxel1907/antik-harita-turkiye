@@ -22,7 +22,7 @@ const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL aj
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.325-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.326-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -2646,9 +2646,32 @@ function computeAdaptiveProfitGuard({ lot = null, runtime = null, snap = null, n
   return { volUnitPct, pullbackRegime, minRetainFrac, effectiveGapPct, pullbackFromPeakPct, bestR: r2(bestR), curR: r2(curR), bestRoi: r4(bestRoi), curRoi: r4(curRoi), adversePulse, velocityDecayStall, pulseRegime: pulse?.regime ?? null };
 }
 
-function createLiveTop3Feed({ WebSocketImpl = (typeof WebSocket === 'function' ? WebSocket : null), wsUrl = 'wss://fstream.binance.com/market/ws/!ticker@arr', fetchImpl = (typeof fetch === 'function' ? fetch : null), minQuoteVolume = DEFAULT_CFG.minQuoteVolume, clock = () => Date.now(), onLeaderChange = null } = {}) {
+function createLiveTop3Feed({ WebSocketImpl = (typeof WebSocket === 'function' ? WebSocket : null), wsUrl = 'wss://fstream.binance.com/market/ws/!ticker@arr', fetchImpl = (typeof fetch === 'function' ? fetch : null), minQuoteVolume = DEFAULT_CFG.minQuoteVolume, clock = () => Date.now(), onLeaderChange = null, ateslemeKayit = null } = {}) {
   const rows = new Map();
   const ates = ateslemeLib.createAteslemeDedektoru({ clock }); // R2544.325 ATEŞLEME AJANLARI: 15 M hacim sınırı olmadan bütün coinler
+  // R2544.326 TOP 10 karnesi: canlı sıralama (24 sa yükselen, hacim ≥ minQuoteVolume) 10 sn'de bir dedektöre; istatistik dosyada kalıcı
+  let lastSiraAt = 0, lastKayitAt = 0;
+  if (ateslemeKayit) { try { ates.top10Iceri(JSON.parse(fs.readFileSync(ateslemeKayit, 'utf8'))); } catch {} }
+  function ateslemeKaydet(now, zorla = false) {
+    if (!ateslemeKayit || !ates.top10Kirli() || (!zorla && now - lastKayitAt < 60e3)) return false;
+    lastKayitAt = now;
+    try {
+      fs.mkdirSync(path.dirname(ateslemeKayit), { recursive: true });
+      const tmp = ateslemeKayit + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify(ates.top10Disari()));
+      fs.renameSync(tmp, ateslemeKayit);
+      return true;
+    } catch { return false; }
+  }
+  function ateslemeSira(now) {
+    if (now - lastSiraAt < ateslemeLib.ATESLEME.top10.siraMs) return;
+    lastSiraAt = now;
+    const liste = [...rows.values()].filter(x => x.quoteVolume >= minQuoteVolume && x.priceChangePercent > 0)
+      .sort((a, b) => b.priceChangePercent - a.priceChangePercent || (a.symbol < b.symbol ? -1 : 1))
+      .map(x => ({ sym: x.symbol, px: x.lastPrice }));
+    try { ates.siraIsle(now, liste); } catch {}
+    ateslemeKaydet(now);
+  }
   let ws = null, stopped = false, running = false, connecting = false, retryMs = 1000;
   let lastWsAt = 0, lastRestAt = 0, reconnectTimer = null, fallbackTimer = null, prevTopSyms = [];
 
@@ -2706,6 +2729,7 @@ function createLiveTop3Feed({ WebSocketImpl = (typeof WebSocket === 'function' ?
     }
     if (!updated) return [];
     if (fromWs) lastWsAt = now; else lastRestAt = now;
+    ateslemeSira(now); // R2544.326
     const prevSet = new Set(prevTopSyms);
     const top3 = computeTop3(minQuoteVolume);
     for (const t of top3) {
@@ -2813,12 +2837,13 @@ function createLiveTop3Feed({ WebSocketImpl = (typeof WebSocket === 'function' ?
 
   function stop() {
     stopped = true; running = false; connecting = false;
+    ateslemeKaydet(clock(), true); // R2544.326
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     if (fallbackTimer) { clearInterval(fallbackTimer); fallbackTimer = null; }
     if (ws) { try { ws.onclose = null; ws.close(); } catch {} ws = null; }
   }
 
-  return { start, stop, seedRest, ingestArray, snapshot, tumu: () => [...rows.values()] }; // R2544.320 TOP6-MODEL sıralaması (tüm semboller)
+  return { start, stop, seedRest, ingestArray, snapshot, tumu: () => [...rows.values()], ateslemeKaydet }; // R2544.320 TOP6-MODEL sıralaması (tüm semboller); R2544.326 kayıt
 }
 
 function computeThesisGuard(lot, chartPulse, microContext = null) {
@@ -6983,7 +7008,7 @@ function createSpartacus({
     }
     return { surum: AT.surum, acik: cfg?.atesleme !== false, izlenen: d?.izlenen ?? null, tespitVar: kart.length > 0, kart, jevGiden: telemetry.ateslemeJev || 0,
       acikLot: acikLot.map(l => ({ sym: l.sym, side: l.side, ajan: l.atesleme.ajan, pnlR: isNum(l.pnlR) ? r2(l.pnlR) : null })),
-      golgeKarne: d?.karne || null, gercek,
+      golgeKarne: d?.karne || null, gercek, top10: d?.top10 || null, // R2544.326 TOP 10 karnesi
       esik: { kivilcim: AT.kivilcim, ates: AT.ates, dalga: AT.dalga, lot: AT.maxLot, bakiyePay: AT.bakiyePay, stop: [AT.stopMin, AT.stopMax] },
       not: 'ATEŞ ve İKİNCİ DALGA JEV\'e gerekçeli aday olarak gider (tespit başına tek karar); KIVILCIM yalnız takip. Kendi 1 lotu normal lot sınırına sayılmaz; CANLI\'da boşta bakiye marjın %105\'i değilse girilmez. Eşikler kanıt değil; gölge karne tespit fiyatından 4 sa lehte/aleyhte en uç hareketi yazar (canlı çıkış değil), gerçek karne kapanan lotların dolarıdır.' };
   }

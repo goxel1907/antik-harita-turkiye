@@ -11,7 +11,7 @@
 // Eşikler önceden sabit; kanıt değil. Her tespit gölge karnesine yazılır: tespit fiyatından 4 sa içinde lehte/aleyhte en uç %, ve coin 15 M
 // sınırını geçip sistemin eski yoluyla görünür olduğunda fiyat ("kaç dk / % erken gördü").
 const ATESLEME = Object.freeze({
-  surum: 'R2544.325', ornekMs: 10e3, gecmisMs: 16 * 60e3, maxSembol: 900,
+  surum: 'R2544.326', ornekMs: 10e3, gecmisMs: 16 * 60e3, maxSembol: 900,
   kivilcim: { pencereMs: 5 * 60e3, hacimKat: 6, fiyat: 0.02, minHacim: 0.3e6 },
   ates: { pencereMs: 10 * 60e3, fiyat: 0.08, minHacim: 1.5e6 },
   dalga: { pencereMs: 5 * 60e3, fiyat: 0.03, minHacim: 0.5e6, geriMin: 0.20, geriMax: 0.65, hafizaMs: 3 * 3600e3 },
@@ -22,7 +22,11 @@ const ATESLEME = Object.freeze({
   stopMin: 0.012, stopMax: 0.033, atrKat: 1.25, hedefR: 4, // arena 1 dk vurkaç ile aynı sınırlar; yapı daha uzaksa tavan (%3,3)
   gorunurHacim: 15e6,       // eski yolun (Top-3 / evren) hacim sınırı: "erken gördü" ölçümü için
   maxLot: 1, bakiyePay: 1.05,
-  sonKeep: 24, karneKeep: 300, karneMs: 4 * 3600e3
+  sonKeep: 24, karneKeep: 300, karneMs: 4 * 3600e3,
+  // R2544.326 TOP 10 KARNESİ (kullanıcı 17.12: "ateşlemeye yakalanan coinlerin kaçı top 10'a girmiş, istatistik tut, Office'te göster").
+  // Top 10 = SPARTACUS'un kendi listesi: 24 sa en çok yükselen, 24 sa hacim ≥ 15 M $ (canlı Top 3 ile aynı kural, ilk 10).
+  // Her yakalanan coin ilk tespitten 24 sa izlenir; aynı coinin 24 sa içindeki tekrar tespitleri aynı kayda yazılır (coin başına sayım).
+  top10: { n: 10, izleMs: 24 * 3600e3, siraMs: 10e3, keep: 400, girenKeep: 300 }
 });
 const AJAN_AD = { KIVILCIM: 'KIVILCIM', ATES: 'ATEŞ', IKINCI_DALGA: 'İKİNCİ DALGA' };
 const fin = v => (typeof v === 'number' && Number.isFinite(v)) ? v : (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
@@ -42,12 +46,88 @@ function createAteslemeDedektoru({ clock = () => Date.now() } = {}) {
   const son = [];              // son tespitler (en yeni başta)
   const karne = [];            // gölge karne satırları
   let id = 0;
+  // R2544.326 TOP 10 karnesi: kayit = yakalanan coin (24 sa bölüm), giren = Top 10'a yeni giren coinler (ters yön: önceden yakalandı mı)
+  const T10 = ATESLEME.top10;
+  const t10 = { kayit: [], giren: [], sira: new Map(), siraAt: 0, onceki: null, kirli: false };
 
   function tespitEkle(t) {
     son.unshift(t); if (son.length > ATESLEME.sonKeep) son.length = ATESLEME.sonKeep;
     karne.unshift({ id: t.id, ajan: t.ajan, sym: t.sym, side: t.side, at: t.at, px: t.px, qv24: t.qv24, lehteEnCok: 0, aleyhteEnCok: 0,
       gorunurAt: t.qv24 >= ATESLEME.gorunurHacim ? t.at : null, gorunurPx: t.qv24 >= ATESLEME.gorunurHacim ? t.px : null, bitti: false });
     if (karne.length > ATESLEME.karneKeep) karne.length = ATESLEME.karneKeep;
+    try { top10Tespit(t); } catch {}
+  }
+
+  // Tespit anındaki sıra: son sıralama (≤ 60 sn) yoksa bilinmiyor (siraVar false); sıralamada yoksa null = listede değil
+  // (24 sa düşüşte ya da hacim < 15 M $).
+  function siraSimdi(sym, now) {
+    const varMi = t10.siraAt > 0 && now - t10.siraAt <= 60e3;
+    return { siraVar: varMi, sira: varMi ? (t10.sira.get(sym) ?? null) : null };
+  }
+  function top10Tespit(t) {
+    const { siraVar, sira } = siraSimdi(t.sym, t.at);
+    const zaten = sira !== null && sira <= T10.n;
+    let k = t10.kayit.find(x => x.sym === t.sym && !x.bitti && t.at - x.ilkAt <= T10.izleMs);
+    if (!k) {
+      k = { sym: t.sym, ilkAt: t.at, ilkAjan: t.ajan, ilkSide: t.side, ilkPx: t.px, qv0: t.qv24, sira0: sira, siraVar, zaten,
+        ajan: {}, tespitN: 0, girisAt: null, girisPx: null, girisSira: null, enIyiSira: sira, enIyiAt: sira !== null ? t.at : null, bitti: false };
+      t10.kayit.unshift(k); if (t10.kayit.length > T10.keep) t10.kayit.length = T10.keep;
+    }
+    k.tespitN++;
+    if (!k.ajan[t.ajan]) k.ajan[t.ajan] = { at: t.at, px: t.px, side: t.side, sira0: sira, siraVar, zaten, girisAt: null };
+    t10.kirli = true;
+  }
+
+  // Canlı sıralama (ilk eleman 1. sıra): her 10 sn. Kayıtlarda Top 10'a giriş anı, giriş fiyatı, en iyi sıra; 24 sa dolunca bitti.
+  // Ters yön: Top 10'a yeni giren coin (bir önceki sıralamada ilk 10'da değildi; aynı coin 24 sa'te bir sayılır) önceden yakalandı mı.
+  // Açılıştaki ilk sıralama yalnız temeldir (sayılmaz): sistem yeniden başladığında listede olanlar "yeni giren" sayılmaz.
+  function siraIsle(now, liste) {
+    if (!Array.isArray(liste)) return false;
+    if (t10.siraAt > 0 && now - t10.siraAt < T10.siraMs) return false;
+    const sira = new Map();
+    liste.forEach((x, i) => { const s = typeof x === 'string' ? x : x?.sym; if (s && !sira.has(s)) sira.set(s, i + 1); });
+    t10.sira = sira; t10.siraAt = now;
+    const fiyat = new Map(liste.filter(x => x && typeof x === 'object' && x.sym && x.px > 0).map(x => [x.sym, x.px]));
+    for (const k of t10.kayit) {
+      if (k.bitti) continue;
+      if (now - k.ilkAt > T10.izleMs) { k.bitti = true; t10.kirli = true; continue; }
+      const r = sira.get(k.sym) ?? null;
+      if (r === null) continue;
+      if (k.enIyiSira === null || r < k.enIyiSira) { k.enIyiSira = r; k.enIyiAt = now; t10.kirli = true; }
+      if (r <= T10.n) {
+        if (!k.zaten && k.girisAt === null) {
+          k.girisAt = now; k.girisSira = r; t10.kirli = true;
+          k.girisPx = fiyat.get(k.sym) ?? semb.get(k.sym)?.o?.at(-1)?.[1] ?? null;
+        }
+        for (const a of Object.values(k.ajan)) if (!a.zaten && a.girisAt === null && now >= a.at) { a.girisAt = now; t10.kirli = true; }
+      }
+    }
+    const ilk = new Set([...sira.entries()].filter(([, r]) => r <= T10.n).map(([s]) => s));
+    if (t10.onceki) {
+      for (const s of ilk) {
+        if (t10.onceki.has(s)) continue;
+        if (t10.giren.some(g => g.sym === s && now - g.at < T10.izleMs)) continue;
+        const k = t10.kayit.find(x => x.sym === s && x.ilkAt <= now && now - x.ilkAt <= T10.izleMs);
+        t10.giren.unshift({ sym: s, at: now, sira: sira.get(s), yakalandi: !!k, ilkAjan: k?.ilkAjan ?? null, onceDk: k ? r2((now - k.ilkAt) / 60e3) : null });
+        if (t10.giren.length > T10.girenKeep) t10.giren.length = T10.girenKeep;
+        t10.kirli = true;
+      }
+    }
+    t10.onceki = ilk;
+    return true;
+  }
+
+  function top10Ozet(now = clock()) { return top10Karne(t10.kayit, t10.giren, now); }
+  // Kalıcı kayıt (yeniden başlatmada istatistik kaybolmasın): yalnız kayıt ve giren listeleri; sıralama yeniden kurulur.
+  function top10Disari() { t10.kirli = false; return { surum: ATESLEME.surum, at: clock(), kayit: t10.kayit, giren: t10.giren }; }
+  function top10Iceri(o) {
+    if (!o || typeof o !== 'object') return false;
+    const ok = x => x && typeof x === 'object' && typeof x.sym === 'string' && Number.isFinite(x.ilkAt);
+    const kayit = Array.isArray(o.kayit) ? o.kayit.filter(ok).slice(0, T10.keep) : [];
+    const giren = Array.isArray(o.giren) ? o.giren.filter(g => g && typeof g.sym === 'string' && Number.isFinite(g.at)).slice(0, T10.girenKeep) : [];
+    for (const k of kayit) { if (!k.ajan || typeof k.ajan !== 'object') k.ajan = {}; }
+    t10.kayit.splice(0, t10.kayit.length, ...kayit); t10.giren.splice(0, t10.giren.length, ...giren);
+    return true;
   }
 
   function karneGuncelle(sym, now, px, qv) {
@@ -133,9 +213,48 @@ function createAteslemeDedektoru({ clock = () => Date.now() } = {}) {
   }
   function durum(now = clock()) {
     const aktif = son.filter(t => now - t.at <= ATESLEME.kartMs);
-    return { surum: ATESLEME.surum, izlenen: semb.size, aktif, son: son.slice(0, 12), karne: karneOzet(karne) };
+    return { surum: ATESLEME.surum, izlenen: semb.size, aktif, son: son.slice(0, 12), karne: karneOzet(karne), top10: top10Ozet(now) };
   }
-  return { besle, adaylar, durum, karneSatirlari: () => karne.slice(), _semb: semb };
+  return { besle, adaylar, durum, karneSatirlari: () => karne.slice(), siraIsle, top10Ozet, top10Disari, top10Iceri,
+    top10Kirli: () => t10.kirli, _semb: semb, _t10: t10 };
+}
+
+// R2544.326 TOP 10 karnesi özeti. Sonucu belli = Top 10'a girdi ya da 24 sa doldu ve girmedi; oran yalnız sonucu belli olanlardan
+// (zaten Top 10'da yakalananlar ayrı sayılır: "erken yakaladı" sayılmaz). Fiyat farkı: tespit fiyatından Top 10'a giriş fiyatına ham % (yön işaretsiz).
+function top10Karne(kayit = [], giren = [], now = Date.now()) {
+  const N = ATESLEME.top10.n;
+  const ortanca = a => { const v = a.filter(Number.isFinite).sort((x, y) => x - y); if (!v.length) return null; const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
+  const ozetle = rows => {
+    const zaten = rows.filter(r => r.zaten), aday = rows.filter(r => !r.zaten);
+    const girdi = aday.filter(r => r.girisAt !== null), girmedi = aday.filter(r => r.girisAt === null && r.bitti);
+    const belli = girdi.length + girmedi.length;
+    return { n: rows.length, zaten: zaten.length, girdi: girdi.length, girmedi: girmedi.length, izleniyor: aday.length - belli,
+      oranPct: belli ? Math.round(1000 * girdi.length / belli) / 10 : null,
+      girisDkOrtanca: r2(ortanca(girdi.map(r => (r.girisAt - r.at) / 60e3))),
+      girisFiyatOrtanca: r4(ortanca(girdi.filter(r => r.px > 0 && r.girisPx > 0).map(r => r.girisPx / r.px - 1))),
+      top3: rows.filter(r => r.enIyi !== null && r.enIyi <= 3).length };
+  };
+  const genelRows = kayit.map(k => ({ zaten: !!k.zaten, girisAt: k.girisAt ?? null, at: k.ilkAt, px: k.ilkPx, girisPx: k.girisPx ?? null, bitti: !!k.bitti || now - k.ilkAt > ATESLEME.top10.izleMs, enIyi: k.enIyiSira ?? null }));
+  const byAjan = {};
+  for (const a of ['KIVILCIM', 'ATES', 'IKINCI_DALGA']) {
+    byAjan[a] = ozetle(kayit.filter(k => k.ajan?.[a]).map(k => { const x = k.ajan[a];
+      return { zaten: !!x.zaten, girisAt: x.girisAt ?? null, at: x.at, px: x.px, girisPx: x.girisAt !== null ? (k.girisPx ?? null) : null, bitti: !!k.bitti || now - k.ilkAt > ATESLEME.top10.izleMs, enIyi: k.enIyiSira ?? null }; }));
+  }
+  const bySide = {};
+  for (const s of ['LONG', 'SHORT']) bySide[s] = ozetle(genelRows.filter((r, i) => kayit[i].ilkSide === s));
+  const yak = giren.filter(g => g.yakalandi);
+  return {
+    tanim: `Top ${N} = 24 sa en çok yükselen, 24 sa hacim ≥ ${ATESLEME.gorunurHacim / 1e6} M $ (SPARTACUS listesi); coin başına ilk tespitten ${ATESLEME.top10.izleMs / 3600e3} sa izlenir`,
+    ilkAt: kayit.length ? Math.min(...kayit.map(k => k.ilkAt)) : null,
+    genel: ozetle(genelRows), byAjan, bySide,
+    kapsama: { giren: giren.length, yakalanan: yak.length, oranPct: giren.length ? Math.round(1000 * yak.length / giren.length) / 10 : null,
+      onceDkOrtanca: r2(ortanca(yak.map(g => g.onceDk))) },
+    son: kayit.slice(0, 10).map(k => ({ sym: k.sym, ilkAt: k.ilkAt, ilkAjan: k.ilkAjan, ilkSide: k.ilkSide, ajanlar: Object.keys(k.ajan || {}), tespitN: k.tespitN,
+      sira0: k.sira0 ?? null, siraVar: k.siraVar !== false, zaten: !!k.zaten, girisAt: k.girisAt ?? null, girisDk: k.girisAt ? r2((k.girisAt - k.ilkAt) / 60e3) : null,
+      girisSira: k.girisSira ?? null, enIyiSira: k.enIyiSira ?? null, fiyatFark: k.girisPx > 0 && k.ilkPx > 0 ? r4(k.girisPx / k.ilkPx - 1) : null,
+      bitti: !!k.bitti || now - k.ilkAt > ATESLEME.top10.izleMs })),
+    sonGiren: giren.slice(0, 8)
+  };
 }
 
 // Karne özeti: ajan başına n, ortanca lehte/aleyhte en uç %, "eski yol gördüğünde" fiyatın tespit fiyatından ne kadar ilerde olduğu (erken görme kazancı)
@@ -187,4 +306,4 @@ function planHesapla({ side, px, k1 = [] } = {}) {
     stopBasis: tavan ? 'ATESLEME_STOP_TAVANI' : 'ATESLEME_1M_YAPI', yapiPct: ham === null ? null : r4(ham) };
 }
 
-module.exports = { ATESLEME, AJAN_AD, createAteslemeDedektoru, tetikTaze, planHesapla, karneOzet, pencereBasi };
+module.exports = { ATESLEME, AJAN_AD, createAteslemeDedektoru, tetikTaze, planHesapla, karneOzet, pencereBasi, top10Karne };
