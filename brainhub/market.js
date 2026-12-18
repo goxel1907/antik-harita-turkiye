@@ -733,6 +733,9 @@ class StreamingMarket {
         if(state.depthHistory.length>180)state.depthHistory.splice(0,state.depthHistory.length-180);
       }
     } else if (eventType === 'aggTrade') {
+      // Never turn an absent maker flag into a buy, or receipt time into a trade.
+      if(this.tradeShards && (typeof data.m!=='boolean'||!Number.isSafeInteger(data.a)||data.a<0||
+         !Number.isSafeInteger(data.T)||data.T<=0))return false;
       const price = finite(data.p), qty = finite(data.q), at = finite(data.T) ?? eventAt ?? now;
       if (price > 0 && qty > 0 && at <= now + 5000) {
         if(this.tradeShards&&Number.isSafeInteger(data.a)){

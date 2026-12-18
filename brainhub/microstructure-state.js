@@ -17,6 +17,22 @@ function compare(perp,spot,oi){
   }
   return {state:'ALIGNED',phase,oiContext:o===null?'UNKNOWN':o>0?'EXPANDING':o<0?'CONTRACTING':'FLAT',perpBps:p,spotBps:s,oi5mPct:o,gapBps:r(p-s)};
 }
+// R332: observed futures aggregate prints, not bar turnover or trader identity.
+// A gap inside this sample makes the count unknown. No inferred zero on an empty tape.
+function largePrints(rows){
+  if(!rows.length)return null;
+  let prev=null,buyUsd=0,sellUsd=0,n=0;
+  for(const x of rows){
+    if(!Number.isSafeInteger(x.id)||x.id<0||!Number.isSafeInteger(x.at)||
+       !Number.isFinite(x.quote)||x.quote<=0||(x.sign!==1&&x.sign!==-1)||
+       (prev&&(x.id!==prev.id+1||x.at<prev.at)))return null;
+    prev=x;
+    if(x.quote<50000)continue;
+    if(x.sign===1)buyUsd+=x.quote;else sellUsd+=x.quote;
+    n++;
+  }
+  return {buyUsd:r(buyUsd),sellUsd:r(sellUsd),n};
+}
 function windowStats(t,end,ms){
   const start=end-ms;
   const q=atOrBefore(t.bookHistory,end,500), prev=atOrBefore(t.bookHistory,start,500);
@@ -52,6 +68,7 @@ function windowStats(t,end,ms){
   const move=q&&prev?1e4*(mid(q)/mid(prev)-1):null;
   const summarize=x=>({reloads:validDepth?x.reloads:null,retreat:validDepth&&x.removed>0?r(x.unmatched/x.removed):null,removed:r(x.removed)});
   return {ms,n:a.length,usd:r(total),flow:total>0?r(delta/total):null,move:r(move),spread:r(spread),
+    ...(ms===3000?{agg50k3s:largePrints(a)}:{}),
     response:move===null?null:r(move/Math.max(spread,t.tickBps||0,1e-8)),depth:validDepth,
     ofi:validDepth&&scale>0?r(2*(bid-ask)/scale):null,ask:summarize(sides[0]),bid:summarize(sides[1])};
 }
@@ -177,6 +194,7 @@ function brief(p){
   if(p?.state!=='OBSERVED')return p||{state:'UNAVAILABLE'};
   const {prior,short,trend,...rest}=p;
   return {...rest,flow3s:trend.flow,ofi3s:trend.ofi,ofi1s:short.ofi,
+    agg50k3s:trend.agg50k3s??null,
     depthValid:short.depth,trades1s:short.n,usd1s:short.usd,askDepth:short.ask,bidDepth:short.bid};
 }
 function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spotCatalog}){
