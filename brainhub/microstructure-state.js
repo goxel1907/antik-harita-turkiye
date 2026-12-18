@@ -254,4 +254,70 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at}){
   }
   return {read,record,watch,stop,status:()=>({...metrics,watching:watching.size,pending:queue.length})};
 }
-module.exports={specialist,measure,compare,guard,brief,createObserver};
+function profile(b,n=24){
+ if(!Array.isArray(b)||!b.length||!Number.isSafeInteger(n)||n<2||n>100)return null;
+ const low=Math.min(...b.map(x=>x.low)),high=Math.max(...b.map(x=>x.high)),step=(high-low)/n;
+ if(!(step>0))return null;
+ const v=Array(n).fill(0);
+ for(const x of b){
+   const i=Math.min(n-1,Math.floor(((x.high+x.low+x.close)/3-low)/step));
+   if(i<0||!Number.isFinite(x.quoteVolume)||x.quoteVolume<0)return null;
+   v[i]+=x.quoteVolume;
+ }
+ const total=v.reduce((a,x)=>a+x,0);
+ if(!(total>0))return null;
+ const top=v.indexOf(Math.max(...v));
+ let l=top,h=top,used=v[top];
+ while(used<total*.7&&(l>0||h<n-1)){
+   if(l===0||(h<n-1&&v[h+1]>v[l-1]))used+=v[++h];
+   else used+=v[--l];
+ }
+ return {poc:low+(top+.5)*step,val:low+l*step,vah:low+(h+1)*step};
+}
+function reaction(b,d,n=24){
+ const a=b.at(-1),p=b.at(-2),vp=profile(b.slice(-61,-1),n);
+ const f=x=>x.quoteVolume>0&&Number.isFinite(x.takerBuyQuote)&&x.takerBuyQuote>=0&&x.takerBuyQuote<=x.quoteVolume?d*(2*x.takerBuyQuote/x.quoteVolume-1):null;
+ const x=f(a),y=f(p);
+ const against=d*(a.close-p.close)<0,forward=d*(a.close-p.close)>0;
+ const adverse=against&&x!==null&&y!==null&&x<-.1&&y<0;
+ const ride=forward&&x!==null&&y!==null&&x>.1&&y>0;
+ const edge=d===1?vp?.vah:vp?.val;
+ const reject=!!vp&&against&&(d===1?a.high>=edge&&a.close<edge:a.low<=edge&&a.close>edge);
+ const lost=!!vp&&d*(p.close-vp.poc)>=0&&d*(a.close-vp.poc)<0;
+ return {vp,adverse,ride,reject,lost};
+}
+function exitContext({row,bars,now}){
+ if(!row||!['LONG','SHORT'].includes(row.side)||row.priceFresh!==true||
+   !Number.isFinite(row.curPx)||row.curPx<=0||!Number.isSafeInteger(now))return null;
+ const d=row.side==='LONG'?1:-1;
+ const fresh=(v,max)=>Number.isSafeInteger(v)&&v<=now&&now-v<=max;
+ const q=row.quoteEvidence?.last;
+ if(!fresh(q?.freshnessAt??q?.exchangeAt??q?.observedAt,3000)||!fresh(q?.receivedAt??q?.observedAt,3000))return null;
+ const givebackR=[row.mfeR,row.pnlR].every(Number.isFinite)?Math.round(1000*Math.max(0,row.mfeR-row.pnlR))/1000:null;
+ const view={canExecute:false,asOf:now,givebackR,closedAt:null,flow:null,burst1m:null,vp:null,pastZone:null};
+ const o=row.marketLiquidations;
+ if(o?.symbol===row.sym&&fresh(o.asOf,60000)&&Array.isArray(o.observed?.zones)){
+  const near=o.observed.zones.filter(x=>x&&fresh(x.lastAt,900000)&&Number.isFinite(x.quote)&&x.quote>0&&
+    Number.isFinite(x.price)&&x.price>0&&d*(x.price-row.curPx)>0&&['Binance','Bybit'].includes(x.exchange))
+    .sort((x,y)=>d*(x.price-y.price))[0];
+  if(near)view.pastZone={price:near.price,exchange:near.exchange,at:near.lastAt,
+    distanceBps:Math.round(1e5*d*(near.price/row.curPx-1))/10};
+ }
+ const b=Array.isArray(bars)?bars.filter(x=>x&&Number.isSafeInteger(x.closeTime)&&x.closeTime<now).slice(-61):[];
+ const end=Math.floor(now/60000)*60000-1;
+ if(b.length!==61||!b.every((x,i)=>x.closeTime===end-(60-i)*60000&&x.openTime===x.closeTime-59999&&
+    [x.low,x.high,x.close,x.open].every(v=>Number.isFinite(v)&&v>0)&&x.low<=Math.min(x.close,x.open)&&x.high>=Math.max(x.open,x.close)))return view;
+ const r=reaction(b,d);
+ view.closedAt=end;
+ if(b.slice(-2).every(x=>Number.isFinite(x.quoteVolume)&&x.quoteVolume>0&&Number.isFinite(x.takerBuyQuote)&&x.takerBuyQuote>=0&&x.takerBuyQuote<=x.quoteVolume))
+  {
+    view.flow=r.ride?'FOLLOW':r.adverse?'AGAINST':'MIXED';
+    const last=b.at(-1),imbalance=d*(2*last.takerBuyQuote/last.quoteVolume-1);
+    view.burst1m=last.quoteVolume>=50000&&Math.abs(imbalance)>.3&&d*(last.close-last.open)*imbalance>0
+      ? (imbalance>0?'WITH':'AGAINST'):'NONE';
+  }
+ if(r.vp)view.vp={...r.vp,rejected:r.reject,lostPoc:r.lost};
+ return view;
+}
+
+module.exports={profile,reaction,exitContext,specialist,measure,compare,guard,brief,createObserver};

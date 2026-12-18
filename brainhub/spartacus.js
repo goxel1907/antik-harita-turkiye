@@ -23,7 +23,7 @@ const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL aj
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.329-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.330-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -5868,7 +5868,7 @@ function createSpartacus({
       oiDelta5m: l.oiDelta5m ?? null, fundingPct: l.fundingPct ?? null,
       entryReasonTr: l.entryReasonTr || null, entryContext:l.entryContext??null,
       top6Pick:l.top6Pick??null,mmDecision:l.mmDecision??null,mmDispatch:l.mmDispatch??null,
-      mmFill:l.mmFill??null,mmLastManage:l.mmLastManage??null,mmExit:mmState.brief(observeMM(l.sym,recentDeriv(l.sym,clock()))),
+      lastExitContext:l.lastExitContext??null,mmFill:l.mmFill??null,mmLastManage:l.mmLastManage??null,mmExit:mmState.brief(observeMM(l.sym,recentDeriv(l.sym,clock()))),
       mmTrapRisk: l.lastManageSignals?.mmTrapRisk ?? null,
       flowContradiction: l.lastManageSignals?.flowContradiction ?? null,
       stopHistory: Array.isArray(l.stopHistory) ? l.stopHistory.slice(-5) : [],
@@ -6787,6 +6787,13 @@ function createSpartacus({
             openList = escalated;
             if (!openList.length) return;
           }
+          // R330: a committee wait may span a minute boundary or even a position close.
+          if(hybridMode)await Promise.all(openList.map(row=>{
+            const l=lots.get(row.id);
+            return l&&stillOpen(l)?refreshQuote(l):undefined;
+          }));
+          openList=openList.filter(row=>{const l=lots.get(row.id);return l&&stillOpen(l)});
+          if(!openList.length)return;
           telemetry.jevCalls++;
           telemetry.jevManageCalls++;
           try {
@@ -6794,10 +6801,19 @@ function createSpartacus({
             for(const l of due)l.lastJevAttemptAt=clock();
             for(const row of openList){
               const l=lots.get(row.id);
-              if(!l||!mmObserver)continue;
+              const sendAt=clock(),fr=framesByLot.get(row.id);
+              Object.assign(row,positionPriceFields(l,sendAt),{stopPx:l.stopPx,stopPhase:l.stopPhase,partialDone:l.partialDone});
+              if(row.chartPulse&&fr){
+                row.chartPulse.packedAt=sendAt;
+                row.chartPulse.frames=spartacusFrameContext(fr,sendAt);
+              }
+              let bars=null;
+              try{bars=normCandles(fr?.['1m']);}catch{}
+              row.exitContext=l.lastExitContext=mmState.exitContext({row,bars,now:sendAt});
+              if(!mmObserver)continue;
               const snap=observeMM(l.sym,recentDeriv(l.sym,clock()));
               row.mm=l.mmLastManage=mmState.brief(snap);
-              auditMM('MANAGE_SEND',l.sym,snap,{id:l.id,side:l.side});
+              auditMM('MANAGE_SEND',l.sym,snap,{id:l.id,side:l.side,exitContext:row.exitContext});
             }
             const res = await jevManage({ openPositions: openList, brain: manageBrain });
             for(const row of openList){
