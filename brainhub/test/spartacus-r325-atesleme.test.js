@@ -149,7 +149,7 @@ function harness({ live = false, bakiye = null, maxPositions = 1 } = {}) {
     transport: {
       async _fetchJson(_m, ep, { params = {} } = {}) {
         if (ep === '/fapi/v1/exchangeInfo') return { symbols: ['AAAUSDT', 'CLOUSDT', 'BBBUSDT', 'CCCUSDT'].map(symbol => ({ symbol, filters: [{ filterType: 'LOT_SIZE', stepSize: '0.001', minQty: '0.001' }, { filterType: 'PRICE_FILTER', tickSize: '0.0001' }, { filterType: 'MIN_NOTIONAL', notional: '5' }] })) };
-        if (ep === '/fapi/v1/leverageBracket') return [{ symbol: params.symbol, brackets: [{ notionalCap: 50000, initialLeverage: 25 }] }];
+        if (ep === '/fapi/v1/leverageBracket') return [{ symbol: params.symbol, brackets: [{ notionalCap: 50000, initialLeverage: 25,maintMarginRatio:.005 }] }];
         if (ep === '/fapi/v3/positionRisk') return [];
         if (ep === '/fapi/v1/leverage') return { symbol: params.symbol, leverage: Number(params.leverage) };
         if (ep === '/fapi/v1/order') { box.orders.push(params); return { symbol: params.symbol, clientOrderId: params.newClientOrderId, orderId: box.orders.length, status: 'FILLED', executedQty: params.quantity, avgPrice: '1.0001' }; }
@@ -197,7 +197,7 @@ test('R2544.325 CANLI bakiye kapısı: boşta bakiye marjın %105\'i (34,65 $) d
 });
 
 // --- Uçtan uca: canlı akış tespiti → JEV (gerekçeyle) → başka lot açıkken onayla direkt giriş; Office kartı durumu ---
-function uctanUca({ jevCevap = 'LONG', live = true, bakiye = { ok: true, kip: 'LIVE', available: 60, wallet: 75, yasSn: 3 } } = {}) {
+function uctanUca({ r329=false, jevCevap = 'LONG', live = true, bakiye = { ok: true, kip: 'LIVE', available: 60, wallet: 75, yasSn: 3 } } = {}) {
   const { createJevClient } = require('../jev-decision');
   const { marketPacket } = require('../jev-market-packet');
   const engine = require('../engine');
@@ -205,12 +205,12 @@ function uctanUca({ jevCevap = 'LONG', live = true, bakiye = { ok: true, kip: 'L
   const duz = (ms, n, base) => Array.from({ length: n }, (_, i) => { const ot = Math.floor(box.now / ms) * ms - (n - i) * ms;
     return { openTime: ot, closeTime: ot + ms - 1, open: base, high: base * 1.004, low: base * 0.996, close: base, volume: 2000, quoteVolume: 200000, takerBuyQuote: 100000 }; });
   const tfs = ['1m', '3m', '5m', '15m', '30m', '1h', '4h'];
-  const frames = () => ({ '1m': duz(60000, 64, 0.0418), '3m': duz(180000, 64, 0.041), '5m': duz(300000, 64, 0.04), '15m': duz(900000, 64, 0.038), '30m': duz(1800000, 64, 0.036),
+  const frames = () => ({ '1m': duz(60000, 64, 0.0418), '3m': duz(180000, 64, 0.041), '5m': duz(300000, 64, r329?.0416:0.04), '15m': duz(900000, 64, r329?.0416:0.038), '30m': duz(1800000, 64, 0.036),
     '1h': duz(3600000, 64, 0.035), '4h': duz(14400000, 64, 0.034), requireShortFrames: true,
     observations: Object.fromEntries(tfs.map(tf => [tf, { requestAt: box.now - 60, observedAt: box.now - 40, forming: null }])) });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r325-uc-'));
   writeConfig(dir, { geriCekilmeR: 0, commanderScan: true, test: !live, live, committeeEnabled: false, marginQuote: 33, leverage: 10, maxPositions: 1,
-    entryMode: 'MARKET', makerGiris: false, kovalamaFreni: false, longEnabled: true, shortEnabled: true, roiAvci: false, top6Model: false });
+    entryMode: 'MARKET', makerGiris: false, kovalamaFreni: false, longEnabled: true, shortEnabled: true, roiAvci: false, top6Model: r329, top6ModelMarj:19 });
   fs.mkdirSync(path.join(dir, 'config'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'config', 'jev.json'), '{"enabled":true}');
   const client = createJevClient({ root: dir, clock: () => box.now, apiKey: 'sk-or-v1-' + 'x'.repeat(40),
@@ -224,6 +224,9 @@ function uctanUca({ jevCevap = 'LONG', live = true, bakiye = { ok: true, kip: 'L
     qv24: 4.65e6, chg24: 30, gerekceTr: 'ATEŞ: CLO 10 dk +%23,8, 10 dk hacim 1,78 M $; KIVILCIM 3 dk önce gördü (24 sa hacim 4,65 M $: eski 15 M sınırı henüz görmüyor)' };
   const sp = createSpartacus({
     root: dir, dataDir: path.join(dir, 'data'), clock: () => box.now, autoTimers: false, testMode: () => !live, armed: () => true,
+    ...(r329?{top6Model:{secimAl:()=>({sym:'CLOUSDT',saat:1,sira:2,sonAt:box.now+60000,side:'SHORT',puan:.013}),isle:(_s,r)=>box.result=r},
+      mmObserver:{read:()=>require('../microstructure-state').measure({book:{bid:.04194,ask:.04196,at:box.now},bookHistory:[],trades:[]},box.now),
+      record:k=>(box.events??=[]).push(k),status:()=>({}),stop(){}}}:{}),
     balance: () => bakiye,
     credentials: () => ({ apiKey: 'UYDURMA', apiSecret: 'UYDURMA' }),
     fetchUniverse: async () => [], liveTop3Of: () => ({ ok: true, top3: [], atesleme: { surum: 'R2544.325', izlenen: 512, aktif: [t], son: [t], karne: {} } }),
@@ -239,7 +242,7 @@ function uctanUca({ jevCevap = 'LONG', live = true, bakiye = { ok: true, kip: 'L
     transport: {
       async _fetchJson(m, ep, { params = {} } = {}) {
         if (ep === '/fapi/v1/exchangeInfo') return { symbols: ['CLOUSDT', 'AAAUSDT'].map(symbol => ({ symbol, filters: [{ filterType: 'LOT_SIZE', stepSize: '1', minQty: '1' }, { filterType: 'PRICE_FILTER', tickSize: '0.00001' }, { filterType: 'MIN_NOTIONAL', notional: '5' }] })) };
-        if (ep === '/fapi/v1/leverageBracket') return [{ symbol: params.symbol, brackets: [{ notionalCap: 50000, initialLeverage: 25 }] }];
+        if (ep === '/fapi/v1/leverageBracket') return [{ symbol: params.symbol, brackets: [{ notionalCap: 50000, initialLeverage: 25,maintMarginRatio:.005 }] }];
         if (ep === '/fapi/v3/positionRisk') return [];
         if (ep === '/fapi/v1/leverage') return { symbol: params.symbol, leverage: Number(params.leverage) };
         if (ep === '/fapi/v1/order' && m === 'POST') { box.emirler.push(params); return { symbol: params.symbol, clientOrderId: params.newClientOrderId, orderId: box.emirler.length, status: 'FILLED', executedQty: params.quantity, avgPrice: params.symbol === 'CLOUSDT' ? String(mid() + 0.00001) : '1.0001' }; }
@@ -327,4 +330,24 @@ test('R2544.325 canlı akış: !ticker@arr satırları (s/c/q/P) 15 M sınırı 
   assert.equal(s.top3.length, 0, 'eski yol görmüyor');
   assert.equal(s.atesleme.izlenen, 1);
   assert.ok(s.atesleme.aktif.some(t => t.ajan === 'ATES' && t.side === 'LONG' && t.sym === 'TSTUSDT'), JSON.stringify(s.atesleme.aktif));
+});
+
+test('R329 TOP6 suggestion reaches actual serialized JEV request, WAIT means zero orders',async()=>{
+ const {sp,box}=uctanUca({r329:true,jevCevap:'WAIT'});
+ const r=await sp._test.top6ModelTick();
+ assert.equal(box.jev,1,JSON.stringify(r));
+ const packet=JSON.stringify(box.paket);
+ assert.ok(packet.includes('top6Pick')&&packet.includes('specialist')&&packet.includes('PAIRED_RECEIPTS'),packet.length+' bytes');
+ assert.ok(/marginQuote.{1,8}19/.test(packet),'correct sizing in JEV request');
+ assert.equal(box.emirler.length,0);
+ assert.deepEqual(box.events.slice(0,2),['ENTRY','ANSWER']);
+ console.log('R329_WAIT_BYTES',Buffer.byteLength(packet));
+});
+
+test('R329 TOP6 cannot force SHORT when JEV chooses LONG',async()=>{
+ const {sp,box}=uctanUca({r329:true});
+ const r=await sp._test.top6ModelTick();
+ assert.equal(box.jev,1,JSON.stringify(r));
+ assert.ok(r.ok,JSON.stringify(r));
+ assert.equal(r.side,'LONG');assert.equal(box.emirler.length,1);assert.ok(Math.abs(Number(box.emirler[0].quantity)*.04201-190)<.1);assert.ok(box.events.includes('FILL'));
 });

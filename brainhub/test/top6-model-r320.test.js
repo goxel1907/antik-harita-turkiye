@@ -122,7 +122,7 @@ test('R320 karne + oto durdurma: 40 işlemde ortalama eksi → durur; kullanıc�
 });
 
 // --- SPARTACUS bağlantısı (sahte borsa) ---
-function spFixture({ mmr = 0.025, brMax = 20, maxPositions = 1, secim = null } = {}) {
+function spFixture({ mmr = 0.025, brMax = 20, maxPositions = 1, secim = null, legacy = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r320-'));
   const at = Date.parse('2026-12-16T10:00:05Z');
   writeConfig(root, { test: false, live: true, marginQuote: 56, leverage: 10, maxPositions, entryMode: 'MARKET', jevEnabled: true });
@@ -130,6 +130,16 @@ function spFixture({ mmr = 0.025, brMax = 20, maxPositions = 1, secim = null } =
   const cur = { bid: 1.9999, ask: 2.0001, bq: 1e5, aq: 1e5 };
   let sec = secim || { sym: 'ARKUSDT', side: 'SHORT', puan: 0.011, sira: 4, saat: Math.floor(at / HOUR) - 1, girisSaat: Math.floor(at / HOUR), gbm: 0.01, cnn: 0.012, modelFiyat: 2 };
   const model = { bagla() {}, secimAl: () => sec, isle: (saat, r) => { isle.push({ saat, r }); sec = null; }, deneme() {}, kapaliGordu() {}, lotKapandi: r => kapanan.push(r), durum: () => ({ surum: 'R2544.320' }) };
+  // R329: recover a previously opened R320 lot without authorizing a new one.
+  if (legacy) {
+    const dir=path.join(root,'data','spartacus'); fs.mkdirSync(dir,{recursive:true});
+    fs.writeFileSync(path.join(dir,'spartacus-open.json'),JSON.stringify([{
+      id:'r320legacy',sym:'ARKUSDT',side:'SHORT',mode:'LIVE',setup:'TOP6_MODEL',lane:'TOP6_MODEL',
+      entryPrice:2,qty:250,initialQty:250,openedAt:at,leverage:10,marginQuote:50,
+      slPct:.07,tpPct:.14,stopPx:2.14,initialStop:2.14,targetPx:1.72,stopAlgoId:71,
+      top6Model:{...sec,sureSonuAt:at+48*HOUR}
+    }]));
+  }
   const sp = createSpartacus({
     root, dataDir: path.join(root, 'data'), clock: () => at + offset, autoTimers: false, armed: () => true, testMode: () => false,
     fetchBook: async () => ({ ...cur }), credentials: () => ({ apiKey: 'UYDURMA', apiSecret: 'UYDURMA' }), top6Model: model,
@@ -144,7 +154,7 @@ function spFixture({ mmr = 0.025, brMax = 20, maxPositions = 1, secim = null } =
         if (endpoint === '/fapi/v1/leverage') return { leverage: Number(params.leverage) };
         if (endpoint === '/fapi/v1/positionSide/dual') return { dualSidePosition: false };
         if (endpoint === '/fapi/v1/order' && method === 'POST') return { symbol: params.symbol, orderId: 900 + calls.length, clientOrderId: params.newClientOrderId, status: 'FILLED', executedQty: params.quantity, avgPrice: params.side === 'SELL' ? String(cur.bid) : String(cur.ask) };
-        if (endpoint === '/fapi/v1/userTrades') return [];
+        if (endpoint === '/fapi/v1/userTrades') return legacy?[{time:at+offset,id:1,orderId:912,side:'BUY',qty:'250',price:'1.72',commission:'0.21',realizedPnl:'70'}]:[];
         return {};
       },
       async cancelAlgoOrder() { return { ok: true }; },
@@ -154,40 +164,17 @@ function spFixture({ mmr = 0.025, brMax = 20, maxPositions = 1, secim = null } =
   return { sp, root, calls, stops, isle, kapanan, cur, setSec: s => { sec = s; }, ileri: ms => { offset += ms; }, at };
 }
 
-test('R320 SPARTACUS: seçim 50 $ × 10x MARKET ile açılır; stop %7 / hedef %14 / 48 sa; JEV sorulmaz; SPARTACUS lot sınırına sayılmaz', async () => {
-  const f = spFixture();
-  const cfg = readConfig(f.root); assert.equal(cfg.top6Model, true); assert.equal(cfg.top6ModelMarj, 50);
-  const r = await f.sp._test.top6ModelTick();
-  assert.equal(r.ok, true, JSON.stringify(r));
-  const lot = f.sp._test.lotlar()[0];
-  assert.equal(lot.lane, 'TOP6_MODEL'); assert.equal(lot.side, 'SHORT'); assert.equal(lot.leverage, 10); assert.equal(lot.marginQuote, 50);
-  const o = f.calls.find(c => c.endpoint === '/fapi/v1/order' && c.method === 'POST');
-  assert.equal(o.params.type, 'MARKET'); assert.equal(Number(o.params.quantity), Math.floor(500 / 1.9999));
-  assert.equal(f.calls.find(c => c.endpoint === '/fapi/v1/leverage').params.leverage, '10');
-  assert.equal(f.stops[0].triggerPrice, 2.1399, 'SHORT stop = dolum × 1,07 (yukarı yuvarlanır)');
-  assert.equal(lot.targetPx, 1.7199, 'hedef = dolum × 0,86');
-  assert.equal(lot.top6Model.sureSonuAt, (Math.floor(f.at / HOUR)) * HOUR + 48 * HOUR);
-  assert.equal(f.isle[0].r.ok, true);
-  assert.equal(f.sp._test.normalLotSayisi(), 0, 'SPARTACUS maxPositions=1 diğer ajanlara açık kalır');
-  assert.equal(f.sp._test.top6LotSayisi(), 1);
-  // aynı coin ikinci kez yok; 2 lot doluysa o saat atlanır
-  f.setSec({ sym: 'ARKUSDT', side: 'LONG', puan: 0.02, sira: 1, saat: 5, girisSaat: 6 });
-  assert.equal((await f.sp._test.top6ModelTick()).reason, 'TOP6_AYNI_COIN_ACIK');
-  f.setSec({ sym: 'BBBUSDT', side: 'LONG', puan: 0.02, sira: 1, saat: 6, girisSaat: Math.floor(f.at / HOUR) });
-  assert.equal((await f.sp._test.top6ModelTick()).ok, true);
-  f.setSec({ sym: 'CCCUSDT', side: 'LONG', puan: 0.02, sira: 1, saat: 7, girisSaat: Math.floor(f.at / HOUR) });
-  assert.equal((await f.sp._test.top6ModelTick()).reason, 'TOP6_LOT_DOLU');
-  assert.equal(f.isle.at(-1).r.reason, 'TOP6_LOT_DOLU', 'kalıcı neden: o saat işlenir');
+test('R329 hourly pick cannot place a standalone order or change leverage without JEV', async () => {
+  for(const opts of [{},{mmr:.04},{brMax:8}]){
+    const f=spFixture(opts);
+    assert.equal(readConfig(f.root).top6ModelMarj,50);
+    assert.equal((await f.sp._test.top6ModelTick()).reason,'TOP6_JEV_REQUIRED');
+    assert.equal(f.calls.length,0); assert.equal(f.sp._test.lotlar().length,0);
+  }
 });
-
-test('R320 SPARTACUS: tasfiye stoptan önce gelecekse (kademe MMR) girmez; Binance sınırı 10x altındaysa o sınır', async () => {
-  const f = spFixture({ mmr: 0.04 });
-  const r = await f.sp._test.top6ModelTick();
-  assert.equal(r.reason, 'SPARTACUS_STOP_LIQ_TOO_CLOSE'); assert.equal(f.isle[0].r.reason, 'SPARTACUS_STOP_LIQ_TOO_CLOSE');
-  assert.equal(f.calls.some(c => c.endpoint === '/fapi/v1/order'), false);
-  const g = spFixture({ brMax: 8, mmr: 0.01 });
-  assert.equal((await g.sp._test.top6ModelTick()).ok, true);
-  assert.equal(g.sp._test.lotlar()[0].leverage, 8); assert.equal(g.sp._test.lotlar()[0].marginQuote, 50, 'marj küçülmez');
+test('R329 old open lot blocks another nomination of same symbol',async()=>{
+  const f=spFixture({legacy:true});
+  assert.equal((await f.sp._test.top6ModelTick()).reason,'TOP6_AYNI_COIN_ACIK');
 });
 
 test('R320 SPARTACUS: kapalıyken seçim işlenmez; geçici engel pencere içinde yeniden denenir', async () => {
@@ -199,12 +186,11 @@ test('R320 SPARTACUS: kapalıyken seçim işlenmez; geçici engel pencere içind
   f.sp.setConfig({ live: true });
   assert.equal(await f.sp._test.top6ModelTick(), null, '15 sn dolmadan yeniden denenmez');
   f.ileri(16e3);
-  assert.equal((await f.sp._test.top6ModelTick()).ok, true);
+  assert.equal((await f.sp._test.top6ModelTick()).reason,'TOP6_JEV_REQUIRED');
 });
 
 test('R320 SPARTACUS yönetim: yalnız hedef / 48 saat; erken iptal ve kâr yönetimi dokunmaz; karne çağrılır', async () => {
-  const f = spFixture();
-  await f.sp._test.top6ModelTick();
+  const f = spFixture({legacy:true});
   const lot = f.sp._test.lotlar()[0];
   Object.assign(lot, { curPct: -0.05, bestPct: 0, priceAt: f.at, curPx: 2.1 }); // -0,71R: normal lot erken iptal edilirdi
   assert.equal(await f.sp._test.top6Yonet(lot), null);
@@ -213,17 +199,13 @@ test('R320 SPARTACUS yönetim: yalnız hedef / 48 saat; erken iptal ve kâr yön
   const kap = await f.sp._test.top6Yonet(lot);
   assert.equal(kap.ok !== false, true);
   assert.equal(f.kapanan.length, 1); assert.equal(f.kapanan[0].why, 'TOP6_HEDEF'); assert.equal(f.kapanan[0].top6Model.saat, f.kapanan[0].saat);
-  f.setSec({ sym: 'BBBUSDT', side: 'LONG', puan: 0.02, sira: 1, saat: 9, girisSaat: Math.floor(f.at / HOUR) });
-  await f.sp._test.top6ModelTick();
-  const l2 = f.sp._test.lotlar()[0]; f.ileri(48 * HOUR);
-  assert.equal(f.sp._test.top6SureDoldu(l2), true);
-  await f.sp._test.top6Yonet(l2);
-  assert.equal(f.kapanan[1].why, 'TOP6_SURE');
+  const g=spFixture({legacy:true}), l2=g.sp._test.lotlar()[0]; g.ileri(48*HOUR);
+  assert.equal(g.sp._test.top6SureDoldu(l2),true);
+  await g.sp._test.top6Yonet(l2); assert.equal(g.kapanan[0].why,'TOP6_SURE');
 });
 
 test('R320 çekirdek yeniden açılınca TOP6 lotu etiketiyle geri yüklenir (normal yönetime düşmez)', async () => {
-  const f = spFixture();
-  assert.equal((await f.sp._test.top6ModelTick()).ok, true);
+  const f = spFixture({legacy:true});
   const sp2 = createSpartacus({ root: f.root, dataDir: path.join(f.root, 'data'), clock: () => f.at, autoTimers: false, armed: () => true, testMode: () => false,
     fetchBook: async () => ({ ...f.cur }), credentials: () => ({ apiKey: 'UYDURMA', apiSecret: 'UYDURMA' }), top6Model: null, transport: { async _fetchJson() { return {}; } } });
   const l = sp2._test.lotlar()[0];

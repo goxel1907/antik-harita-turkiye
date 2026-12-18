@@ -1,12 +1,12 @@
 'use strict';
 // R2544.320 TOP6-MODEL ajanı (kullanıcı 16.12: "ekle deploy et"; marj: "50 dolar marj … ben marjı kaç seçersem o").
 // Eğitilen model (GBM + CNN ortalaması; Claud-Work/harness/ml, ON-KAYIT-ML.md son sınavı geçen kurgu: ORT ÇİFT eşik %0,6)
-// her saat başı SPARTACUS Top 12 (TOP6 + ADAY) içinden en yüksek puanlı TEK coin + yön seçer. Yürütme (sağlamlık testi,
+// her saat başı SPARTACUS Top 12 (TOP6 + ADAY) içinden en yüksek puanlı TEK coin + yön seçer. Eski sabit planın karşılaştırması (sağlamlık testi,
 // rapor 2026-12-16-TOP6-MODEL-VE-ILK20SN.md): stop %7, hedef %14, en çok 48 saat, 10x, en çok 2 lot, aynı coin ikinci kez yok.
 // Veri: sıralama = canlı 24 sa ticker (çekirdeğin akışı) + saatlik kayıt; aday mumları/fonlama çekirdeğin hız sınırlı kanalından
 // (imzasız GET). Model hesabı yerel Python yan servisinde (top6_model.py, ağ çağrısı yapmaz); özellik kodu eğitimle eşleşme
 // testinden geçti (harness/ml/parite.py: 400 satır, 57 özellik %0,1 içinde, tahmin farkı < 1e-8).
-// Bu modül emir VERMEZ: seçimi SPARTACUS openLot'a verir (JEV vetosu yok — kullanıcı onayı 16.12). Marj = kullanıcının rakamı.
+// R329 Bu modül öneri üretir. Yeni giriş için JEV kararı ve geçerli emir planı zorunludur.
 const fs = require('fs'), path = require('path'), cp = require('child_process');
 
 const HOUR = 3600e3;

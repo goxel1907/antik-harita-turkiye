@@ -674,7 +674,7 @@ class StreamingMarket {
         if (!this.publicShardSize || !(state.book?.at > eventAt))
           state.book = { bid, ask, bidQty, askQty, at:eventAt || now, receivedAt:now, updateId:finite(data.u), src:'BOOKTICKER' };
         if(!state.lastBookHistoryAt || (eventAt||now)-state.lastBookHistoryAt>=100){
-          state.bookHistory.push({at:eventAt||now,updateId:finite(data.u),bid,ask,bidQty:Math.max(0,bidQty||0),askQty:Math.max(0,askQty||0)});
+          state.bookHistory.push({at:eventAt||now,receivedAt:now,updateId:finite(data.u),bid,ask,bidQty:Math.max(0,bidQty||0),askQty:Math.max(0,askQty||0)});
           state.lastBookHistoryAt=eventAt||now;
           if(state.bookHistory.length>1400)state.bookHistory.splice(0,state.bookHistory.length-1400);
         }
@@ -690,6 +690,9 @@ class StreamingMarket {
       if(q && q.at<=Math.max(now,aligned) && aligned-q.at<=5000){
         if(prev && q.at-prev.at>1500)h.length=0;
         h.push({...q,receivedAt:now});
+        if(!state.nearDepth||!prev||q.at-prev.at>400)state.nearDepth=[];
+        state.nearDepth.push({at:q.at,bid:q.bid,ask:q.ask,bidQty:q.bidQty,askQty:q.askQty});
+        if(state.nearDepth.length>60)state.nearDepth.shift();
         if(h.length>64)h.splice(0,h.length-64);
       }else h.length=0;
       const imbalance = depthImbalance(data.b, data.a);

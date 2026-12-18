@@ -3254,10 +3254,10 @@ function spTekCati(sp){
   // R2544.320 TOP6-MODEL: saatlik model seçimi + açık lotlar + karne (canlı sonuç ile aynı seçimin simülasyonu yan yana)
   const T6=sp?.top6Model,t6s=T6?.son,t6k=T6?.karne||{},t6b=T6?.bekleyen;
   const t6sure=ms=>{const d=Number(ms)-Date.now();return d>0?Math.floor(d/3600e3)+' sa '+Math.floor(d%3600e3/60e3)+' dk':'doldu';};
-  const t6l=T6?`🤖 TOP6-MODEL ${T6.acikMi?'AÇIK':'KAPALI'}${T6.durduruldu?' • <b class="bad">OTO DURDU: '+esc(T6.durduruldu.neden)+'</b> (Office\'te kapatıp açınca sıfırlanır)':''} • marj <b>${esc(T6.marj)} $</b> × 10x • `+
+  const t6l=T6?`🤖 TOP6-MODEL ${T6.acikMi?'AÇIK':'KAPALI'}${T6.durduruldu?' • <b class="bad">OTO DURDU: '+esc(T6.durduruldu.neden)+'</b> (Office\'te kapatıp açınca sıfırlanır)':''} • marj <b>${esc(T6.marj)} $</b> • en çok 10x • JEV kararı • ortak limit • Mikro gözlem ${esc(sp.mmStatus?.observations??'—')} / spot ${esc(sp.mmStatus?.readySpot??'—')} / kayıp ${esc(sp.mmStatus?.dropped??'—')} • `+
     `son saat: ${t6s?(t6s.durum==='HAZIR'?(t6s.adaylar||[]).slice(0,3).map(a=>`${esc(String(a.sym).replace(/USDT$/,''))} ${esc(a.side)} %${a.puan==null?'—':(a.puan*100).toFixed(2)}`).join(' • ')+' (eşik %0,6)':'<b class="bad">'+esc(t6s.hata||t6s.durum)+'</b>'):'hesap bekleniyor'}`+
     `${t6b?` • seçim ${esc(String(t6b.sym).replace(/USDT$/,''))} ${esc(t6b.side)} %${(Number(t6b.puan)*100).toFixed(2)} → ${esc(t6b.durum)}${t6b.sonuc?.neden?' ('+esc(t6b.sonuc.neden)+')':''}`:''}`+
-    `${(T6.acik||[]).length?' • açık: '+T6.acik.map(l=>`${esc(String(l.sym).replace(/USDT$/,''))} ${esc(l.side)} ${l.curPct==null?'—':((l.curPct>=0?'+':'')+(l.curPct*100).toFixed(2)+'%')} (kalan ${t6sure(l.sureSonuAt)})`).join(' • '):''}`+
+    `${(T6.acik||[]).length?' • açık: '+T6.acik.map(l=>`${esc(String(l.sym).replace(/USDT$/,''))} ${esc(l.side)} ${l.curPct==null?'—':((l.curPct>=0?'+':'')+(l.curPct*100).toFixed(2)+'%')} (${l.sureSonuAt?'eski plan, kalan '+t6sure(l.sureSonuAt):'JEV'})`).join(' • '):''}`+
     ` • karne ${esc(t6k.n??0)} işlem ${usd(t6k.netUsd)} (ortanca ${usd(t6k.ortanca)}, en iyi hariç ${usd(t6k.enIyiHaric)}) • aynı işlemlerde simülasyon ${usd(t6k.simUsd)} / gerçek ${usd(t6k.gercekAyniIslemler)} (${esc(t6k.simCozulen??0)} çözülen)`+
     ` • sıra geçmişi ${esc(T6.siraGecmisi?.saat??0)} sa${T6.siraGecmisi?.eksikSon120?' (eksik '+esc(T6.siraGecmisi.eksikSon120)+')':''}`:'';
   // R2544.321 İLK 20 SN: kesilen lotların gerçek sonucu + plana bırakılsaydı farkı (plan, canlı yönetim değil)
@@ -3340,14 +3340,14 @@ function renderSpartacus(s){
     `<button type="button" id="spBtnMaker" class="${cfg.makerGiris!==false?'on':''}" title="R2544.311: önce yalnız-bekleyen emir (en çok 3 sn), kalan taker">Maker giriş: ${cfg.makerGiris!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnFren" class="${cfg.kovalamaFreni!==false?'on':''}" title="R2544.313: taker kalanı sinyal anındaki fiyatın kötü tarafına dolmaz; fiyat kaçarsa en çok 5 dk geri dönmesi beklenir">Kovalama freni: ${cfg.kovalamaFreni!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnRoi" class="${cfg.roiAvci!==false?'on':''}" title="R2544.315 ROI AVCI: Top 6'da süpürme + geri yutma dönüşü; kaldıraç 10–20x (stop ROI ≤ %45), çıkış 3 kademeli ROI merdiveni. SPARTACUS'un TEST/CANLI moduyla çalışır.">ROI AVCI: ${cfg.roiAvci!==false?'AÇIK':'KAPALI'}</button>`+
-    `<button type="button" id="spBtnTop6" class="${cfg.top6Model!==false?'on':''}" title="R2544.320 TOP6-MODEL: eğitilen model her saat başı Top 12'den tek coin + yön seçer (puan > %0,6). Stop %7, hedef %14, en çok 48 saat, 10x, en çok 2 lot (SPARTACUS lot sınırından ayrı). JEV veto edemez. Marj = TOP6 marj kutusu.">TOP6-MODEL: ${cfg.top6Model!==false?'AÇIK':'KAPALI'}</button>`+
+    `<button type="button" id="spBtnTop6" class="${cfg.top6Model!==false?'on':''}" title="R329 TOP6 saatlik aday önerir. JEV iki yönü inceler ve bekleyebilir. Yeni işlemlerde ortak pozisyon sınırı, dinamik stop ve kâr takibi geçerli.">TOP6-MODEL: ${cfg.top6Model!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnIlk20" class="${cfg.ilk20Kural!==false?'on':''}" title="R2544.321/327 İLK 20 SN: girişten sonraki ilk 20 sn'de en az +0,05R lehte hareket görülmediyse lot kapanır (TOP6-MODEL, ROI AVCI ve yapısal stoplar hariç).">İlk 20 sn: ${cfg.ilk20Kural!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnErkenKismi" class="${cfg.erkenKismi!==false?'on':''}" title="R2544.327/328 ERKEN KISMİ KÂR: zirve ≥ +0,60R ve anlık ≥ +0,40R olduğunda pozisyonun %50'si kârla alınır, kalan başabaş stopla iz sürer (son 20 çıkışta net eksiyse kendiliğinden kapanır; marj asla değişmez).">Erken kısmi: ${cfg.erkenKismi!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnAtes" class="${cfg.atesleme!==false?'on':''}" title="R2544.325 ATEŞLEME AJANLARI: bütün coinlerin canlı akışı (15 M hacim sınırı yok). KIVILCIM hacim uyanışı = takip; ATEŞ (10 dk ≥%8 + 1,5 M $) ve İKİNCİ DALGA (geri çekilme sonrası yeniden hızlanma) JEV'e gerekçeli aday. JEV onaylarsa başka işlem açıkken de boşta bakiyeyle 1 lot açılır. Eşikler kanıt değil.">ATEŞLEME: ${cfg.atesleme!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnGelecek" class="${cfg.gelecekCanli!==false?'on':''}" title="R2544.311: GELECEK JEV'e kanıt + LİDER (kapalı: 30 sonuç kuralı)">GELECEK: ${cfg.gelecekCanli!==false?'CANLI':'GÖLGE'}</button>`+
     `<label>Marj <input id="spMargin" type="number" min="1" max="100000" step="any" value="${esc(margin)}"> $</label>`+
     `<label>Kaldıraç <input id="spLev" type="number" min="1" max="50" step="1" value="${esc(lev)}">x</label>`+
-    `<label title="R2544.320: TOP6-MODEL lot marjı (senin rakamın; sistem küçültmez). Kaldıraç 10x.">TOP6 marj <input id="spTop6Marj" type="number" min="1" max="100000" step="any" value="${esc(cfg.top6ModelMarj??50)}"> $</label>`+
+    `<label title="TOP6 önerisinde marj kutudaki tutar. Kaldıraç en çok 10x.">TOP6 marj <input id="spTop6Marj" type="number" min="1" max="100000" step="any" value="${esc(cfg.top6ModelMarj??50)}"> $</label>`+
     `<label title="R2544.322: SPARTACUS CANLI zarar sınırı (senin rakamın, 5–1000 $). CANLI'nın açıldığı andan itibaren gerçekleşen + açık lot sonucu (ücret dahil) bu rakama ulaşınca yeni giriş durur, CANLI lotlar kapanır ve CANLI anahtarı kapanır.">Zarar sınırı <input id="spLossLim" type="number" min="5" max="1000" step="any" value="${esc(cfg.liveLossLimitUsd??30)}"> $</label>`+
     `<label>En çok poz <input id="spMax" type="number" min="1" max="20" step="1" value="${esc(cfg.maxPositions??2)}"></label>`+
     `<label>Maks spread <input id="spSpread" type="number" min="2" max="25" step="1" value="${esc(cfg.maxSpreadBps??8)}"> bps</label>`+
@@ -3360,7 +3360,7 @@ function renderSpartacus(s){
       const t6n=(Number(cfg.top6ModelMarj)||50)*10,t6s=t6n*0.07+t6n*0.001;
       if(!(kalan<t6s))return '';
       const kes=Math.max(0,(kalan-t6n*0.001)/t6n*100);
-      return `<span class="an-mut" style="color:#fbbf24">⚠ Kalan CANLI zarar bütçesi ${kalan.toFixed(2)} $ &lt; 1 TOP6 stopu ≈ ${t6s.toFixed(2)} $ (${(t6n/10).toFixed(0)} $ × 10x × %7 + ücret): TOP6 lotu %7 stopa varmadan ≈ %${kes.toFixed(1)} aleyhte kapanır ve CANLI anahtarı kapanır. Zarar sınırı senin rakamın.</span>`;
+      return `<span class="an-mut" style="color:#fbbf24">⚠ Eski %7 planı için örnek hesap • Kalan CANLI zarar bütçesi ${kalan.toFixed(2)} $ &lt; 1 TOP6 stopu ≈ ${t6s.toFixed(2)} $ (${(t6n/10).toFixed(0)} $ × 10x × %7 + ücret): bu örnekte, başka kâr/zarar yoksa pozisyon ≈ %${kes.toFixed(1)} aleyhte kapanır. Yeni JEV stopu plana göre değişir.</span>`;
     })()+
     `</div>`;
 

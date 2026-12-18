@@ -1,0 +1,257 @@
+'use strict';
+// R329. All windows end on the observation clock. No orders or account access.
+const fs=require('node:fs'), path=require('node:path');
+const r=x=>Number.isFinite(x)?Math.round(x*10000)/10000:null;
+const mid=q=>(q.bid+q.ask)/2;
+const ok=q=>q?.bid>0 && q.ask>q.bid && Number.isFinite(q.at);
+const atOrBefore=(a,at,limit)=>a?.findLast(x=>x.at<=at && x.at>=at-limit);
+function compare(perp,spot,oi){
+  const p=r(perp), s=r(spot), o=r(oi);
+  if(p===null || s===null)return {state:'UNAVAILABLE',perpBps:p,spotBps:s,oi5mPct:o,gapBps:null};
+  const d=Math.sign(p);
+  let phase='MIXED';
+  if(Math.abs(p)>=5){
+    if(d*s>=Math.abs(p)*.45)phase='SPOT_CONFIRMS';
+    else if(d*s<=Math.abs(p)*.2)phase=o!==null&&o<0
+      ?(d>0?'SHORT_UNWIND_POSSIBLE':'LONG_UNWIND_POSSIBLE'):(d>0?'PERP_ONLY_UP':'PERP_ONLY_DOWN');
+  }
+  return {state:'ALIGNED',phase,oiContext:o===null?'UNKNOWN':o>0?'EXPANDING':o<0?'CONTRACTING':'FLAT',perpBps:p,spotBps:s,oi5mPct:o,gapBps:r(p-s)};
+}
+function windowStats(t,end,ms){
+  const start=end-ms;
+  const q=atOrBefore(t.bookHistory,end,500), prev=atOrBefore(t.bookHistory,start,500);
+  const a=t.trades.filter(v=>v.at>start&&v.at<=end);
+  let total=0,delta=0;
+  for(const x of a){total+=x.quote;delta+=x.quote*x.sign;}
+  const depth=t.nearDepth||[];
+  let bid=0,ask=0,scale=0,prevD=atOrBefore(depth,start,400),samples=0;
+  const sides=[{key:'ask',d:1},{key:'bid',d:-1}].map(x=>({...x,removed:0,unmatched:0,reloads:0}));
+  for(const q1 of depth){
+    if(q1.at<=start||q1.at>end)continue;
+    if(prevD&&q1.at-prevD.at<=400){
+      samples++;
+      for(const x of sides){
+        const key=x.key, qk=key+'Qty', p=prevD[key], a0=prevD[qk], a1=q1[qk];
+        const step=Math.sign(q1[key]-p)*x.d;
+        const change=step===0?a1-a0:step>0?-a0:a1;
+        if(x.d>0)ask+=change;else bid+=change;
+        scale+=a0+a1;
+        if(step<0)continue;
+        // Only match same-side prints at the old price. Unmatched change is a proxy.
+        let filled=0;
+        for(const v of a)if(v.at>prevD.at&&v.at<=q1.at&&v.sign===x.d&&v.price===p)filled+=v.qty;
+        if(step===0&&filled>=.15*a0&&a1>=.9*a0)x.reloads++;
+        const gone=Math.max(0,-change);
+        x.removed+=gone;x.unmatched+=Math.max(0,gone-filled);
+      }
+    }
+    prevD=q1;
+  }
+  const validDepth=samples>=Math.max(2,Math.floor(ms/350))&&end-prevD.at<=400;
+  const spread=q?1e4*(q.ask-q.bid)/mid(q):null;
+  const move=q&&prev?1e4*(mid(q)/mid(prev)-1):null;
+  const summarize=x=>({reloads:validDepth?x.reloads:null,retreat:validDepth&&x.removed>0?r(x.unmatched/x.removed):null,removed:r(x.removed)});
+  return {ms,n:a.length,usd:r(total),flow:total>0?r(delta/total):null,move:r(move),spread:r(spread),
+    response:move===null?null:r(move/Math.max(spread,t.tickBps||0,1e-8)),depth:validDepth,
+    ofi:validDepth&&scale>0?r(2*(bid-ask)/scale):null,ask:summarize(sides[0]),bid:summarize(sides[1])};
+}
+function sideState(d,w,old,trend,sweep,spot){
+  const k=d===1?'ask':'bid';
+  const enough=x=>x.n>=3&&x.usd>=250&&x.response!==null&&x.depth&&x.flow!==null;
+  const absorbed=x=>enough(x)&&d*x.flow>=.35&&d*x.response<=.25&&x[k].reloads>=2;
+  const retreat=x=>enough(x)&&d*x.response>.75&&x[k].retreat>=.8&&d*x.flow<.15;
+  const follow=enough(w)&&d*w.flow>.2&&d*w.response>.5&&d*w.ofi>0&&d*trend.move>0;
+  const aligned=spot.phase==='SPOT_CONFIRMS'&&d*spot.spotBps>0;
+  const phase=absorbed(w)&&absorbed(old)?'ABSORPTION':retreat(w)&&retreat(old)?'VACUUM':
+    follow&&sweep?'RECLAIM':follow?'CONTINUE':enough(w)?'WATCH':'INSUFFICIENT';
+  return {phase,flow:w.flow===null?null:r(d*w.flow),response:w.response===null?null:r(d*w.response)||0,
+    strength:follow?r(.4*Math.min(1,d*w.flow)+.3*Math.min(1,d*w.response/2)+.2*Math.min(1,d*w.ofi)+.1*Number(aligned)):null};
+}
+// Signed consistency uses tape only. Depth and independent markets qualify, never grant authority.
+function specialist(tier,rank,w,trend,sides={},spot={},jump=null){
+  const lane=tier==='ADAY'?'EARLY':tier==='TOP6'&&rank>=1&&rank<=3?'TOP3':'OTHER';
+  const result={lane,rankJump:Number.isFinite(jump)?jump:null,advisoryOnly:true};
+  for(const [side,d] of [['LONG',1],['SHORT',-1]]){
+    if(!w||!trend||![w.flow,w.response,trend.flow,trend.response].every(Number.isFinite)||w.n<3||trend.n<5){
+      result[side]={state:'INSUFFICIENT',score:null};continue;
+    }
+    const f=d*w.flow, e=d*w.response, slow=d*trend.flow, z=d*trend.response;
+    const coherent=f>.2&&e>.5&&slow>0&&z>0;
+    const trap=f>=.35&&e<=.25;
+    const phase=sides[side]?.phase;
+    const tag=phase==='ABSORPTION'||phase==='VACUUM'?phase:phase==='RECLAIM'?'RECLAIM':
+      trap?'PRESSURE_STALLED':coherent?'FOLLOW':'MIXED';
+    // Early rank momentum can strengthen coherent tape only. Leaders need persistence.
+    const a=lane==='EARLY'?.65:lane==='TOP3'?.35:.5;
+    const impulse=a*f*Math.tanh(e)+(1-a)*slow*Math.tanh(z);
+    const boost=lane==='EARLY'&&Number.isFinite(jump)?.05*Math.tanh(jump/6):0;
+    const score=coherent?r(Math.min(1,Math.max(0,impulse+boost))):null;
+    result[side]={state:tag,score,confirmed:(tag==='FOLLOW'||tag==='RECLAIM')&&
+      ['CONTINUE','RECLAIM'].includes(phase)&&spot.phase==='SPOT_CONFIRMS'&&d*spot.perpBps>0};
+  }
+  return result;
+}
+function measure(t,now,spots=[],deriv=null,local=now){
+  const base={at:local,eventAt:now,canExecute:false,authority:'JEV',state:'STALE_OR_MISSING'};
+  const b=t?.book;
+  if(!ok(b)||Math.abs(now-local)>3000||(b.receivedAt!=null&&(b.receivedAt>local||local-b.receivedAt>1500))||b.at>now||now-b.at>1500||!Array.isArray(t.bookHistory)||!Array.isArray(t.trades))return base;
+  const short=windowStats(t,now,1000),prior=windowStats(t,now-1000,1000);
+  const trend=windowStats(t,now,3000);
+  const a=atOrBefore(spots,local,750),z=atOrBefore(spots,local-3000,750);
+  const oiAt=deriv?.bucketTimes?.oiDelta5m;
+  const oi=oiAt>0&&now>=oiAt&&now-oiAt<=650000?deriv?.oi?.delta5mPct:null;
+  const qNow=atOrBefore(t.bookHistory,now,500),qOld=atOrBefore(t.bookHistory,now-3000,500);
+  const skew=qNow&&qOld&&a&&z?Math.max(Math.abs(a.at-(qNow.receivedAt??qNow.at)),Math.abs(z.at-(qOld.receivedAt??qOld.at))):null;
+  const spot=compare(trend.move,ok(a)&&ok(z)&&skew!==null&&skew<=300?1e4*(mid(a)/mid(z)-1):null,oi);
+  spot.source=a?.source??null;spot.updated=a&&z?a.seq!==z.seq:null;spot.skewMs=skew;spot.clock='PAIRED_RECEIPTS';spot.ageMs=a?local-a.at:null;spot.oiAt=oiAt??null;
+  const hs=t.bookHistory.filter(q=>q.at>now-15000&&q.at<=now&&ok(q));
+  const before=hs.filter(q=>q.at<=now-3000).map(mid),last=hs.filter(q=>q.at>now-3000).map(mid);
+  const swept=d=>before.length>=5&&last.length>=3&&
+    (d>0?Math.min(...last)<Math.min(...before)&&mid(b)>Math.min(...before):
+      Math.max(...last)>Math.max(...before)&&mid(b)<Math.max(...before));
+  const liq=(t.liquidations||[]).filter(v=>v.at<=now&&v.at>now-3000);
+  const px=mid(b);
+  const intervals=[250,500,5000,15000,30000,60000].map(ms=>{
+    const q=atOrBefore(t.bookHistory,now-ms,Math.min(1000,ms));
+    return [ms,q?r(1e4*(px/mid(q)-1)):null];
+  });
+  return {...base,state:'OBSERVED',bookAt:b.at,bid:b.bid,ask:b.ask,spot,
+    LONG:sideState(1,short,prior,trend,swept(1),spot),SHORT:sideState(-1,short,prior,trend,swept(-1),spot),
+    liq3s:liq.map(v=>v.side).reduce((a,k)=>{a[k]=(a[k]||0)+1;return a;},{}),
+    moveBps:intervals,short,prior,trend};
+}
+function guard(p,side){
+  if(p?.state!=='OBSERVED'||!p[side])return 'MM_STALE_BOOK';
+  const phase=p[side].phase;
+  if(phase==='ABSORPTION'||phase==='VACUUM')return 'MM_'+phase;
+  if(p[side==='LONG'?'SHORT':'LONG']?.phase==='RECLAIM')return 'MM_OPPOSITE_RECLAIM';
+  return null;
+}
+
+// Compact wire view. Full observations and matched event windows stay on the PC.
+function brief(p){
+  if(p?.state!=='OBSERVED')return p||{state:'UNAVAILABLE'};
+  const {prior,short,trend,...rest}=p;
+  return {...rest,flow3s:trend.flow,ofi3s:trend.ofi,ofi1s:short.ofi,
+    depthValid:short.depth,trades1s:short.n,usd1s:short.usd,askDepth:short.ask,bidDepth:short.bid};
+}
+function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at}){
+  const outcomes=[],spots=new Map(),watching=new Map(),last=new Map(),queue=[];
+  let ws=null,nextTry=0,io=false,timer=null,stopped=false;
+  const metrics={written:0,dropped:0,errors:0,observations:0,readySpot:0};
+  const output=dir&&path.join(dir,'mm-r329');
+  function drain(){
+    if(io||!queue.length||!output)return;
+    io=true;
+    const batch=queue.splice(0,20);
+    const dest=path.join(output,new Date().toISOString().slice(0,13).replace('T','-')+'.jsonl');
+    fs.promises.mkdir(output,{recursive:true})
+      .then(()=>fs.promises.appendFile(dest,batch.join('')))
+      .then(()=>{metrics.written+=batch.length;})
+      .catch(()=>{metrics.errors++;metrics.dropped+=batch.length;})
+      .finally(()=>{io=false;drain();});
+  }
+  function record(kind,sym,p,extra={}){
+    if(!output)return;
+    if(queue.length>=512){metrics.dropped++;return;}
+    try{
+      const row={v:329,kind,sym,at:clock(),p,...extra};
+      if(['ENTRY','DISPATCH','FILL','MANAGE','MANAGE_SEND','EXIT','VETO'].includes(kind)){
+        const t=states.get(sym), recent=(x,end=p?.eventAt??row.at)=>x?.filter(a=>end-a.at<=3500&&end>=a.at);
+        row.raw={book:recent(t?.bookHistory),depth:recent(t?.nearDepth),trades:recent(t?.trades),
+          liquidations:recent(t?.liquidations),spot:recent(spots.get(sym),p?.at??row.at)};
+      }
+      queue.push(JSON.stringify(row)+'\n');drain();
+    }catch{metrics.errors++;}
+  }
+  function read(sym,now=clock(),deriv=null){
+    return measure(states.get(sym),alignedNow(now),spots.get(sym),deriv,now);
+  }
+  function sync(){
+    if(stopped||!Socket||!watching.size)return;
+    if(!ws){
+      if(clock()<nextTry)return;
+      nextTry=clock()+15000;
+      try{
+        const s=ws=new Socket('wss://stream.binance.com:443/stream');
+        s.active=new Set();
+        s.addEventListener('open',()=>{if(ws===s)sync();});
+        s.addEventListener('message',ev=>{
+          try{
+            const packet=JSON.parse(String(ev.data)),x=packet.data;
+            if(!x||ws!==s)return;
+            const sym=packet.stream?.split('@')[0]?.toUpperCase();
+            if(!watching.has(sym)||x.s&&x.s!==sym)return;
+            const bid=Number(x.b??x.bids?.[0]?.[0]),ask=Number(x.a??x.asks?.[0]?.[0]);
+            const seq=Number(x.u??x.lastUpdateId);
+            if(!(bid>0&&ask>bid&&Number.isSafeInteger(seq)))return;
+            const a=spots.get(sym)||[],at=clock(),last=a.at(-1);
+            if(last&&(seq<last.seq||at-last.at<90))return;
+            a.push({at,bid,ask,seq,source:x.s?'BOOK_TICKER':'DEPTH5'});
+            if(a.length>65)a.shift();spots.set(sym,a);
+          }catch{metrics.errors++;}
+        });
+        s.addEventListener('error',()=>{metrics.errors++;try{s.close();}catch{}});
+        s.addEventListener('close',()=>{if(ws===s){ws=null;spots.clear();}});
+      }catch{metrics.errors++;ws=null;}
+      return;
+    }
+    if(ws.readyState!==1)return;
+    const add=[...watching.keys()].filter(k=>!ws.active.has(k));
+    const remove=[...ws.active].filter(k=>!watching.has(k));
+    for(const [method,keys] of [['UNSUBSCRIBE',remove],['SUBSCRIBE',add]]){
+      if(!keys.length)continue;
+      try{
+        ws.send(JSON.stringify({method,params:keys.flatMap(k=>[k.toLowerCase()+'@bookTicker',k.toLowerCase()+'@depth5@100ms']),id:method==='SUBSCRIBE'?1:2}));
+        for(const k of keys)if(method==='SUBSCRIBE')ws.active.add(k);else ws.active.delete(k);
+      }catch{metrics.errors++;}
+    }
+  }
+  let syncAt=0;
+  function step(){
+    const now=clock();
+    for(let i=outcomes.length-1;i>=0;i--){
+      const x=outcomes[i];
+      if(now<x.due)continue;
+      const q=states.get(x.sym)?.book,end=alignedNow(now);
+      const valid=now-x.due<=500&&ok(q)&&q.at>x.bookAt&&q.at<=end&&end-q.at<=500;
+      record('OUTCOME',x.sym,null,{...x,observedAt:valid?q.at:null,
+        moveBps:valid?r(1e4*(mid(q)/x.mid-1)):null});
+      outcomes.splice(i,1);
+    }
+    for(const [sym,until] of watching){
+      if(now>until){watching.delete(sym);spots.delete(sym);last.delete(sym);continue;}
+      const t=states.get(sym);
+      if(!t?.book)continue;
+      const p=read(sym,now), old=last.get(sym);
+      const key=[p.state,p.LONG?.phase,p.SHORT?.phase,p.spot?.phase].join('/');
+      metrics.observations++;
+      if(!old||old.key!==key||now-old.at>=15000){
+        record('SHADOW',sym,brief(p),{previous:old?.key||null});
+        if(p.state==='OBSERVED'&&[p.LONG.phase,p.SHORT.phase].some(x=>!['INSUFFICIENT','WATCH'].includes(x))){
+          for(const horizon of [1000,5000,15000,60000])
+            outcomes.push({sym,key,start:now,bookAt:p.bookAt,mid:(p.bid+p.ask)/2,horizon,due:now+horizon});
+        }
+        last.set(sym,{key,at:now});
+      }
+    }
+    if(!watching.size&&!outcomes.length){stop();return;}
+    metrics.readySpot=[...spots.values()].filter(a=>now-a.at(-1).at<=750).length;
+    if(now>=syncAt){syncAt=now+2000;sync();}
+  }
+  function watch(symbols){
+    stopped=false;
+    for(const sym of symbols)if(/^[A-Z0-9]{2,26}USDT$/.test(sym)&&(watching.has(sym)||watching.size<40))watching.set(sym,clock()+100000);
+    if(!timer&&watching.size){
+      timer=setInterval(()=>{try{step();}catch{metrics.errors++;}},250);timer.unref?.();
+    }
+  }
+  function stop(){
+    stopped=true;clearInterval(timer);timer=null;
+    for(const x of outcomes)record('OUTCOME',x.sym,null,{...x,moveBps:null,reason:'STOPPED'});
+    outcomes.length=0;
+    try{ws?.close();}catch{}ws=null;spots.clear();watching.clear();last.clear();drain();
+  }
+  return {read,record,watch,stop,status:()=>({...metrics,watching:watching.size,pending:queue.length})};
+}
+module.exports={specialist,measure,compare,guard,brief,createObserver};
