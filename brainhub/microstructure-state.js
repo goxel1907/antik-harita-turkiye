@@ -91,18 +91,59 @@ function specialist(tier,rank,w,trend,sides={},spot={},jump=null){
   }
   return result;
 }
+// Compare two real quote pairs. Exchange event timestamps and local receipt
+// timestamps have distinct clocks. Never put depth samples in ticker OFI.
+function pairedQuotes(t,spots,now,local){
+  const maxSkew=300;
+  const window=(rows,end,limit)=>{
+    const out=[];
+    for(let i=rows.length-1;i>=0;i--){
+      const x=rows[i];if(x.at<end-limit)break;
+      if(ok(x)&&Number.isFinite(x.ask)&&x.at<=end)out.push(x);
+    }
+    return out;
+  };
+  const current=window(spots,local,750),past=window(spots,local-3000,750);
+  if(!current.length||!past.length)return {reason:!current.length?'NO_FRESH_SPOT':'NO_SPOT_REFERENCE'};
+  let best=null,reason='NO_PERP_PAIR';
+  for(const [src,h] of [['BOOK_TICKER',t.bookHistory],['DEPTH20',t.depthBestHistory||[]]]){
+    const endPoint=(back,points)=>{
+      let pick=null;
+      for(const q of window(h,now-back,500).slice(0,1)){
+        const recv=q.receivedAt??q.at, age=local-back-recv;
+        if(!Number.isFinite(age)||age<0||age>500||Math.abs(age-(now-back-q.at))>300)continue;
+        // A lagging spot feed must not look current by rewinding the perpetual.
+        for(const s of points){
+          const skew=Math.abs(recv-s.at);
+          if(skew>maxSkew)continue;
+          const cost=Math.max(age,local-back-s.at)+skew;
+          if(!pick||cost<pick.cost)pick={q,s,skew,cost};
+        }
+      }
+      return pick;
+    };
+    const a=endPoint(0,current),b=endPoint(3000,past);
+    if(!a||!b){if(a||b)reason='MISSING_OR_SKEWED_PAIR';continue;}
+    const cost=a.cost+b.cost;
+    if(!best||cost<best.cost)best={a,b,src,cost};
+  }
+  return best||{reason};
+}
 function measure(t,now,spots=[],deriv=null,local=now){
   const base={at:local,eventAt:now,canExecute:false,authority:'JEV',state:'STALE_OR_MISSING'};
   const b=t?.book;
   if(!ok(b)||Math.abs(now-local)>3000||(b.receivedAt!=null&&(b.receivedAt>local||local-b.receivedAt>1500))||b.at>now||now-b.at>1500||!Array.isArray(t.bookHistory)||!Array.isArray(t.trades))return base;
   const short=windowStats(t,now,1000),prior=windowStats(t,now-1000,1000);
   const trend=windowStats(t,now,3000);
-  const a=atOrBefore(spots,local,750),z=atOrBefore(spots,local-3000,750);
+  const pair=pairedQuotes(t,spots,now,local);
+  const a=pair.a?.s??atOrBefore(spots,local,750),z=pair.b?.s;
   const oiAt=deriv?.bucketTimes?.oiDelta5m;
   const oi=oiAt>0&&now>=oiAt&&now-oiAt<=650000?deriv?.oi?.delta5mPct:null;
-  const qNow=atOrBefore(t.bookHistory,now,500),qOld=atOrBefore(t.bookHistory,now-3000,500);
-  const skew=qNow&&qOld&&a&&z?Math.max(Math.abs(a.at-(qNow.receivedAt??qNow.at)),Math.abs(z.at-(qOld.receivedAt??qOld.at))):null;
-  const spot=compare(trend.move,ok(a)&&ok(z)&&skew!==null&&skew<=300?1e4*(mid(a)/mid(z)-1):null,oi);
+  const skew=pair.a?Math.max(pair.a.skew,pair.b.skew):null;
+  const spot=compare(pair.a?1e4*(mid(pair.a.q)/mid(pair.b.q)-1):trend.move,z?1e4*(mid(a)/mid(z)-1):null,oi);
+  if(pair.reason)spot.reason=pair.reason;
+  else Object.assign(spot,{perpSource:pair.src,perpAgeMs:now-pair.a.q.at,
+    perpSpanMs:pair.a.q.at-pair.b.q.at,spotSpanMs:a.at-z.at});
   spot.source=a?.source??null;spot.updated=a&&z?a.seq!==z.seq:null;spot.skewMs=skew;spot.clock='PAIRED_RECEIPTS';spot.ageMs=a?local-a.at:null;spot.oiAt=oiAt??null;
   const hs=t.bookHistory.filter(q=>q.at>now-15000&&q.at<=now&&ok(q));
   const before=hs.filter(q=>q.at<=now-3000).map(mid),last=hs.filter(q=>q.at>now-3000).map(mid);
@@ -115,7 +156,10 @@ function measure(t,now,spots=[],deriv=null,local=now){
     const q=atOrBefore(t.bookHistory,now-ms,Math.min(1000,ms));
     return [ms,q?r(1e4*(px/mid(q)-1)):null];
   });
+  const print=t.trades.findLast(x=>x.at<=now);
   return {...base,state:'OBSERVED',bookAt:b.at,bid:b.bid,ask:b.ask,spot,
+    tradeAgeMs:print?now-print.at:null,tradeSource:print?.source??(print?'WS':null),
+    tradeState:!print||now-print.at>5000?'NO_RECENT_PRINT':trend.n?'RECENT':'QUIET_3S',
     LONG:sideState(1,short,prior,trend,swept(1),spot),SHORT:sideState(-1,short,prior,trend,swept(-1),spot),
     liq3s:liq.map(v=>v.side).reduce((a,k)=>{a[k]=(a[k]||0)+1;return a;},{}),
     moveBps:intervals,short,prior,trend};
@@ -135,9 +179,22 @@ function brief(p){
   return {...rest,flow3s:trend.flow,ofi3s:trend.ofi,ofi1s:short.ofi,
     depthValid:short.depth,trades1s:short.n,usd1s:short.usd,askDepth:short.ask,bidDepth:short.bid};
 }
-function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at}){
+function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spotCatalog}){
   const outcomes=[],spots=new Map(),watching=new Map(),last=new Map(),queue=[];
   let ws=null,nextTry=0,io=false,timer=null,stopped=false;
+  let catalogue=null,expires=0,checkAt=0,lastMessage=0;
+  function refreshCatalogue(){
+    if(!spotCatalog||clock()<checkAt)return;
+    checkAt=clock()+300000;
+    Promise.resolve().then(spotCatalog).then(data=>{
+      if(!Array.isArray(data?.symbols)||data.symbols.length<100)return;
+      const index=new Map(data.symbols.filter(x=>typeof x?.symbol==='string'&&typeof x.status==='string')
+        .map(x=>[x.symbol,x.status==='TRADING'&&x.isSpotTradingAllowed!==false]));
+      if(index.size<100)return;
+      catalogue=index;expires=clock()+3600000;checkAt=clock()+1800000;
+    }).catch(()=>{metrics.catalogErrors=(metrics.catalogErrors||0)+1});
+  }
+  const knownOff=sym=>catalogue&&clock()<expires&&!catalogue.get(sym);
   const metrics={written:0,dropped:0,errors:0,observations:0,readySpot:0};
   const output=dir&&path.join(dir,'mm-r329');
   function drain(){
@@ -159,20 +216,29 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at}){
       if(['ENTRY','DISPATCH','FILL','MANAGE','MANAGE_SEND','EXIT','VETO'].includes(kind)){
         const t=states.get(sym), recent=(x,end=p?.eventAt??row.at)=>x?.filter(a=>end-a.at<=3500&&end>=a.at);
         row.raw={book:recent(t?.bookHistory),depth:recent(t?.nearDepth),trades:recent(t?.trades),
-          liquidations:recent(t?.liquidations),spot:recent(spots.get(sym),p?.at??row.at)};
+          depthBest:recent(t?.depthBestHistory),liquidations:recent(t?.liquidations),
+          spot:spots.get(sym)?.filter(x=>x.at<=(p?.at??row.at)&&(p?.at??row.at)-x.at<=3750)};
       }
       queue.push(JSON.stringify(row)+'\n');drain();
     }catch{metrics.errors++;}
   }
   function read(sym,now=clock(),deriv=null){
-    return measure(states.get(sym),alignedNow(now),spots.get(sym),deriv,now);
+    const p=measure(states.get(sym),alignedNow(now),spots.get(sym),deriv,now);
+    if(p.spot&&p.spot.state==='UNAVAILABLE'&&p.spot.ageMs==null&&knownOff(sym))
+      p.spot.reason=catalogue.has(sym)?'SPOT_NOT_TRADING':'NO_SPOT_PAIR';
+    return p;
   }
   function sync(){
     if(stopped||!Socket||!watching.size)return;
+    if(ws&&clock()-lastMessage>20000){
+      const stale=ws;ws=null;spots.clear();try{stale.close()}catch{}
+      metrics.reconnects=(metrics.reconnects||0)+1;
+    }
     if(!ws){
       if(clock()<nextTry)return;
       nextTry=clock()+15000;
       try{
+        lastMessage=clock();
         const s=ws=new Socket('wss://stream.binance.com:443/stream');
         s.active=new Set();
         s.addEventListener('open',()=>{if(ws===s)sync();});
@@ -184,7 +250,8 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at}){
             if(!watching.has(sym)||x.s&&x.s!==sym)return;
             const bid=Number(x.b??x.bids?.[0]?.[0]),ask=Number(x.a??x.asks?.[0]?.[0]);
             const seq=Number(x.u??x.lastUpdateId);
-            if(!(bid>0&&ask>bid&&Number.isSafeInteger(seq)))return;
+            if(!(bid>0&&ask>bid&&Number.isFinite(ask)&&Number.isSafeInteger(seq)))return;
+            lastMessage=clock();
             const a=spots.get(sym)||[],at=clock(),last=a.at(-1);
             if(last&&(seq<last.seq||at-last.at<90))return;
             a.push({at,bid,ask,seq,source:x.s?'BOOK_TICKER':'DEPTH5'});
@@ -224,7 +291,7 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at}){
       const t=states.get(sym);
       if(!t?.book)continue;
       const p=read(sym,now), old=last.get(sym);
-      const key=[p.state,p.LONG?.phase,p.SHORT?.phase,p.spot?.phase].join('/');
+      const key=[p.state,p.LONG?.phase,p.SHORT?.phase,p.spot?.phase??p.spot?.reason].join('/');
       metrics.observations++;
       if(!old||old.key!==key||now-old.at>=15000){
         record('SHADOW',sym,brief(p),{previous:old?.key||null});
@@ -236,11 +303,12 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at}){
       }
     }
     if(!watching.size&&!outcomes.length){stop();return;}
-    metrics.readySpot=[...spots.values()].filter(a=>now-a.at(-1).at<=750).length;
+    metrics.readySpot=[...spots.values()].filter(a=>now>=a.at(-1).at&&now-a.at(-1).at<=750).length;
     if(now>=syncAt){syncAt=now+2000;sync();}
   }
   function watch(symbols){
     stopped=false;
+    refreshCatalogue();
     for(const sym of symbols)if(/^[A-Z0-9]{2,26}USDT$/.test(sym)&&(watching.has(sym)||watching.size<40))watching.set(sym,clock()+100000);
     if(!timer&&watching.size){
       timer=setInterval(()=>{try{step();}catch{metrics.errors++;}},250);timer.unref?.();
@@ -252,7 +320,8 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at}){
     outcomes.length=0;
     try{ws?.close();}catch{}ws=null;spots.clear();watching.clear();last.clear();drain();
   }
-  return {read,record,watch,stop,status:()=>({...metrics,watching:watching.size,pending:queue.length})};
+  return {read,record,watch,stop,status:()=>({...metrics,watching:watching.size,pending:queue.length,
+    catalogCurrent:!!catalogue&&clock()<expires,spotIneligible:[...watching.keys()].filter(knownOff).length})};
 }
 function profile(b,n=24){
  if(!Array.isArray(b)||!b.length||!Number.isSafeInteger(n)||n<2||n>100)return null;

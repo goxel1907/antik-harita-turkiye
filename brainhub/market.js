@@ -438,7 +438,7 @@ function observedDepthQuote(state,now,sampledAt) {
 }
 
 class StreamingMarket {
-  constructor({ WebSocketImpl = (typeof WebSocket === 'function' ? WebSocket : null), now = () => Date.now(), maxSymbols = 80, localL2MaxSymbols = 6, localL2BurstSlots = 2, publicShardSize = 0 } = {}) {
+  constructor({ WebSocketImpl = (typeof WebSocket === 'function' ? WebSocket : null), now = () => Date.now(), maxSymbols = 80, localL2MaxSymbols = 6, localL2BurstSlots = 2, publicShardSize = 0, tradeShards = false } = {}) {
     this.WebSocketImpl = WebSocketImpl;
     this.now = now;
     // R2544.316: Binance public/ws bağlantı başına akışı kısıyor. 28 sembolün bookTicker+depth20@100ms'i tek bağlantıdayken (15.12 aynı anda ölçüm)
@@ -453,6 +453,8 @@ class StreamingMarket {
       market:{ endpoint:FUTURES_MARKET_WS, streams:['aggTrade','forceOrder','markPrice@1s'], ws:null, connecting:false, timer:null, retryMs:1000 }
     };
     if (bolunmus) this.channels.depth = this._newShardChannel('depth');
+    this.tradeShards=bolunmus&&tradeShards;
+    if(this.tradeShards)Object.assign(this.channels.market,{kind:'trade',symbols:new Set()});
     this.stopped = false;
     this.states = new Map();
     this.subscribed = new Set();
@@ -501,15 +503,42 @@ class StreamingMarket {
   }
   _assignShards(symbol) {
     if (!this.publicShardSize) return;
-    for (const kind of ['book', 'depth']) {
+    for (const kind of this.tradeShards?['book','depth','trade']:['book','depth']) {
       const list = Object.values(this.channels).filter(c => c.kind === kind);
       if (list.some(c => c.symbols.has(symbol))) continue;
       let ch = list.filter(c => c.symbols.size < this.publicShardSize).sort((a, b) => a.symbols.size - b.symbols.size)[0];
-      if (!ch) { ch = this._newShardChannel(kind); this.channels[(kind === 'book' ? 'public' : 'depth') + list.length] = ch; }
+      if (!ch) {
+        ch = kind==='trade'?{endpoint:FUTURES_MARKET_WS,streams:[...this.channels.market.streams],
+          kind,symbols:new Set(),ws:null,connecting:false,timer:null,retryMs:1000}:this._newShardChannel(kind);
+        this.channels[({book:'public',depth:'depth',trade:'market'})[kind]+list.length]=ch;
+      }
       ch.symbols.add(symbol);
     }
   }
   _unassignShards(symbol) { for (const c of Object.values(this.channels)) c.symbols?.delete(symbol); }
+  tradeChannel(symbol){
+    return this.tradeShards?Object.values(this.channels).find(c=>c.kind==='trade'&&c.symbols.has(symbol)):this.channels.market;
+  }
+  // Only repair a stale tape from the already requested, complete same-symbol
+  // public REST response. Require an unbroken aggregate ID chain from WS.
+  recoverTape(symbol,rows,end){
+    const state=this.states.get(symbol),last=state?.trades.at(-1);
+    if(!this.tradeShards||!last||!Number.isSafeInteger(last.id)||!Number.isSafeInteger(end)||
+       !Array.isArray(rows)||rows.length>=1000||state.tradeAt!==last.at||end-last.at<=5000)return false;
+    const add=[];let id=last.id,at=last.at;
+    for(const x of rows){
+      if(!x||!Number.isSafeInteger(x.a)||(x.s!=null&&x.s!==symbol))return false;
+      if(x.a<=last.id)continue;
+      const price=Number(x.p),qty=Number(x.q);
+      if(x.a!==id+1||!Number.isSafeInteger(x.T)||x.T<at||x.T>end||
+         !(price>0&&qty>0&&Number.isFinite(price*qty))||typeof x.m!=='boolean')return false;
+      id=x.a;at=x.T;
+      add.push({id,at,price,qty,quote:price*qty,sign:x.m?-1:1,source:'REST_AGGTRADES'});
+    }
+    if(!add.length||end-at>5000)return false;
+    state.trades.push(...add);state.tradeAt=at;state.recoveredId=id;
+    return true;
+  }
   // R2544.316: bağlantı başına mesaj sayısı ve hizalı gecikme (alış − olay saati − saat farkı); bayat akışın hangi bağlantıda olduğu görülür.
   _noteChannelMessage(channel, msg) {
     channel.msgs = (channel.msgs || 0) + 1;
@@ -706,7 +735,10 @@ class StreamingMarket {
     } else if (eventType === 'aggTrade') {
       const price = finite(data.p), qty = finite(data.q), at = finite(data.T) ?? eventAt ?? now;
       if (price > 0 && qty > 0 && at <= now + 5000) {
-        state.trades.push({ at, price, qty, quote:price * qty, sign:data.m ? -1 : 1 });
+        if(this.tradeShards&&Number.isSafeInteger(data.a)){
+          if(data.a<=state.recoveredId||data.a<=state.trades.at(-1)?.id)return false;
+          state.trades.push({ at, id:data.a,price,qty,quote:price*qty,sign:data.m?-1:1 });
+        } else state.trades.push({ at, price, qty, quote:price * qty, sign:data.m ? -1 : 1 });
         state.tradeAt = Math.max(state.tradeAt, at);
       }
     } else if (eventType === 'markPriceUpdate') {
@@ -731,7 +763,7 @@ class StreamingMarket {
     return true;
   }
   recentMinuteVolumes(symbol, at = this.now()) {
-    const state=this.states.get(symbol), channel=this.channels.market, now=this.alignedNow(at);
+    const state=this.states.get(symbol), channel=this.tradeChannel(symbol), now=this.alignedNow(at);
     if(!state||channel?.ws?.readyState!==1||!(channel.openedAt>0)||now-Math.max(state.createdAt,channel.openedAt)<120000
         ||!(state.tradeAt>0)||now<state.tradeAt||now-state.tradeAt>5000)return null;
     let last=0,previous=0,first=now;
@@ -810,8 +842,8 @@ class StreamingMarket {
       cvdSource:'BINANCE_WS_AGGTRADE',
       cvdAsOf:state.tradeAt || null,
       cvdAgeMs:state.tradeAt > 0 && now >= state.tradeAt ? now - state.tradeAt : null,
-      aggTradeStreamSince:this.channels.market?.ws?.readyState===1&&this.channels.market.openedAt>0
-        ? Math.max(state.createdAt,this.channels.market.openedAt):null,
+      aggTradeStreamSince:this.tradeChannel(symbol)?.ws?.readyState===1&&this.tradeChannel(symbol).openedAt>0
+        ? Math.max(state.createdAt,this.tradeChannel(symbol).openedAt):null,
       orderFlow:{windows:{'1s':flow1,'3s':flow3,'5s':flow5,'10s':flow10,'15s':flow15,'30s':flow30,'60s':flow60,'120s':flow120},tradeClock,semantics:'PUBLIC_AGGTRADE_EVIDENCE_ONLY'},
       level1Ofi:{windows:{'1s':l1Ofi1,'3s':l1Ofi3,'5s':l1Ofi5,'15s':l1Ofi15,'30s':l1Ofi30,'60s':l1Ofi60,'120s':l1Ofi120},eventClock:ofiClock,semantics:'SEQUENCED_PUBLIC_BOOKTICKER_LEVEL1_OFI_ONLY'},
       depthDynamics:dynamics,
@@ -1024,6 +1056,9 @@ async function commanderTradeFlow(symbol, now = Date.now(), stream = marketStrea
       return {available:false,symbol:sym,source,asOf:now,fetchedAt:now,reason:'REST_INVALID_TRADES'};
     }
     lastTradeAt=trades.at(-1)?.at??null;
+    if(stream?.tradeShards&&typeof stream.recoverTape==='function'){
+      stream.recoverTape(sym,rows,stream.alignedNow(stream.now()));
+    }
     const refNow=lastTradeAt!==null&&lastTradeAt>alignedNow&&lastTradeAt<=now+2000?lastTradeAt:alignedNow;
     windows={'30s':flowWindowStats(trades,refNow,30000),'120s':windowMs===120000?flowWindowStats(trades,refNow,120000):null};
   }

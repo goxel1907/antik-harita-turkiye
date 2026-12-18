@@ -23,7 +23,7 @@ const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL aj
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.330-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.331-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -907,7 +907,8 @@ function tetikAkisYasi(snap) {
   if (bookAgeMs < 0) return { ok: false, neden: 'SAAT_ANOMALI', ageMs, bookAgeMs, tradeAgeMs };
   if (bookAgeMs > TETIK_AKIS.maxBookAgeMs) return { ok: false, neden: 'KITAP_BAYAT', ageMs, bookAgeMs, tradeAgeMs };
   // Arena tetikleri işlem akışı pencerelerinden okunur; son işlem 5 sn'den eskiyse akış tetiği taze sayılmaz.
-  if (tradeAgeMs !== null && tradeAgeMs > TETIK_AKIS.maxTradeAgeMs) return { ok: false, neden: 'ISLEM_BAYAT', ageMs, bookAgeMs, tradeAgeMs };
+  if (tradeAgeMs === null || tradeAgeMs < 0) return { ok:false, neden:'ISLEM_YAS_BILINMIYOR', ageMs, bookAgeMs, tradeAgeMs };
+  if (tradeAgeMs > TETIK_AKIS.maxTradeAgeMs) return { ok: false, neden: 'ISLEM_BAYAT', ageMs, bookAgeMs, tradeAgeMs };
   return { ok: true, neden: null, ageMs, bookAgeMs, tradeAgeMs };
 }
 // A: neden kodu; tetik yeniden doğrulaması düşerse hangi parçanın düştüğü sayılır.
@@ -7607,7 +7608,8 @@ function createSpartacus({
             liveBook = q;
             const alignedNow = isNum(snap?.asOf) && isNum(snap?.ageMs) ? snap.asOf + snap.ageMs : verifiedAt;
             snap = { ...snap, bid: q.bid, ask: q.ask, bookAsOf: alignedNow - bbo.ageMs, bookReceivedAt: q.receivedAt, bookSource: bbo.source };
-            yas = { ok: true, neden: null, ageMs: yas.ageMs, bookAgeMs: bbo.ageMs, tradeAgeMs: yas.tradeAgeMs, bookSource: bbo.source };
+            // A new quote cannot refresh a stale trade.
+            yas = { ...tetikAkisYasi(snap), bookSource:bbo.source };
             telemetry.bboFallbackSavedCount = (telemetry.bboFallbackSavedCount || 0) + 1;
             if (originalTrigger.agent === 'ROI_AVCI') roiHuni.bboKurtarilan = (roiHuni.bboKurtarilan || 0) + 1;
           }
