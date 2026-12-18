@@ -898,10 +898,17 @@ const isNum = v => typeof v === 'number' && Number.isFinite(v);
 function tetikAkisYasi(snap) {
   if (!snap || snap.available === false) return { ok: false, neden: 'AKIS_YOK', ageMs: null, bookAgeMs: null, tradeAgeMs: null };
   const ageMs = isNum(snap.ageMs) ? snap.ageMs : null;
-  const tradeAgeMs = isNum(snap.cvdAgeMs) ? snap.cvdAgeMs : null;
+  let tradeAgeMs = isNum(snap.cvdAgeMs) ? snap.cvdAgeMs : null;
   if (ageMs === null || ageMs < 0) return { ok: false, neden: 'YAS_BILINMIYOR', ageMs, bookAgeMs: null, tradeAgeMs };
   if (ageMs > TETIK_AKIS.maxAgeMs) return { ok: false, neden: 'BAYAT', ageMs, bookAgeMs: null, tradeAgeMs };
   const alignedNow = isNum(snap.asOf) && snap.asOf > 0 ? snap.asOf + ageMs : null;
+  // Some adapters only carry the exchange timestamp. Never use the wall clock
+  // for this fallback, and never let conflicting ages make a stale trade fresh.
+  if(alignedNow!==null&&isNum(snap.cvdAsOf)&&snap.cvdAsOf>0){
+    const derived=alignedNow-snap.cvdAsOf;
+    if(derived<0||tradeAgeMs<0)return {ok:false,neden:'SAAT_ANOMALI',ageMs,tradeAgeMs,bookAgeMs:null};
+    tradeAgeMs=Math.max(derived,tradeAgeMs??0);
+  }
   const bookAgeMs = alignedNow !== null && isNum(snap.bookAsOf) && snap.bookAsOf > 0 ? alignedNow - snap.bookAsOf : null;
   if (bookAgeMs === null) return { ok: false, neden: 'KITAP_YAS_BILINMIYOR', ageMs, bookAgeMs, tradeAgeMs };
   if (bookAgeMs < 0) return { ok: false, neden: 'SAAT_ANOMALI', ageMs, bookAgeMs, tradeAgeMs };

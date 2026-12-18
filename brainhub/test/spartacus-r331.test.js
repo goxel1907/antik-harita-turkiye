@@ -24,6 +24,11 @@ test('R331 JEV receives the actual paired or explicitly absent context, without 
 const {createObserver}=require('../microstructure-state');
 const {tetikAkisYasi}=require('../spartacus');
 test('R331 snapshot with missing or future trade age is not a renewed trigger',()=>{
+ const s={ageMs:80,asOf:10000,bookAsOf:10000,cvdAsOf:9960};
+ assert.equal(tetikAkisYasi(s).tradeAgeMs,120);
+ assert.equal(tetikAkisYasi({...s,cvdAsOf:10100}).ok,false);
+ assert.equal(tetikAkisYasi({...s,cvdAsOf:1000,cvdAgeMs:10}).ok,false);
+ assert.equal(tetikAkisYasi({...s,cvdAgeMs:6000}).ok,false);
  for(const cvdAgeMs of [null,-1,5001]){
   assert.equal(tetikAkisYasi({ageMs:20,asOf:10000,bookAsOf:9990,cvdAgeMs}).ok,false);
  }
