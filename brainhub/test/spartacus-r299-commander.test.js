@@ -80,7 +80,7 @@ test('R299 commander caps advisory wait and never invents votes on timeout',asyn
     if (budgets.length!==1) return {votes:[]};
     return {votes:[{ok:false},{ok:true,member:'demo',vote:p.parse('{"vote":"SHORT","why":"flow"}')}]};
   };
-  const ask = require('node:vm').runInNewContext('('+part.trim()+')',{deskCommittee:{poll}});
+  const ask = require('node:vm').runInNewContext('('+part.trim()+')',{deskCommittee:{poll},require:name=>{assert.equal(name,'./spartacus');return require('../spartacus')}});
   const req={sym:'DEMOUSDT',cand:{side:'BOTH'},reviewPlans:[{side:'LONG'},{side:'SHORT'}]};
   const r=await ask(req);
   assert.equal(r.voters,1);assert.equal(r.counts.SHORT,1);

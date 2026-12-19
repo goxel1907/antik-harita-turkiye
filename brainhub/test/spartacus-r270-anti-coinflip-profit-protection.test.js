@@ -236,7 +236,7 @@ test('R2544.270 (1) PULSE_VACUUM persistence & anti-blowoff chase: blocks ESP/SK
   };
   const aEsp = makeDirectionalAnalyses(fEsp, { '5m': { trend: 'UP' }, '15m': { trend: 'UP' }, '1h': { trend: 'UP' }, '4h': { trend: 'UP' } });
   let espCalls = 0;
-  const resEsp = await runLiveScenario({
+  const espFixture = {
     now,
     sym: 'ESPUSDT',
     chg24: 45,
@@ -251,12 +251,19 @@ test('R2544.270 (1) PULSE_VACUUM persistence & anti-blowoff chase: blocks ESP/SK
     buyPct120: 52.05,
     trades120: 3018,
     committee: { voters: 1, tableSize: 7, counts: { LONG: 1, SHORT: 0, WAIT: 0 }, majority: 'LONG' },
-    snapFn: () => (++espCalls <= 1
+    snapFn: () => (++espCalls <= 3
       ? makeIgnitionSnap({ bid: 0.12676, ask: 0.12683, dir: 'LONG' })
       : makeIgnitionSnap({ bid: 0.12676, ask: 0.12683, dir: 'LONG', buy30: 0.555, ofi: 0.04, quiet: true })),
     jevResp: { side: 'LONG', p1R: 0.61, confidence: 0.70 },
     top3: true
-  });
+  };
+  // A single vanished tick must now fail BEFORE JEV. Also keep the original post-confirmation guard case.
+  const vanished=await runLiveScenario({...espFixture,snapFn:()=>++espCalls===1
+    ? makeIgnitionSnap({bid:0.12676,ask:0.12683,dir:'LONG'})
+    : makeIgnitionSnap({bid:0.12676,ask:0.12683,dir:'LONG',buy30:0.555,ofi:0.04,quiet:true})});
+  assert.equal(vanished.ordersSent,0);assert.equal(vanished.jevCalls,0);
+  espCalls=0;
+  const resEsp=await runLiveScenario(espFixture);
   assert.equal(resEsp.ordersSent, 0);
   assert.equal(resEsp.skipReason, 'VAKUM_SONDU_GEC_GIRIS');
 
@@ -292,7 +299,7 @@ test('R2544.270 (1) PULSE_VACUUM persistence & anti-blowoff chase: blocks ESP/SK
     trades30: 165,
     buyPct120: 60.94,
     trades120: 609,
-    snapFn: () => (++skyCalls <= 1
+    snapFn: () => (++skyCalls <= 3
       ? makeIgnitionSnap({ bid: 0.0379, ask: 0.03793, dir: 'LONG' })
       : makeIgnitionSnap({ bid: 0.0379, ask: 0.03793, dir: 'LONG', buy30: 0.67, ofi: 0.12, quiet: true })),
     jevResp: { side: 'LONG', p1R: 0.57, confidence: 0.56 },
@@ -328,7 +335,7 @@ test('R2544.270 (1) PULSE_VACUUM persistence & anti-blowoff chase: blocks ESP/SK
     buyPct120: 40.5,
     trades120: 906,
     committee: { voters: 1, tableSize: 7, counts: { LONG: 0, SHORT: 1, WAIT: 0 }, majority: 'SHORT' },
-    snapFn: () => (++ckbCalls <= 1
+    snapFn: () => (++ckbCalls <= 3
       ? makeIgnitionSnap({ bid: 0.0016166, ask: 0.0016173, dir: 'SHORT' })
       : makeIgnitionSnap({ bid: 0.0016166, ask: 0.0016173, dir: 'SHORT', buy30: 0.41, ofi: 0.011, quiet: true })),
     jevResp: { side: 'SHORT', p1R: 0.59, confidence: 0.62 },
