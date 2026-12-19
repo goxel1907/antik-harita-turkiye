@@ -314,9 +314,9 @@ test('R315 bağlantılar: ayar anahtarı, Office düğmesi, sunucu izin listesi,
   assert.ok(off.includes("wire('spBtnRoi',()=>spSave({roiAvci:cfg.roiAvci===false}))"));
   assert.ok(src('manage.ps1').includes("'roi-avci.js'"));
   assert.ok(src('jev-brain/JEV-DEPLOY.ps1').includes("'roi-avci.js'"));
-  assert.match(sp, /const SPARTACUS_VERSION = 'R2544\.336-SPARTACUS'/);
-  assert.match(src('server.js'), /const RUNTIME_RELEASE='R2544\.336';/);
-  assert.match(src('office-dashboard/office-server.js'), /2\.5\.286-R2544\.336-JEV-Brain/);
+  assert.match(sp, /const SPARTACUS_VERSION = 'R2544\.337-SPARTACUS'/);
+  assert.match(src('server.js'), /const RUNTIME_RELEASE='R2544\.337';/);
+  assert.match(src('office-dashboard/office-server.js'), /2\.5\.287-R2544\.337-JEV-Brain/);
 });
 
 test('R315 ROI kalkan atlama kaydı adaya yazılır; ROI olmayan adayda kalkan aynen çalışır', () => {

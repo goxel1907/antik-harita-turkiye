@@ -30,21 +30,90 @@ function facts(x){
  return {id:x.id,mode:x.mode,sym:x.sym,side:x.side,why:x.why,entry:x.entry,risk,sign,qty,price,last,minute,readyAt,
    gapUsd,afterFill,net:x.netUsd,fee:x.feeUsd,stop:x.finalStop};
 }
-async function history(f,request=globalThis.fetch){
+// R337: older aggTrades are only available as daily USD-M archives.
+// Bounded worker keeps checksum, decompression and parsing off the order loop.
+const {Worker,isMainThread,workerData,parentPort}=require('node:worker_threads');
+const ZIP_CAP=64*1024*1024;
+function archiveRows(lines,f,state={tail:[]}){
+ for(const s of lines){
+   if(!s||s.startsWith('agg_trade_id,'))continue;
+   const fields=s.split(','),id=Number(fields[0]),px=Number(fields[1]),t=Number(fields[5]);
+   check(Number.isSafeInteger(id)&&positive(px)&&Number.isSafeInteger(t)&&
+     Math.floor(t/86400000)===Math.floor(f.last/86400000));
+   if(state.id!=null)check(id===state.id+1&&t>=state.t);
+   state.id=id;state.t=t;
+   if(t>f.last&&t<f.minute+MIN){check(state.tail.length<150000);state.tail.push([t,px])}
+ }
+ return state.tail;
+}
+async function extractTail(zip,hash,f){
+ if(require('node:crypto').createHash('sha256').update(zip).digest('hex')!==hash)throw Error('ARCHIVE_CHECKSUM');
+ const end=zip.length-22;
+ check(end>0&&zip.length<=ZIP_CAP&&zip.readUInt32LE(end)===0x06054b50&&zip.readUInt16LE(end+10)===1);
+ const cd=zip.readUInt32LE(end+16);
+ check(zip.readUInt32LE(cd)===0x02014b50&&zip.readUInt32LE(0)===0x04034b50&&zip.readUInt16LE(8)===8);
+ const size=zip.readUInt32LE(cd+20),raw=zip.readUInt32LE(cd+24),from=30+zip.readUInt16LE(26)+zip.readUInt16LE(28);
+ check(raw>0&&raw<=320*1024*1024&&from+size<=cd);
+ const src=require('node:stream').Readable.from([zip.subarray(from,from+size)]).pipe(require('node:zlib').createInflateRaw());
+ let carry='',bytes=0;
+ const state={tail:[]};
+ for await(const chunk of src){
+   bytes+=chunk.length;check(bytes<=raw);
+   const lines=(carry+chunk.toString('utf8')).split(/\r?\n/);carry=lines.pop();check(carry.length<1024);
+   archiveRows(lines,f,state);
+ }
+ if(carry)archiveRows([carry],f,state);
+ check(bytes===raw&&state.id!=null);
+ return state.tail;
+}
+async function downloadArchive(f){
+ check(/^[A-Z0-9]{1,28}USDT$/.test(f.sym));
+ const date=new Date(f.last).toISOString().slice(0,10);
+ const file=f.sym+'-aggTrades-'+date+'.zip';
+ const url='https://data.binance.vision/data/futures/um/daily/aggTrades/'+f.sym+'/'+file;
+ async function read(suffix,cap){
+   const res=await fetch(url+suffix,{redirect:'error',signal:AbortSignal.timeout(35000)});
+   if(!res.ok)throw Error(res.status===429?'RATE_LIMIT':res.status===418?'BLOCKED_HTTP':'ARCHIVE_HTTP');
+   const chunks=[];let n=0;
+   for await(const chunk of res.body){n+=chunk.length;if(n>cap)throw Error('ARCHIVE_LIMIT');chunks.push(chunk)}
+   return Buffer.concat(chunks,n);
+ }
+ const [hash,name]=(await read('.CHECKSUM',512)).toString().trim().split(/\s+/);
+ check(/^[a-f0-9]{64}$/.test(hash)&&name===file);
+ return extractTail(await read('',ZIP_CAP),hash,f);
+}
+if(!isMainThread&&workerData?.task==='r337-archive'){
+ downloadArchive(workerData.f).then(tail=>parentPort.postMessage({tail}),e=>parentPort.postMessage({error:e.message}));
+}
+function archiveTail({sym,minute,last}){
+ return new Promise((resolve,reject)=>{
+   const worker=new Worker(__filename,{workerData:{task:'r337-archive',f:{sym,minute,last}}});
+   const timer=setTimeout(()=>{reject(Error('ARCHIVE_TIMEOUT'));worker.terminate()},70000);
+   worker.once('message',m=>{clearTimeout(timer);if(m.error)reject(Error(m.error));else resolve(m.tail)});
+   worker.once('error',()=>{clearTimeout(timer);reject(Error('ARCHIVE_WORKER'))});
+   worker.once('exit',()=>{clearTimeout(timer);reject(Error('ARCHIVE_WORKER'))});
+ });
+}
+async function history(f,request=globalThis.fetch,options={}){
  check(/^[A-Z0-9]{1,28}USDT$/.test(f.sym));
  async function get(route,query){
    const res=await request('https://fapi.binance.com/fapi/v1/'+route+'?'+new URLSearchParams({symbol:f.sym,...query}),
      {method:'GET',redirect:'error',signal:AbortSignal.timeout(6000)});
+   if(!res.ok&&res.status===400&&route==='aggTrades'&&(await res.json()).code===-4166)throw Error('DATE_LIMIT');
    if(!res.ok)throw Error(res.status===418?'BLOCKED_HTTP':res.status===429?'RATE_LIMIT':'HISTORY_HTTP');
    const list=await res.json();check(Array.isArray(list));return list;
  }
  const start=f.minute+MIN,end=start-1,tail=[];
  const raw=await get('klines',{interval:'1m',startTime:start,endTime:f.readyAt-1,limit:60});
  const minutes=raw.map(c=>c.slice(0,5).map(Number));
+ const archived=async()=>({minutes,tail:await (options.archive||archiveTail)(f),archive:true});
+ if(f.last<end&&(options.now??(request===globalThis.fetch?Date.now():f.readyAt))-f.last>=2*86400000)return archived();
  let cursor=null;
  if(f.last<end)for(let page=0;;page++){
    if(page>=16)throw Error('INCOMPLETE_HISTORY');
-   const list=await get('aggTrades',cursor==null?{startTime:f.last+1,endTime:end,limit:1000}:{fromId:cursor,limit:1000});
+   let list;
+   try{list=await get('aggTrades',cursor==null?{startTime:f.last+1,endTime:end,limit:1000}:{fromId:cursor,limit:1000})}
+   catch(e){if(e.message==='DATE_LIMIT')return archived();throw e}
    if(cursor!=null&&list.length)check(list[0].a===cursor);
    for(const [index,r] of list.entries()){
      if(index)check(r.a===list[index-1].a+1&&r.T>=list[index-1].T);
@@ -57,7 +126,7 @@ async function history(f,request=globalThis.fetch){
  }
  return {tail,minutes};
 }
-function simulate(f,{tail,minutes},now){
+function simulate(f,{tail,minutes,archive=false},now){
  check(now>=f.readyAt&&Array.isArray(tail)&&minutes?.length===60);
  let prev=f.last;
  for(const [at,px] of tail){
@@ -85,7 +154,7 @@ function simulate(f,{tail,minutes},now){
    for(let i=0;i<60;i++){const r=hit(minutes[i][3],minutes[i][2],i+1);if(r)return r}
    return result('TIME',60,minutes[59][4]);
  }
- return {version:1,canExecute:false,source:'BINANCE_PERP_AGG_1M',from:f.last,until:f.readyAt,tailTrades:tail.length,
+ return {version:1,canExecute:false,source:archive?'BINANCE_UM_DAILY_SHA256_1M':'BINANCE_PERP_AGG_1M',from:f.last,until:f.readyAt,tailTrades:tail.length,
   baseNetUsd:f.net,finalQty:f.qty,exitVWAP:round(f.price),gapUsd:f.gapUsd,afterFill:f.afterFill,
   half:trial(.5),one:trial(1),stretch:trial(1.5),hold:trial(Infinity)};
 }
@@ -144,10 +213,10 @@ function create(dir,clock,eligible){
        await fs.promises.rename(file+'.tmp',file);
      }
      done.clear();for(const [k,r] of next)done.set(k,r);
-     retry.delete(key);error=null;return result;
+     retry.delete(key);error=null;pause=0;return result;
    }catch(e){
-     error=['BLOCKED_HTTP','RATE_LIMIT','HISTORY_HTTP','INCOMPLETE_HISTORY'].includes(e?.message)?e.message:'READ_OR_WRITE_ERROR';
-     retry.set(key,clock()+600000);
+     error=['ARCHIVE_LIMIT','ARCHIVE_HTTP','ARCHIVE_CHECKSUM','ARCHIVE_TIMEOUT','ARCHIVE_WORKER','BLOCKED_HTTP','RATE_LIMIT','HISTORY_HTTP','INCOMPLETE_HISTORY'].includes(e?.message)?e.message:'READ_OR_WRITE_ERROR';
+     retry.set(key,clock()+(error.startsWith('ARCHIVE_')?21600000:600000));
      pause=clock()+(error==='BLOCKED_HTTP'?86400000:error==='RATE_LIMIT'?900000:30000);
    }finally{busy=false}
  }
@@ -182,6 +251,6 @@ function create(dir,clock,eligible){
    }
    return out;
  }
- return {view,review,summary,status:()=>({busy,error,retryAt:pause||null,stored:done.size,blocked})};
+ return {view,review,summary,status:()=>({busy,error,retryAt:pause>clock()?pause:null,failedPending:retry.size,archiveStudies:[...done.values()].filter(v=>v.source==='BINANCE_UM_DAILY_SHA256_1M').length,stored:done.size,blocked})};
 }
-module.exports={create,facts,history,simulate};
+module.exports={create,facts,history,simulate,archiveRows,extractTail};

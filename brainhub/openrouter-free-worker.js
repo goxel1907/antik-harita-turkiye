@@ -75,7 +75,7 @@ function createOpenRouterFreeWorker({
     return rotated.sort((a,b)=>rank(b)-rank(a)||preferenceRank(a)-preferenceRank(b));
   }
 
-  async function callOne(id,system,prompt,validate,role,userContent=null){
+  async function callOne(id,system,prompt,validate,role,userContent=null,fastReview=false){
     if(!isOpenRouterFreeId(id))throw new Error('NON_FREE_MODEL_REJECTED');
     const started=clock();
     const body={
@@ -84,11 +84,11 @@ function createOpenRouterFreeWorker({
       // R43: free reasoning models spent the 768-token budget thinking and returned finish_reason=length.
       // Keep reasoning low and out of the reply; the visible answer stays schema-bound by validate().
       // R2544.84 masa: düşünen ücretsiz modeller 1536'da RESPONSE_TRUNCATED veriyordu (27.10: 19 modelden yalnız biri cevap verdi)
-      temperature:0,max_tokens:['POSITION_DESK','TRADER'].includes(role)?4096:1536,reasoning:{effort:'low',exclude:true},provider:{max_price:{prompt:0,completion:0}}
+      temperature:0,max_tokens:fastReview?512:['POSITION_DESK','TRADER'].includes(role)?4096:1536,reasoning:fastReview?{enabled:false}:{effort:'low',exclude:true},provider:{max_price:{prompt:0,completion:0}}
     };
     const r=await fetchImpl('https://openrouter.ai/api/v1/chat/completions',{
       method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json','HTTP-Referer':'https://brainhub.local','X-Title':'BrainHub Plan Worker'},
-      body:JSON.stringify(body),signal:AbortSignal.timeout(Math.max(5000,Math.min(100000,Number(timeoutMs)||15000))) // R2544.99: cap 30 s -> 100 s (the desk asks 90 s; others keep their own)
+      body:JSON.stringify(body),signal:AbortSignal.timeout(fastReview?4400:Math.max(5000,Math.min(100000,Number(timeoutMs)||15000))) // R2544.99: cap 30 s -> 100 s (the desk asks 90 s; others keep their own)
     });
     const raw=await r.text();let j={};try{j=raw?JSON.parse(raw):{};}catch{}
     const content=j?.choices?.[0]?.message?.content??j?.output_text;
@@ -158,7 +158,7 @@ function createOpenRouterFreeWorker({
 
   // R2544.92 (kullanıcı 27.10: "openrouter'dan hiç model bağlamadın; biri biterse diğeri devam etsin"): ADI VERİLEN tek ücretsiz model
   // (kurul üyesi). review() ile aynı günlük kota, dakika sınırı ve model bazında soğuma; meşgul bayrağı yok (kurul üyeleri paralel sorar).
-  async function reviewModel(id,{system='',prompt='',validate=null,role='DEFAULT',userContent=null}={}){
+  async function reviewModel(id,{system='',prompt='',validate=null,role='DEFAULT',userContent=null,fastReview=false}={}){
     role=normalizeRole(role);
     if(!configured)return {called:false,ok:false,reason:'OPENROUTER_NOT_CONFIGURED',model:id};
     if(!isOpenRouterFreeId(id)||id==='openrouter/free')return {called:false,ok:false,reason:'NON_FREE_MODEL_REJECTED',model:id};
@@ -167,8 +167,9 @@ function createOpenRouterFreeWorker({
     if(blocked(id))return {called:false,ok:false,reason:'MODEL_COOLDOWN',model:id};
     if(quota.used>=quota.limit||minuteCalls.length>=Math.max(1,Math.min(30,Number(minuteLimit)||10)))return {called:false,ok:false,reason:'OPENROUTER_FREE_QUOTA_EXHAUSTED',model:id};
     quota.used++;minuteCalls.push(clock());persist();const started=clock();
-    try{const out=await callOne(id,system,prompt,validate,role,userContent);persist();return {called:true,ok:true,model:out.routedModel,text:out.text};}
+    try{const out=await callOne(id,system,prompt,validate,role,userContent,fastReview);persist();return {called:true,ok:true,model:out.routedModel,text:out.text};}
     catch(e){
+      if(fastReview&&e?.name==='TimeoutError'){persist();return {called:true,ok:false,reason:'TIMEOUT',model:id}}
       const msg=clip(e?.message||e,300),c=classifyProviderError(msg,e?.status),p=modelState(id),n=Number(p.consecutiveFailures||0)+1;
       let until=clock()+Math.min(1800000,30000*2**Math.min(n-1,6));
       if(c.class==='MODEL_UNAVAILABLE')until=clock()+86400000;if(c.class==='AUTH')until=clock()+3600000;if(c.class==='MODEL_RATE_LIMIT')until=Math.max(until,clock()+300000);

@@ -206,9 +206,9 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
   }
   // R2544.131: tmo = this call's time limit; soft = a quick vote's time-out does not make the member sick (slow but good members keep their desk seat)
   // R2544.141: a member may carry its own time (a thinking model: m.timeoutMs); the quick vote passes its own short limit
-  async function ask(m, system, prompt, validate, parse, tmo = Math.max(timeoutMs, Number(m?.timeoutMs) || 0), soft = false, noHealth = false) {
+  async function ask(m, system, prompt, validate, parse, tmo = Math.max(timeoutMs, Number(m?.timeoutMs) || 0), soft = false, noHealth = false, fastReview = false) {
     const t0 = clock(); let r;
-    try { r = await withTimeout(m.call({ system, prompt, validate, role:'TRADER' }), tmo); } catch (e) { r = { ok:false, reason:String(e?.message || e).slice(0, 160) }; }
+    try { r = await withTimeout(m.call({ system, prompt, validate, role:'TRADER', ...(fastReview?{fastReview:true}:{}) }), tmo); } catch (e) { r = { ok:false, reason:String(e?.message || e).slice(0, 160) }; }
     const p = r?.ok ? parse(r.text) : null, ok = !!p?.ok;
     // R2544.148: a KEŞİF forecast never touches the desk's health record (neither a bad answer nor a quota answer benches a desk member)
     if (noHealth) return { member:m.id, model:r?.model || null, ok, vote:ok ? p : null, ms:clock() - t0, error:ok ? null : String(r?.reason || p?.reason || 'FAILED').slice(0, 160), img:r?.img === true, compact:r?.compact === true, imgError:r?.imgError || null };
@@ -242,16 +242,17 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
     return Boolean(h && (h.quickTimeouts || 0) >= 2 && Number.isFinite(h.lastQuickTimeoutAt) && clock() >= h.lastQuickTimeoutAt && clock() - h.lastQuickTimeoutAt < QUICK_TIMEOUT_COOL_MS);
   };
   let recoveryAt=-Infinity;
-  async function poll({ system, prompt, validate, parse, size:n = 99, filter = null, callTimeoutMs = null, onProgress = null }) {
+  async function poll({ system, prompt, validate, parse, size:n = 99, filter = null, callTimeoutMs = null, onProgress = null, fastReview = false }) {
     const fastBounded = Number(callTimeoutMs) > 0;
     const shortFastPoll = fastBounded && Number(callTimeoutMs) <= 8000;
     const ready=healthy().filter(m=>(!fastBounded||!benched(m))&&paceOk(m)&&(typeof filter!=='function'||filter(m.id)===true));
     const eligible=ready.filter(m=>!shortFastPoll||!quickCooling(m));
     const progressive=typeof onProgress==='function'&&shortFastPoll;
     // Only a soft timeout can be probed. Keep health, provider, pace and bench exclusions.
-    if(progressive&&!eligible.length&&ready.length&&clock()-recoveryAt>=60000){
+    const recoveryMs=fastReview&&progressive?30000:60000;
+    if(progressive&&!eligible.length&&ready.length&&clock()-recoveryAt>=recoveryMs){
       const m=ready.slice().sort((a,b)=>health[a.id].lastQuickTimeoutAt-health[b.id].lastQuickTimeoutAt)[0];
-      if(clock()-health[m.id].lastQuickTimeoutAt>=60000){eligible.push(m);recoveryAt=clock();}
+      if(clock()-health[m.id].lastQuickTimeoutAt>=recoveryMs){eligible.push(m);recoveryAt=clock();}
     }
     if(progressive&&!eligible.length)return {ok:false,reason:ready.length?'QUICK_COOLING':'NO_ELIGIBLE_MEMBER',votes:[],asked:0};
     let team;
@@ -288,7 +289,7 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
     const promptOf = m => { if (typeof prompt !== 'function') return prompt; try { return String(prompt(m.id)); } catch { return ''; } };
     const tmo = fastBounded ? Number(callTimeoutMs) : null;
     // R303: in fastBounded advisory polls, timeouts stay soft (QUICK_TIMEOUT) while 429/404/503 bench immediately; KEŞİF keeps noHealth=true.
-    const tasks = team.map(m => ask(m, system, promptOf(m), validate, parse, tmo || Math.max(timeoutMs, Number(m?.timeoutMs) || 0), true, !fastBounded));
+    const tasks = team.map(m => ask(m, system, promptOf(m), validate, parse, tmo || Math.max(timeoutMs, Number(m?.timeoutMs) || 0), true, !fastBounded,fastReview&&progressive));
     if(progressive){
       const received=[];
       for(const job of tasks)job.then(row=>{

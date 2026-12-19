@@ -164,7 +164,7 @@ test('R333 neutral missing committee is not a vote',async()=>{
  const {service,state}=harness({options:{committeeVote:async({onUnavailable})=>{onUnavailable('QUICK_COOLING');return null}}});
  try{
   await service.scanTick();a.equal(state.packets.length,1);
-  const g=state.packets[0].evidence.agents;a.equal(g.committee,null);a.equal(g.committeeStatus,'QUICK_COOLING');
+  const g=state.packets[0].evidence.agents;a.equal(g.committee,null);a.equal(g.committeeStatus,'QUICK_COOLING');a.equal(g.liveChecks.modelVotes,0);a.equal(g.liveChecks.authority,'OBSERVATIONS_ONLY_JEV_DECIDES');
   a.equal(state.orders,0);
  }finally{service.stop()}
 });

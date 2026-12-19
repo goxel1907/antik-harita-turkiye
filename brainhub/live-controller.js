@@ -7247,12 +7247,21 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     if(did)saveTop3State();return did;}
   // the screens Goxel reads for one coin now (takers, book, open interest + the 5m..1d chart reading)
   async function gxScreens(sym,now){const g=async(p,params)=>{try{return await transport._fetchJson('GET',p,{params});}catch{return null;}};
-    const [tk,oi,dp,px]=await Promise.all([g('/futures/data/takerlongshortRatio',{symbol:sym,period:'5m',limit:'2'}),g('/futures/data/openInterestHist',{symbol:sym,period:'5m',limit:'4'}),g('/fapi/v1/depth',{symbol:sym,limit:'500'}),g('/fapi/v1/premiumIndex',{symbol:sym})]);
+    const flowJob= Promise.all([g('/futures/data/takerlongshortRatio',{symbol:sym,period:'5m',limit:'2'}),g('/futures/data/openInterestHist',{symbol:sym,period:'5m',limit:'4'}),g('/fapi/v1/depth',{symbol:sym,limit:'500'}),g('/fapi/v1/premiumIndex',{symbol:sym})]);
+    const end=now-1,kl=async(i,n)=>{const z=await g('/fapi/v1/klines',{symbol:sym,interval:i,endTime:String(end),limit:String(n)});return Array.isArray(z)?z:[];};
+    // R337: two bounded waves; no speculative orders, no reuse across an hourly close.
+    const hc=gxHtf.get(sym);
+    let htf=hc&&now>=hc.at&&now-hc.at<15*60000&&Math.floor(now/3600000)===Math.floor(hc.at/3600000)?hc.k:null;
+    const [[tk,oi,dp,px],m5,m15]=await Promise.all([flowJob,kl('5m',TB.FETCH.m5),kl('15m',TB.FETCH.m15)]);
     const mark=finite(px?.markPrice),oiv=Array.isArray(oi)?oi.map(x=>finite(x?.sumOpenInterestValue)).filter(x=>x>0):[];
     const sc={taker:Array.isArray(tk)&&tk.length?finite(tk[tk.length-1]?.buySellRatio):null,imb1:mark?IZ.book(dp,mark)?.imb1??null:null,oiChgPct:oiv.length>=4?Number(((oiv[oiv.length-1]/oiv[0]-1)*100).toFixed(2)):null};
-    let pk=null;try{const end=now-1,kl=async(i,n)=>{const z=await g('/fapi/v1/klines',{symbol:sym,interval:i,endTime:String(end),limit:String(n)});return Array.isArray(z)?z:[];};
-      const hc=gxHtf.get(sym);let htf=hc&&now-hc.at<15*60000?hc.k:null;if(!htf){htf={h1:await kl('1h',TB.FETCH.h1),h4:await kl('4h',TB.FETCH.h4),d1:await kl('1d',TB.FETCH.d1)};gxHtf.set(sym,{at:now,k:htf});}
-      pk=KESIF.packet({k:{m5:await kl('5m',TB.FETCH.m5),m15:await kl('15m',TB.FETCH.m15),...htf},t:now});}catch{pk=null;}
+    let pk=null;try{
+      if(!htf){
+        const [h1,h4,d1]=await Promise.all([kl('1h',TB.FETCH.h1),kl('4h',TB.FETCH.h4),kl('1d',TB.FETCH.d1)]);
+        htf={h1,h4,d1};
+        if(h1.length&&h4.length&&d1.length)gxHtf.set(sym,{at:now,k:htf});
+      }
+      pk=KESIF.packet({k:{m5,m15,...htf},t:now});}catch{pk=null;}
     return {sc,pk};}
   const advisorCache=new Map(),advisorPending=new Map();
   async function decisionAdvisors({body}={}){

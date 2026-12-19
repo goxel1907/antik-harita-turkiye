@@ -24,7 +24,7 @@ const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL aj
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.336-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.337-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -7976,7 +7976,12 @@ function createSpartacus({
       radar:{ tier:uRow.tier, rank:uRow.rank, approach:uRow.approach??null, change24Pct:uRow.chg24, volumeM:uRow.volM, velocity:uRow.velocity },
       binance:{book:liveBook, takerFlow, spreadBps:marketGate.spreadBps, derivatives:deriv,
         orderFlow:{LONG:longFlow,SHORT:shortFlow}, liquidations:latestLiq},
-      agents:{goxel:{LONG:goxelLong,SHORT:goxelShort},committee:committeeSent||(committeePending?{pending:true,note:'No vote yet; neutral'}:null),committeeStatus,...(sepetAjan?{sepet:sepetAjan}:{}),lider:liderEvidence, // R2544.308 H
+      agents:{goxel:{LONG:goxelLong,SHORT:goxelShort},committee:committeeSent||(committeePending?{pending:true,note:'No vote yet; neutral'}:null),committeeStatus,
+        ...(!committeeSent?{liveChecks:{at:packedAt,authority:'OBSERVATIONS_ONLY_JEV_DECIDES',modelVotes:0,
+          spot:mmBefore?.spot?.state==='ALIGNED'?'ALIGNED':mmBefore?.spot?.reason||'UNAVAILABLE',
+          takerAvailable:takerFlow?.available===true,derivativesAvailable:deriv?.available===true,
+          longPlan:plans.some(x=>x.side==='LONG'),shortPlan:plans.some(x=>x.side==='SHORT')}}:{}),
+        ...(sepetAjan?{sepet:sepetAjan}:{}),lider:liderEvidence, // R2544.308 H
         ...(preGelecek?{gelecek:{LONG:preGelecek.LONG,SHORT:preGelecek.SHORT,ilkAvUstPct:preGelecek.detay?.ilkAvUstPct??null,ilkAvAltPct:preGelecek.detay?.ilkAvAltPct??null,sigmaBpsDk:preGelecek.detay?.sigmaBpsDk??null,itisBpsDk:preGelecek.detay?.itisBpsDk??null,planlar:preGelecek.detay?.planlar??[]}}:{}), // R2544.311 GELECEK doğrudan JEV kanıtında
         ...(()=>{const st={};for(const p of plans){if(p&&p.side&&!st[p.side]){const k=stopKarnesiOf(p.stopBasis);if(k)st[p.side]=k;}}return Object.keys(st).length?{stop:st}:{};})(), // R2544.289 STOP karnesi
         ...(()=>{const c1=preC1m||normCandles(frames?.['1m']);const u={LONG:hareketYorgunlugu(c1,'LONG'),SHORT:hareketYorgunlugu(c1,'SHORT')};if(u.LONG.durum==='VERI_YOK')return {};if(uzamaBySym.size>400)uzamaBySym.clear();uzamaBySym.set(sym,{at:clock(),...u});return {uzama:u};})(), // R2544.327 HAREKET YORGUNLUĞU (kanıt)
@@ -8010,6 +8015,8 @@ function createSpartacus({
       ? Promise.resolve().then(() => kronosAjan.tahmin({ sym, plans: Object.fromEntries(plans.filter(p => p && p.px > 0 && p.stopPx > 0).map(p => [p.side, { px: p.px, stopPx: p.stopPx }])) })).catch(() => null)
       : null;
     const evidencePackedAt = clock();
+    telemetry.lastReviewTimingMs={pre:committeeStartAt-reviewStartedAt,market:freshEvidenceStartedAt-committeeStartAt,
+      refresh:freshEvidenceReadyAt-freshEvidenceStartedAt,pack:sendAt-freshEvidenceReadyAt,total:sendAt-reviewStartedAt};
     bump('kurulGonderim_'+committeeStatus);
     const spotState=mmBefore?.spot;
     bump('spotPaket_'+(spotState?.state==='ALIGNED'?'ALIGNED':spotState?.reason||'UNAVAILABLE'));

@@ -205,7 +205,7 @@ function brief(p){
     agg50k3s:trend.agg50k3s??null,
     depthValid:short.depth,trades1s:short.n,usd1s:short.usd,askDepth:short.ask,bidDepth:short.bid};
 }
-function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spotCatalog}){
+function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spotCatalog,backupSocket,secondary=false,excluded}){
   const outcomes=[],spots=new Map(),watching=new Map(),last=new Map(),queue=[];
   let ws=null,nextTry=0,io=false,timer=null,stopped=false;
   let catalogue=null,expires=0,checkAt=0,lastMessage=0;
@@ -220,7 +220,9 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
       catalogue=index;expires=clock()+3600000;checkAt=clock()+1800000;
     }).catch(()=>{metrics.catalogErrors=(metrics.catalogErrors||0)+1});
   }
-  const knownOff=sym=>catalogue&&clock()<expires&&!catalogue.get(sym);
+  const knownOff=sym=>excluded?.(sym)||(catalogue&&clock()<expires&&!catalogue.get(sym));
+  // Independent subscription, ACK and sequence space. Never combine endpoints from two sockets.
+  const backup=backupSocket?createObserver({states,Socket:backupSocket,clock,alignedNow,secondary:true,excluded:knownOff}):null;
   const metrics={written:0,dropped:0,errors:0,observations:0,readySpot:0};
   const output=dir&&path.join(dir,'mm-r329');
   function drain(){
@@ -243,13 +245,20 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
         const t=states.get(sym), recent=(x,end=p?.eventAt??row.at)=>x?.filter(a=>end-a.at<=3500&&end>=a.at);
         row.raw={book:recent(t?.bookHistory),depth:recent(t?.nearDepth),trades:recent(t?.trades),
           depthBest:recent(t?.depthBestHistory),liquidations:recent(t?.liquidations),
-          spot:spots.get(sym)?.filter(x=>x.at<=(p?.at??row.at)&&(p?.at??row.at)-x.at<=3750)};
+          spot:(p?.spot?.feed==='DEPTH5_BACKUP'?backup?.samples(sym):spots.get(sym))?.filter(x=>x.at<=(p?.at??row.at)&&(p?.at??row.at)-x.at<=3750)};
       }
       queue.push(JSON.stringify(row)+'\n');drain();
     }catch{metrics.errors++;}
   }
   function read(sym,now=clock(),deriv=null){
-    const p=measure(states.get(sym),alignedNow(now),knownOff(sym)?[]:spots.get(sym),deriv,now);
+    const ref=alignedNow(now);
+    let p=measure(states.get(sym),ref,knownOff(sym)?[]:spots.get(sym),deriv,now);
+    if(backup&&!knownOff(sym)&&p.spot?.state!=='ALIGNED'){
+      const candidate=measure(states.get(sym),ref,backup.samples(sym),deriv,now);
+      if(candidate.spot?.state==='ALIGNED'){
+        p=candidate;p.spot.feed='DEPTH5_BACKUP';metrics.backupAligned=(metrics.backupAligned||0)+1;
+      }
+    }
     if(knownOff(sym)&&p.spot)p.spot.reason=catalogue.has(sym)?'SPOT_NOT_TRADING':'NO_SPOT_PAIR';
     return p;
   }
@@ -263,6 +272,10 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
     try{s.close()}catch{}
   }
   function pollSpot(){
+    pollMain();
+    if(backup&&!stopped){backup.syncWatch([...watching.keys()]);backup.pollSpot()}
+  }
+  function pollMain(){
     if(stopped||!Socket||!watching.size)return;
     const now=clock();
     if(ws?.pending&&now-ws.pending.at>6000){
@@ -296,6 +309,7 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
             }
             const [name,type]=String(packet.stream||'').split('@'),sym=name.toUpperCase();
             if(!watching.has(sym)||knownOff(sym)||!s.active.has(sym))return;
+            if(secondary&&type!=='depth5')return;
             if(type==='bookTicker'?x.s!==sym:type!=='depth5'||(x.s&&x.s!==sym))return;
             const bid=Number(x.b??x.bids?.[0]?.[0]),ask=Number(x.a??x.asks?.[0]?.[0]);
             const seq=Number(x.u??x.lastUpdateId);
@@ -331,13 +345,13 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
     if(keys===repair)metrics.spotRepairs+=keys.length;
     try{
       ws.pending={id,method,keys,at:now};
-      ws.send(JSON.stringify({method,params:keys.flatMap(k=>[k.toLowerCase()+'@bookTicker',k.toLowerCase()+'@depth5@100ms']),id}));
+      ws.send(JSON.stringify({method,params:keys.flatMap(k=>secondary?[k.toLowerCase()+'@depth5@100ms']:[k.toLowerCase()+'@bookTicker',k.toLowerCase()+'@depth5@100ms']),id}));
     }catch{metrics.errors++;resetSpot(ws,'SEND_ERROR')}
   }
   function readyCount(now){
     let n=0;
-    for(const [sym,a] of spots){
-      const age=now-a.at(-1).at;
+    for(const sym of watching.keys()){
+      const age=now-Math.max(spots.get(sym)?.at(-1)?.at??-Infinity,backup?.samples(sym).at(-1)?.at??-Infinity);
       if(watching.has(sym)&&!knownOff(sym)&&age>=0&&age<=750)n++;
     }
     return n;
@@ -377,17 +391,20 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
     stopped=false;
     refreshCatalogue();
     for(const sym of symbols)if(/^[A-Z0-9]{2,26}USDT$/.test(sym)&&(watching.has(sym)||watching.size<40))watching.set(sym,clock()+100000);
-    if(!timer&&watching.size){
+    if(!secondary&&!timer&&watching.size){
       timer=setInterval(()=>{try{step();}catch{metrics.errors++;}},250);timer.unref?.();
     }
   }
   function stop(){
-    stopped=true;clearInterval(timer);timer=null;
+    stopped=true;backup?.stop();clearInterval(timer);timer=null;
     for(const x of outcomes)record('OUTCOME',x.sym,null,{...x,moveBps:null,reason:'STOPPED'});
     outcomes.length=0;
     try{ws?.close();}catch{}ws=null;spots.clear();watching.clear();last.clear();drain();
   }
-  return {read,record,watch,stop,pollSpot,status:()=>({...metrics,readySpot:readyCount(clock()),
+  return {read,record,watch,stop,pollSpot,...(secondary?{samples:sym=>spots.get(sym)||[],syncWatch(keys){
+      for(const k of watching.keys())if(!keys.includes(k)){watching.delete(k);spots.delete(k)}
+      watch(keys);
+    }}:{}),status:()=>({...metrics,readySpot:readyCount(clock()),backupAccepted:backup?.status().spotAccepted??0,
     spotSocket:!Socket?'UNSUPPORTED':ws?.readyState??'OFFLINE',spotConfirmed:ws?.active?.size??0,
     spotLastMs:spots.size?clock()-lastMessage:null,watching:watching.size,pending:queue.length,
     catalogCurrent:!!catalogue&&clock()<expires,spotIneligible:[...watching.keys()].filter(knownOff).length})};

@@ -1835,7 +1835,7 @@ async function spartacusCommitteeVote({sym,cand,gx,micro,liq,derivatives=null,re
   const tableSize=Math.max(3,Math.min(7,healthyCnt||5));
   const snapshot=r=>require('./spartacus').committeeSnapshot(r,allowedVotes,tableSize,true);
   const onProgress=review&&typeof onPartial==='function'?r=>{const v=snapshot(r);if(v)onPartial(v)}:null;
-  const r=await deskCommittee.poll({system,prompt,validate:t=>parse(t).ok,parse,size:tableSize,callTimeoutMs:review?4500:15000,onProgress});
+  const r=await deskCommittee.poll({system,prompt,validate:t=>parse(t).ok,parse,size:tableSize,callTimeoutMs:review?4500:15000,fastReview:!!review,onProgress});
   if(review){
     const v=r?.votes?.length?require('./spartacus').committeeSnapshot(r,allowedVotes,tableSize,false):null;
     if(!v&&typeof onUnavailable==='function')onUnavailable(r?.reason||(r?.votes?.some(x=>x?.error==='QUICK_TIMEOUT')?'TIMEOUT':'NO_VALID_VOTE'));
@@ -2243,6 +2243,7 @@ async function spartacusDerivatives(sym){
 }
 const spLiveTop3=createLiveTop3Feed({minQuoteVolume:15e6,ateslemeKayit:require('path').join(ROOT,'data','spartacus','atesleme-top10.json')}); // R2544.326 TOP 10 karnesi kalıcı
 const mmObserver=require('./microstructure-state').createObserver({
+  backupSocket:globalThis.WebSocket,
   spotCatalog:async()=>{
     const response=await fetch('https://api.binance.com/api/v3/exchangeInfo?permissions=SPOT&showPermissionSets=false',
       {signal:AbortSignal.timeout(6000),redirect:'error'});
@@ -2325,8 +2326,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.336',
-  currentOfficeVersion:'2.5.286-R2544.336-JEV-Brain',
+  currentRelease:'R2544.337',
+  currentOfficeVersion:'2.5.287-R2544.337-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -2438,7 +2439,7 @@ const server=http.createServer(async(req,res)=>{
       if('leverage' in p&&!(Number.isInteger(Number(p.leverage))&&Number(p.leverage)>=1&&Number(p.leverage)<=50))bad.push('kaldıraç 1-50x');
       if('maxPositions' in p&&!(Number.isInteger(Number(p.maxPositions))&&Number(p.maxPositions)>=1&&Number(p.maxPositions)<=20))bad.push('en çok lot 1-20');
       if('entryMode' in p&&!['SMART_LIMIT','MARKET'].includes(String(p.entryMode)))bad.push('giriş tipi');
-      for(const k of ['makerGiris','gelecekCanli','kovalamaFreni','roiAvci','top6Model','ilk20Kural','atesleme','erkenKismi'])if(k in p&&typeof p[k]!=='boolean')bad.push(k+' açık/kapalı'); // R2544.311 / R2544.313 / R2544.315 / R2544.320 / R2544.321 / R2544.336
+      for(const k of ['makerGiris','gelecekCanli','kovalamaFreni','roiAvci','top6Model','ilk20Kural','atesleme','erkenKismi'])if(k in p&&typeof p[k]!=='boolean')bad.push(k+' açık/kapalı'); // R2544.311 / R2544.313 / R2544.315 / R2544.320 / R2544.321 / R2544.337
       if('top6ModelMarj' in p&&!(Number(p.top6ModelMarj)>=1&&Number(p.top6ModelMarj)<=100000))bad.push('TOP6 marj 1-100000 $'); // R2544.320
       if('liveLossLimitUsd' in p&&!(Number(p.liveLossLimitUsd)>=5&&Number(p.liveLossLimitUsd)<=1000))bad.push('CANLI zarar sınırı 5-1000 $'); // R2544.284
       if(bad.length)return send(res,400,{ok:false,error:'SPARTACUS_INVALID: '+bad.join(', ')});
@@ -3488,7 +3489,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.336';
+const RUNTIME_RELEASE='R2544.337';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);
