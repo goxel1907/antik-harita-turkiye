@@ -179,15 +179,15 @@ test('H: komutan postası — 15 sn içinde işlenir, eskisi düşer', async () 
     assert.equal(s._test.mailbox().args.sym, 'AUSDT');
     now.t += 1000;
     await s._test.reviewWithCommander({ sym: 'BUSDT', uRow: { sym: 'BUSDT' } });
-    assert.equal(s._test.mailbox().args.sym, 'BUSDT', 'en taze tetik kalır');
-    assert.equal(s.status().telemetry.komutanPostaEzilen, 1);
-    // Eski damgalı tetik tazeyi ezemez.
-    await s._test.reviewWithCommander({ sym: 'CUSDT', uRow: { sym: 'CUSDT' }, _postaAt: now.t - 5000 });
-    assert.equal(s._test.mailbox().args.sym, 'BUSDT');
+    assert.equal(s._test.mailbox().args.sym,'AUSDT','FIFO');
+    assert.equal(s.status().komutanHiz.postaSayisi,2);
+    assert.equal(s.status().telemetry.komutanPostaEzilen||0,0);
+    await s._test.reviewWithCommander({sym:'BUSDT',uRow:{sym:'BUSDT'},_postaAt:now.t-5000});
+    assert.equal(s.status().telemetry.posta_older,1);
     s._test.setCommanderBusy(false);
     now.t += 16000;
     assert.equal(s._test.komutanPostasiniIsle(), false, '15 sn geçti → düşer');
-    assert.equal(s.status().telemetry.komutanMesgulDusen, 1);
+    assert.equal(s.status().telemetry.komutanMesgulDusen, 2);
     assert.equal(s._test.mailbox(), null);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

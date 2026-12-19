@@ -2858,7 +2858,19 @@ function spExplainDecisionTr(d){
   const detail=d.detail||{},raw=String(d.reason||detail.why||d.jev||'').trim();
   const gates=[];
   if(detail.evFail)gates.push(`Matematiksel beklenti (EV ${Number.isFinite(detail.evR)?(detail.evR>=0?'+':'')+Number(detail.evR).toFixed(2)+'R':'—'}) aktif +${Number(detail.minEv||0.05).toFixed(2)}R tabanının altında kaldı`);
-  if(detail.confFail)gates.push(`JEV güven puanı (%${formatConfidencePct(detail.confidence)}) minimum %${formatConfidencePct(detail.minConfidence)} sınırının altında kaldı`);
+  if(detail.confFail){
+    const pct=x=>Number.isFinite(x)?'%'+Number((x*100).toFixed(4)).toLocaleString('tr-TR',{maximumFractionDigits:4}):'bilinmiyor';
+    gates.push('JEV güveni '+pct(detail.confidenceRaw??detail.confidence)+(Number.isFinite(detail.minConfidence)?', gereken en az '+pct(detail.minConfidence):', bu kayıtta uygulanan eşik saklanmamış'));
+  }
+  if(raw==='SPARTACUS_TRIGGER_CHANGED'&&detail.neden){
+    const reasons={TETIK_YOK:'Canlı sinyal teyit sırasında kayboldu',YON_DEGISTI:'Sinyalin yönü değişti',AJAN_DEGISTI:'Sinyal türü veya ajan değişti',ISLEM_BAYAT:'Son piyasa işlemi 5 saniyeden eski',KITAP_BAYAT:'Fiyat kademeleri bayat',SKOR:'Teyit puanı yetersiz',MUKERRER:'Tekrarlanan sinyal'};
+    const ages=[['işlem',detail.tradeAgeMs],['defter',detail.bookAgeMs]].filter(x=>Number.isFinite(x[1])).map(x=>x[0]+' '+Math.round(x[1])+' ms');
+    return [reasons[detail.neden]||detail.neden,detail.previous,...ages].filter(Boolean).join(' • ');
+  }
+  if(raw==='SPARTACUS_ENTRY_SHIELD_BLOCKED'){
+    const shields=[detail.noseToOppositeWall&&'yakın karşı duvar',detail.goxelConflict&&('ters Goxel ekranı '+(detail.gxAgainst??'')),detail.committeeOpposed&&'kurul karşı yönde',detail.structurelessNeutralChop&&'yatay piyasa',detail.counterVacuumTrap&&'karşı yönde likidite boşluğu',detail.unbackedCounterReversal&&'teyitsiz ters dönüş',detail.unsweptLiqBait&&'likidite tuzağı',detail.confirmedOppositeSweep&&'ters süpürme'].filter(Boolean);
+    if(shields.length)return 'Giriş koruması • '+shields.join(' • ');
+  }
   if(gates.length)return gates.join(' ve ')+'; sermayeyi korumak için işlem açılmadı.';
   if(d.action==='OPEN')return `Tüm güvenlik kalkanları ve EV kapısı geçildi; JEV Komutanı onayıyla ${d.side||detail.side||''} pozisyonu açıldı.`+(detail.why?' ('+detail.why+')':'');
   if(SP_DEC_DETAIL_TR[raw])return SP_DEC_DETAIL_TR[raw];

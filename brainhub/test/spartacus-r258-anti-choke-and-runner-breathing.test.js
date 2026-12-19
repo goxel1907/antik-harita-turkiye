@@ -122,13 +122,13 @@ test('R2544.258 (2) replays live STRKUSDT post-partial Top-3 runner breathing ro
 });
 
 test('R2544.259 (3) version identity and root deploy script byte-parity', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.332-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.333-SPARTACUS');
   const rootDir = path.join(__dirname, '..');
   let outerRoot = rootDir;
   while (!fs.existsSync(path.join(outerRoot, 'JEV-DEPLOY.ps1')) && path.dirname(outerRoot) !== outerRoot) outerRoot = path.dirname(outerRoot);
-  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.332';/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.282-R2544\.332-JEV-Brain/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.332'/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.333';/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.283-R2544\.333-JEV-Brain/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'mobile-status.js'), 'utf8'), /mobileFeatures='R2544\.333'/);
   for (const name of ['JEV-DEPLOY.ps1', 'JEV-TEST-DEPLOY.ps1']) {
     const repoCopy = fs.readFileSync(path.join(rootDir, 'jev-brain', name), 'utf8');
     const diskCopy = fs.readFileSync(path.join(outerRoot, name), 'utf8');
@@ -136,7 +136,7 @@ test('R2544.259 (3) version identity and root deploy script byte-parity', () => 
       assert.equal(repoCopy, diskCopy, name + ' root copy must stay byte-identical to source copy');
     } else {
       // Isolated development clones must not compare against the user's live root scripts.
-      assert.match(repoCopy, /R2544\.332/);
+      assert.match(repoCopy, /R2544\.333/);
     }
   }
 });

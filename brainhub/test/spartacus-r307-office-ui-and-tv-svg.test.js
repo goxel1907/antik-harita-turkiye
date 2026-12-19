@@ -83,7 +83,7 @@ function makeClusteredChartFixture() {
 }
 
 test('R2544.307 (1) renderTradingViewSvg draws crisp vector SVG with zero overlapping right-rail price callouts and enforces R236 liquidation guard', () => {
-  assert.equal(sp.SPARTACUS_VERSION, 'R2544.332-SPARTACUS');
+  assert.equal(sp.SPARTACUS_VERSION, 'R2544.333-SPARTACUS');
   const fixture = makeClusteredChartFixture();
   const svg = market.renderTradingViewSvg(fixture, 'annotated', { position: fixture.position });
   assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="1640" height="810"/);
@@ -116,7 +116,7 @@ test('R2544.307 (2) Office Dashboard Tek Çatı SPARTACUS cards: vector chart fo
 
   // 1. Server & Office Server vector SVG chart contract
   assert.match(srv, /renderTradingViewSvg/);
-  assert.match(offSrv, /OFFICE_VERSION = '2\.5\.282-R2544\.332-JEV-Brain'/);
+  assert.match(offSrv, /OFFICE_VERSION = '2\.5\.283-R2544\.333-JEV-Brain'/);
   assert.match(offSrv, /get\('format'\)\s*===\s*'svg'/);
 
   // 2. Full <script> syntax compilation check + Active vs unused card rules in office.html
@@ -232,6 +232,11 @@ test('R2544.307 (2) Office Dashboard Tek Çatı SPARTACUS cards: vector chart fo
 
   const decTr = sandbox.spExplainDecisionTr({ action: 'SKIP', detail: { evFail: true, evR: 0.01, minEv: 0.05 } });
   assert.match(decTr, /Matematiksel beklenti/);
+  const explain=sandbox.spExplainDecisionTr;
+  assert.match(explain({detail:{confFail:true,confidence:.04,minConfidence:.42}}),/%4, gereken en az %42/);
+  assert.match(explain({detail:{confFail:true,confidence:.04}}),/saklanmamış/);
+  assert.match(explain({reason:'SPARTACUS_TRIGGER_CHANGED',detail:{neden:'ISLEM_BAYAT',tradeAgeMs:11881}}),/11881 ms/);
+  assert.match(explain({reason:'SPARTACUS_ENTRY_SHIELD_BLOCKED',detail:{noseToOppositeWall:true,goxelConflict:true,gxAgainst:2}}),/duvar.*Goxel.*2/);
 
   const autoHtml = sandbox.spBuildAutopsyCardsHtml(sampleSp);
   assert.match(autoHtml, /sp-auto-card win/);

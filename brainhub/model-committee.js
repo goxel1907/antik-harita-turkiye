@@ -241,10 +241,19 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
     const h = health[m.id];
     return Boolean(h && (h.quickTimeouts || 0) >= 2 && Number.isFinite(h.lastQuickTimeoutAt) && clock() >= h.lastQuickTimeoutAt && clock() - h.lastQuickTimeoutAt < QUICK_TIMEOUT_COOL_MS);
   };
-  async function poll({ system, prompt, validate, parse, size:n = 99, filter = null, callTimeoutMs = null }) {
+  let recoveryAt=-Infinity;
+  async function poll({ system, prompt, validate, parse, size:n = 99, filter = null, callTimeoutMs = null, onProgress = null }) {
     const fastBounded = Number(callTimeoutMs) > 0;
     const shortFastPoll = fastBounded && Number(callTimeoutMs) <= 8000;
-    const eligible = healthy().filter(m => (!fastBounded || !benched(m)) && (!shortFastPoll || !quickCooling(m)) && paceOk(m) && (typeof filter !== 'function' || filter(m.id) === true));
+    const ready=healthy().filter(m=>(!fastBounded||!benched(m))&&paceOk(m)&&(typeof filter!=='function'||filter(m.id)===true));
+    const eligible=ready.filter(m=>!shortFastPoll||!quickCooling(m));
+    const progressive=typeof onProgress==='function'&&shortFastPoll;
+    // Only a soft timeout can be probed. Keep health, provider, pace and bench exclusions.
+    if(progressive&&!eligible.length&&ready.length&&clock()-recoveryAt>=60000){
+      const m=ready.slice().sort((a,b)=>health[a.id].lastQuickTimeoutAt-health[b.id].lastQuickTimeoutAt)[0];
+      if(clock()-health[m.id].lastQuickTimeoutAt>=60000){eligible.push(m);recoveryAt=clock();}
+    }
+    if(progressive&&!eligible.length)return {ok:false,reason:ready.length?'QUICK_COOLING':'NO_ELIGIBLE_MEMBER',votes:[],asked:0};
     let team;
     if (fastBounded) {
       const today = dayOf(clock());
@@ -280,6 +289,14 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
     const tmo = fastBounded ? Number(callTimeoutMs) : null;
     // R303: in fastBounded advisory polls, timeouts stay soft (QUICK_TIMEOUT) while 429/404/503 bench immediately; KEŞİF keeps noHealth=true.
     const tasks = team.map(m => ask(m, system, promptOf(m), validate, parse, tmo || Math.max(timeoutMs, Number(m?.timeoutMs) || 0), true, !fastBounded));
+    if(progressive){
+      const received=[];
+      for(const job of tasks)job.then(row=>{
+        if(!row.ok)return;
+        received.push(row);
+        try{onProgress({votes:received.slice(),asked:team.length})}catch{}
+      },()=>{});
+    }
     let r1;
     if (fastBounded && tasks.length >= 3) {
       const quorum = Math.min(3, Math.floor(tasks.length / 2) + 1);

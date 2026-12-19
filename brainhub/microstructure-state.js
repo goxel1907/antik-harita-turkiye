@@ -126,7 +126,7 @@ function pairedQuotes(t,spots,now,local){
   for(const [src,h] of [['BOOK_TICKER',t.bookHistory],['DEPTH20',t.depthBestHistory||[]]]){
     const endPoint=(back,points)=>{
       let pick=null;
-      for(const q of window(h,now-back,500).slice(0,1)){
+      for(const q of window(h,now-back,500).slice(0,back===0?1:undefined)){
         const recv=q.receivedAt??q.at, age=local-back-recv;
         if(!Number.isFinite(age)||age<0||age>500||Math.abs(age-(now-back-q.at))>300)continue;
         // A lagging spot feed must not look current by rewinding the perpetual.
@@ -148,8 +148,16 @@ function pairedQuotes(t,spots,now,local){
 }
 function measure(t,now,spots=[],deriv=null,local=now){
   const base={at:local,eventAt:now,canExecute:false,authority:'JEV',state:'STALE_OR_MISSING'};
-  const b=t?.book;
-  if(!ok(b)||Math.abs(now-local)>3000||(b.receivedAt!=null&&(b.receivedAt>local||local-b.receivedAt>1500))||b.at>now||now-b.at>1500||!Array.isArray(t.bookHistory)||!Array.isArray(t.trades))return base;
+  let b=t?.book,bookSource=b?.src==='DEPTH20'?'DEPTH20':'BOOK_TICKER';
+  // Only an expired/missing ticker may use a newer independent depth BBO.
+  // Never splice depth into the ticker history or give old trades a new time.
+  if(!b || (ok(b)&&b.at<=now&&!(b.receivedAt>local)&&(now-b.at>1500||local-b.receivedAt>1500))){
+    const d=t?.depthBestHistory?.at(-1),age=now-d?.at,lag=local-d?.receivedAt;
+    if(ok(d)&&Number.isFinite(d.ask)&&age>=0&&age<=500&&lag>=0&&lag<=500&&Math.abs(age-lag)<=300&&(!b||d.at>b.at)){
+      b=d;bookSource='DEPTH20';
+    }
+  }
+  if(!ok(b)||!Number.isFinite(b.ask)||Math.abs(now-local)>3000||(b.receivedAt!=null&&(b.receivedAt>local||local-b.receivedAt>1500))||b.at>now||now-b.at>1500||!Array.isArray(t.bookHistory)||!Array.isArray(t.trades))return base;
   const short=windowStats(t,now,1000),prior=windowStats(t,now-1000,1000);
   const trend=windowStats(t,now,3000);
   const pair=pairedQuotes(t,spots,now,local);
@@ -174,7 +182,7 @@ function measure(t,now,spots=[],deriv=null,local=now){
     return [ms,q?r(1e4*(px/mid(q)-1)):null];
   });
   const print=t.trades.findLast(x=>x.at<=now);
-  return {...base,state:'OBSERVED',bookAt:b.at,bid:b.bid,ask:b.ask,spot,
+  return {...base,state:'OBSERVED',bookSource,bookAt:b.at,bid:b.bid,ask:b.ask,spot,
     tradeAgeMs:print?now-print.at:null,tradeSource:print?.source??(print?'WS':null),
     tradeState:!print||now-print.at>5000?'NO_RECENT_PRINT':trend.n?'RECENT':'QUIET_3S',
     LONG:sideState(1,short,prior,trend,swept(1),spot),SHORT:sideState(-1,short,prior,trend,swept(-1),spot),
