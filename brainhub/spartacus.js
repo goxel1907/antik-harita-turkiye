@@ -24,7 +24,7 @@ const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL aj
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.337-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.338-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -7572,7 +7572,7 @@ function createSpartacus({
     let refreshCore=null;
     if(refresh){
       if(top3Arena&&arenaSignal?.triggered&&!isVerifiedFreshArenaTrigger(sym,arenaSignal,clock())){bump('postaTetikBayat');return false}
-      if(typeof warmSymbol==='function')try{warmSymbol(sym,{localL2:true,activeCandidate:true,top3Arena})}catch{}
+      if(typeof warmSymbol==='function')try{warmSymbol(sym,{localL2:true,activeCandidate:true,top3Arena,commanderReview:true})}catch{}
       const safe=(fn,...args)=>Promise.resolve().then(()=>fn?.(...args)).catch(()=>null);
       refreshCore=safe(commanderMarket,sym,{fresh:true});
       const [f,b,d]=await Promise.all([safe(fetchFrames,sym,{fresh:true}),safe(fetchBook,sym,{fresh:true}),safe(derivativesOf,sym)]);
@@ -7613,7 +7613,7 @@ function createSpartacus({
     const available = async (fn, ...args) => typeof fn === 'function'
       ? Promise.resolve().then(() => fn(...args)).catch(() => null)
       : null;
-    if (typeof warmSymbol === 'function') { try { warmSymbol(sym, { localL2: true, activeCandidate: true, top3Arena }); } catch {} }
+    if (typeof warmSymbol === 'function') { try { warmSymbol(sym, { localL2: true, activeCandidate: true, top3Arena, commanderReview:true }); } catch {} }
     if (typeof goxelCheck === 'function') telemetry.goxelChecks++;
     const shouldAskCommittee = Boolean(policy.committeeEnabled && typeof commanderMarket === 'function' && (!top3Arena || provisional.length > 0) && typeof committeeVote === 'function');
     const committeeStartAt = clock();
@@ -7632,8 +7632,11 @@ function createSpartacus({
           bump('kurul_'+(res?'VALID':absence));return res;
         }))
       : Promise.resolve(null);
+    const stages={};
+    const timed=async(key,p)=>{const at=clock();try{return await p}finally{stages[key]=Math.max(0,clock()-at)}};
     let [gx, context, research, symbolInfo] = await Promise.all([
-      available(goxelCheck, sym), refreshCore??available(commanderMarket, sym, {}), available(commanderResearch, sym), available(symInfo, sym)
+      timed('goxel',available(goxelCheck, sym)),timed('marketCore',refreshCore??available(commanderMarket, sym, {})),
+      timed('research',available(commanderResearch, sym)),timed('symbol',available(symInfo, sym))
     ]);
     // Rest of market acquisition overlaps voting. The 300 ms allowance starts at dispatch.
     if(expired()){bump('komutanMesgulDusen');bump('postaHazirlikGecikti');return false}
@@ -7656,7 +7659,7 @@ function createSpartacus({
       available(microstructureOf, sym, 'SHORT', deriv),
       available(liquidationsOf, sym, fallbackLiqPx),
       available(commanderTradeFlow, sym, clock()),
-      available(fetchFrames, sym, { fresh:true }),
+      timed('timingFrames',available(fetchFrames, sym, { fresh:true })),
       !finished&&!partial ? settleWithin(Promise.race([committeePromise,firstVote]),Math.max(0,KURUL_BEKLEME_MS-(clock()-committeeStartAt))) : null
     ]);
     let liveBook = liveBook0;
@@ -8015,7 +8018,7 @@ function createSpartacus({
       ? Promise.resolve().then(() => kronosAjan.tahmin({ sym, plans: Object.fromEntries(plans.filter(p => p && p.px > 0 && p.stopPx > 0).map(p => [p.side, { px: p.px, stopPx: p.stopPx }])) })).catch(() => null)
       : null;
     const evidencePackedAt = clock();
-    telemetry.lastReviewTimingMs={pre:committeeStartAt-reviewStartedAt,market:freshEvidenceStartedAt-committeeStartAt,
+    telemetry.lastReviewTimingMs={stages,pre:committeeStartAt-reviewStartedAt,market:freshEvidenceStartedAt-committeeStartAt,
       refresh:freshEvidenceReadyAt-freshEvidenceStartedAt,pack:sendAt-freshEvidenceReadyAt,total:sendAt-reviewStartedAt};
     bump('kurulGonderim_'+committeeStatus);
     const spotState=mmBefore?.spot;

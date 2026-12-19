@@ -131,7 +131,8 @@ function pairedQuotes(t,spots,now,local){
         if(!Number.isFinite(age)||age<0||age>500||Math.abs(age-(now-back-q.at))>300)continue;
         // A lagging spot feed must not look current by rewinding the perpetual.
         for(const s of points){
-          const skew=Math.abs(recv-s.at);
+          const skew=Math.max(Math.abs(recv-s.at),Math.abs(recv-(s.requestedAt??s.at)));
+          if(s.requestedAt!=null&&(!Number.isFinite(s.requestedAt)||s.requestedAt>s.at||local-back-s.requestedAt>750))continue;
           if(skew>maxSkew)continue;
           const cost=Math.max(age,local-back-s.at)+skew;
           if(!pick||cost<pick.cost)pick={q,s,skew,cost};
@@ -169,7 +170,7 @@ function measure(t,now,spots=[],deriv=null,local=now){
   if(pair.reason)spot.reason=pair.reason;
   else Object.assign(spot,{perpSource:pair.src,perpAgeMs:now-pair.a.q.at,
     perpSpanMs:pair.a.q.at-pair.b.q.at,spotSpanMs:a.at-z.at});
-  spot.source=a?.source??null;spot.updated=a&&z?a.seq!==z.seq:null;spot.skewMs=skew;spot.clock='PAIRED_RECEIPTS';spot.ageMs=a?local-a.at:null;spot.oiAt=oiAt??null;
+  spot.source=a?.source??null;spot.updated=a&&z?a.seq!==z.seq:null;spot.skewMs=skew;spot.clock='PAIRED_RECEIPTS';spot.ageMs=a?local-(a.requestedAt??a.at):null;spot.oiAt=oiAt??null;
   const hs=t.bookHistory.filter(q=>q.at>now-15000&&q.at<=now&&ok(q));
   const before=hs.filter(q=>q.at<=now-3000).map(mid),last=hs.filter(q=>q.at>now-3000).map(mid);
   const swept=d=>before.length>=5&&last.length>=3&&
@@ -205,7 +206,7 @@ function brief(p){
     agg50k3s:trend.agg50k3s??null,
     depthValid:short.depth,trades1s:short.n,usd1s:short.usd,askDepth:short.ask,bidDepth:short.bid};
 }
-function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spotCatalog,backupSocket,secondary=false,excluded}){
+function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spotCatalog,spotDepth,backupSocket,secondary=false,excluded}){
   const outcomes=[],spots=new Map(),watching=new Map(),last=new Map(),queue=[];
   let ws=null,nextTry=0,io=false,timer=null,stopped=false;
   let catalogue=null,expires=0,checkAt=0,lastMessage=0;
@@ -245,10 +246,48 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
         const t=states.get(sym), recent=(x,end=p?.eventAt??row.at)=>x?.filter(a=>end-a.at<=3500&&end>=a.at);
         row.raw={book:recent(t?.bookHistory),depth:recent(t?.nearDepth),trades:recent(t?.trades),
           depthBest:recent(t?.depthBestHistory),liquidations:recent(t?.liquidations),
-          spot:(p?.spot?.feed==='DEPTH5_BACKUP'?backup?.samples(sym):spots.get(sym))?.filter(x=>x.at<=(p?.at??row.at)&&(p?.at??row.at)-x.at<=3750)};
+          spot:(p?.spot?.feed==='REST_DEPTH5'?depthSeries.get(sym):p?.spot?.feed==='DEPTH5_BACKUP'?backup?.samples(sym):spots.get(sym))?.filter(x=>x.at<=(p?.at??row.at)&&(p?.at??row.at)-x.at<=3750)};
       }
       queue.push(JSON.stringify(row)+'\n');drain();
     }catch{metrics.errors++;}
+  }
+  // R338. Independent reference series. No mixing WebSocket and HTTP samples.
+  const depthSeries=new Map();
+  let focusKey='',focusEnd=0,priorityUntil=0,epoch=0,busy=false,nextDepth=0;
+  function eligibleDepth(sym){
+    return !stopped&&watching.has(sym)&&!knownOff(sym)&&(!spotCatalog||catalogue&&clock()<expires);
+  }
+  function focus(sym,review=false){
+    if(!spotDepth||!watching.has(sym)||knownOff(sym))return;
+    const now=clock();
+    if(!review&&focusKey!==sym&&now<priorityUntil)return;
+    if(review)priorityUntil=now+11000;
+    focusKey=sym;focusEnd=now+11000;sampleDepth();
+  }
+  async function sampleDepth(){
+    const sym=focusKey,started=clock(),generation=epoch;
+    if(!sym||started>=focusEnd||busy||started<nextDepth||!eligibleDepth(sym))return;
+    const recent=rows=>rows?.at(-1)?.at>=started-250&&rows.some(x=>x.at<=started-3000&&x.at>=started-3300);
+    if(recent(spots.get(sym))||recent(backup?.samples(sym)))return;
+    busy=true;nextDepth=started+500;
+    try{
+      const {data:x,requestedAt}=await spotDepth(sym);
+      const at=clock(),seq=Number(x?.lastUpdateId),bid=Number(x?.bids?.[0]?.[0]),ask=Number(x?.asks?.[0]?.[0]);
+      const rows=depthSeries.get(sym)||[],prev=rows.at(-1);
+      if(generation!==epoch||!eligibleDepth(sym)||!Number.isFinite(requestedAt)||requestedAt<started||
+         at<requestedAt||at-requestedAt>500||[x?.symbol,x?.s].some(k=>k!=null&&k!==sym)||
+         !Number.isSafeInteger(seq)||seq<=0||!(bid>0&&ask>bid&&Number.isFinite(ask))||
+         !(Number(x.bids[0][1])>0&&Number(x.asks[0][1])>0)||
+         prev&&(requestedAt<prev.at||seq<prev.seq||seq===prev.seq&&(bid!==prev.bid||ask!==prev.ask))){
+        metrics.restRejected=(metrics.restRejected||0)+1;return;
+      }
+      rows.push({at,requestedAt,bid,ask,seq,source:'REST_DEPTH5'});
+      if(rows.length>12)rows.shift();depthSeries.set(sym,rows);
+      metrics.restAccepted=(metrics.restAccepted||0)+1;
+    }catch(e){
+      metrics.restErrors=(metrics.restErrors||0)+1;
+      nextDepth=clock()+([418,429].includes(e?.status)?60000:2500);
+    }finally{busy=false}
   }
   function read(sym,now=clock(),deriv=null){
     const ref=alignedNow(now);
@@ -257,6 +296,12 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
       const candidate=measure(states.get(sym),ref,backup.samples(sym),deriv,now);
       if(candidate.spot?.state==='ALIGNED'){
         p=candidate;p.spot.feed='DEPTH5_BACKUP';metrics.backupAligned=(metrics.backupAligned||0)+1;
+      }
+    }
+    if(depthSeries.has(sym)&&eligibleDepth(sym)&&p.spot&&p.spot.state!=='ALIGNED'){
+      const candidate=measure(states.get(sym),ref,depthSeries.get(sym),deriv,now);
+      if(candidate.spot?.state==='ALIGNED'){
+        p=candidate;p.spot.feed='REST_DEPTH5';metrics.restAligned=(metrics.restAligned||0)+1;
       }
     }
     if(knownOff(sym)&&p.spot)p.spot.reason=catalogue.has(sym)?'SPOT_NOT_TRADING':'NO_SPOT_PAIR';
@@ -279,7 +324,14 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
     if(stopped||!Socket||!watching.size)return;
     const now=clock();
     if(ws?.pending&&now-ws.pending.at>6000){
-      metrics.spotAckTimeouts++;resetSpot(ws,'ACK_TIMEOUT');
+      metrics.spotAckTimeouts++;
+      const p=ws.pending;
+      if(ws.active.size&&!p.retried&&ws.readyState===1){
+        p.at=now;p.id=++commandId;p.retried=true;
+        try{ws.send(JSON.stringify({method:p.method,params:p.params,id:p.id}));
+          metrics.spotAckRetries=(metrics.spotAckRetries||0)+1;return}catch{}
+      }
+      resetSpot(ws,'ACK_TIMEOUT');
     }
     if(ws&&now-lastMessage>20000)resetSpot(ws,'NO_VALID_QUOTES');
     if(!ws){
@@ -344,8 +396,9 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
     const method=remove.length?'UNSUBSCRIBE':'SUBSCRIBE',id=++commandId;
     if(keys===repair)metrics.spotRepairs+=keys.length;
     try{
-      ws.pending={id,method,keys,at:now};
-      ws.send(JSON.stringify({method,params:keys.flatMap(k=>secondary?[k.toLowerCase()+'@depth5@100ms']:[k.toLowerCase()+'@bookTicker',k.toLowerCase()+'@depth5@100ms']),id}));
+      const params=keys.flatMap(k=>secondary?[k.toLowerCase()+'@depth5@100ms']:[k.toLowerCase()+'@bookTicker',k.toLowerCase()+'@depth5@100ms']);
+      ws.pending={id,method,keys,params,at:now};
+      ws.send(JSON.stringify({method,params,id}));
     }catch{metrics.errors++;resetSpot(ws,'SEND_ERROR')}
   }
   function readyCount(now){
@@ -358,6 +411,7 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
   }
   let syncAt=0;
   function step(){
+    if(focusKey)sampleDepth();
     const now=clock();
     for(let i=outcomes.length-1;i>=0;i--){
       const x=outcomes[i];
@@ -369,7 +423,7 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
       outcomes.splice(i,1);
     }
     for(const [sym,until] of watching){
-      if(now>until){watching.delete(sym);spots.delete(sym);last.delete(sym);continue;}
+      if(now>until){depthSeries.delete(sym);watching.delete(sym);spots.delete(sym);last.delete(sym);continue;}
       const t=states.get(sym);
       if(!t?.book)continue;
       const p=read(sym,now), old=last.get(sym);
@@ -396,12 +450,12 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
     }
   }
   function stop(){
-    stopped=true;backup?.stop();clearInterval(timer);timer=null;
+    stopped=true;epoch++;priorityUntil=0;focusKey='';depthSeries.clear();backup?.stop();clearInterval(timer);timer=null;
     for(const x of outcomes)record('OUTCOME',x.sym,null,{...x,moveBps:null,reason:'STOPPED'});
     outcomes.length=0;
     try{ws?.close();}catch{}ws=null;spots.clear();watching.clear();last.clear();drain();
   }
-  return {read,record,watch,stop,pollSpot,...(secondary?{samples:sym=>spots.get(sym)||[],syncWatch(keys){
+  return {read,record,watch,stop,pollSpot,focus,...(secondary?{samples:sym=>spots.get(sym)||[],syncWatch(keys){
       for(const k of watching.keys())if(!keys.includes(k)){watching.delete(k);spots.delete(k)}
       watch(keys);
     }}:{}),status:()=>({...metrics,readySpot:readyCount(clock()),backupAccepted:backup?.status().spotAccepted??0,

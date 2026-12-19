@@ -961,9 +961,17 @@ async function getJson(base, endpoint, timeout = 10000, { withDispatchTime = fal
   finally{if(key&&publicGetInFlight.get(key)===task)publicGetInFlight.delete(key);}
 }
 
+function spotDepth(sym){
+  if(!/^[A-Z0-9]{2,26}USDT$/.test(sym))throw Error('BAD_SPOT_SYMBOL');
+  return getJson(SPOT,'/api/v3/depth?symbol='+sym+'&limit=5',650,{withDispatchTime:true,bypassCoalesce:true});
+}
+function preloadCvd(options,seed,symbol,at,fill=restCvd120){
+  if(!options?.commander||!seed||seed.cvdComplete===true)return null;
+  return fill(symbol,at).then(value=>({value}),error=>({error}));
+}
 async function restCvd120(symbol, now = Date.now()) {
   const cached=restCvdCache.get(symbol);
-  if(cached&&now-cached.at<30000)return cached.result;
+  if(cached&&now>=cached.at&&now-cached.at<30000)return cached.result;
   const start = now - 120000;
   let from = start, trades = 0, quote = 0, lastAt = null, pages = 0, complete = true;
   while (pages < 3) {
@@ -977,7 +985,7 @@ async function restCvd120(symbol, now = Date.now()) {
   }
   const coverageMs = complete ? 120000 : Math.max(0, (lastAt || start) - start);
   const result={ cvdQuote:Math.round(quote * 100) / 100, trades, coverageMs, complete, lastTradeAt:lastAt };
-  restCvdCache.set(symbol,{at:Date.now(),result});
+  if(!(restCvdCache.get(symbol)?.at>now))restCvdCache.set(symbol,{at:now,result});
   if(restCvdCache.size>200){for(const k of [...restCvdCache.keys()].slice(0,40))restCvdCache.delete(k);}
   return result;
 }
@@ -1220,7 +1228,7 @@ async function frameSet(symbol, base = FUTURES, path = '/fapi/v1/klines', option
       catch (e) { errors[frame] = String(e.message || e); }
     }
   }
-  await Promise.all(Array.from({ length: 4 }, worker));
+  await Promise.all(Array.from({ length: options.commander===true?NATIVE_FRAMES.length:4 }, worker));
   const snapshotNow=Date.now();
   // A request sampled before rollover may finish afterward while still carrying a partial last candle.
   const frames=analyzeFrames(result,snapshotNow,requestedAtByFrame);
@@ -1284,9 +1292,10 @@ async function symbolContext(symbol, options = {}) {
   marketStream.ensureLocalL2(symbol);
   const seedNow=Date.now();
   const streamSeed=marketStream.snapshot(symbol,seedNow);
+  const earlyCvd=preloadCvd(options,streamSeed,symbol,seedNow);
   const streamDepthFresh=streamSeed?.available===true&&streamSeed?.depth20Imbalance!==null&&streamSeed?.depthSoftContext;
   const [frames, depthResult, derivativesResult] = await Promise.allSettled([
-    options?.frameSnapshot ? Promise.resolve(options.frameSnapshot) : frameSet(symbol, FUTURES, '/fapi/v1/klines', { forceFresh: options?.forceFreshFrames === true }),
+    options?.frameSnapshot ? Promise.resolve(options.frameSnapshot) : frameSet(symbol, FUTURES, '/fapi/v1/klines', { forceFresh: options?.forceFreshFrames === true, commander:options?.commander===true }),
     streamDepthFresh ? Promise.resolve(null) : getJson(FUTURES, `/fapi/v1/depth?symbol=${symbol}&limit=20`, 9000),
     derivativesContext(symbol)
   ]);
@@ -1308,7 +1317,9 @@ async function symbolContext(symbol, options = {}) {
   // fallback and is cached for 30s; once WS coverage is complete, zero REST aggTrades is needed.
   if (streaming && streaming.cvdComplete !== true) {
     try {
-      const bf = await restCvd120(symbol, now);
+      const early=earlyCvd?await earlyCvd:null;
+      if(early?.error)throw early.error;
+      const bf=(early&&cachedRestCvd120(symbol,Date.now(),29999))||await restCvd120(symbol, Date.now());
       if (bf) {
         restCvdBackfill=bf;
         streaming.cvdQuote120s = bf.cvdQuote; streaming.cvdTrades120s = bf.trades;
@@ -2666,4 +2677,4 @@ async function globalContext() {
   globalCache = { at: now, result };
   return result;
 }
-module.exports = { compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, cachedRestDepth, cachedRestCvd120, ensureRestL2Depth, cachedRestL2Depth, commanderTradeFlow, globalCacheValid, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, renderTradingViewSvg, buildPositionChartModel, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };
+module.exports = { preloadCvd,spotDepth,compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, cachedRestDepth, cachedRestCvd120, ensureRestL2Depth, cachedRestL2Depth, commanderTradeFlow, globalCacheValid, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, renderTradingViewSvg, buildPositionChartModel, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };
