@@ -251,8 +251,10 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
     const progressive=typeof onProgress==='function'&&shortFastPoll;
     // Only a soft timeout can be probed. Keep health, provider, pace and bench exclusions.
     const recoveryMs=fastReview&&progressive?30000:60000;
-    if(progressive&&!eligible.length&&ready.length&&clock()-recoveryAt>=(fastReview?5000:recoveryMs)){
-      const m=ready.slice().sort((a,b)=>health[a.id].lastQuickTimeoutAt-health[b.id].lastQuickTimeoutAt)[0];
+    // Allow one recovery in a vacant seat. Never displace a ready voter or skip its cooldown.
+    const vacant=fastReview&&eligible.length===1&&Number(n)>1;
+    if(progressive&&(!eligible.length||vacant)&&ready.length>eligible.length&&clock()-recoveryAt>=(fastReview?5000:recoveryMs)){
+      const m=ready.filter(x=>!eligible.includes(x)).sort((a,b)=>health[a.id].lastQuickTimeoutAt-health[b.id].lastQuickTimeoutAt)[0];
       if(clock()-health[m.id].lastQuickTimeoutAt>=recoveryMs){eligible.push(m);recoveryAt=clock();}
     }
     if(progressive&&!eligible.length)return {ok:false,reason:ready.length?'QUICK_COOLING':'NO_ELIGIBLE_MEMBER',votes:[],asked:0};

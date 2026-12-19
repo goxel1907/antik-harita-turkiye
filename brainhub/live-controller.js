@@ -5,7 +5,7 @@ const { enrichCloses } = require('./office-performance');
 const fs = require('node:fs');
 const { performanceReport, laneOf, sameEntry, reconcileCloses } = require('./office-performance');
 const { sameExecutionClose } = require('./close-idempotency');
-const { marketStream } = require('./market');
+const { marketStream,reviewFrame } = require('./market');
 const { capacity } = require('./capacity-accounting');
 const path = require('node:path');
 const {createAnlikExecutor,buildAnlikLesson}=require('./anlik-yurutucu'); // R2544.202 ANLIK yürütücü (TEST kâğıt / CANLI Binance, anahtarlar kullanıcıda)
@@ -7246,9 +7246,13 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
       if((u.cfTries||0)>=5)u.cf={failed:true,at:now};}
     if(did)saveTop3State();return did;}
   // the screens Goxel reads for one coin now (takers, book, open interest + the 5m..1d chart reading)
-  async function gxScreens(sym,now){const g=async(p,params)=>{try{return await transport._fetchJson('GET',p,{params});}catch{return null;}};
+  async function gxScreens(sym,now,batch=null){const g=async(p,params)=>{try{return await transport._fetchJson('GET',p,{params,...(batch?{publicPriority:'REVIEW'}:{})});}catch{return null;}};
     const flowJob= Promise.all([g('/futures/data/takerlongshortRatio',{symbol:sym,period:'5m',limit:'2'}),g('/futures/data/openInterestHist',{symbol:sym,period:'5m',limit:'4'}),g('/fapi/v1/depth',{symbol:sym,limit:'500'}),g('/fapi/v1/premiumIndex',{symbol:sym})]);
-    const end=now-1,kl=async(i,n)=>{const z=await g('/fapi/v1/klines',{symbol:sym,interval:i,endTime:String(end),limit:String(n)});return Array.isArray(z)?z:[];};
+    const end=now-1,kl=async(i,n)=>{
+      if(batch?.reads&&batch.at===now){
+        try{return (await reviewFrame(sym,i,n,batch)).data}catch{/* independent request still respects the original cutoff */}
+      }
+      const z=await g('/fapi/v1/klines',{symbol:sym,interval:i,endTime:String(end),limit:String(n)});return Array.isArray(z)?z:[];};
     // R337: two bounded waves; no speculative orders, no reuse across an hourly close.
     const hc=gxHtf.get(sym);
     let htf=hc&&now>=hc.at&&now-hc.at<15*60000&&Math.floor(now/3600000)===Math.floor(hc.at/3600000)?hc.k:null;
@@ -8091,7 +8095,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
       topUp:m=>testTopUp(m,'SPARTACUS'),
       balance:()=>{const v=accountSummaryCache.value;return v&&v.ok?{ok:true,kip:testModeNow()?'TEST':'LIVE',available:finite(v.availableBalance),wallet:finite(v.walletBalance),yasSn:Math.round((clock()-accountSummaryCache.at)/1000)}:{ok:false,kip:testModeNow()?'TEST':'LIVE',reason:String((v?.reasons||[])[0]||'HENUZ_OKUNMADI').slice(0,60)};},
       symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(anlikExec&&anlikExec.hasOpen(s))||(sepetExec&&sepetExec.hasOpen(s))||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));},
-      goxelCheck:async sym=>{if(!/^[A-Z0-9]{1,28}USDT$/.test(String(sym||'')))return null;const {sc,pk}=await gxScreens(sym,clock());return {L:KESIF.goxelEntry('LONG',sc,pk),S:KESIF.goxelEntry('SHORT',sc,pk)};},
+      goxelCheck:async(sym,batch)=>{if(!/^[A-Z0-9]{1,28}USDT$/.test(String(sym||'')))return null;const {sc,pk}=await gxScreens(sym,batch?.at??clock(),batch);return {L:KESIF.goxelEntry('LONG',sc,pk),S:KESIF.goxelEntry('SHORT',sc,pk)};},
       journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},recordLearning:(k,s,p)=>{try{store.recordLearning?.(k,s,p);}catch{}},clock}),
     _testKesifTick:()=>kesifTick(), _testKesifState:()=>kesifState, _testTop3Settle:()=>top3Settle(), _testUserCloseTick:n=>userCloseTick(n), _testGoxelLive:()=>goxelLiveTick(), _testDeskLooks:()=>deskLooks,
     _testTop3State:()=>top3State, _testDeskTick:()=>positionDeskTick(), _testDeskGuard:o=>Object.assign(DESK_GUARD,o||{}), _testTop3Ranks:()=>top3Ranks, _testTop3Cooldown:(s,side)=>top3Cooldown(s,side,top3Lib.readTop3Config(root)), testModeActive:testModeNow, _testPaper:()=>paper, _testBurstLossPause:()=>{burstLossCache={at:0,value:null};return burstLossPause();}, _testBurstCloseRecord:burstCloseRecord, _testQueueBurstClose:queueBurstClose, _testBurstClosePending:()=>burstClosePending.map(x=>({...x})), _testRestoreBurstCloses:restoreBurstClosesFromJournal, _testLossStreakPause:lossStreakPause, _testNoteClosedForStreak:noteClosedForStreak, _testReentryBlock:reentryBlock, status, accountSummary, binanceRecoveryProbe, liveReadiness, arm, disarm, execute, executeLeader, configureLeaderAuto, leaderAutoStatus, leaderAutoTick, planWorkerTick, activePositionReviewTick, hasPendingUrgentReview, positionManagerStatus, runnerTick, runnerStatus:runnerSummary, guardStatus:guardSummary, _testRegisterRunner:registerRunner, scalpFastLaneTick, fastLaneStatus:fastLaneSummary, burstArmTick, burstScalpTick, burstStatus, positionLedgerTick, positionsStatus, backfillClosedOutcomes, positionRestStatus, _testState:()=>({leaderAnalysisState,runnerState,burst:burstStatus()}), readPolicy:() => publicPolicy(readPolicy(root)),

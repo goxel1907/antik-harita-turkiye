@@ -525,7 +525,7 @@ class BinanceLiveTransport {
     return this._fetchJsonReal(method, endpoint, opts);
   }
 
-  async _fetchJsonReal(method, path, { params = {}, credentials = null, signed = false, rateLimitKind = null, validateSizing = null } = {}) {
+  async _fetchJsonReal(method, path, { params = {}, credentials = null, signed = false, rateLimitKind = null, validateSizing = null, publicPriority = null } = {}) {
     const apiKey = text(credentials?.apiKey);
     const apiSecret = text(credentials?.apiSecret);
     if (signed && (!apiKey || !apiSecret)) throw new TransportError('BINANCE_CREDENTIALS_REQUIRED', { endpoint:path, requestSent:false });
@@ -560,7 +560,7 @@ class BinanceLiveTransport {
       let response, permit = null;
       try {
         const kind=rateLimitKind || (signed ? (method==='GET'?'LIVE_READ':'LIVE_WRITE') : 'PUBLIC');
-        try{permit=await binanceRate.acquire({path:path+(query?`?${query}`:''),kind,maxWaitMs:Math.min(5000,Math.max(1000,this.timeoutMs-250))});}
+        try{permit=await binanceRate.acquire({path:path+(query?`?${query}`:''),kind,priority:publicPriority,maxWaitMs:Math.min(5000,Math.max(1000,this.timeoutMs-250))});}
         catch(e){throw new TransportError(e?.code||'BINANCE_RATE_LIMIT_GUARD',{endpoint:path,requestSent:false,body:{cooldownUntil:e?.cooldownUntil||null,reason:e?.reason||null}});}
         // The permit may have awaited. Validate at the actual dispatch boundary.
         if(typeof validateSizing==='function'){

@@ -24,7 +24,7 @@ const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL aj
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.338-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.339-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -7632,10 +7632,12 @@ function createSpartacus({
           bump('kurul_'+(res?'VALID':absence));return res;
         }))
       : Promise.resolve(null);
+    // A single review owns this frame set. A forced refresh cannot reuse it.
+    const batch={at:clock(),reads:refreshCore?null:new Map()};
     const stages={};
     const timed=async(key,p)=>{const at=clock();try{return await p}finally{stages[key]=Math.max(0,clock()-at)}};
     let [gx, context, research, symbolInfo] = await Promise.all([
-      timed('goxel',available(goxelCheck, sym)),timed('marketCore',refreshCore??available(commanderMarket, sym, {})),
+      timed('goxel',available(goxelCheck, sym,batch)),timed('marketCore',refreshCore??available(commanderMarket, sym, {batch})),
       timed('research',available(commanderResearch, sym)),timed('symbol',available(symInfo, sym))
     ]);
     // Rest of market acquisition overlaps voting. The 300 ms allowance starts at dispatch.

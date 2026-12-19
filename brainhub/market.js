@@ -935,7 +935,7 @@ function positionLiquidations(symbol,ref,{start=true}={}){
     bybit:bybitLiquidations.snapshot(symbol),model:cached?{...cached.modeledLiquidation,asOf:cached.asOf}:{} });
 }
 
-async function getJson(base, endpoint, timeout = 10000, { withDispatchTime = false, bypassCoalesce = false } = {}) {
+async function getJson(base, endpoint, timeout = 10000, { withDispatchTime = false, bypassCoalesce = false, priority = null } = {}) {
   const isBinance=/\.binance\.com$/i.test(new URL(base).hostname);
   const key=isBinance&&!bypassCoalesce?`${base}${endpoint}`:null;
   if(key&&publicGetInFlight.has(key)){
@@ -943,7 +943,7 @@ async function getJson(base, endpoint, timeout = 10000, { withDispatchTime = fal
     return withDispatchTime?result:result.data;
   }
   const task=(async()=>{
-    const permit=isBinance ? await binanceRate.acquire({path:endpoint,kind:'PUBLIC',maxWaitMs:Math.min(5000,Math.max(1000,timeout-250))}) : null;
+    const permit=isBinance ? await binanceRate.acquire({path:endpoint,kind:'PUBLIC',priority,maxWaitMs:Math.min(5000,Math.max(1000,timeout-250))}) : null;
     try {
       const requestedAt = Date.now();
       const res = await fetch(base + endpoint, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(timeout) });
@@ -961,21 +961,49 @@ async function getJson(base, endpoint, timeout = 10000, { withDispatchTime = fal
   finally{if(key&&publicGetInFlight.get(key)===task)publicGetInFlight.delete(key);}
 }
 
+// One bounded candle request per symbol and interval within a single commander review.
+async function reviewFrame(symbol,tf,n,batch,read=getJson){
+  if(!validSymbol(symbol)||!['5m','15m','1h','4h','1d'].includes(tf)||!(batch?.reads instanceof Map)
+    ||!Number.isSafeInteger(batch.at)||batch.at<=1||![72,80,180].includes(n)||(n===180&&tf!=='15m'))throw Error('INVALID_REVIEW_FRAME');
+  const cutoff=batch.at-1,key=symbol+':'+tf+':'+cutoff,limit=tf==='15m'?180:80;
+  let task=batch.reads.get(key);
+  if(!task){
+    task=read(FUTURES,'/fapi/v1/klines?symbol='+symbol+'&interval='+tf+'&limit='+limit+'&endTime='+cutoff,
+      12000,{withDispatchTime:true,bypassCoalesce:true,priority:'REVIEW'});
+    batch.reads.set(key,task);
+  }
+  try{
+    const {data,requestedAt}=await task;
+    if(!Array.isArray(data)||!data.length||!Number.isFinite(requestedAt))throw Error('MISSING_REVIEW_FRAME');
+    return {data:data.slice(-n),requestedAt:Math.min(requestedAt,cutoff)};
+  }catch(e){if(batch.reads.get(key)===task)batch.reads.delete(key);throw e}
+}
+async function reviewSettled(rows,width,read){
+  let i=0;const out=new Array(rows.length);
+  await Promise.all(Array.from({length:Math.min(rows.length,width)},async()=>{
+    while(i<rows.length){
+      const j=i++;
+      try{out[j]={status:'fulfilled',value:await read(rows[j])}}
+      catch(reason){out[j]={status:'rejected',reason}}
+    }
+  }));
+  return out;
+}
 function spotDepth(sym){
   if(!/^[A-Z0-9]{2,26}USDT$/.test(sym))throw Error('BAD_SPOT_SYMBOL');
-  return getJson(SPOT,'/api/v3/depth?symbol='+sym+'&limit=5',650,{withDispatchTime:true,bypassCoalesce:true});
+  return getJson(SPOT,'/api/v3/depth?symbol='+sym+'&limit=5',650,{withDispatchTime:true,bypassCoalesce:true,priority:'SPOT'});
 }
 function preloadCvd(options,seed,symbol,at,fill=restCvd120){
   if(!options?.commander||!seed||seed.cvdComplete===true)return null;
-  return fill(symbol,at).then(value=>({value}),error=>({error}));
+  return fill(symbol,at,true).then(value=>({value}),error=>({error}));
 }
-async function restCvd120(symbol, now = Date.now()) {
+async function restCvd120(symbol, now = Date.now(), review=false) {
   const cached=restCvdCache.get(symbol);
   if(cached&&now>=cached.at&&now-cached.at<30000)return cached.result;
   const start = now - 120000;
   let from = start, trades = 0, quote = 0, lastAt = null, pages = 0, complete = true;
   while (pages < 3) {
-    const rows = await getJson(FUTURES, `/fapi/v1/aggTrades?symbol=${symbol}&startTime=${from}&endTime=${now}&limit=1000`, 7000);
+    const rows = await getJson(FUTURES, `/fapi/v1/aggTrades?symbol=${symbol}&startTime=${from}&endTime=${now}&limit=1000`, 7000,{priority:review?'REVIEW':null});
     pages++;
     if (!Array.isArray(rows) || !rows.length) break;
     for (const t of rows) { const p = Number(t.p), q = Number(t.q); if (!Number.isFinite(p) || !Number.isFinite(q)) continue; quote += (t.m ? -1 : 1) * p * q; trades++; lastAt = Number(t.T) || lastAt; }
@@ -999,12 +1027,12 @@ function cachedRestCvd120(symbol, now = Date.now(), maxAgeMs = 30000) {
   if (!hit?.result || !Number.isFinite(hit.at) || now < hit.at || now - hit.at > maxAgeMs) return null;
   return hit.result;
 }
-async function ensureRestL2Depth(symbol, now = Date.now()) {
+async function ensureRestL2Depth(symbol, now = Date.now(),review=false) {
   const s = String(symbol || '').toUpperCase();
   if (!validSymbol(s)) return null;
   const cached = l2DepthCache.get(s);
   if (cached?.result && Number.isFinite(cached.at) && now >= cached.at && now - cached.at < 30000) return cached.result;
-  const book = await getJson(FUTURES, `/fapi/v1/depth?symbol=${s}&limit=500`, 7000);
+  const book = await getJson(FUTURES, `/fapi/v1/depth?symbol=${s}&limit=500`, 7000,{priority:review?'REVIEW':null});
   const parse = rows => (Array.isArray(rows) ? rows : []).map(x => [finite(x?.[0]), finite(x?.[1])]).filter(x => x[0] > 0 && x[1] > 0);
   const bids = parse(book?.bids), asks = parse(book?.asks);
   if (!bids.length || !asks.length) return null;
@@ -1145,7 +1173,7 @@ function modeledLiquidationDensityFromOi(rows, markPrice){
 }
 
 const oiModelHistCache=new Map();
-async function derivativesContext(symbol) {
+async function derivativesContext(symbol,review=false) {
   if(!validSymbol(symbol))throw new Error('invalid USDT perpetual symbol');
   const now=Date.now();
   const cached=derivativesCache.get(symbol);
@@ -1163,7 +1191,7 @@ async function derivativesContext(symbol) {
     ['/futures/data/topLongShortAccountRatio?symbol='+symbol+'&period=5m&limit=3','topAccount'],
     ['/futures/data/globalLongShortAccountRatio?symbol='+symbol+'&period=5m&limit=3','globalAccount']
   ];
-  const settled=await Promise.allSettled(endpoints.map(([url])=>getJson(FUTURES,url,3500)));
+  const settled=await reviewSettled(endpoints,review?3:2,([url])=>getJson(FUTURES,url,3500,{priority:review?'REVIEW':null}));
   const by={...(reuseModelHist?{openInterestModelHist:cachedModelHist.rows}:{})};
   settled.forEach((r,i)=>{by[endpoints[i][1]]=r.status==='fulfilled'?r.value:null;});
   if(!reuseModelHist&&Array.isArray(by.openInterestModelHist)&&by.openInterestModelHist.length){
@@ -1214,21 +1242,27 @@ async function frameSet(symbol, base = FUTURES, path = '/fapi/v1/klines', option
   const forceFresh = options?.forceFresh === true;
   const cacheKey = `${base}:${symbol}`;
   const cached = frameCache.get(cacheKey);
-  if (!forceFresh && cached && Date.now() - cached.at < 30000 && ['5m','15m'].every(tf=>cached.result?.frames?.[tf]?.asOf===Math.floor(Date.now()/({ '5m':300000,'15m':900000 }[tf]))*({ '5m':300000,'15m':900000 }[tf])-1)) return cached.result;
+  const readAt=Date.now(), required=options.commander?[1,3,5,15]:[5,15];
+  if (!forceFresh && cached && readAt>=cached.at && readAt-cached.at<30000 &&
+    required.every(n=>cached.result?.frames?.[n+'m']?.asOf===Math.floor(readAt/(60000*n))*(60000*n)-1)) return cached.result;
   const result = {}, errors = {}, requestedAtByFrame = {};
   let next = 0;
   async function worker() {
     while (next < NATIVE_FRAMES.length) {
       const frame = NATIVE_FRAMES[next++];
       try {
-        const {data,requestedAt}=await getJson(base,`${path}?symbol=${symbol}&interval=${frame}&limit=${frame==='15m'?180:72}`,12000,{withDispatchTime:true,bypassCoalesce:forceFresh});
+        const shared=options.commander&&!forceFresh&&options.batch?.reads&&base===FUTURES&&['5m','15m','1h','4h','1d'].includes(frame);
+        const {data,requestedAt}=shared
+          ?await reviewFrame(symbol,frame,frame==='15m'?180:72,options.batch)
+          :await getJson(base,`${path}?symbol=${symbol}&interval=${frame}&limit=${frame==='15m'?180:72}`,12000,
+            {withDispatchTime:true,bypassCoalesce:forceFresh,priority:options.commander?'REVIEW':null});
         result[frame]=data;
         requestedAtByFrame[frame]=requestedAt;
       }
       catch (e) { errors[frame] = String(e.message || e); }
     }
   }
-  await Promise.all(Array.from({ length: options.commander===true?NATIVE_FRAMES.length:4 }, worker));
+  await Promise.all(Array.from({ length: options.commander===true?4:3 }, worker));
   const snapshotNow=Date.now();
   // A request sampled before rollover may finish afterward while still carrying a partial last candle.
   const frames=analyzeFrames(result,snapshotNow,requestedAtByFrame);
@@ -1295,9 +1329,9 @@ async function symbolContext(symbol, options = {}) {
   const earlyCvd=preloadCvd(options,streamSeed,symbol,seedNow);
   const streamDepthFresh=streamSeed?.available===true&&streamSeed?.depth20Imbalance!==null&&streamSeed?.depthSoftContext;
   const [frames, depthResult, derivativesResult] = await Promise.allSettled([
-    options?.frameSnapshot ? Promise.resolve(options.frameSnapshot) : frameSet(symbol, FUTURES, '/fapi/v1/klines', { forceFresh: options?.forceFreshFrames === true, commander:options?.commander===true }),
-    streamDepthFresh ? Promise.resolve(null) : getJson(FUTURES, `/fapi/v1/depth?symbol=${symbol}&limit=20`, 9000),
-    derivativesContext(symbol)
+    options?.frameSnapshot ? Promise.resolve(options.frameSnapshot) : frameSet(symbol, FUTURES, '/fapi/v1/klines', { forceFresh: options?.forceFreshFrames === true, commander:options?.commander===true, batch:options?.batch }),
+    streamDepthFresh ? Promise.resolve(null) : getJson(FUTURES, `/fapi/v1/depth?symbol=${symbol}&limit=20`, 9000,{priority:options.commander?'REVIEW':null}),
+    derivativesContext(symbol,options.commander===true)
   ]);
   if (frames.status !== 'fulfilled') throw frames.reason;
   const now = Date.now();
@@ -1319,7 +1353,7 @@ async function symbolContext(symbol, options = {}) {
     try {
       const early=earlyCvd?await earlyCvd:null;
       if(early?.error)throw early.error;
-      const bf=(early&&cachedRestCvd120(symbol,Date.now(),29999))||await restCvd120(symbol, Date.now());
+      const bf=(early&&cachedRestCvd120(symbol,Date.now(),29999))||await restCvd120(symbol, Date.now(),options.commander===true);
       if (bf) {
         restCvdBackfill=bf;
         streaming.cvdQuote120s = bf.cvdQuote; streaming.cvdTrades120s = bf.trades;
@@ -2677,4 +2711,4 @@ async function globalContext() {
   globalCache = { at: now, result };
   return result;
 }
-module.exports = { preloadCvd,spotDepth,compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, cachedRestDepth, cachedRestCvd120, ensureRestL2Depth, cachedRestL2Depth, commanderTradeFlow, globalCacheValid, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, renderTradingViewSvg, buildPositionChartModel, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };
+module.exports = { reviewFrame,reviewSettled,preloadCvd,spotDepth,compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, cachedRestDepth, cachedRestCvd120, ensureRestL2Depth, cachedRestL2Depth, commanderTradeFlow, globalCacheValid, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, renderTradingViewSvg, buildPositionChartModel, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };

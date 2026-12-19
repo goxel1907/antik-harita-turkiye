@@ -153,22 +153,33 @@ function observeResponse({status,headers,body,path=null,kind=null,now=Date.now()
   return status;
 }
 
+// Public data priorities affect only queue order, never the weight, ban or concurrency rules.
+const reviewTiming={};
+let fastStreak=0;
 function releaseSlot(){
   state.active=Math.max(0,state.active-1);
-  const next=state.waiters.shift(); if(next)next();
+  let idx=0;
+  if(fastStreak>=6&&state.waiters[0]?.rank>1){
+    const aged=state.waiters.findIndex(w=>w.rank===2&&Date.now()-w.since>=1000);
+    if(aged>=0)idx=aged;
+  }
+  const next=state.waiters.splice(idx,1)[0];
+  if(next){if(next.rank>1)fastStreak=next.rank<2?fastStreak+1:0;next()}
+  else fastStreak=0;
 }
 // R2544.160 (12.11 17:36 CANLI: 29 requests queued behind the KEŞİF / İZ / Goxel public reads, Office's account read timed out "okunamadı"):
 // the queue was first-come first-served, so an order (entry, stop, close) could wait behind public scans and time out after 5 s.
 // Now an order (LIVE_WRITE) waits only behind other orders, an account / position read (LIVE_READ, RECOVERY_PROBE) only behind orders and
 // other reads; public reads keep their place at the back. Weights and limits unchanged.
 const RANK={LIVE_WRITE:0,LIVE_READ:1,RECOVERY_PROBE:1,PUBLIC:2};
-async function takeSlot(maxWaitMs,kind='PUBLIC'){
+async function takeSlot(maxWaitMs,kind='PUBLIC',lane=''){
   const maxConcurrent=clampInt(process.env.BINANCE_REST_MAX_CONCURRENT,1,8,DEFAULT_MAX_CONCURRENT);
   if(state.active<maxConcurrent){state.active++;return;}
   let timer=null,done=false;
   await new Promise((resolve,reject)=>{
     const wake=()=>{if(done)return;done=true;if(timer)clearTimeout(timer);state.active++;resolve();};
-    wake.rank=RANK[kind]??2;
+    wake.since=Date.now();
+    wake.rank=lane==='SPOT'?1.25:lane==='REVIEW'?1.5:RANK[kind]??2;
     const at=state.waiters.findIndex(w=>(w.rank??2)>wake.rank);
     if(at<0)state.waiters.push(wake);else state.waiters.splice(at,0,wake);
     timer=setTimeout(()=>{if(done)return;done=true;const i=state.waiters.indexOf(wake);if(i>=0)state.waiters.splice(i,1);reject(new BinanceRateLimitError('BINANCE_REST_QUEUE_TIMEOUT'));},maxWaitMs);
@@ -176,7 +187,7 @@ async function takeSlot(maxWaitMs,kind='PUBLIC'){
   });
 }
 
-async function acquire({path='',kind='PUBLIC',weight=null,maxWaitMs=5000,nowFn=Date.now}={}){
+async function acquire({path='',kind='PUBLIC',weight=null,maxWaitMs=5000,nowFn=Date.now,priority=null}={}){
   const now=nowFn();
   if(state.cooldownUntil>now){state.locallyBlocked++;throw new BinanceRateLimitError('BINANCE_RATE_LIMIT_COOLDOWN',{cooldownUntil:state.cooldownUntil,reason:state.cooldownReason});}
   if(state.quarantined&&kind!=='RECOVERY_PROBE'){state.locallyBlocked++;throw new BinanceRateLimitError('BINANCE_418_QUARANTINE',{cooldownUntil:state.cooldownUntil,reason:state.quarantineReason||'BINANCE_HTTP_418_IP_BAN'});}
@@ -190,7 +201,12 @@ async function acquire({path='',kind='PUBLIC',weight=null,maxWaitMs=5000,nowFn=D
   if(kind==='PUBLIC' && state.usedWeight1m!==null && now-state.usedWeightAt<65000 && state.usedWeight1m>=publicSoft){state.locallyBlocked++;throw new BinanceRateLimitError('BINANCE_REMOTE_WEIGHT_GUARD',{estimatedWeight:state.usedWeight1m,weight:w,reason:'X_MBX_USED_WEIGHT_1M'});}
   if(kind==='LIVE_READ' && state.usedWeight1m!==null && now-state.usedWeightAt<65000 && state.usedWeight1m>=liveSoft){state.locallyBlocked++;throw new BinanceRateLimitError('BINANCE_REMOTE_WEIGHT_GUARD',{estimatedWeight:state.usedWeight1m,weight:w,reason:'X_MBX_USED_WEIGHT_1M'});}
 
-  await takeSlot(maxWaitMs,kind);
+  const lane=kind==='PUBLIC'&&(priority==='REVIEW'||priority==='SPOT')?priority:'';
+  const bucket=lane||'OTHER', stats=reviewTiming[bucket]??={count:0,timeouts:0,lastMs:0,maxMs:0};
+  const queuedAt=Date.now();
+  try{await takeSlot(maxWaitMs,kind,lane)}
+  catch(e){if(e?.code==='BINANCE_REST_QUEUE_TIMEOUT')stats.timeouts++;throw e}
+  stats.count++;stats.lastMs=Math.max(0,Date.now()-queuedAt);stats.maxMs=Math.max(stats.maxMs,stats.lastMs);
   try{
     const after=nowFn();
     if(state.cooldownUntil>after)throw new BinanceRateLimitError('BINANCE_RATE_LIMIT_COOLDOWN',{cooldownUntil:state.cooldownUntil,reason:state.cooldownReason});
@@ -214,6 +230,7 @@ function status(now=Date.now()){
   for(const e of state.events){const k=e.route||'UNKNOWN',r=routes.get(k)||{route:k,count:0,weight:0};r.count++;r.weight+=Number(e.weight)||0;routes.set(k,r);}
   const topRoutes1m=[...routes.values()].sort((a,b)=>b.weight-a.weight||b.count-a.count).slice(0,8);
   return {
+    reviewTiming:Object.fromEntries(Object.entries(reviewTiming).map(([k,v])=>[k,{...v}])),
     active:state.active,queued:state.waiters.length,requests1m:req1m,publicRequests1m:countKind('PUBLIC'),liveReadRequests1m:countKind('LIVE_READ'),liveWriteRequests1m:countKind('LIVE_WRITE'),recoveryProbeRequests1m:countKind('RECOVERY_PROBE'),estimatedWeight1m:estimatedWeight1m(now),topRoutes1m,usedWeight1m:state.usedWeight1m,
     usedWeightAgeMs:state.usedWeightAt?Math.max(0,now-state.usedWeightAt):null,cooldownUntil:state.cooldownUntil||null,
     cooldownMs:state.cooldownUntil>now?state.cooldownUntil-now:0,cooldownReason:state.cooldownReason,lastStatus:state.lastStatus,
@@ -228,6 +245,7 @@ function status(now=Date.now()){
   };
 }
 function resetForTests(){
+  fastStreak=0;for(const k of Object.keys(reviewTiming))delete reviewTiming[k];
   state.active=0;state.waiters.splice(0);state.lastStartAt=0;state.events.splice(0);state.cooldownUntil=0;state.cooldownReason=null;
   state.lastStatus=null;state.last429At=0;state.last418At=0;state.usedWeight1m=null;state.usedWeightAt=0;state.requests=0;state.locallyBlocked=0;
   state.quarantined=false;state.quarantineSince=0;state.quarantineReason=null;state.recoveryProbeAttempts=0;state.recoveryProbeSuccesses=0;

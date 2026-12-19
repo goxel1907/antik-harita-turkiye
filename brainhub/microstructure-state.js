@@ -224,7 +224,7 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
   const knownOff=sym=>excluded?.(sym)||(catalogue&&clock()<expires&&!catalogue.get(sym));
   // Independent subscription, ACK and sequence space. Never combine endpoints from two sockets.
   const backup=backupSocket?createObserver({states,Socket:backupSocket,clock,alignedNow,secondary:true,excluded:knownOff}):null;
-  const metrics={written:0,dropped:0,errors:0,observations:0,readySpot:0};
+  const metrics={written:0,dropped:0,errors:0,observations:0,readySpot:0,restFailures:{}};
   const output=dir&&path.join(dir,'mm-r329');
   function drain(){
     if(io||!queue.length||!output)return;
@@ -253,14 +253,15 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
   }
   // R338. Independent reference series. No mixing WebSocket and HTTP samples.
   const depthSeries=new Map();
-  let focusKey='',focusEnd=0,priorityUntil=0,epoch=0,busy=false,nextDepth=0;
+  let focusKey='',focusEnd=0,priorityUntil=0,holdUntil=0,epoch=0,busy=false,nextDepth=0;
   function eligibleDepth(sym){
     return !stopped&&watching.has(sym)&&!knownOff(sym)&&(!spotCatalog||catalogue&&clock()<expires);
   }
   function focus(sym,review=false){
     if(!spotDepth||!watching.has(sym)||knownOff(sym))return;
     const now=clock();
-    if(!review&&focusKey!==sym&&now<priorityUntil)return;
+    if(!review&&focusKey!==sym&&eligibleDepth(focusKey)&&now<Math.max(priorityUntil,holdUntil))return;
+    if(focusKey!==sym||now>=holdUntil)holdUntil=now+3800;
     if(review)priorityUntil=now+11000;
     focusKey=sym;focusEnd=now+11000;sampleDepth();
   }
@@ -273,36 +274,43 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
     try{
       const {data:x,requestedAt}=await spotDepth(sym);
       const at=clock(),seq=Number(x?.lastUpdateId),bid=Number(x?.bids?.[0]?.[0]),ask=Number(x?.asks?.[0]?.[0]);
+      metrics.restWaitMs=Number.isFinite(requestedAt)?requestedAt-started:null;
+      metrics.restRttMs=Number.isFinite(requestedAt)?at-requestedAt:null;
       const rows=depthSeries.get(sym)||[],prev=rows.at(-1);
       if(generation!==epoch||!eligibleDepth(sym)||!Number.isFinite(requestedAt)||requestedAt<started||
          at<requestedAt||at-requestedAt>500||[x?.symbol,x?.s].some(k=>k!=null&&k!==sym)||
          !Number.isSafeInteger(seq)||seq<=0||!(bid>0&&ask>bid&&Number.isFinite(ask))||
          !(Number(x.bids[0][1])>0&&Number(x.asks[0][1])>0)||
          prev&&(requestedAt<prev.at||seq<prev.seq||seq===prev.seq&&(bid!==prev.bid||ask!==prev.ask))){
-        metrics.restRejected=(metrics.restRejected||0)+1;return;
+        metrics.restRejected=(metrics.restRejected||0)+1;
+        const k=at-requestedAt>500?'LATE':'INVALID';
+        metrics.restFailures[k]=(metrics.restFailures[k]||0)+1;return;
       }
       rows.push({at,requestedAt,bid,ask,seq,source:'REST_DEPTH5'});
       if(rows.length>12)rows.shift();depthSeries.set(sym,rows);
       metrics.restAccepted=(metrics.restAccepted||0)+1;
     }catch(e){
       metrics.restErrors=(metrics.restErrors||0)+1;
-      nextDepth=clock()+([418,429].includes(e?.status)?60000:2500);
+      const k=[418,429].includes(e?.status)?'RATE':e?.code==='BINANCE_REST_QUEUE_TIMEOUT'?'QUEUE':
+        e?.name==='TimeoutError'?'TIMEOUT':String(e?.code||'').startsWith('BINANCE_')?'GUARD':e?.status?'HTTP':'NETWORK';
+      metrics.restFailures[k]=(metrics.restFailures[k]||0)+1;
+      // A queue timeout never sent a request. Do not add a second 2.5s blackout.
+      nextDepth=Math.max(nextDepth,clock()+(k==='RATE'?60000:k==='QUEUE'?500:2500));
     }finally{busy=false}
   }
   function read(sym,now=clock(),deriv=null){
     const ref=alignedNow(now);
-    let p=measure(states.get(sym),ref,knownOff(sym)?[]:spots.get(sym),deriv,now);
-    if(backup&&!knownOff(sym)&&p.spot?.state!=='ALIGNED'){
-      const candidate=measure(states.get(sym),ref,backup.samples(sym),deriv,now);
-      if(candidate.spot?.state==='ALIGNED'){
-        p=candidate;p.spot.feed='DEPTH5_BACKUP';metrics.backupAligned=(metrics.backupAligned||0)+1;
-      }
+    // Pick one intact endpoint history first. Compute trade, depth and sweep windows only once.
+    const t=states.get(sym),off=knownOff(sym);
+    let rows=off?[]:spots.get(sym)||[],feed=null;
+    if(!off&&Array.isArray(t?.bookHistory)&&!pairedQuotes(t,rows,ref,now).a){
+      const back=backup?.samples(sym),rest=depthSeries.get(sym);
+      if(back?.length&&pairedQuotes(t,back,ref,now).a){rows=back;feed='DEPTH5_BACKUP'}
+      else if(rest?.length&&eligibleDepth(sym)&&pairedQuotes(t,rest,ref,now).a){rows=rest;feed='REST_DEPTH5'}
     }
-    if(depthSeries.has(sym)&&eligibleDepth(sym)&&p.spot&&p.spot.state!=='ALIGNED'){
-      const candidate=measure(states.get(sym),ref,depthSeries.get(sym),deriv,now);
-      if(candidate.spot?.state==='ALIGNED'){
-        p=candidate;p.spot.feed='REST_DEPTH5';metrics.restAligned=(metrics.restAligned||0)+1;
-      }
+    const p=measure(t,ref,rows,deriv,now);
+    if(feed&&p.spot?.state==='ALIGNED'){
+      p.spot.feed=feed;const k=feed==='DEPTH5_BACKUP'?'backupAligned':'restAligned';metrics[k]=(metrics[k]||0)+1;
     }
     if(knownOff(sym)&&p.spot)p.spot.reason=catalogue.has(sym)?'SPOT_NOT_TRADING':'NO_SPOT_PAIR';
     return p;
