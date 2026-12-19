@@ -437,6 +437,33 @@ function observedDepthQuote(state,now,sampledAt) {
   return result;
 }
 
+// Only the ingest path owns these append-only arrays. Snapshot still performs
+// a full validation. A clock reset, reordered feed or changed prefix falls back.
+const cleanHistory=new WeakMap();
+function trimIngest(rows,now,span,cap=Infinity){
+  if(!Array.isArray(rows))return [];
+  const lo=now-span,n=rows.length,old=cleanHistory.get(rows);
+  let sorted=true,at=-Infinity;
+  if(old&&now>=old.now&&n>=old.n&&(!old.n||(rows[0]===old.head&&rows[old.n-1]===old.tail))){
+    at=old.at;
+    for(let i=old.n;i<n;i++){
+      const next=rows[i].at;
+      if(!Number.isFinite(next)||next<at||next>now){sorted=false;break}
+      at=next;
+    }
+  }else{
+    for(const v of rows){
+      if(!Number.isFinite(v.at)||v.at<at||v.at>now){sorted=false;break}
+      at=v.at;
+    }
+  }
+  if(!sorted)return rows.filter(v=>now-v.at<=span&&now>=v.at).slice(-cap);
+  let start=Math.max(0,n-cap);
+  while(start<n&&rows[start].at<lo)start++;
+  const result=start?rows.slice(start):rows;
+  cleanHistory.set(result,{now,n:result.length,head:result[0],tail:result.at(-1),at:result.at(-1)?.at??-Infinity});
+  return result;
+}
 class StreamingMarket {
   constructor({ WebSocketImpl = (typeof WebSocket === 'function' ? WebSocket : null), now = () => Date.now(), maxSymbols = 80, localL2MaxSymbols = 6, localL2BurstSlots = 2, publicShardSize = 0, tradeShards = false } = {}) {
     this.WebSocketImpl = WebSocketImpl;
@@ -675,7 +702,14 @@ class StreamingMarket {
       if (params.length) try { ws.send(JSON.stringify({method, params, id:this.subscriptionId++})); } catch { }
     }
   }
-  cleanup(state, now = this.now()) {
+  cleanup(state, now = this.now(), ingest=false) {
+    if(ingest&&Number.isFinite(now)){
+      state.trades=trimIngest(state.trades,now,this.tradeWindowMs);
+      state.liquidations=trimIngest(state.liquidations,now,this.liquidationWindowMs);
+      state.bookHistory=trimIngest(state.bookHistory,now,130000,1400);
+      state.depthHistory=trimIngest(state.depthHistory,now,90000,180);
+      return;
+    }
     state.trades = state.trades.filter(x => now - x.at <= this.tradeWindowMs && now >= x.at);
     state.liquidations = state.liquidations.filter(x => now - x.at <= this.liquidationWindowMs && now >= x.at);
     state.bookHistory = (Array.isArray(state.bookHistory)?state.bookHistory:[]).filter(x => now - x.at <= 130000 && now >= x.at).slice(-1400);
@@ -762,7 +796,7 @@ class StreamingMarket {
         state.liquidationAt = Math.max(state.liquidationAt, at);
       }
     } else return false;
-    this.cleanup(state, this.alignedNow(now));
+    this.cleanup(state, this.alignedNow(now),true);
     return true;
   }
   recentMinuteVolumes(symbol, at = this.now()) {

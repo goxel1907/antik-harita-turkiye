@@ -31,6 +31,13 @@ function createOpenRouterFreeWorker({
   try{if(statePath){const saved=JSON.parse(fs.readFileSync(statePath,'utf8').replace(/^\uFEFF/,''));for(const row of saved.perModel||[])if(isOpenRouterFreeId(row.model))perModel.set(row.model,row);if(saved.quota?.day===quota.day)quota={...quota,...saved.quota};minuteCalls=(saved.minuteCalls||[]).filter(at=>Number.isFinite(at)&&clock()-at<60000);cooldownUntil=Number(saved.cooldownUntil)||0;}}catch{}
   function persist(){if(!statePath)return;try{fs.mkdirSync(path.dirname(statePath),{recursive:true});const tmp=statePath+'.tmp';fs.writeFileSync(tmp,JSON.stringify({version:1,quota,minuteCalls,cooldownUntil,perModel:[...perModel].map(([model,row])=>({model,...row}))}));fs.renameSync(tmp,statePath);}catch{}}
   function rollover(){const day=new Date(clock()).toISOString().slice(0,10);if(quota.day!==day)quota={day,used:0,limit:Math.max(1,Number(dailyLimit)||50),lastCheckedAt:null};minuteCalls=minuteCalls.filter(at=>clock()-at<60000);}
+  let reviewRefresh=null;
+  async function readyForVote(fast,ms){
+    const began=Date.now();
+    if(!reviewRefresh)reviewRefresh=refresh().finally(()=>{reviewRefresh=null});
+    await reviewRefresh;
+    return fast?Math.min(6900,Math.max(1,Math.trunc(Number(ms)||4400)))-Math.max(0,Date.now()-began):ms;
+  }
   async function refresh(){
     if(!autoDiscovery)return;
     const now=clock();
@@ -108,7 +115,7 @@ function createOpenRouterFreeWorker({
     return {routedModel,text};
   }
 
-  async function review({system='',prompt='',validate=null,role='DEFAULT'}={}){
+  async function review({system='',prompt='',validate=null,role='DEFAULT',fastReview=false,reviewTimeoutMs=6900}={}){
     role=normalizeRole(role);
     if(!configured){
       last={called:false,ok:false,at:new Date(clock()).toISOString(),model,reason:'OPENROUTER_NOT_CONFIGURED'};return last;
@@ -117,22 +124,24 @@ function createOpenRouterFreeWorker({
     busy=true;
     const errors=[];
     try{
-      rollover();await refresh();
+      rollover();reviewTimeoutMs=await readyForVote(fastReview,reviewTimeoutMs);
+    if(fastReview&&reviewTimeoutMs<=0)return {called:false,ok:false,reason:'TIMEOUT'};
       if(quota.used>=quota.limit||minuteCalls.length>=Math.max(1,Math.min(20,Number(minuteLimit)||10))){last={called:false,ok:false,optional:true,blocksJev:false,freeOnly:true,reason:'OPENROUTER_FREE_QUOTA_EXHAUSTED',quota:{...quota}};return last;}
       const pool=orderedPool(role).filter(x=>!blocked(x));
-      const attempts=Math.max(1,Math.min(3,Number(maxAttempts)||2));
+      const attempts=fastReview?1:Math.max(1,Math.min(3,Number(maxAttempts)||2));
       for(const id of pool.slice(0,attempts)){
         if(quota.used>=quota.limit||minuteCalls.length>=Math.max(1,Math.min(20,Number(minuteLimit)||10)))break;
         const started=clock();
         try{
           quota.used++;minuteCalls.push(clock());persist();
-          const out=await callOne(id,system,prompt,validate,role);
+          const out=await callOne(id,system,prompt,validate,role,null,fastReview,reviewTimeoutMs);
           failures=0;cooldownUntil=0;
           persist();
           // Preserve line breaks and complete JSON. Whitespace flattening corrupts WORKER_STATE/CONFIDENCE parsing.
           last={called:true,ok:true,at:new Date(clock()).toISOString(),model:out.routedModel,requestedModel:id,text:out.text,role,schemaValidated:typeof validate==='function',factualAccuracyVerified:false,freeOnly:true,optional:true,blocksJev:false,attempts:errors.length+1};
           return last;
         }catch(e){
+          if(fastReview&&e?.name==='TimeoutError')return {called:true,ok:false,reason:'TIMEOUT',model:id};
           const msg=clip(e?.message||e,300);const c=classifyProviderError(msg,e?.status);
           const p=modelState(id);const modelFailures=Number(p.consecutiveFailures||0)+1;
           let until=clock()+Math.min(1800000,30000*2**Math.min(modelFailures-1,6));
@@ -164,7 +173,8 @@ function createOpenRouterFreeWorker({
     role=normalizeRole(role);
     if(!configured)return {called:false,ok:false,reason:'OPENROUTER_NOT_CONFIGURED',model:id};
     if(!isOpenRouterFreeId(id)||id==='openrouter/free')return {called:false,ok:false,reason:'NON_FREE_MODEL_REJECTED',model:id};
-    rollover();try{await refresh();}catch{}
+    rollover();reviewTimeoutMs=await readyForVote(fastReview,reviewTimeoutMs);
+    if(fastReview&&reviewTimeoutMs<=0)return {called:false,ok:false,reason:'TIMEOUT'};
     if(clock()<cooldownUntil)return {called:false,ok:false,reason:'OPENROUTER_KEY_COOLDOWN',model:id};
     if(blocked(id))return {called:false,ok:false,reason:'MODEL_COOLDOWN',model:id};
     if(quota.used>=quota.limit||minuteCalls.length>=Math.max(1,Math.min(30,Number(minuteLimit)||10)))return {called:false,ok:false,reason:'OPENROUTER_FREE_QUOTA_EXHAUSTED',model:id};

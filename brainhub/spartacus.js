@@ -24,7 +24,7 @@ const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL aj
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.339-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.340-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -7619,16 +7619,16 @@ function createSpartacus({
     const committeeStartAt = clock();
     let committeeMs = 0;
     const earlyMicroForComm = shouldAskCommittee && typeof streamSnapshotOf === 'function' ? streamSnapshotOf(sym) : null;
-    let partial=null,completed=null,finished=!shouldAskCommittee,absence=shouldAskCommittee?'NO_VALID_VOTE':'OFF',firstReady;
+    let firstVoteMs=null,partial=null,completed=null,finished=!shouldAskCommittee,absence=shouldAskCommittee?'NO_VALID_VOTE':'OFF',firstReady;
     const firstVote=new Promise(resolve=>{firstReady=resolve});
     const committeePromise = shouldAskCommittee
       ? (telemetry.committeeCalls++, available(committeeVote, {
           sym, cand: { side:'BOTH', setup:'JEV_COMMANDER_15M', tier:uRow?.tier??null, rank:uRow?.rank??null, humanChart:ev.humanChart },
           reviewPlans:provisional, gx:null, micro:earlyMicroForComm, liq, derivatives:deriv,
-          onPartial:v=>{if(v?.voters>0){partial=v;firstReady(v)}},
+          onPartial:v=>{if(v?.voters>0){partial=v;firstVoteMs??=Math.max(0,clock()-committeeStartAt);firstReady(v)}},
           onUnavailable:why=>{if(['TIMEOUT','QUICK_COOLING','NO_ELIGIBLE_MEMBER','NO_VALID_VOTE'].includes(why))absence=why}
          }).then(res => {
-          finished=true;completed=res;committeeMs=Math.max(0,clock()-committeeStartAt);
+          finished=true;completed=res;committeeMs=Math.max(0,clock()-committeeStartAt);if(res?.voters>0)firstVoteMs??=committeeMs;
           bump('kurul_'+(res?'VALID':absence));return res;
         }))
       : Promise.resolve(null);
@@ -8020,7 +8020,7 @@ function createSpartacus({
       ? Promise.resolve().then(() => kronosAjan.tahmin({ sym, plans: Object.fromEntries(plans.filter(p => p && p.px > 0 && p.stopPx > 0).map(p => [p.side, { px: p.px, stopPx: p.stopPx }])) })).catch(() => null)
       : null;
     const evidencePackedAt = clock();
-    telemetry.lastReviewTimingMs={stages,pre:committeeStartAt-reviewStartedAt,market:freshEvidenceStartedAt-committeeStartAt,
+    telemetry.lastReviewTimingMs={stages,committeeStatus,firstVoteMs,committeeElapsedMs:Math.max(0,sendAt-committeeStartAt),pre:committeeStartAt-reviewStartedAt,market:freshEvidenceStartedAt-committeeStartAt,
       refresh:freshEvidenceReadyAt-freshEvidenceStartedAt,pack:sendAt-freshEvidenceReadyAt,total:sendAt-reviewStartedAt};
     bump('kurulGonderim_'+committeeStatus);
     const spotState=mmBefore?.spot;
@@ -8094,7 +8094,8 @@ function createSpartacus({
       side:jev?.side??null, reason:jev?.reason??null, requestBytes:jev?.requestBytes??null,
       snapshotId:evidence.snapshotId, traceId:jev?.entryTrace?.requestId??null, preflightBlocked,
       offeredSides:plans.map(p=>p.side), unavailableSides,
-      sources:{fullChart:!!coreMarketPacket,research:evidence.verifiedResearch.length,github:evidence.githubReferences.length,
+      sources:{spot:spotState?.state==='ALIGNED'?'ALIGNED':spotState?.reason||'UNAVAILABLE',spotAgeMs:spotState?.ageMs??null,spotSkewMs:spotState?.skewMs??null,spotFeed:spotState?.feed??spotState?.source??null,firstVoteAtSendMs:telemetry.lastReviewTimingMs?.firstVoteMs??null,
+        fullChart:!!coreMarketPacket,research:evidence.verifiedResearch.length,github:evidence.githubReferences.length,
         goxel:!!gx,committee:!!committeeSent,committeeStatus,derivatives:deriv?.available===true,takerFlow:takerFlow.available,
         takerFlowSource:takerFlow.source} };
     if (jev?.ok) telemetry.jevOk++;

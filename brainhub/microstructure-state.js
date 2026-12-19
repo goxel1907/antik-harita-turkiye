@@ -147,7 +147,7 @@ function pairedQuotes(t,spots,now,local){
   }
   return best||{reason};
 }
-function measure(t,now,spots=[],deriv=null,local=now){
+function measurePaired(t,now,spots,deriv,local,match){
   const base={at:local,eventAt:now,canExecute:false,authority:'JEV',state:'STALE_OR_MISSING'};
   let b=t?.book,bookSource=b?.src==='DEPTH20'?'DEPTH20':'BOOK_TICKER';
   // Only an expired/missing ticker may use a newer independent depth BBO.
@@ -161,7 +161,7 @@ function measure(t,now,spots=[],deriv=null,local=now){
   if(!ok(b)||!Number.isFinite(b.ask)||Math.abs(now-local)>3000||(b.receivedAt!=null&&(b.receivedAt>local||local-b.receivedAt>1500))||b.at>now||now-b.at>1500||!Array.isArray(t.bookHistory)||!Array.isArray(t.trades))return base;
   const short=windowStats(t,now,1000),prior=windowStats(t,now-1000,1000);
   const trend=windowStats(t,now,3000);
-  const pair=pairedQuotes(t,spots,now,local);
+  const pair=match??pairedQuotes(t,spots,now,local);
   const a=pair.a?.s??atOrBefore(spots,local,750),z=pair.b?.s;
   const oiAt=deriv?.bucketTimes?.oiDelta5m;
   const oi=oiAt>0&&now>=oiAt&&now-oiAt<=650000?deriv?.oi?.delta5mPct:null;
@@ -189,6 +189,9 @@ function measure(t,now,spots=[],deriv=null,local=now){
     LONG:sideState(1,short,prior,trend,swept(1),spot),SHORT:sideState(-1,short,prior,trend,swept(-1),spot),
     liq3s:liq.map(v=>v.side).reduce((a,k)=>{a[k]=(a[k]||0)+1;return a;},{}),
     moveBps:intervals,short,prior,trend};
+}
+function measure(t,now,spots=[],deriv=null,local=now){
+  return measurePaired(t,now,spots,deriv,local,null);
 }
 function guard(p,side){
   if(p?.state!=='OBSERVED'||!p[side])return 'MM_STALE_BOOK';
@@ -303,12 +306,24 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
     // Pick one intact endpoint history first. Compute trade, depth and sweep windows only once.
     const t=states.get(sym),off=knownOff(sym);
     let rows=off?[]:spots.get(sym)||[],feed=null;
-    if(!off&&Array.isArray(t?.bookHistory)&&!pairedQuotes(t,rows,ref,now).a){
+    let match=null;
+    if(!off&&Array.isArray(t?.bookHistory)){
+      // Compare complete pairs only, never join samples across sockets or transports.
+      match=pairedQuotes(t,rows,ref,now);
       const back=backup?.samples(sym),rest=depthSeries.get(sym);
-      if(back?.length&&pairedQuotes(t,back,ref,now).a){rows=back;feed='DEPTH5_BACKUP'}
-      else if(rest?.length&&eligibleDepth(sym)&&pairedQuotes(t,rest,ref,now).a){rows=rest;feed='REST_DEPTH5'}
+      const prefer=(other,name)=>{
+        if(!other?.length||match.cost===0)return;
+        const candidate=pairedQuotes(t,other,ref,now);
+        if(candidate.a&&(!match.a||candidate.cost<match.cost)){
+          rows=other;match=candidate;feed=name;
+        }else if(!match.a&&match.reason==='NO_FRESH_SPOT'&&candidate.reason!=='NO_FRESH_SPOT'){
+          rows=other;match=candidate;
+        }
+      };
+      prefer(back,'DEPTH5_BACKUP');
+      if(rest?.length&&eligibleDepth(sym))prefer(rest,'REST_DEPTH5');
     }
-    const p=measure(t,ref,rows,deriv,now);
+    const p=measurePaired(t,ref,rows,deriv,now,match);
     if(feed&&p.spot?.state==='ALIGNED'){
       p.spot.feed=feed;const k=feed==='DEPTH5_BACKUP'?'backupAligned':'restAligned';metrics[k]=(metrics[k]||0)+1;
     }
@@ -417,7 +432,19 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
     }
     return n;
   }
-  let syncAt=0;
+  let syncAt=0,earlyPoll=false,nextEarly=0;
+  function scheduleSubscriptions(){
+    if(secondary||!Socket||earlyPoll)return;
+    const generation=epoch;
+    earlyPoll=true;
+    queueMicrotask(()=>{
+      if(stopped||generation!==epoch)return;
+      earlyPoll=false;
+      if(clock()<nextEarly){syncAt=Math.min(syncAt,nextEarly);return}
+      nextEarly=clock()+500;
+      try{pollSpot()}catch{metrics.errors++}
+    });
+  }
   function step(){
     if(focusKey)sampleDepth();
     const now=clock();
@@ -430,10 +457,33 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
         moveBps:valid?r(1e4*(mid(q)/x.mid-1)):null});
       outcomes.splice(i,1);
     }
-    for(const [sym,until] of watching){
-      if(now>until){depthSeries.delete(sym);watching.delete(sym);spots.delete(sym);last.delete(sym);continue;}
+    // Let socket receipts and order callbacks run between bounded shadow batches.
+    if(!sampling){
+      sampling=true;
+      const keys=[...watching.keys()],generation=epoch;
+      let cursor=0;
+      const slice=()=>{
+        if(stopped||generation!==epoch)return;
+        const begin=performance.now();
+        try{
+          do{
+            const sym=keys[cursor++],until=watching.get(sym);
+            if(until!=null)observeOne(sym,until,clock());
+          }while(cursor<keys.length&&performance.now()-begin<5);
+        }catch{metrics.errors++}
+        if(cursor<keys.length){metrics.shadowYields=(metrics.shadowYields||0)+1;setImmediate(slice)}
+        else sampling=false;
+      };
+      slice();
+    }
+    if(!watching.size&&!outcomes.length){stop();return;}
+    if(now>=syncAt){syncAt=now+2000;pollSpot();}
+  }
+  let sampling=false;
+  function observeOne(sym,until,now){
+      if(now>until){depthSeries.delete(sym);watching.delete(sym);spots.delete(sym);last.delete(sym);return;}
       const t=states.get(sym);
-      if(!t?.book)continue;
+      if(!t?.book)return;
       const p=read(sym,now), old=last.get(sym);
       const key=[p.state,p.LONG?.phase,p.SHORT?.phase,p.spot?.phase??p.spot?.reason].join('/');
       metrics.observations++;
@@ -445,20 +495,22 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
         }
         last.set(sym,{key,at:now});
       }
-    }
-    if(!watching.size&&!outcomes.length){stop();return;}
-    if(now>=syncAt){syncAt=now+2000;pollSpot();}
   }
   function watch(symbols){
     stopped=false;
     refreshCatalogue();
-    for(const sym of symbols)if(/^[A-Z0-9]{2,26}USDT$/.test(sym)&&(watching.has(sym)||watching.size<40))watching.set(sym,clock()+100000);
+    let added=false;
+    for(const sym of symbols)if(/^[A-Z0-9]{2,26}USDT$/.test(sym)&&(watching.has(sym)||watching.size<40)){
+      if(!watching.has(sym))added=true;
+      watching.set(sym,clock()+100000);
+    }
+    if(added)scheduleSubscriptions();
     if(!secondary&&!timer&&watching.size){
       timer=setInterval(()=>{try{step();}catch{metrics.errors++;}},250);timer.unref?.();
     }
   }
   function stop(){
-    stopped=true;epoch++;priorityUntil=0;focusKey='';depthSeries.clear();backup?.stop();clearInterval(timer);timer=null;
+    stopped=true;epoch++;earlyPoll=false;nextEarly=0;syncAt=0;sampling=false;priorityUntil=0;focusKey='';depthSeries.clear();backup?.stop();clearInterval(timer);timer=null;
     for(const x of outcomes)record('OUTCOME',x.sym,null,{...x,moveBps:null,reason:'STOPPED'});
     outcomes.length=0;
     try{ws?.close();}catch{}ws=null;spots.clear();watching.clear();last.clear();drain();

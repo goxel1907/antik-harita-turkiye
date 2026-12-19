@@ -242,7 +242,13 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
     return Boolean(h && (h.quickTimeouts || 0) >= 2 && Number.isFinite(h.lastQuickTimeoutAt) && clock() >= h.lastQuickTimeoutAt && clock() - h.lastQuickTimeoutAt < QUICK_TIMEOUT_COOL_MS);
   };
   let recoveryAt=-Infinity;
-  const quickBusy=new Set();
+  const quickBusy=new Set(),reviewHistory=new Map();
+  // Only schema-validated answers to a real fast review count. A ping is not an opinion.
+  function voteRank(id){
+    const x=reviewHistory.get(id);
+    if(!x||clock()<x.at||clock()-x.at>10*60000)return 1;
+    return x.ok&&x.ms<=3000?0:x.ok?1:2;
+  }
   async function poll({ system, prompt, validate, parse, size:n = 99, filter = null, callTimeoutMs = null, onProgress = null, fastReview = false }) {
     const fastBounded = Number(callTimeoutMs) > 0;
     const shortFastPoll = fastBounded && Number(callTimeoutMs) <= 8000;
@@ -265,7 +271,7 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
         const x = health[m.id] || {};
         return x.day === today && x.callsToday ? (x.msToday || 0) / x.callsToday : (Number(x.latencyMs) || 1e9);
       };
-      eligible.sort((a, b) => lat(a) - lat(b));
+      eligible.sort((a, b) => (fastReview&&progressive?voteRank(a.id)-voteRank(b.id):0)||lat(a)-lat(b));
       const target = Math.max(1, Number(n) || 99);
       // R303: preserve fastest-first order while preventing one rate-limited provider from taking every seat.
       team = [];
@@ -295,7 +301,11 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
     const tasks = team.map(async m => {
       const quick=fastReview&&progressive;
       if(quick)quickBusy.add(m.id);
-      try{return await ask(m, system, promptOf(m), validate, parse, tmo || Math.max(timeoutMs, Number(m?.timeoutMs) || 0), true, !fastBounded,quick)}
+      try{
+        const result=await ask(m, system, promptOf(m), validate, parse, tmo || Math.max(timeoutMs, Number(m?.timeoutMs) || 0), true, !fastBounded,quick);
+        if(quick)reviewHistory.set(m.id,{at:clock(),ok:result.ok,ms:result.ms});
+        return result;
+      }
       finally{if(quick)quickBusy.delete(m.id)}
     });
     if(progressive){
