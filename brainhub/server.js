@@ -2020,7 +2020,20 @@ async function spartacusFetchBook(sym,{fresh=false,position=false,bboFallback=fa
   if(quote)quote.rttMs=Math.max(0,recvAt-reqAt);
   return position&&quote?{...quote,symbol:s}:quote;
 }
+// Only simultaneous non-forced readers may share the same candle fetch.
+// A final evidence refresh must always perform its own fresh request.
 async function spartacusFetchFrames(sym, { fresh = false } = {}){
+  if(fresh)return readSpartacusFrames(sym,true);
+  const close=expectedFrameClose('1m',Date.now()),pending=spPendingFrames.get(sym);
+  if(pending&&pending.close===close)return pending.task;
+  const task=readSpartacusFrames(sym,false).finally(()=>{
+    if(spPendingFrames.get(sym)?.task===task)spPendingFrames.delete(sym);
+  });
+  spPendingFrames.set(sym,{task,close});
+  return task;
+}
+const spPendingFrames=new Map();
+async function readSpartacusFrames(sym,fresh){
   const now=Date.now(),c=spFrameCache.get(sym);
   const upper=['30m','1h','4h'];
   const current=(set,tf)=>set?.[tf]?.at(-1)?.closeTime===expectedFrameClose(tf,now);
@@ -2047,10 +2060,10 @@ async function spartacusFetchFrames(sym, { fresh = false } = {}){
       if(!current(out,tf)){delete out[tf];delete out.observations[tf];continue;}
       saved[tf]=out[tf];saved.observations[tf]=out.observations[tf];
     }
-    spHtfCache.set(sym,saved);
+    if(!(spHtfCache.get(sym)?.at>now))spHtfCache.set(sym,saved);
     if(spHtfCache.size>60)spHtfCache.delete(spHtfCache.keys().next().value);
   }
-  if(out['5m']&&out['15m']){spFrameCache.set(sym,{at:now,frames:out});if(spFrameCache.size>60){const k=spFrameCache.keys().next().value;spFrameCache.delete(k);}}
+  if(out['5m']&&out['15m']&&!(spFrameCache.get(sym)?.at>now)){spFrameCache.set(sym,{at:now,frames:out});if(spFrameCache.size>60){const k=spFrameCache.keys().next().value;spFrameCache.delete(k);}}
   return out;
 }
 const {buildMarketMakerEvidence}=require('./market-maker-evidence');
@@ -2311,8 +2324,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.333',
-  currentOfficeVersion:'2.5.283-R2544.333-JEV-Brain',
+  currentRelease:'R2544.334',
+  currentOfficeVersion:'2.5.284-R2544.334-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -2424,7 +2437,7 @@ const server=http.createServer(async(req,res)=>{
       if('leverage' in p&&!(Number.isInteger(Number(p.leverage))&&Number(p.leverage)>=1&&Number(p.leverage)<=50))bad.push('kaldıraç 1-50x');
       if('maxPositions' in p&&!(Number.isInteger(Number(p.maxPositions))&&Number(p.maxPositions)>=1&&Number(p.maxPositions)<=20))bad.push('en çok lot 1-20');
       if('entryMode' in p&&!['SMART_LIMIT','MARKET'].includes(String(p.entryMode)))bad.push('giriş tipi');
-      for(const k of ['makerGiris','gelecekCanli','kovalamaFreni','roiAvci','top6Model','ilk20Kural','atesleme','erkenKismi'])if(k in p&&typeof p[k]!=='boolean')bad.push(k+' açık/kapalı'); // R2544.311 / R2544.313 / R2544.315 / R2544.320 / R2544.321 / R2544.333
+      for(const k of ['makerGiris','gelecekCanli','kovalamaFreni','roiAvci','top6Model','ilk20Kural','atesleme','erkenKismi'])if(k in p&&typeof p[k]!=='boolean')bad.push(k+' açık/kapalı'); // R2544.311 / R2544.313 / R2544.315 / R2544.320 / R2544.321 / R2544.334
       if('top6ModelMarj' in p&&!(Number(p.top6ModelMarj)>=1&&Number(p.top6ModelMarj)<=100000))bad.push('TOP6 marj 1-100000 $'); // R2544.320
       if('liveLossLimitUsd' in p&&!(Number(p.liveLossLimitUsd)>=5&&Number(p.liveLossLimitUsd)<=1000))bad.push('CANLI zarar sınırı 5-1000 $'); // R2544.284
       if(bad.length)return send(res,400,{ok:false,error:'SPARTACUS_INVALID: '+bad.join(', ')});
@@ -3474,7 +3487,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.333';
+const RUNTIME_RELEASE='R2544.334';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

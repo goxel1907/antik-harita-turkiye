@@ -23,7 +23,7 @@ const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL aj
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.333-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.334-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -895,23 +895,38 @@ function commanderQueue(ttl,limit=32){
   const peek=()=>rows.values().next().value??null;
   return {get size(){return rows.size},peek,clear:()=>rows.clear(),
     expire(now){let n=0;for(const [k,m] of rows)if(now<m.at||now-m.at>ttl){rows.delete(k);n++}return n},
+    has:sym=>rows.has(sym),
     take(){const m=peek();if(m)rows.delete(m.args.sym);return m},
     put(args,at,now){
       if(!args.sym||!Number.isFinite(at)||at>now||now-at>ttl)return 'expired';
       const old=rows.get(args.sym);
       if(old&&old.at>at)return 'older';
+      if(old?.args.arenaSignal?.triggered&&!args.arenaSignal?.triggered&&
+          isVerifiedFreshArenaTrigger(args.sym,old.args.arenaSignal,now))return 'covered';
       if(!old&&rows.size>=limit)return 'full';
       rows.set(args.sym,{at,args:{...args,_postaAt:at}});
       return old?'merged':'added';
     }};
 }
-async function nextArenaTick(sym,prev,read,sleep=ms=>new Promise(r=>setTimeout(r,ms))){
+// Input already passed the identical multi-sensor pulse filter. Preserve the
+// top three and also inspect both qualified VOLATIL rows. No synthetic trade.
+function configuredSignalMismatch(a,b){
+  return a.side!==b.side||a.agent!==b.agent||a.trigger!==b.trigger;
+}
+function fairRadar(pool,turn){
+  const ranked=pool.slice(0,3),vol=pool.filter(x=>x.u.tier==='VOLATIL').slice(0,2);
+  if(!vol.length)return ranked;
+  const first=vol[Math.floor(turn/2)%vol.length];
+  return [...new Set([...(turn%2?[first]:[]),...ranked,...vol])];
+}
+async function nextArenaTick(sym,prev,read,sleep=ms=>new Promise(r=>setTimeout(r,ms)),requireTrade=false){
   for(let n=0;n<2;n++){
     await sleep(55);
     const x=read(sym);
     if(!x||x.symbol!==sym)return null;
     const keys=['cvdAsOf','bookAsOf'];
-    if(keys.some(k=>Number.isFinite(prev?.[k])&&!(x[k]>=prev[k])))return null;
+    if(keys.some(k=>Number.isFinite(prev?.[k])&&(!Number.isFinite(x[k])||x[k]<prev[k])))return null;
+    if(requireTrade&&(!Number.isFinite(x.cvdAsOf)||!Number.isFinite(prev?.cvdAsOf)||x.cvdAsOf<=prev.cvdAsOf))continue;
     if(keys.some(k=>Number.isFinite(x[k])&&x[k]>(prev?.[k]??0))&&
        (tetikAkisYasi(prev).neden!=='ISLEM_BAYAT'||x.cvdAsOf>prev.cvdAsOf))return x;
   }
@@ -7459,9 +7474,17 @@ function createSpartacus({
     const epoch=commanderEpoch;
     const bump=k=>{telemetry[k]=(telemetry[k]||0)+1};
     if (commanderBusy || (!reviewArgs._drain && commanderMailbox.size)) {
+      if(reviewArgs._scanTicket&&reviewedCandles.get(sym)===expectedFrameClose('15m',reviewStartedAt)&&!arenaSignal?.triggered){
+        uRow.skipReason='JEV_INCELENDI';return false;
+      }
       expireMailbox();
-      const result=commanderMailbox.put({...reviewArgs,_drain:false,_mode:modeNow()},reviewArgs._postaAt??reviewStartedAt,reviewStartedAt);
+      const at=reviewArgs._postaAt??(arenaSignal?.triggered&&Number.isFinite(arenaSignal.at)?arenaSignal.at:reviewStartedAt);
+      const result=commanderMailbox.put({...reviewArgs,_drain:false,_mode:modeNow()},at,reviewStartedAt);
       bump('komutanMesgulBekletilen');bump('posta_'+result);
+      if(reviewArgs._scanTicket&&['added','merged'].includes(result)){
+        reviewArgs._scanTicket.accepted=true;
+        bump('postaTaramaSirada');
+      }
       if(uRow)uRow.skipReason=result==='full'?'KOMUTAN_KUYRUK_DOLU':'KOMUTAN_MESGUL';
       komutanPostasiniIsle();
       return false;
@@ -7525,12 +7548,17 @@ function createSpartacus({
       expireMailbox();
       const result=commanderMailbox.put({...reviewArgs,_drain:false,_mode:mode,_retry:reason},
         reviewArgs._postaAt??reviewStartedAt,clock());
+      if(['added','merged'].includes(result))reviewArgs._retryScheduled=true;
       bump('yenile_'+reason+'_'+result);return false;
     };
+    // Overlap independent market reads only. The final post-vote evidence
+    // still comes from a new observation, never from a queued quote.
+    let refreshCore=null;
     if(refresh){
       if(top3Arena&&arenaSignal?.triggered&&!isVerifiedFreshArenaTrigger(sym,arenaSignal,clock())){bump('postaTetikBayat');return false}
       if(typeof warmSymbol==='function')try{warmSymbol(sym,{localL2:true,activeCandidate:true,top3Arena})}catch{}
       const safe=(fn,...args)=>Promise.resolve().then(()=>fn?.(...args)).catch(()=>null);
+      refreshCore=safe(commanderMarket,sym,{fresh:true});
       const [f,b,d]=await Promise.all([safe(fetchFrames,sym,{fresh:true}),safe(fetchBook,sym,{fresh:true}),safe(derivativesOf,sym)]);
       if(expired()||!commanderQuoteCurrent(b,clock())||f==null||spartacusFrameContext(f,clock())['15m'].closedStatus!=='CURRENT'){
         uRow.skipReason='SPARTACUS_REFRESH_UNAVAILABLE';bump('postaTazeVeriYok');return false;
@@ -7589,10 +7617,10 @@ function createSpartacus({
         }))
       : Promise.resolve(null);
     let [gx, context, research, symbolInfo] = await Promise.all([
-      available(goxelCheck, sym), available(commanderMarket, sym, refresh?{fresh:true}:{}), available(commanderResearch, sym), available(symInfo, sym)
+      available(goxelCheck, sym), refreshCore??available(commanderMarket, sym, {}), available(commanderResearch, sym), available(symInfo, sym)
     ]);
     // Rest of market acquisition overlaps voting. The 300 ms allowance starts at dispatch.
-    if(expired())return false;
+    if(expired()){bump('komutanMesgulDusen');bump('postaHazirlikGecikti');return false}
     const core15 = context?.coreFrames?.['15m'];
     if (context?.symbol !== sym || core15?.available !== true || core15.asOf !== closedAt || core15.closedCandle?.closeTime !== closedAt) {
       if(context?.symbol===sym&&core15?.asOf!==closedAt&&!reviewArgs._retry)return restart('CORE');
@@ -7724,7 +7752,7 @@ function createSpartacus({
          !['ROI_AVCI','ATESLEME'].includes(originalTrigger.agent)&&typeof streamSnapshotOf==='function'&&
          isVerifiedFreshArenaTrigger(sym,originalTrigger,verifiedAt)){
         bump('tetikYeniOlayBekledi');
-        const tick=await nextArenaTick(sym,snap,streamSnapshotOf);
+        const tick=await nextArenaTick(sym,snap,streamSnapshotOf,undefined,true);
         if(tick){
           snap=tick;verifiedAt=clock();yas=tetikAkisYasi(tick);
           if(expired()||!isVerifiedFreshArenaTrigger(sym,originalTrigger,verifiedAt))return false;
@@ -7949,7 +7977,7 @@ function createSpartacus({
     const sendAt=clock();
     if(expired()){bump('komutanMesgulDusen');return false}
     if(!commanderQuoteCurrent(liveBook,sendAt))return restart('BOOK');
-    if(refresh&&top3Arena&&originalTrigger?.triggered&&!isVerifiedFreshArenaTrigger(sym,originalTrigger,sendAt)){bump('postaTetikBayat');return false}
+    if(top3Arena&&originalTrigger?.triggered&&!isVerifiedFreshArenaTrigger(sym,originalTrigger,sendAt)){bump('postaTetikBayat');return false}
     if(closedAt!==expectedFrameClose('15m',sendAt))return restart('MUM');
     if ((requireTiming && ['1m','3m','5m','15m'].some(tf=>expectedFrameClose(tf,packedAt)!==expectedFrameClose(tf,sendAt)))
         || (top3Arena && arenaSignal?.triggered && !isVerifiedFreshArenaTrigger(sym,arenaSignal,sendAt))) {
@@ -7967,6 +7995,13 @@ function createSpartacus({
       : null;
     const evidencePackedAt = clock();
     bump('kurulGonderim_'+committeeStatus);
+    const spotState=mmBefore?.spot;
+    bump('spotPaket_'+(spotState?.state==='ALIGNED'?'ALIGNED':spotState?.reason||'UNAVAILABLE'));
+    if(uRow.tier==='VOLATIL')bump('volatilPaket');
+    if(top3Arena&&Number.isFinite(originalTrigger?.at)){
+      telemetry.sonTetikGonderimMs=sendAt-originalTrigger.at;
+      telemetry.enUzunTetikGonderimMs=Math.max(telemetry.enUzunTetikGonderimMs||0,telemetry.sonTetikGonderimMs);
+    }
     if(reviewArgs._retry)bump('yenidenGonderim_'+reviewArgs._retry);
     if(refresh)bump('tazeIncelemeJev');
     auditMM('ENTRY',sym,mmBefore,{packedAt,tier:uRow.tier,rank:uRow.rank,top6Pick:reviewArgs.top6Pick,committeeStatus,voters:committeeSent?.voters??0});
@@ -7981,6 +8016,7 @@ function createSpartacus({
       committeePending
     }});
     auditMM('ANSWER',sym,null,{observedAt:mmBefore?.at,request:jev?.requestId??null,decision:jev?.decision??null,packedAt,tier:uRow.tier,rank:uRow.rank});
+    if(epoch!==commanderEpoch||mode!==modeNow()){bump('jevYanitOturumDegisti');return false}
     if (committeePending) {
       // R2544.308 H: JEV cevabına kadar gelen kurul oyu giriş kalkanlarında kullanılır; hâlâ yoksa beklenmez.
       const late = await settleWithin(committeePromise, 0);
@@ -8011,10 +8047,13 @@ function createSpartacus({
         if (tm && typeof tm.unref === 'function') tm.unref(); }
       liderSnap = { LONG: lider.forecast(liderAgents.LONG), SHORT: lider.forecast(liderAgents.SHORT), jev: { LONG: finite(jev.forecasts.LONG), SHORT: finite(jev.forecasts.SHORT) }, tur: lider.status().tur };
     }
+    if(jev?.reason==='JEV_CREDIT_COOLDOWN')bump('jevKrediBekleme');
     const preflightBlocked = jev?.entryTrace?.status === 'PREFLIGHT_BLOCKED';
     if (preflightBlocked) telemetry.commanderPreflightBlocks++;
     if (jev?.called === true) {
       telemetry.jevCalls++; telemetry.jevEntryCalls++;
+      if(uRow.tier==='VOLATIL')bump('volatilJev');
+      bump('spotJev_'+(spotState?.state==='ALIGNED'?'ALIGNED':spotState?.reason||'UNAVAILABLE'));
       if (arenaSignal?.agent === 'ROI_AVCI') roiHuni.jevGiden = (roiHuni.jevGiden || 0) + 1;
     }
     if (jev?.called !== false) reviewedCandles.set(sym, closedAt);
@@ -8529,7 +8568,26 @@ function createSpartacus({
       if(commanderBusy||!commanderMailbox.size)return;
       const m=commanderMailbox.take();
       telemetry.komutanPostaIslenen=(telemetry.komutanPostaIslenen||0)+1;
-      try{await reviewWithCommander({...m.args,_drain:true})}
+      const args={...m.args,_drain:true};
+      const wait=clock()-m.at;
+      telemetry.postaSonBeklemeMs=wait;
+      telemetry.postaEnUzunBeklemeMs=Math.max(telemetry.postaEnUzunBeklemeMs||0,wait);
+      try{
+        const consumed=await reviewWithCommander(args);
+        const ticket=args._scanTicket;
+        if(ticket&&!args._retryScheduled&&epoch===commanderEpoch&&modeNow()===args._mode){
+          if(consumed)commanderCursor=ticket.cursor;
+          else if(ticket.remaining.length&&clock()-m.at<=KOMUTAN_POSTA_MS){
+            // Retain the original deadline for all alternatives. Just one
+            // regular scan at a time, leaving the FIFO free for live triggers.
+            const [c,...tail]=ticket.remaining.filter(row=>!commanderMailbox.has(row.sym));
+            if(!c)return;
+            const next=scanReview(c,c.deriv0,tail,ticket.size);
+            const result=commanderMailbox.put({...next,_mode:args._mode},m.at,clock());
+            telemetry['postaAlternatif_'+result]=(telemetry['postaAlternatif_'+result]||0)+1;
+          }
+        }
+      }
       catch(e){lastError=loopFailure(e,'commanderMailbox')}
       finally{komutanPostasiniIsle()}
     });
@@ -8538,6 +8596,12 @@ function createSpartacus({
   }
 
   // Ana Tarama Çarkı: Evren -> Likidite -> 9TF SMC/Fibo/Grafik -> Mikroyapı/Likidasyon/Goxel -> Kurul -> GitHub Bilgi + Beyin -> JEV -> Yürütücü
+  function scanReview(c,deriv,remaining,size){
+    return {sym:c.sym,uRow:c.uRow,ev:c.ev,frames:c.frames,book:c.book,
+      candidateAt:c.candidateAt,deriv,liq:c.liq0,stageTiming:c.stageTiming,
+      top3Arena:c.top3Arena,arenaSignal:c.arenaSignal||null,
+      _scanTicket:{accepted:false,remaining,cursor:(c.idx+1)%size,size}};
+  }
   async function scanTick() {
     cfg = readConfig(root);
     if (!cfg.enabled || scanning) return { ok: true, skipped: true };
@@ -8872,17 +8936,15 @@ function createSpartacus({
           if (sa !== sb) return sa ? -1 : 1;
           return (b.opportunity?.bestScore ?? 0) - (a.opportunity?.bestScore ?? 0);
         });
-        for (const c of ordered) {
+        for (const [index,c] of ordered.entries()) {
           if (!canUsePositionSlot(c.top3Arena).ok) {
             c.uRow.skipReason = 'TOP3_SLOT_AYRILDI';
             continue;
           }
           const deriv = c.deriv0 || await getDerivCached(c.sym);
-          reviewedThisScan = await reviewWithCommander({
-            sym: c.sym, uRow: c.uRow, ev: c.ev, frames: c.frames,
-            book: c.book, candidateAt: c.candidateAt, deriv, liq: c.liq0, stageTiming:c.stageTiming,
-            top3Arena: c.top3Arena, arenaSignal: c.arenaSignal || null
-          });
+          const review=scanReview(c,deriv,ordered.slice(index+1),list.length);
+          reviewedThisScan = await reviewWithCommander(review);
+          if(review._scanTicket.accepted)break;
           if (reviewedThisScan) {
             if (sepetSyms.has(c.sym)) telemetry.sepetAdayIncelendi = (telemetry.sepetAdayIncelendi || 0) + 1;
             commanderCursor = (c.idx + 1) % list.length;
@@ -8898,7 +8960,21 @@ function createSpartacus({
   function extraRadarRow(u) {
     return {...u,rank:Math.min(finite(u.rank)??3,3),chg24:Math.max(Math.abs(finite(u.chg24)??0),18)};
   }
-  async function top3ArenaTick() {
+  let radarTurn=0;
+  const roiWarming=new Map();
+  // A periodic radar need not wait for a model response. reviewWithCommander
+  // synchronously claims the same single lock or enqueues and revalidates.
+  async function radarSubmit(args,background){
+    if(!background)return reviewWithCommander(args);
+    const start=clock();
+    const job=reviewWithCommander(args).catch(e=>{lastError=loopFailure(e,'radarSubmit');return false})
+      .finally(()=>{telemetry.sonRadarIncelemeMs=Math.max(0,clock()-start)});
+    // Let an immediately rejected head yield its place in this same tick.
+    return Promise.race([job,new Promise(resolve=>setImmediate(()=>resolve(true)))]);
+  }
+  async function top3ArenaTick(background=false) {
+    const radarEpoch=commanderEpoch,radarMode=modeNow();
+    const submit=(args,bg)=>radarEpoch===commanderEpoch&&radarMode===modeNow()?radarSubmit(args,bg):false;
     if (arenaTicking) return { ok: true, skipped: true };
     arenaTicking = true;
     // R2544.319 TUR ÖLÇÜMÜ (yalnız ölçüm): 15.12 arena turu bir kez 21,2 sn gecikti; hangi bölümün sürdüğü bilinmiyordu.
@@ -9104,7 +9180,10 @@ function createSpartacus({
         if (!ev?.humanChart) continue;
         const freshDeriv = deriv || (typeof derivativesOf === 'function' ? await derivativesOf(sym).catch(() => null) : null);
         const confirmedSig=await confirmRadar({sym,uRow,deriv:freshDeriv,humanChart:ev.humanChart,frames,cfg},streamSnapshotOf,clock,telemetry);
-        if(confirmedSig.triggered&&confirmedSig.side!==sig.side){telemetry.radarYonDegisti=(telemetry.radarYonDegisti||0)+1;continue}
+        if(confirmedSig.triggered&&configuredSignalMismatch(sig,confirmedSig)){
+          const k=confirmedSig.side!==sig.side?'radarYonDegisti':'radarAjanDegisti';
+          telemetry[k]=(telemetry[k]||0)+1;continue;
+        }
         arenaSummaries[arenaSummaries.length - 1] = {
           sym, rank: uRow.rank, chg24: uRow.chg24, triggered: confirmedSig.triggered, score: confirmedSig.score,
           side: confirmedSig.side, agent: confirmedSig.agent, trigger: confirmedSig.trigger, summaryTr: confirmedSig.summaryTr
@@ -9114,7 +9193,7 @@ function createSpartacus({
         telemetry.top3Triggers++;
         top3ArenaState.triggersFired++;
         const tKom = clock();
-        const ok = await reviewWithCommander({ sym, uRow, ev, frames, book, candidateAt: now, deriv: freshDeriv, liq, top3Arena: true, arenaSignal: confirmedSig });
+        const ok = await submit({ sym, uRow, ev, frames, book, candidateAt: now, deriv: freshDeriv, liq, top3Arena: true, arenaSignal: confirmedSig },background);
         tur.komutan += Math.max(0, clock() - tKom); // R2544.319
         if (ok) dispatched = sym;
       }
@@ -9138,14 +9217,26 @@ function createSpartacus({
         const roiFrames = await Promise.all(roiRows.map(async u => {
           const c = chartsBySym.get(u.sym)?.frames, r = roiKareOnbellek.get(u.sym);
           if (roiGuncel(c)) return c;
-          if (r && (roiGuncel(r.frames) || now - r.at < 10000)) return r.frames;
-          const fr = await fetchFrames(u.sym).catch(() => null);
-          if (fr) { roiKareOnbellek.set(u.sym, { at: now, frames: fr }); if (roiKareOnbellek.size > 24) roiKareOnbellek.delete(roiKareOnbellek.keys().next().value); }
-          return fr || r?.frames || null;
+          if(r&&roiGuncel(r.frames))return r.frames;
+          if(!roiWarming.has(u.sym)){
+            const epoch=commanderEpoch;
+            const job=Promise.resolve().then(()=>fetchFrames(u.sym)).then(fr=>{
+              if(fr&&epoch===commanderEpoch){
+                roiKareOnbellek.set(u.sym,{at:clock(),frames:fr});
+                if(roiKareOnbellek.size>24)roiKareOnbellek.delete(roiKareOnbellek.keys().next().value);
+              }
+              return fr;
+            }).catch(()=>null).finally(()=>roiWarming.delete(u.sym));
+            roiWarming.set(u.sym,job);
+          }
+          // Do not pause the entire periodic radar for the slowest of six feeds.
+          if(background){telemetry.roiKareBekledi=(telemetry.roiKareBekledi||0)+1;return null}
+          return await roiWarming.get(u.sym);
         }));
         const roiOzet = [];
         for (let i = 0; i < roiRows.length; i++) {
           const u = roiRows[i], fr = roiFrames[i], snapR = streamSnapshotOf(u.sym);
+          if(background&&!fr){roiOzet.push({sym:u.sym,rank:u.rank,durum:'KARE_BEKLENIYOR'});continue}
           let midR = snapR?.bid > 0 && snapR?.ask >= snapR.bid ? (snapR.bid + snapR.ask) / 2 : null;
           if (midR === null && snapR && (finite(snapR.cvdTrades120s) > 0 || snapR.orderFlow)) {
             const bboMid = await bboKurtar(u.sym, now, snapR?.eventLagMs, null);
@@ -9183,7 +9274,7 @@ function createSpartacus({
           const liqR = typeof liquidationsOf === 'function' ? await liquidationsOf(u.sym, livePxR).catch(() => null) : null;
           telemetry.top3Triggers++;
           top3ArenaState.triggersFired++;
-          const okR = await reviewWithCommander({ sym: u.sym, uRow: u, ev: evR, frames: fr, book: bookR, candidateAt: now, deriv: derivR, liq: liqR, top3Arena: true, arenaSignal: sigR });
+          const okR = await submit({ sym: u.sym, uRow: u, ev: evR, frames: fr, book: bookR, candidateAt: now, deriv: derivR, liq: liqR, top3Arena: true, arenaSignal: sigR },background);
           if (okR) dispatched = u.sym;
         }
         top3ArenaState.roiAvci = roiOzet;
@@ -9240,7 +9331,9 @@ function createSpartacus({
           if (okA) dispatched = t.sym;
         }
       }
-      if (canDispatch && !dispatched && typeof streamSnapshotOf === 'function' && typeof fetchFrames === 'function') {
+      const volSlot=background&&cfg.commanderScan&&cfg.jevEnabled&&enabledNow(cfg)&&armed()&&
+        !scanning&&!hasCommanderPending()&&normalLotSayisi()<cfg.maxPositions;
+      if (((canDispatch && !dispatched)||volSlot) && typeof streamSnapshotOf === 'function' && typeof fetchFrames === 'function') {
         const seenExtraSyms = new Set(top3Rows.map(r => r.sym));
         const FAST_RADAR_APPROACHES = new Set([
           'ERKEN_TOP3_ATESLEME', 'SIKISMA_PATLAMA_ADAYI', 'HIZLA_TIRMANIYOR',
@@ -9261,18 +9354,20 @@ function createSpartacus({
           })
           .map(u => {
             const snapE = streamSnapshotOf(u.sym);
-            const pE = snapE ? computeVolatilePulseKinematics({ snap: snapE, uRow: u, now }) : null;
+            const pE = snapE ? computeVolatilePulseKinematics({ snap: snapE, uRow: u, now:clock() }) : null;
             return { u, snapE, pE, peakScore: pE ? Math.max(pE.longPulse, pE.shortPulse) : 0 };
           })
           .filter(x => x.pE?.hasMultiSensorStream && (Math.abs(x.pE.zVelocity) >= 1.5 || Math.abs(x.pE.flowVelocity || 0) >= 0.24 || x.pE.regime !== 'BALANCED_FLOW'))
-          .sort((a, b) => b.peakScore - a.peakScore)
-          .slice(0, 3);
-        for (const { u } of extraPool) {
+          .sort((a, b) => b.peakScore - a.peakScore);
+        const shortlist=fairRadar(extraPool,radarTurn++);
+        for (const { u } of shortlist) {
           const snapE=streamSnapshotOf(u.sym);
-          if (dispatched || hasOpen(u.sym) || symbolBusy(u.sym)) continue;
+          if ((dispatched||!canDispatch)&&!(volSlot&&u.tier==='VOLATIL'))continue;
+          if(hasOpen(u.sym)||symbolBusy(u.sym)||commanderMailbox.has(u.sym))continue;
+          if(u.tier==='VOLATIL')telemetry.volatilNabiz=(telemetry.volatilNabiz||0)+1;
           if (typeof warmSymbol === 'function') { try { warmSymbol(u.sym, { localL2: true, activeCandidate: true, top3Arena: true }); } catch {} }
           const pulseRow = extraRadarRow(u);
-          const preSig = evaluateTop3ArenaSignal({ sym: u.sym, uRow: pulseRow, snap: snapE, deriv: derivCache.get(u.sym)?.val || null, frames: chartsBySym.get(u.sym)?.frames || null, cfg, now });
+          const preSig = evaluateTop3ArenaSignal({ sym: u.sym, uRow: pulseRow, snap: snapE, deriv: derivCache.get(u.sym)?.val || null, frames: chartsBySym.get(u.sym)?.frames || null, cfg, now:clock() });
           if (!preSig.triggered || preSig.score < 76) continue;
           const cdV = symbolCooldownInfo(u.sym, preSig.side, true, now);
           if (cdV.lastAt > 0 && now - cdV.lastAt < cdV.cdMs) continue;
@@ -9288,15 +9383,18 @@ function createSpartacus({
           if (!evV?.humanChart) continue;
           const derivV = derivCache.get(u.sym)?.val || (typeof derivativesOf === 'function' ? await derivativesOf(u.sym).catch(() => null) : null);
           const confSig=await confirmRadar({sym:u.sym,uRow:pulseRow,deriv:derivV,humanChart:evV.humanChart,frames:framesV,cfg},streamSnapshotOf,clock,telemetry);
-          if(confSig.triggered&&confSig.side!==preSig.side){telemetry.radarYonDegisti=(telemetry.radarYonDegisti||0)+1;continue}
+          if(confSig.triggered&&configuredSignalMismatch(preSig,confSig)){
+            const k=confSig.side!==preSig.side?'radarYonDegisti':'radarAjanDegisti';
+            telemetry[k]=(telemetry[k]||0)+1;continue;
+          }
           if (!confSig.triggered || confSig.score < 76) continue;
           const liqV = typeof liquidationsOf === 'function' ? await liquidationsOf(u.sym, livePxV).catch(() => null) : null;
           telemetry.top3Triggers++;
           top3ArenaState.triggersFired++;
           const tKomV = clock();
-          const okV = await reviewWithCommander({ sym: u.sym, uRow: u, ev: evV, frames: framesV, book: bookV, candidateAt: now, deriv: derivV, liq: liqV, top3Arena: true, arenaSignal: confSig });
+          const okV = await submit({ sym: u.sym, uRow: u, ev: evV, frames: framesV, book: bookV, candidateAt: now, deriv: derivV, liq: liqV, top3Arena: true, arenaSignal: confSig },background);
           tur.komutan += Math.max(0, clock() - tKomV); // R2544.319
-          if (okV) dispatched = u.sym;
+          if(okV){dispatched=u.sym;break}
         }
       }
       return { ok: true, top3Count: top3Rows.length, dispatched };
@@ -9329,7 +9427,7 @@ function createSpartacus({
       },1000),
       setInterval(() => { manageTick().catch(() => {}); }, Math.max(5000, cfg.manageEverySec * 1000)),
       setInterval(() => { scanTick().catch(() => {}); }, Math.max(15000, cfg.scanEverySec * 1000)),
-      setInterval(() => { top3ArenaTick().catch(() => {}); }, 2500),
+      setInterval(() => { top3ArenaTick(true).catch(() => {}); }, 2500),
       setInterval(() => { lossCheck().catch(() => {}); }, 5000), // R2544.284 tek CANLI zarar sınırı
       setInterval(() => { top6ModelTick().catch(e => { lastError = 'spTop6Tick: ' + String(e?.message || e).slice(0, 80); }); }, 3000), // R2544.320
       setInterval(() => { ilk20Tick().catch(e => { lastError = 'spIlk20: ' + String(e?.message || e).slice(0, 80); }); }, ILK20.tickMs) // R2544.321
@@ -9470,12 +9568,12 @@ function createSpartacus({
     hasCommanderPending,
     hasCommanderExposure: () => hasCommanderPending() || [...lots.values()].some(l=>l.setup==='JEV_COMMANDER_15M'),
     readConfig: () => readConfig(root), setConfig: patch => { cfg = writeConfig(root, patch, clock()); return cfg; }, lossCheck, liveLoss,
-    _test: { ateslemeStatus, ateslemeSlotGate, ateslemeIslenen, ateslemeLotSayisi, ilk20Tick, ilk20Degerlendir, ilk20Status, top6ModelTick, top6Yonet, top6SureDoldu, top6LotSayisi, normalLotSayisi, tetikGolgeEkle, tetikGolgeTick, tetikGolgeStatus, tetikGolgeRows: () => tetikGolge.rows, tamMarjTamamla, tamMarjGerekli, lotlar: () => [...lots.values()], bboDogrula, bboKurtar, roiHuni, roiYonet, roiAvciState, roiAvciStatus, karaKutu, karaKutuEkle, karaKutuTick, karaKutuStatus, frenTick, frenKarneTick, frenStatus, fren, frenKaydet, frenPlanSonuc, makerStatus, makerGirisi, commanderPending, gelecekSonucYaz, gelecekOzet, gelecekSonuc, gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, erkenKismiGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox.peek(), setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
+    _test: { radarSubmit, ateslemeStatus, ateslemeSlotGate, ateslemeIslenen, ateslemeLotSayisi, ilk20Tick, ilk20Degerlendir, ilk20Status, top6ModelTick, top6Yonet, top6SureDoldu, top6LotSayisi, normalLotSayisi, tetikGolgeEkle, tetikGolgeTick, tetikGolgeStatus, tetikGolgeRows: () => tetikGolge.rows, tamMarjTamamla, tamMarjGerekli, lotlar: () => [...lots.values()], bboDogrula, bboKurtar, roiHuni, roiYonet, roiAvciState, roiAvciStatus, karaKutu, karaKutuEkle, karaKutuTick, karaKutuStatus, frenTick, frenKarneTick, frenStatus, fren, frenKaydet, frenPlanSonuc, makerStatus, makerGirisi, commanderPending, gelecekSonucYaz, gelecekOzet, gelecekSonuc, gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, erkenKismiGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox.peek(), setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
   };
 }
 
 module.exports = {
-  commanderQueue,nextArenaTick,committeeSnapshot,confirmRadar,
+  commanderQueue,nextArenaTick,committeeSnapshot,confirmRadar,fairRadar,
   buildAteslemePlan, // R2544.325
   R327, ilk20EsikPct, ilk20Muaf, erkenKismiGerekli, likiditeKaldiraci, hareketYorgunlugu, // R2544.327
   R328_VPIN, normCdf, zehirliAkisAjani, // R2544.328

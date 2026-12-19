@@ -249,56 +249,98 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
     }catch{metrics.errors++;}
   }
   function read(sym,now=clock(),deriv=null){
-    const p=measure(states.get(sym),alignedNow(now),spots.get(sym),deriv,now);
-    if(p.spot&&p.spot.state==='UNAVAILABLE'&&p.spot.ageMs==null&&knownOff(sym))
-      p.spot.reason=catalogue.has(sym)?'SPOT_NOT_TRADING':'NO_SPOT_PAIR';
+    const p=measure(states.get(sym),alignedNow(now),knownOff(sym)?[]:spots.get(sym),deriv,now);
+    if(knownOff(sym)&&p.spot)p.spot.reason=catalogue.has(sym)?'SPOT_NOT_TRADING':'NO_SPOT_PAIR';
     return p;
   }
-  function sync(){
+  // R334: only an exchange acknowledgement establishes a subscription.
+  let commandId=0;
+  Object.assign(metrics,{spotAckErrors:0,spotAckTimeouts:0,spotRepairs:0,spotAccepted:0});
+  function resetSpot(s,reason){
+    if(!s||ws!==s)return;
+    ws=null;spots.clear();metrics.lastSpotReset=reason;
+    metrics.reconnects=(metrics.reconnects||0)+1;
+    try{s.close()}catch{}
+  }
+  function pollSpot(){
     if(stopped||!Socket||!watching.size)return;
-    if(ws&&clock()-lastMessage>20000){
-      const stale=ws;ws=null;spots.clear();try{stale.close()}catch{}
-      metrics.reconnects=(metrics.reconnects||0)+1;
+    const now=clock();
+    if(ws?.pending&&now-ws.pending.at>6000){
+      metrics.spotAckTimeouts++;resetSpot(ws,'ACK_TIMEOUT');
     }
+    if(ws&&now-lastMessage>20000)resetSpot(ws,'NO_VALID_QUOTES');
     if(!ws){
-      if(clock()<nextTry)return;
-      nextTry=clock()+15000;
+      if(now<nextTry)return;
+      nextTry=now+15000;
       try{
-        lastMessage=clock();
+        lastMessage=now;
         const s=ws=new Socket('wss://stream.binance.com:443/stream');
-        s.active=new Set();
-        s.addEventListener('open',()=>{if(ws===s)sync();});
+        s.active=new Map();
+        s.addEventListener('open',()=>{if(ws===s)pollSpot()});
         s.addEventListener('message',ev=>{
+          if(ws!==s||stopped)return;
           try{
             const packet=JSON.parse(String(ev.data)),x=packet.data;
-            if(!x||ws!==s)return;
-            const sym=packet.stream?.split('@')[0]?.toUpperCase();
-            if(!watching.has(sym)||x.s&&x.s!==sym)return;
+            if(!x){
+              if(packet.code!=null||packet.error){
+                metrics.spotAckErrors++;resetSpot(s,'SUBSCRIPTION_ERROR');return;
+              }
+              const p=s.pending;
+              if(!p||packet.id!==p.id||packet.result!==null)return;
+              s.pending=null;
+              for(const key of p.keys){
+                if(p.method==='SUBSCRIBE')s.active.set(key,clock());
+                else{s.active.delete(key);spots.delete(key)}
+              }
+              return;
+            }
+            const [name,type]=String(packet.stream||'').split('@'),sym=name.toUpperCase();
+            if(!watching.has(sym)||knownOff(sym)||!s.active.has(sym))return;
+            if(type==='bookTicker'?x.s!==sym:type!=='depth5'||(x.s&&x.s!==sym))return;
             const bid=Number(x.b??x.bids?.[0]?.[0]),ask=Number(x.a??x.asks?.[0]?.[0]);
             const seq=Number(x.u??x.lastUpdateId);
-            if(!(bid>0&&ask>bid&&Number.isFinite(ask)&&Number.isSafeInteger(seq)))return;
-            lastMessage=clock();
+            if(!(bid>0&&ask>bid&&Number.isFinite(ask)&&Number.isSafeInteger(seq)&&seq>0))return;
             const a=spots.get(sym)||[],at=clock(),last=a.at(-1);
-            if(last&&(seq<last.seq||at-last.at<90))return;
-            a.push({at,bid,ask,seq,source:x.s?'BOOK_TICKER':'DEPTH5'});
-            if(a.length>65)a.shift();spots.set(sym,a);
-          }catch{metrics.errors++;}
+            // Equal IDs in a ticker replay cannot refresh an old price. A periodic
+            // depth snapshot can repeat its ID only if both sides still agree.
+            if(last&&(at<last.at||seq<last.seq||seq===last.seq&&
+              (type!=='depth5'||bid!==last.bid||ask!==last.ask)))return;
+            const q={at,bid,ask,seq,source:type==='bookTicker'?'BOOK_TICKER':'DEPTH5'};
+            // Preserve the first observation and the latest one per 90ms
+            // span. Do not overwrite the historical reference with a later tick.
+            if(!last||at-a.anchor>=90){a.anchor=at;a.hasTail=false;a.push(q)}
+            else if(!a.hasTail){a.push(q);a.hasTail=true}
+            else a[a.length-1]=q;
+            if(a.length>130)a.shift();spots.set(sym,a);
+            lastMessage=at;metrics.spotAccepted++;
+          }catch{metrics.errors++}
         });
-        s.addEventListener('error',()=>{metrics.errors++;try{s.close();}catch{}});
-        s.addEventListener('close',()=>{if(ws===s){ws=null;spots.clear();}});
+        s.addEventListener('error',()=>{if(ws===s){metrics.errors++;resetSpot(s,'SOCKET_ERROR')}});
+        s.addEventListener('close',()=>{if(ws===s)resetSpot(s,'SOCKET_CLOSE')});
       }catch{metrics.errors++;ws=null;}
       return;
     }
-    if(ws.readyState!==1)return;
-    const add=[...watching.keys()].filter(k=>!ws.active.has(k));
-    const remove=[...ws.active].filter(k=>!watching.has(k));
-    for(const [method,keys] of [['UNSUBSCRIBE',remove],['SUBSCRIBE',add]]){
-      if(!keys.length)continue;
-      try{
-        ws.send(JSON.stringify({method,params:keys.flatMap(k=>[k.toLowerCase()+'@bookTicker',k.toLowerCase()+'@depth5@100ms']),id:method==='SUBSCRIBE'?1:2}));
-        for(const k of keys)if(method==='SUBSCRIBE')ws.active.add(k);else ws.active.delete(k);
-      }catch{metrics.errors++;}
+    if(ws.readyState!==1||ws.pending)return;
+    const remove=[...ws.active.keys()].filter(k=>!watching.has(k)||knownOff(k));
+    const add=[...watching.keys()].filter(k=>!knownOff(k)&&!ws.active.has(k));
+    const repair=[...ws.active].filter(([k,ack])=>watching.has(k)&&!knownOff(k)&&
+      now-Math.max(ack,spots.get(k)?.at(-1)?.at??0)>12000).map(([k])=>k);
+    const keys=remove.length?remove:add.length?add:repair;
+    if(!keys.length)return;
+    const method=remove.length?'UNSUBSCRIBE':'SUBSCRIBE',id=++commandId;
+    if(keys===repair)metrics.spotRepairs+=keys.length;
+    try{
+      ws.pending={id,method,keys,at:now};
+      ws.send(JSON.stringify({method,params:keys.flatMap(k=>[k.toLowerCase()+'@bookTicker',k.toLowerCase()+'@depth5@100ms']),id}));
+    }catch{metrics.errors++;resetSpot(ws,'SEND_ERROR')}
+  }
+  function readyCount(now){
+    let n=0;
+    for(const [sym,a] of spots){
+      const age=now-a.at(-1).at;
+      if(watching.has(sym)&&!knownOff(sym)&&age>=0&&age<=750)n++;
     }
+    return n;
   }
   let syncAt=0;
   function step(){
@@ -329,8 +371,7 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
       }
     }
     if(!watching.size&&!outcomes.length){stop();return;}
-    metrics.readySpot=[...spots.values()].filter(a=>now>=a.at(-1).at&&now-a.at(-1).at<=750).length;
-    if(now>=syncAt){syncAt=now+2000;sync();}
+    if(now>=syncAt){syncAt=now+2000;pollSpot();}
   }
   function watch(symbols){
     stopped=false;
@@ -346,7 +387,9 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
     outcomes.length=0;
     try{ws?.close();}catch{}ws=null;spots.clear();watching.clear();last.clear();drain();
   }
-  return {read,record,watch,stop,status:()=>({...metrics,watching:watching.size,pending:queue.length,
+  return {read,record,watch,stop,pollSpot,status:()=>({...metrics,readySpot:readyCount(clock()),
+    spotSocket:!Socket?'UNSUPPORTED':ws?.readyState??'OFFLINE',spotConfirmed:ws?.active?.size??0,
+    spotLastMs:spots.size?clock()-lastMessage:null,watching:watching.size,pending:queue.length,
     catalogCurrent:!!catalogue&&clock()<expires,spotIneligible:[...watching.keys()].filter(knownOff).length})};
 }
 function profile(b,n=24){
