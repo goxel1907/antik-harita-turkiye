@@ -1529,7 +1529,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
   let configured=cfg.enabled&&key.startsWith('sk-or-v1-');
   let managementConfigured=management.length>=20&&!/\s/.test(management);
   const usageFile=path.join(root,'data','jev-usage.json');
-  let billingCache={at:0,value:null};
+  let billingCache={at:0,value:null},billingGeneration=0;
   const invocation=new AsyncLocalStorage();
   let creditBlockedUntil=0,lastDecisionRoute=null;
   let fullContextCompressionPreferred=false;
@@ -1579,7 +1579,15 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       if(!raw.day||!Number.isFinite(raw.spentUsd)||raw.spentUsd<0)throw new Error('JEV_BUDGET_FILE_INVALID');
     }
     if(raw.day!==day)return {day,spentUsd:0,calls:0,lastAt:null};
-    return {day,spentUsd:Math.max(0,Number(raw.spentUsd)||0),calls:Math.max(0,Number(raw.calls)||0),lastAt:raw.lastAt||null};
+    return {day,spentUsd:Math.max(0,Number(raw.spentUsd)||0),calls:Math.max(0,Number(raw.calls)||0),lastAt:raw.lastAt||null,...(raw.costBreakdown?{costBreakdown:dailyCosts(raw.costBreakdown)}:{})};
+  }
+  // Preserve the legacy budget. Never infer per-lane cost from the account balance.
+  function dailyCosts(raw){
+    const amount=v=>Number.isFinite(v)&&v>=0?v:0;
+    const lane=x=>({calls:amount(x?.calls),usd:amount(x?.usd)});
+    return {entry:lane(raw?.entry),manage:lane(raw?.manage),other:lane(raw?.other),
+      reportedUsd:amount(raw?.reportedUsd),estimatedUsd:amount(raw?.estimatedUsd),
+      estimatedCalls:amount(raw?.estimatedCalls),creditErrors:amount(raw?.creditErrors)};
   }
   function writeUsage(u){writeJsonAtomic(usageFile,u);}
   function budgetStatus(){
@@ -1607,12 +1615,21 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     writeUsage(reserved);
     return {ok:true,usage:reserved,reservedUsd:cfg.reservePerCallUsd};
   }
-  function settleBudget(reservation,actualUsd){
+  function settleBudget(reservation,actualUsd,kind){
     if(!reservation?.ok)return readUsage();
     const u=readUsage();
     if(u.day!==reservation.usage.day)return u;
     const actual=Math.max(0,Number(actualUsd)||0);
     const settled={...u,spentUsd:Math.max(0,u.spentUsd-reservation.reservedUsd+actual),lastAt:new Date(clock()).toISOString()};
+    const costs=dailyCosts(u.costBreakdown);
+    if(kind==='credit')costs.creditErrors++;
+    else {
+      const lane=costs[reservation.lane]||costs.other;
+      lane.calls++;lane.usd+=actual;
+      if(kind==='reported')costs.reportedUsd+=actual;
+      else {costs.estimatedCalls++;costs.estimatedUsd+=actual}
+    }
+    settled.costBreakdown=costs;
     writeUsage(settled);
     return settled;
   }
@@ -1641,6 +1658,10 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
   async function billingStatus({force=false}={}){
     const now=clock();
     if(!force&&billingCache.value&&now-billingCache.at<cfg.billingCacheMs)return billingCache.value;
+    const generation=++billingGeneration;
+    // A normal key may query its own wallet only at the canonical OpenRouter endpoint.
+    const canReadOwn=configured && cfg.creditsUrl===DEFAULTS.creditsUrl && cfg.keyUrl===DEFAULTS.keyUrl;
+    const reader=managementConfigured?management:canReadOwn?key:null;
     const out={
       ok:true,
       checkedAt:new Date(now).toISOString(),
@@ -1652,18 +1673,23 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
         const r=await fetchJson(fetchImpl,cfg.keyUrl,{method:'GET',headers:{authorization:'Bearer '+key,'content-type':'application/json'}},Math.min(cfg.timeoutMs,10000));
         if(r.ok)out.key={available:true,...sanitizedKeyMetadata(r.data)};
         else out.key={available:false,reason:'OPENROUTER_KEY_CHECK_FAILED',httpStatus:r.status};
-      }catch(e){out.key={available:false,reason:'OPENROUTER_KEY_CHECK_ERROR',detail:String(e?.message||e).slice(0,180)};}
+      }catch{out.key={available:false,reason:'OPENROUTER_KEY_CHECK_ERROR'};}
     }
-    if(managementConfigured){
+    if(generation!==billingGeneration)return billingSnapshot();
+    if(reader){
       try{
-        const r=await fetchJson(fetchImpl,cfg.creditsUrl,{method:'GET',headers:{authorization:'Bearer '+management,'content-type':'application/json'}},Math.min(cfg.timeoutMs,10000));
-        const d=r.data?.data&&typeof r.data.data==='object'?r.data.data:r.data;
-        const totalCredits=Number(d?.total_credits), totalUsage=Number(d?.total_usage);
-        if(r.ok&&Number.isFinite(totalCredits)&&Number.isFinite(totalUsage)){
-          out.accountCredits={available:true,managementConfigured:true,totalCredits,totalUsage,remainingCredits:Math.max(0,totalCredits-totalUsage)};
-        }else out.accountCredits={available:false,managementConfigured:true,reason:'OPENROUTER_CREDITS_CHECK_FAILED',httpStatus:r.status};
-      }catch(e){out.accountCredits={available:false,managementConfigured:true,reason:'OPENROUTER_CREDITS_CHECK_ERROR',detail:String(e?.message||e).slice(0,180)};}
+        const r=await fetchJson(fetchImpl,cfg.creditsUrl,{method:'GET',redirect:'error',headers:{authorization:'Bearer '+reader,'content-type':'application/json'}},Math.min(cfg.timeoutMs,10000));
+        const d=r.data?.data??r.data;
+        const amount=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0?v:null;
+        const totalCredits=amount(d?.total_credits),totalUsage=amount(d?.total_usage);
+        if(r.ok&&totalCredits!==null&&totalUsage!==null){
+          out.accountCredits={available:true,managementConfigured,totalCredits,totalUsage,
+            remainingCredits:Number((totalCredits-totalUsage).toFixed(10))};
+        }else out.accountCredits={available:false,managementConfigured,
+          reason:[401,403].includes(r.status)?'CREDITS_ACCESS_DENIED':'OPENROUTER_CREDITS_CHECK_FAILED',httpStatus:r.status};
+      }catch{out.accountCredits={available:false,managementConfigured,reason:'OPENROUTER_CREDITS_CHECK_ERROR'};}
     }
+    if(generation!==billingGeneration)return billingSnapshot();
     out.ok=Boolean(out.key.available||out.accountCredits.available);
     billingCache={at:now,value:out};
     return out;
@@ -1699,6 +1725,8 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       reason:prepared.diagnostics?.blockReason||'JEV_REQUEST_CONTEXT_TOO_LARGE',requestSize,budget:budgetStatus(),...(entryTrace?{entryTrace}: {})};
     body=prepared.body;
     const reservation=reserve?reserveBudget():{ok:true,reservedUsd:0};
+    const contract=originalBody?.state?.record?.contract;
+    reservation.lane=contract===SPARTACUS_COMMANDER_CONTRACT?'entry':contract==='R2544.232_SPARTACUS_MANAGE'?'manage':'other';
     if(!reservation.ok){
       if(entryTrace)entryTrace=saveEntryTrace(root,prepared,{trace:entryTrace,status:'BUDGET_BLOCKED'});
       return {ok:false,configured:true,required:true,called:false,attempted:false,reason:'JEV_DAILY_BUDGET_EXHAUSTED',budget:budgetStatus(),requestSize,...(entryTrace?{entryTrace}: {})};
@@ -1741,7 +1769,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       }
       if(entryTrace)entryTrace=saveEntryTrace(root,prepared,{trace:entryTrace,status:'REPLIED',attempts,reply:{ok:r.ok,httpStatus:r.status,at:new Date(clock()).toISOString(),answers:r.ok?(r.data?.answers||null):null},auditTiming:{...entryTrace.auditTiming,providerMs:clock()-started}});
       if(!r.ok){
-        if(reserve)settleBudget(reservation,Number(r.status)===402?0:cfg.reservePerCallUsd);
+        if(reserve)settleBudget(reservation,Number(r.status)===402?0:cfg.reservePerCallUsd,Number(r.status)===402?'credit':'estimated');
         const pe=noteProviderError(r.status,r.data);
         if(Number(r.status)===402)creditBlockedUntil=clock()+5*60000;
         try{fs.appendFileSync(path.join(root,'logs','jev-http-error.log'),JSON.stringify({
@@ -1756,7 +1784,10 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       try{fs.appendFileSync(path.join(root,'logs','jev-request-result.log'),JSON.stringify({
         at:new Date(clock()).toISOString(),pass:requestSize.pass,bytes:requestSize.bytes,
         httpStatus:r.status,inputTokens:r.data?.usage?.input_tokens??r.data?.usage?.prompt_tokens??null})+'\n','utf8');}catch{}
-      if(reserve)settleBudget(reservation,cost);
+      if(reserve){
+        const rawCost=r.data?.usage?.cost;
+        settleBudget(reservation,cost,rawCost!=null&&Number.isFinite(Number(rawCost))&&Number(rawCost)>=0?'reported':'estimated');
+      }
       const sentPacket=prepared.contextMarket||JSON.parse(prepared.serialized)?.state?.coreMarketPacket;
       return {ok:true,configured:true,required:true,data:r.data,jevSeen:sentPacket?mirrorDigest(sentPacket):null,requestSize,attempts,durationMs:clock()-started,costUsd:cost,budget:budgetStatus(),...(entryTrace?{entryTrace}: {})};
     }catch(e){
@@ -3026,6 +3057,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
   function setCredentials({apiKey:nextKey,managementKey:nextMgmt}={}){
     if(typeof nextKey==='string')key=nextKey.trim();
     if(typeof nextMgmt==='string')management=nextMgmt.trim();
+    billingGeneration++;billingCache={at:0,value:null};
     cfg=normalizeConfig(root);
     configured=cfg.enabled&&key.startsWith('sk-or-v1-');
     managementConfigured=management.length>=20&&!/\s/.test(management);

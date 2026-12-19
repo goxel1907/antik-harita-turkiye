@@ -50,6 +50,7 @@ test('R330 JEV wire preserves evidence, stale quote clears it and JEV chooses',a
  const invoke=()=>client.sovereignSpartacusManage({openPositions:[f.row]});
  const a=await invoke();
  assert.equal(a.posActions[0].action,'HOLD');
+ assert.equal(client.budgetStatus().costBreakdown.manage.calls,1);
  assert.deepEqual(sent.state.record.openPositions[0].exitContext,f.row.exitContext);
  assert.ok(Buffer.byteLength(JSON.stringify(sent))<=48000);
  f.row.quoteEvidence.last.observedAt-=5000;await invoke();

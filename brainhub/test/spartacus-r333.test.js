@@ -133,6 +133,7 @@ test('R333 real serializer carries frozen pending votes, never stale committee; 
   }});
   arg.evidence.agents.mm=mm.brief(mm.measure(frame(),now,[spot(3460),spot(50)],null,now+600));
   const out=await client.sovereignSpartacusCommander(arg);
+  a.equal(client.budgetStatus().costBreakdown.entry.calls,1);
   a.ok(wire,out.reason);a.equal(out.decision,'WAIT');a.equal(wire.record.evidence.agents.committeeStatus,'PARTIAL');
   a.equal(wire.record.evidence.agents.committee.votes[0].why,'akış');a.equal(wire.record.evidence.agents.mm.spot.state,'ALIGNED');
   a.ok(bytes<=MAX_BYTES);console.log('R333 fixture wire bytes',bytes,'limit',MAX_BYTES);

@@ -2026,7 +2026,7 @@ function renderSpartacusCC(s,sp){
     const add=h=>{const spEl=document.createElement('span');spEl.innerHTML=h;top.insertBefore(spEl.firstChild,clk);};
     add(`<span class="cc-pill ${armed?'on':'off'}"><i></i>${armed?'ÇALIŞIYOR':'DURDU'}</span>`);
     add(`<span class="cc-pill on"><i></i>⚔️ SPARTACUS <span class="own JEV">JEV KOMUTAN</span>${isLive?' <b>CANLI✓</b>':''}</span>`);
-    add(`<span class="cc-pill ${cfg.jevEnabled?'on':'off'}"><i></i>Acil Hakem Hibrit <b>${sp.jevLive?.okCalls??0}/${sp.jevLive?.calls??0}</b>${sp.jevLive?.remainingUsd!=null?' • kalan '+Number(sp.jevLive.remainingUsd).toFixed(2)+'$':''}</span>`);
+    add(`<span class="cc-pill ${cfg.jevEnabled?'on':'off'}"><i></i>Acil Hakem Hibrit <b>${sp.jevLive?.okCalls??0}/${sp.jevLive?.calls??0}</b>${sp.jevLive?.remainingUsd!=null?' • iç limit kalan '+Number(sp.jevLive.remainingUsd).toFixed(2)+'$':''}</span>`);
     add(`<span class="cc-pill ${(sp.committeeTable?.healthy||0)>=2?'on':'off'}"><i></i>Hızlı Kurul (~8ms) <b>${sp.committeeTable?.healthy??0}/${sp.committeeTable?.total??0}</b></span>`);
     add(`<span class="cc-pill"><i style="background:#2ec5ff"></i>Binance <b>${binEq!=null?Number(binEq).toFixed(2)+' $':'—'}</b></span>`);
     add(`<span class="cc-pill ${(sp.open||[]).length?'on':''}"><i></i>açık <b>${(sp.open||[]).length}/${cfg.maxPositions??2}</b></span>`);
@@ -2748,7 +2748,7 @@ function spBuildLiveOfficeFloor(sp,binWallet){
         +`<text x="20" y="62" fill="#f8fafc" font-size="13" font-weight="800" font-family="JetBrains Mono,Consolas,monospace">ODAK: ${esc(focusSym)} • KİP: ${esc(sp.mode||'LIVE')}</text>`
         +`<text x="20" y="84" fill="#cbd5e1" font-size="11.2" font-family="Inter,Segoe UI,sans-serif">Giriş Çağrısı: ${tel.jevEntryCalls??0} • Acil Hakem Yönetim: ${tel.jevManageCalls??0}</text>`
         +`<text x="20" y="104" fill="#86efac" font-size="11.2" font-family="JetBrains Mono,Consolas,monospace">Başarılı Yanıt: ${jl.okCalls??0}/${jl.calls??0} • EV Geçen: ${tel.evGate?.passed??0} • Açılan: ${tel.entriesOpened??0}</text>`
-        +`<text x="20" y="124" fill="#93c5fd" font-size="11" font-family="Inter,Segoe UI,sans-serif">Beyin Hafızası: ${(sp.stats?.ALL?.n??0)} ders • Kalan Bütçe: ${jl.remainingUsd!=null?Number(jl.remainingUsd).toFixed(2)+'$':'—'}</text>`
+        +`<text x="20" y="124" fill="#93c5fd" font-size="11" font-family="Inter,Segoe UI,sans-serif">Beyin Hafızası: ${(sp.stats?.ALL?.n??0)} ders • Günlük iç limit kalan: ${jl.remainingUsd!=null?Number(jl.remainingUsd).toFixed(2)+'$':'—'}</text>`
         +`<rect x="18" y="138" width="334" height="40" rx="8" fill="#090e1a" stroke="#28395c"/>`
         +`<text x="30" y="155" fill="#fbbf24" font-size="10.5" font-weight="700" font-family="Inter,Segoe UI,sans-serif">SON KARAR YETKİSİ YALNIZ JEV KOMUTANDA:</text>`
         +`<text x="30" y="171" fill="#cbd5e1" font-size="10.5" font-family="Inter,Segoe UI,sans-serif">${esc((jl.quote||'Tüm kanıtlar tek pakette doğrulanır; EV ≥ +0.05R olmadan emir çıkmaz.').slice(0,58))}</text>`
@@ -3287,6 +3287,38 @@ function spTekCati(sp){
     ` • <b>VPIN + Roll Zehirli Akış &amp; Emilim</b>${vs?` [son ${nm(vs.sym)} VPIN:${esc(vs.LONG?.vpin??'—')} Roll:${esc(vs.LONG?.rollBps??'—')}bps ${esc(vs.LONG?.rejim||'')}]`:''}: emilim lehte ${grpFmt(bvp,'VPIN_EMILIM_LEHTE')} / karşı ${grpFmt(bvp,'VPIN_EMILIM_KARSI')} • zehirli lehte ${grpFmt(bvp,'VPIN_ZEHIRLI_LEHTE')} / karşı ${grpFmt(bvp,'VPIN_ZEHIRLI_KARSI')} • temiz ${grpFmt(bvp,'VPIN_TEMIZ_AKIS')} • likidite çekilmesi ${grpFmt(bvp,'VPIN_LIKIDITE_CEKILMESI')}`;
   return `<div class="an-mut" style="margin:6px 0;padding:6px 9px;border-radius:8px;background:rgba(43,214,123,.05);border:1px solid rgba(43,214,123,.25)">${zl}<br>${sl}<br>${ll}${kl?'<br>'+kl:''}${gl?'<br>'+gl:''}${ml?'<br>'+ml:''}${fl?'<br>'+fl:''}${rl?'<br>'+rl:''}${tgl?'<br>'+tgl:''}${t6l?'<br>'+t6l:''}${i2l?'<br>'+i2l:''}<br>${ecl}<br>${uzl}</div>`;
 }
+function jevFinanceView(s,now=Date.now()){
+  const b=s?.jevBudget?.data||{},p=b.provider||{},billing=s?.status?.data?.openRouterBilling;
+  const a=billing?.accountCredits,checked=Date.parse(billing?.checkedAt);
+  const current=Number.isFinite(checked)&&now>=checked&&now-checked<=360000;
+  const rejected=p.failing===true&&p.noCredit===true;
+  const fmt=(n,d=2)=>Number.isFinite(n)?n.toLocaleString('tr-TR',{minimumFractionDigits:d,maximumFractionDigits:d})+' $':'—';
+  const valid=a?.available===true&&Number.isFinite(a.remainingCredits);
+  let wallet=!billing?'sorgu bekleniyor':!current?'güncel değil':valid?fmt(a.remainingCredits):
+    a?.reason==='CREDITS_ACCESS_DENIED'?'okuma izni yok':'okunamadı';
+  if(rejected)wallet=(valid&&current&&a.remainingCredits<=0?wallet+' · ':'')+'402 · kredi yetersiz';
+  const stamp=Number.isFinite(checked)?new Date(checked).toLocaleTimeString('tr-TR'):'—';
+  const badge=(k,v,alert=false)=>'<span>'+k+' <b'+(alert?' style="color:#ff909c"':'')+'>'+v+'</b></span>';
+  const c=b.costBreakdown;
+  const avg=b.calls>0&&Number.isFinite(b.spentUsd)?b.spentUsd/b.calls:null;
+  let html=badge('OpenRouter hesap bakiyesi',wallet,rejected||!current||!valid||a.remainingCredits<=0)+
+    badge('Sorgu',stamp)+badge('JEV bugün (UTC)',fmt(b.spentUsd,5))+
+    badge('Deneme',Number.isInteger(b.calls)?b.calls:'—')+badge('Ort. / deneme',fmt(avg,6))+
+    badge('Günlük iç limitten kalan',fmt(b.remainingUsd));
+  if(current&&billing?.key?.available&&Number.isFinite(billing.key.usage_daily))
+    html+=badge('Anahtar kullanımı bugün',fmt(billing.key.usage_daily,5));
+  if(c){
+    let n=c.creditErrors||0,total=0;
+    for(const [id,label] of [['entry','Giriş'],['manage','Yönetim'],['other','Diğer']]){
+      const lane=c[id];if(!lane||!Number.isInteger(lane.calls)||!lane.calls)continue;
+      n+=lane.calls;total+=lane.usd;html+=badge(label,lane.calls+' · '+fmt(lane.usd,5));
+    }
+    if(c.creditErrors)html+=badge('402 · ücret yok',Number(c.creditErrors));
+    if(c.estimatedCalls)html+=badge('Toplamdaki tahmin / rezerv',fmt(c.estimatedUsd,5));
+    if(b.calls>n)html+=badge('Önceki / sonuç bekleyen',Number(b.calls-n)+' · '+fmt(Math.max(0,b.spentUsd-total),5));
+  }else if(b.calls>0)html+=badge('Ayrıntı','önceki çağrılar ayrıştırılmadı');
+  return html;
+}
 function renderSpartacus(s){
   const el=document.getElementById('spartacusHost'),badge=document.getElementById('spBadge');if(!el)return;
   const sp=s?.spartacus;
@@ -3318,7 +3350,7 @@ function renderSpartacus(s){
       `<div class="sp-hero-q">“${esc(jl.quote||'Top 6 + Top 1-2-3 adayları taranıyor — tam teyit olmadan tek kuruş riske atmam.')}”</div>`+
       `<div class="sp-hero-m">`+
         `<span>JEV model: <b>${esc(String(jl.model||'OpenRouter').split('/').pop())}</b></span>`+
-        `<span>Kalan bütçe: <b>${jl.remainingUsd!=null?Number(jl.remainingUsd).toFixed(3)+' $':'—'}</b></span>`+
+        jevFinanceView(s)+
         `<span>Karar: <b>${jl.okCalls??0}/${jl.calls??0}</b> • Ret: <b>${jl.rejects??0}</b>${sp.telemetry?.commanderPreflightBlocks?' • Gönderilmedi: '+esc(sp.telemetry.commanderPreflightBlocks):''}</span>`+
         `<span>Kurul masası: <b>${ct.healthy??0}/${ct.total??0}</b> sağlıklı</span>`+
         `<span>Beyin dersi: <b>${allSt.n??0}</b> (+${legTotal} arşiv)</span>`+
@@ -4587,7 +4619,7 @@ function renderSources(s){
   const sp=s.spartacus&&s.spartacus.ok!==false?s.spartacus:null;
   const vaultHtml=sp?`<div class="sp-vault-grid" id="spVaultHealth">`
     +`<div class="sp-vault-card"><b>⚡ Canlı Tepki &amp; Kurul Hızı</b><div style="color:#94a3b8;margin-top:3px">Ön-bellekli Ücretsiz Kurul: <b style="color:#4ade80">~8 ms</b> (${sp.committeeTable?.healthy??0}/${sp.committeeTable?.total??0} sağlıklı) • 1 sn Binance WS akışı • Ortanca JEV yanıtı ~1,0 sn.</div></div>`
-    +`<div class="sp-vault-card"><b>🛡️ Acil Hakem Hibrit Kredi Koruması</b><div style="color:#94a3b8;margin-top:3px">Açık pozisyonda 1 sn yerel kalkanlar korur; JEV yalnız tehlikede hakem olarak çağrılır (<b style="color:#38bdf8">%96 yönetim maliyeti tasarrufu</b> • kalan ${sp.jevLive?.remainingUsd!=null?Number(sp.jevLive.remainingUsd).toFixed(2)+' $':'—'}).</div></div>`
+    +`<div class="sp-vault-card"><b>🛡️ Acil Hakem Hibrit Kredi Koruması</b><div style="color:#94a3b8;margin-top:3px">Açık pozisyonda 1 sn yerel kalkanlar korur; JEV yalnız tehlikede hakem olarak çağrılır (<b style="color:#38bdf8">%96 yönetim maliyeti tasarrufu</b> • iç limit kalan ${sp.jevLive?.remainingUsd!=null?Number(sp.jevLive.remainingUsd).toFixed(2)+' $':'—'}).</div></div>`
     +`<div class="sp-vault-card"><b>🏆 Altın Referans Kasası #1 (R2544.298)</b><div style="color:#94a3b8;margin-top:3px">9,5 saat kesintisiz CANLI çalışmada <b style="color:#4ade80">+15,47 $ net</b> • <code>_yedekler/REFERANS-KARLI-R2544.298</code> altında mühürlü.</div></div>`
     +`<div class="sp-vault-card"><b>🏆 Altın Referans Kasası #2 (R2544.305)</b><div style="color:#94a3b8;margin-top:3px">Acil Hakem Hibrit CANLI referansı <b style="color:#4ade80">+6,87 $ net</b> • <code>_yedekler/REFERANS-KARLI-R2544.305</code> altında mühürlü.</div></div>`
     +`</div>`:'';
