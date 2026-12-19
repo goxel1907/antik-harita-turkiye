@@ -1755,7 +1755,7 @@ function committeeMembers(freeWorker,poolId,ctx,{noAiStudio=false}={}){
   const orIds=[...new Set([...[...orVision].filter(m=>!OR_SKIP.test(m)),...OR_FREE_PREF.filter(m=>!catalog.size||catalog.has(m)),...[...catalog].filter(m=>/:free$/.test(m)&&!OR_FREE_PREF.includes(m)&&!OR_SKIP.test(m))])]
     .filter(m=>!(ctx?.gone&&ctx.gone('OR:'+m))).slice(0,OR_MAX);
   // R2544.115: an OpenRouter image model sees the same charts; an image error retries text-only (a rate limit does not)
-  const or=orIds.map(m=>({id:'OR:'+m,call:async a=>{const parts=!a?.fastReview&&orVision.has(m)?committeeChartContent(String(a?.prompt||'')):null;
+  const or=orIds.map(m=>({id:'OR:'+m,call:async a=>{const parts=orVision.has(m)?committeeChartContent(String(a?.prompt||'')):null;
     if(parts){const r=await freeWorker.reviewModel(m,{...a,userContent:parts});if(r?.ok===true)return {ok:true,text:r.text,model:r.model||m,img:true};
       if(/RATE|QUOTA|COOLDOWN|429/i.test(String(r?.reason||'')))return {ok:false,reason:r?.reason||null,model:m};
       const r2=await freeWorker.reviewModel(m,a);return {ok:r2?.ok===true,text:r2?.text,model:r2?.model||m,reason:r2?.reason||null,imgError:String(r?.reason||'IMAGE_FAILED').slice(0,120)};}
