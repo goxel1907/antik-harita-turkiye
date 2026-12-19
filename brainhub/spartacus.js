@@ -8972,7 +8972,8 @@ function createSpartacus({
     // Let an immediately rejected head yield its place in this same tick.
     return Promise.race([job,new Promise(resolve=>setImmediate(()=>resolve(true)))]);
   }
-  async function top3ArenaTick(background=false) {
+  async function top3ArenaTick() {
+    const background = timers.length > 0; // Otomatik döngü JEV yanıtını beklemez.
     const radarEpoch=commanderEpoch,radarMode=modeNow();
     const submit=(args,bg)=>radarEpoch===commanderEpoch&&radarMode===modeNow()?radarSubmit(args,bg):false;
     if (arenaTicking) return { ok: true, skipped: true };
@@ -9427,7 +9428,7 @@ function createSpartacus({
       },1000),
       setInterval(() => { manageTick().catch(() => {}); }, Math.max(5000, cfg.manageEverySec * 1000)),
       setInterval(() => { scanTick().catch(() => {}); }, Math.max(15000, cfg.scanEverySec * 1000)),
-      setInterval(() => { top3ArenaTick(true).catch(() => {}); }, 2500),
+      setInterval(() => { top3ArenaTick().catch(() => {}); }, 2500),
       setInterval(() => { lossCheck().catch(() => {}); }, 5000), // R2544.284 tek CANLI zarar sınırı
       setInterval(() => { top6ModelTick().catch(e => { lastError = 'spTop6Tick: ' + String(e?.message || e).slice(0, 80); }); }, 3000), // R2544.320
       setInterval(() => { ilk20Tick().catch(e => { lastError = 'spIlk20: ' + String(e?.message || e).slice(0, 80); }); }, ILK20.tickMs) // R2544.321
