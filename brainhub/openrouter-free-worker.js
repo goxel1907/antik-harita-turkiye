@@ -84,11 +84,13 @@ function createOpenRouterFreeWorker({
       // R43: free reasoning models spent the 768-token budget thinking and returned finish_reason=length.
       // Keep reasoning low and out of the reply; the visible answer stays schema-bound by validate().
       // R2544.84 masa: düşünen ücretsiz modeller 1536'da RESPONSE_TRUNCATED veriyordu (27.10: 19 modelden yalnız biri cevap verdi)
-      temperature:0,max_tokens:fastReview?512:['POSITION_DESK','TRADER'].includes(role)?4096:1536,reasoning:fastReview?{enabled:false}:{effort:'low',exclude:true},provider:{max_price:{prompt:0,completion:0}}
+      temperature:0,max_tokens:['POSITION_DESK','TRADER'].includes(role)?4096:1536,reasoning:{effort:'low',exclude:true},provider:{max_price:{prompt:0,completion:0}}
     };
+    if(fastReview){body.max_tokens=512;body.reasoning={enabled:false}}
     const r=await fetchImpl('https://openrouter.ai/api/v1/chat/completions',{
       method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json','HTTP-Referer':'https://brainhub.local','X-Title':'BrainHub Plan Worker'},
-      body:JSON.stringify(body),signal:AbortSignal.timeout(fastReview?4400:Math.max(5000,Math.min(100000,Number(timeoutMs)||15000))) // R2544.99: cap 30 s -> 100 s (the desk asks 90 s; others keep their own)
+      ...(fastReview?{body:JSON.stringify(body),signal:AbortSignal.timeout(4400)}:{
+        body:JSON.stringify(body),signal:AbortSignal.timeout(Math.max(5000,Math.min(100000,Number(timeoutMs)||15000)))}) // R2544.99: cap 30 s -> 100 s (the desk asks 90 s; others keep their own)
     });
     const raw=await r.text();let j={};try{j=raw?JSON.parse(raw):{};}catch{}
     const content=j?.choices?.[0]?.message?.content??j?.output_text;
