@@ -83,7 +83,7 @@ function makeClusteredChartFixture() {
 }
 
 test('R2544.307 (1) renderTradingViewSvg draws crisp vector SVG with zero overlapping right-rail price callouts and enforces R236 liquidation guard', () => {
-  assert.equal(sp.SPARTACUS_VERSION, 'R2544.335-SPARTACUS');
+  assert.equal(sp.SPARTACUS_VERSION, 'R2544.336-SPARTACUS');
   const fixture = makeClusteredChartFixture();
   const svg = market.renderTradingViewSvg(fixture, 'annotated', { position: fixture.position });
   assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="1640" height="810"/);
@@ -116,7 +116,7 @@ test('R2544.307 (2) Office Dashboard Tek Çatı SPARTACUS cards: vector chart fo
 
   // 1. Server & Office Server vector SVG chart contract
   assert.match(srv, /renderTradingViewSvg/);
-  assert.match(offSrv, /OFFICE_VERSION = '2\.5\.285-R2544\.335-JEV-Brain'/);
+  assert.match(offSrv, /OFFICE_VERSION = '2\.5\.286-R2544\.336-JEV-Brain'/);
   assert.match(offSrv, /get\('format'\)\s*===\s*'svg'/);
 
   // 2. Full <script> syntax compilation check + Active vs unused card rules in office.html

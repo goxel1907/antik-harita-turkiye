@@ -47,11 +47,13 @@ test('R330 JEV wire preserves evidence, stale quote clears it and JEV chooses',a
  const client=createJevClient({root,clock:()=>f.now,apiKey:'sk-or-v1-'+'x'.repeat(40),fetchImpl:async(u,i)=>{
  sent=JSON.parse(i.body);return new Response(JSON.stringify({answers:{pos_1:{choice:'HOLD_THESIS',confidence:.8,probabilities:{HOLD_THESIS:.8}}}}));}});
  f.row.exitContext=exitContext(f);
- const invoke=()=>client.sovereignSpartacusManage({openPositions:[f.row]});
+ const alt={canExecute:false,n:12,byTarget:{hold:{better:3,worse:9}},examples:[{sym:'EDENUSDT',stopGapUsd:5.08119,deltaByTargetR:{1:['STOP',-1.12346]}}]};
+ const invoke=()=>client.sovereignSpartacusManage({openPositions:[f.row],brain:{exitAlternatives:alt}});
  const a=await invoke();
  assert.equal(a.posActions[0].action,'HOLD');
  assert.equal(client.budgetStatus().costBreakdown.manage.calls,1);
  assert.deepEqual(sent.state.record.openPositions[0].exitContext,f.row.exitContext);
+ assert.deepEqual(sent.state.record.brain.exitAlternatives,alt);
  assert.ok(Buffer.byteLength(JSON.stringify(sent))<=48000);
  f.row.quoteEvidence.last.observedAt-=5000;await invoke();
  assert.equal(sent.state.record.openPositions[0].exitContext,null);
