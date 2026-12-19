@@ -90,3 +90,13 @@ test('R338 radar cannot displace commander focus, new review may preempt',async(
  a.ok(!asked.includes('PUMPUSDT'));t+=600;o.focus('PUMPUSDT',true);await tick();a.equal(asked.at(-1),'PUMPUSDT')
  }finally{o.stop()}
 });
+test('R338 only nonblocking partial board gets background time; normal and exit budgets unchanged',async()=>{
+ const code=require('node:fs').readFileSync(require.resolve('../server.js'),'utf8');
+ const part=code.slice(code.indexOf('async function spartacusCommitteeVote('),code.indexOf('function spartacusCommitteeStatus('));
+ const times=[],poll=async p=>{times.push([p.callTimeoutMs,typeof p.onProgress==='function']);return {votes:[]}};
+ const run=require('node:vm').runInNewContext('('+part.trim()+')',{deskCommittee:{poll},require});
+ const req={sym:'EDENUSDT',cand:{side:'BOTH'},reviewPlans:[{side:'LONG'},{side:'SHORT'}]};
+ for(const arg of [req,{...req,onPartial(){}},{...req,reviewPlans:null}])a.equal(await run(arg),null);
+ a.deepEqual(times,[[4500,false],[7000,true],[15000,false]]);
+ a.equal(require('../spartacus').KURUL_BEKLEME_MS,300);
+});

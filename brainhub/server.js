@@ -1835,7 +1835,7 @@ async function spartacusCommitteeVote({sym,cand,gx,micro,liq,derivatives=null,re
   const tableSize=Math.max(3,Math.min(7,healthyCnt||5));
   const snapshot=r=>require('./spartacus').committeeSnapshot(r,allowedVotes,tableSize,true);
   const onProgress=review&&typeof onPartial==='function'?r=>{const v=snapshot(r);if(v)onPartial(v)}:null;
-  const r=await deskCommittee.poll({system,prompt,validate:t=>parse(t).ok,parse,size:tableSize,callTimeoutMs:review?7000:15000,fastReview:!!review,onProgress});
+  const r=await deskCommittee.poll({system,prompt,validate:t=>parse(t).ok,parse,size:tableSize,callTimeoutMs:review?(onProgress?7000:4500):15000,fastReview:!!review,onProgress});
   if(review){
     const v=r?.votes?.length?require('./spartacus').committeeSnapshot(r,allowedVotes,tableSize,false):null;
     if(!v&&typeof onUnavailable==='function')onUnavailable(r?.reason||(r?.votes?.some(x=>x?.error==='QUICK_TIMEOUT')?'TIMEOUT':'NO_VALID_VOTE'));
