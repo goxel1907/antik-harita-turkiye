@@ -46,7 +46,7 @@ test('R343 T1: SPARTACUS_KLINE_LIMITS +1 open bar yields exact closed counts, sc
     frames[tf] = bars;
   }
   const vc = evLib.encodeVisualChart(frames, NOW, 108, [{ side: 'LONG', px: 108, stopPx: 105, targetPx: 114, ownerTF: '15m' }]);
-  assert.equal(vc.version, 'R343_VISUAL_CHART_V2');
+  assert.match(vc.version, /^R34[34]_(VISUAL_CHART_V2|UNRESTRICTED_CHART_V3)$/);
   assert.ok(vc.schema && vc.schema.curve && vc.schema.qPos && vc.schema.swings && vc.schema.last5 && vc.schema.volumeProfile);
   for (const [tf, count] of Object.entries(want)) {
     assert.equal(vc.frames[tf].bars, count, `${tf} exact closed bar count`);
@@ -151,7 +151,7 @@ test('R343 T5: ROI_AVCI single-side trigger also offers opposite standard plan w
   assert.ok(spSrc.includes("tapeState:mmBefore?.tapeReliable===true?'ACTIVE_3S':(takerFlow?.available===true?'QUIET_3S_USE_30S_120S':'UNAVAILABLE')"));
   assert.ok(spSrc.includes("const live30OpposesCand = meaningful30 && (cand.side === 'LONG' ? flow30BuyPct <= 45 : flow30BuyPct >= 55);"));
   const jevSrc = fs.readFileSync(path.join(__dirname, '..', 'jev-decision.js'), 'utf8');
-  assert.ok(jevSrc.includes('opposingWallR') && jevSrc.includes('R343_VISUAL_CHART_V2') && jevSrc.includes('breakoutExpansionTfs') && jevSrc.includes('QUIET_3S_USE_30S_120S'));
+  assert.ok(jevSrc.includes('opposingWallR') && /R34[34]_(VISUAL_CHART_V2|UNRESTRICTED_CHART_V3)/.test(jevSrc) && jevSrc.includes('breakoutExpansionTfs') && jevSrc.includes('QUIET_3S_USE_30S_120S'));
 });
 
 test('R343 T6: real live archive packets with R343_VISUAL_CHART_V2 stay < 165 KB and round-trip losslessly', () => {

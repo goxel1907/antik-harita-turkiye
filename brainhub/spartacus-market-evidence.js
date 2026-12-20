@@ -115,16 +115,23 @@ function selectCoinResearch({references=[],localEntries=[],githubRepos=[],chart=
   return {verifiedResearch:rankedRefs,localResearch,githubReferences};
 }
 
-// R2544.343: 7-timeframe visual chart encoder v2 for JEV (text-only model).
-// Encodes closed-candle geometry, explicit tuple schema, deterministic per-TF
-// and cross-TF trader narratives, base-breakout vs exhaustion separation, and
-// ownerTF-aware stop/POC geometry so JEV sees TradingView charts clearly. Advisory only.
+// R2544.344: Unrestricted 7-timeframe chart geometry V3 + complete HTF raw candle
+// matrices (15m:120, 30m:96, 1h:96, 4h:84 = 396 closed bars, paired with 1m/3m/5m
+// 390 closed bars in executionContexts -> 786 complete closed bars). Supplies
+// pattern-agnostic mathematical primitives (8-pivot coords, projected diagonal
+// trendlines, continuous Fibo/harmonic leg ratios, EMA/VWAP/RSI/BB squeeze and
+// price/RSI/takerBuy divergences) so JEV recognizes ANY formation or strategy.
 const VISUAL_LOOKBACKS=Object.freeze({'1m':120,'3m':150,'5m':120,'15m':120,'30m':96,'1h':96,'4h':84});
+const HTF_CANDLE_LIMITS=Object.freeze({'15m':120,'30m':96,'1h':96,'4h':84});
 const VISUAL_TF_MS=Object.freeze({'1m':60000,'3m':180000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'4h':14400000});
 const VISUAL_SCHEMA=Object.freeze({
   curve:'24 closed-bar samples left->right, base36 0=window low, Z=window high',
   qPos:'[Q1,Q2,Q3,Q4] ending close height % inside window (0..100)',
   swings:'[[type(H|L), barsAgo, price, heightPct]] (causal ZigZag, last 6)',
+  pivots:'[[type(H|L), barsAgo, price, heightPct, rsi14, relVolVs20, takerBuyPct]] (last 8)',
+  trendlines:'projected upper/lower diagonals at last bar, slopeAtr10, shape, breakoutState, distAtr',
+  fibo:'major leg retracements (0.382..0.786), ext (1.272/1.618) + 4-leg harmonicRatios',
+  auction:'rsi14, ema20/50/200, emaStack, vwapPx, bbWidthAtr, squeeze, highDiv/lowDiv [dPxPct,dRsi,dBuyPct]',
   last5:'[[dir(+|-|0), bodyPct, upperWickPct, lowerWickPct, relVolVs20]] (oldest->newest)',
   volumeProfile:'12-bin POC/70% value area; zone=BELOW_VAL|IN_VALUE|ABOVE_VAH; upVolShare15=last15 bull vol share'
 });
@@ -138,11 +145,132 @@ function normClosedBars(raw,now){
   for(const b of list){
     const ct=Number(b?.closeTime),o=Number(b?.open),h=Number(b?.high),l=Number(b?.low),c=Number(b?.close);
     if(!Number.isFinite(ct)||ct>=now||!(o>0&&h>0&&l>0&&c>0)||h<l)continue;
-    const v=Number(b?.volume),qv=Number(b?.quoteVolume);
-    out.push({ct,o,h,l,c,v:Number.isFinite(v)&&v>=0?v:0,qv:Number.isFinite(qv)&&qv>=0?qv:0});
+    const v=Number(b?.volume),qv=Number(b?.quoteVolume),tbq=Number(b?.takerBuyQuote);
+    out.push({ct,o,h,l,c,v:Number.isFinite(v)&&v>=0?v:0,qv:Number.isFinite(qv)&&qv>=0?qv:0,tbq:Number.isFinite(tbq)&&tbq>=0?tbq:null});
   }
   out.sort((a,b)=>a.ct-b.ct);
   return out;
+}
+function rsiSeries(closes,period=14){
+  const n=closes.length,out=new Array(n).fill(null);
+  if(n<=period)return out;
+  let gain=0,loss=0;
+  for(let i=1;i<=period;i++){const d=closes[i]-closes[i-1];if(d>=0)gain+=d;else loss-=d;}
+  let avgG=gain/period,avgL=loss/period;
+  out[period]=avgL===0?100:100-100/(1+avgG/avgL);
+  for(let i=period+1;i<n;i++){
+    const d=closes[i]-closes[i-1];
+    avgG=(avgG*(period-1)+(d>0?d:0))/period;
+    avgL=(avgL*(period-1)+(d<0?-d:0))/period;
+    out[i]=avgL===0?100:100-100/(1+avgG/avgL);
+  }
+  return out;
+}
+function emaLast(values,period){
+  const n=values.length;if(n<Math.min(period,10))return null;
+  const k=2/(period+1);
+  let e=values[0];
+  for(let i=1;i<n;i++)e=values[i]*k+e*(1-k);
+  return e;
+}
+function buildTrendlines(pivots,lastIdx,lastC,atr){
+  const hs=pivots.filter(p=>p.t==='H').slice(-3);
+  const ls=pivots.filter(p=>p.t==='L').slice(-3);
+  const lineAt=(pts)=>{
+    if(pts.length<2)return null;
+    const a=pts.at(-2),b=pts.at(-1),dx=b.i-a.i;
+    if(!(dx>0))return null;
+    const slope=(b.px-a.px)/dx;
+    return {slope,nowPx:b.px+slope*(lastIdx-b.i),slopeAtr10:atr>0?vr(slope*10/atr,2):null};
+  };
+  const up=lineAt(hs),dn=lineAt(ls);
+  if(!up&&!dn)return null;
+  const uNow=up?vpx(up.nowPx):null,lNow=dn?vpx(dn.nowPx):null;
+  const uSlp=up?.slopeAtr10??null,lSlp=dn?.slopeAtr10??null;
+  let shape='SINGLE_TRENDLINE';
+  if(up&&dn&&uSlp!==null&&lSlp!==null){
+    const flatU=Math.abs(uSlp)<=0.12,flatL=Math.abs(lSlp)<=0.12;
+    if(flatU&&lSlp>0.12)shape='ASCENDING_TRIANGLE';
+    else if(flatL&&uSlp<-0.12)shape='DESCENDING_TRIANGLE';
+    else if(uSlp<-0.12&&lSlp>0.12)shape='CONVERGING_APEX';
+    else if(uSlp>0.12&&lSlp<-0.12)shape='EXPANDING_MEGAPHONE';
+    else if(uSlp>0.12&&lSlp>uSlp+0.08)shape='RISING_WEDGE';
+    else if(lSlp<-0.12&&uSlp<lSlp-0.08)shape='FALLING_WEDGE';
+    else if(Math.abs(uSlp-lSlp)<=0.18)shape='PARALLEL_CHANNEL';
+    else shape=lSlp>uSlp?'CONVERGING_COIL':'BROADENING';
+  }
+  const tol=(atr||lastC*0.002)*0.25;
+  let breakoutState='INSIDE';
+  if(up&&lastC>up.nowPx+tol)breakoutState='BROKEN_ABOVE_UPPER';
+  else if(dn&&lastC<dn.nowPx-tol)breakoutState='BROKEN_BELOW_LOWER';
+  else if(up&&up.nowPx-lastC<=tol*2)breakoutState='TESTING_UPPER';
+  else if(dn&&lastC-dn.nowPx<=tol*2)breakoutState='TESTING_LOWER';
+  return {
+    upperNowPx:uNow,lowerNowPx:lNow,
+    upperSlopeAtr10:uSlp,lowerSlopeAtr10:lSlp,
+    distUpperAtr:up&&atr>0?vr((up.nowPx-lastC)/atr,2):null,
+    distLowerAtr:dn&&atr>0?vr((lastC-dn.nowPx)/atr,2):null,
+    shape,breakoutState
+  };
+}
+function buildFiboHarmonics(bars,pivots,lastC){
+  let hi=-Infinity,hiI=0,lo=Infinity,loI=0;
+  for(let i=0;i<bars.length;i++){
+    if(bars[i].h>=hi){hi=bars[i].h;hiI=i;}
+    if(bars[i].l<=lo){lo=bars[i].l;loI=i;}
+  }
+  const span=hi-lo;
+  if(!(span>0))return null;
+  const upLeg=loI<=hiI;
+  const lvl=r=>vpx(upLeg?hi-span*r:lo+span*r);
+  const ext=r=>vpx(upLeg?lo+span*r:hi-span*r);
+  const curRetrace=vr(upLeg?(hi-lastC)/span:(lastC-lo)/span,3);
+  let harmonicRatios=null;
+  if(pivots.length>=5){
+    const [X,A,B,C,D]=pivots.slice(-5);
+    const xa=Math.abs(A.px-X.px),ab=Math.abs(B.px-A.px),bc=Math.abs(C.px-B.px),cd=Math.abs(D.px-C.px),ad=Math.abs(D.px-A.px);
+    if(xa>0&&ab>0&&bc>0){
+      harmonicRatios={ab_xa:vr(ab/xa,3),bc_ab:vr(bc/ab,3),cd_bc:vr(cd/bc,3),ad_xa:vr(ad/xa,3)};
+    }
+  }else if(pivots.length>=4){
+    const [X,A,B,C]=pivots.slice(-4);
+    const xa=Math.abs(A.px-X.px),ab=Math.abs(B.px-A.px),bc=Math.abs(C.px-B.px);
+    if(xa>0&&ab>0&&bc>0){
+      harmonicRatios={ab_xa:vr(ab/xa,3),bc_ab:vr(bc/ab,3),cd_bc:null,ad_xa:null};
+    }
+  }
+  return {
+    legDir:upLeg?'UP':'DOWN',curRetrace,
+    p382:lvl(0.382),p500:lvl(0.5),p618:lvl(0.618),p705:lvl(0.705),p786:lvl(0.786),
+    ext1272:ext(1.272),ext1618:ext(1.618),
+    ...(harmonicRatios?{harmonicRatios}:{})
+  };
+}
+function encodeHtfCandleMatrices(frames,now=Date.now(),scale=1){
+  const out={};
+  for(const [tf,baseLim] of Object.entries(HTF_CANDLE_LIMITS)){
+    const lim=Math.max(36,Math.round(baseLim*scale));
+    const bars=normClosedBars(frames?.[tf],now).slice(-lim);
+    if(bars.length<16){out[tf]={available:false,bars:bars.length};continue;}
+    out[tf]={
+      available:true,
+      bars:bars.length,
+      firstCloseAt:bars[0].ct,
+      lastCloseAt:bars.at(-1).ct,
+      stepMs:VISUAL_TF_MS[tf],
+      columns:['open','high','low','close','quoteVolUsd','takerBuyPct'],
+      rows:bars.map(b=>[
+        vpx(b.o),vpx(b.h),vpx(b.l),vpx(b.c),
+        Math.round(b.qv>0?b.qv:b.v*b.c),
+        b.qv>0&&b.tbq!==null?vr(b.tbq/b.qv*100,1):null
+      ])
+    };
+  }
+  return {
+    version:'R344_HTF_RAW_CANDLES_V1',authority:'JEV_ONLY',
+    semantics:'COMPLETE_CLOSED_HTF_CANDLES_timestamp_i=firstCloseAt+i*stepMs',
+    frames:out
+  };
 }
 function computeAtr14(bars){
   if(bars.length<2)return null;
@@ -289,6 +417,49 @@ function encodeFrameVisual(tf,raw,now,livePx){
   const local12High=vpx(Math.max(...tail12.map(b=>b.h)));
   // Last 5 closed candle anatomy: [dir, bodyPct, uWickPct, lWickPct, relVol]
   const avgVol20=bars.slice(-20).reduce((s,b)=>s+(b.qv>0?b.qv:b.v),0)/Math.min(20,n);
+  // R344 unrestricted primitives: RSI/EMA/VWAP/BB squeeze + 8-pivot coords + trendlines + Fibo/harmonics
+  const rsiArr=rsiSeries(closes,14);
+  const rsiNow=vr(rsiArr[n-1],1);
+  const ema20=vpx(emaLast(closes,20)),ema50=vpx(emaLast(closes,50)),ema200=n>=60?vpx(emaLast(closes,200)):null;
+  let emaStack='MIXED';
+  if(ema20!==null&&ema50!==null){
+    const spreadPct=Math.abs(ema20-ema50)/last.c;
+    if(spreadPct<=0.0025)emaStack='COMPRESSED_COIL';
+    else if(ema20>ema50&&(ema200===null||ema50>=ema200))emaStack='BULL_RIBBON';
+    else if(ema20<ema50&&(ema200===null||ema50<=ema200))emaStack='BEAR_RIBBON';
+  }
+  let pvSum=0,vSum=0;
+  for(const b of bars){const w=b.qv>0?b.qv:b.v*((b.h+b.l+b.c)/3);pvSum+=((b.h+b.l+b.c)/3)*w;vSum+=w;}
+  const vwapPx=vSum>0?vpx(pvSum/vSum):null;
+  const vwapDistAtr=vwapPx!==null&&atr>0?vr((last.c-vwapPx)/atr,2):null;
+  const bbWidths=[];
+  if(n>=20&&atr>0){
+    for(let i=19;i<n;i++){
+      let sm=0;for(let j=i-19;j<=i;j++)sm+=closes[j];const mu=sm/20;
+      let vrS=0;for(let j=i-19;j<=i;j++)vrS+=(closes[j]-mu)**2;
+      bbWidths.push((4*Math.sqrt(vrS/20))/atr);
+    }
+  }
+  const bbNow=bbWidths.length?vr(bbWidths.at(-1),2):null;
+  const bbPct=bbWidths.length>=10?bbWidths.filter(x=>x<=bbWidths.at(-1)).length/bbWidths.length:null;
+  const squeeze=bbPct!==null?bbPct<=0.25:null;
+  const buyPctAt=i=>bars[i]&&bars[i].qv>0&&bars[i].tbq!==null?vr(bars[i].tbq/bars[i].qv*100,1):null;
+  const pivots=zz.pivots.slice(-8).map(p=>[
+    p.t,n-1-p.i,vpx(p.px),pos(p.px),
+    vr(rsiArr[p.i],1),
+    avgVol20>0?vr((bars[p.i].qv>0?bars[p.i].qv:bars[p.i].v)/avgVol20,2):null,
+    buyPctAt(p.i)
+  ]);
+  const divPair=list=>{
+    if(list.length<2)return null;
+    const a=list.at(-2),b=list.at(-1);
+    const ra=rsiArr[a.i],rb=rsiArr[b.i],ba=buyPctAt(a.i),bb=buyPctAt(b.i);
+    return [vr((b.px-a.px)/a.px*100,2),ra!==null&&rb!==null?vr(rb-ra,1):null,ba!==null&&bb!==null?vr(bb-ba,1):null];
+  };
+  const hiPivsAll=zz.pivots.filter(p=>p.t==='H'),loPivsAll=zz.pivots.filter(p=>p.t==='L');
+  const trendlines=buildTrendlines(zz.pivots,n-1,last.c,atr);
+  const fibo=buildFiboHarmonics(bars,zz.pivots,last.c);
+  const auction={rsi14:rsiNow,ema20,ema50,ema200,emaStack,vwapPx,vwapDistAtr,bbWidthAtr:bbNow,squeeze,highDiv:divPair(hiPivsAll),lowDiv:divPair(loPivsAll)};
   const last5=bars.slice(-5).map(b=>{
     const rng=b.h-b.l,dir=b.c>b.o?'+':b.c<b.o?'-':'0';
     if(!(rng>0))return [dir,0,0,0,0];
@@ -303,12 +474,14 @@ function encodeFrameVisual(tf,raw,now,livePx){
   const legTxt=activeLeg?`leg:${activeLeg.dir} ${activeLeg.bars}b ${activeLeg.atrMult??0}ATR${activeLeg.retraceRatio!==null?` ret:${activeLeg.retraceRatio}`:''}`:'leg:none';
   const barTxt=lb?`last:${lb[0]} body:${lb[1]}% uw:${lb[2]}% lw:${lb[3]}% v:${lb[4]??'?'}x`:'';
   const eqTxt=`${untouchedEqHighAtr!==null?` eqH:+${untouchedEqHighAtr}ATR`:''}${untouchedEqLowAtr!==null?` eqL:-${untouchedEqLowAtr}ATR`:''}`;
-  const narrative=`${n}b ${structure} pos:${posPct}%${livePosPct!==null?`(live:${livePosPct}%)`:''} rng:${vr(span/low*100,2)}% ${legTxt} ch:slp${slopeAtrPer10??'?'} r2:${r2v??'?'} z:${zScore??'?'}${curvTxt} vp:${zone} poc:${pocPx} upV15:${upVSh!==null?Math.round(upVSh*100)+'%':'?'} wicks:T${topSupplyReject}/B${bottomDemandAbsorb}${eqTxt} ${barTxt}`;
+  const tlTxt=trendlines?` tl:${trendlines.shape}/${trendlines.breakoutState}`:'';
+  const fibTxt=fibo?` fib:${fibo.legDir}@${fibo.curRetrace}`:'';
+  const narrative=`${n}b ${structure} pos:${posPct}%${livePosPct!==null?`(live:${livePosPct}%)`:''} rng:${vr(span/low*100,2)}% ${legTxt} ch:slp${slopeAtrPer10??'?'} r2:${r2v??'?'} z:${zScore??'?'}${curvTxt} vp:${zone} poc:${pocPx} upV15:${upVSh!==null?Math.round(upVSh*100)+'%':'?'} wicks:T${topSupplyReject}/B${bottomDemandAbsorb}${eqTxt}${tlTxt}${fibTxt} rsi:${rsiNow??'?'} ${emaStack}${squeeze?' SQZ':''} ${barTxt}`;
   return {
     available:true,bars:n,lookbackMin:Math.round(n*(VISUAL_TF_MS[tf]||60000)/60000),
     low:vpx(low),high:vpx(high),local12Low,local12High,rangePct:vr(span/low*100,2),posPct,livePosPct,
     drawdownFromHighAtr:ddAtr,rallyFromLowAtr:rlAtr,
-    curve,qPos,structure,swings,activeLeg,
+    curve,qPos,structure,swings,pivots,trendlines,fibo,auction,activeLeg,
     channel:{slopeAtrPer10,r2:r2v,zScore,curvature},
     volumeProfile:{pocPx,valPx,vahPx,zone,pocDistAtr:atr>0?vr((last.c-pocPx)/atr,2):null,upVolShare15:upVSh},
     wicks:{topSupplyReject,bottomDemandAbsorb,untouchedEqHighAtr,untouchedEqLowAtr},
@@ -384,7 +557,7 @@ function encodeVisualChart(frames,now=Date.now(),livePx=null,plans=[]){
     return {alignedStructures:aligned,opposingStructures:opposing,breakoutExpansionTfs:breakoutExp,overextendedTfs:overext,rejectionAgainstTfs:rejectAgainst,valueZoneAlignment:valueAlign,planGeometry,narrative};
   };
   return {
-    version:'R343_VISUAL_CHART_V2',authority:'JEV_ONLY',advisoryOnly:true,
+    version:'R344_UNRESTRICTED_CHART_V3',authority:'JEV_ONLY',advisoryOnly:true,
     lookbacks:VISUAL_LOOKBACKS,
     schema:VISUAL_SCHEMA,
     curveLegend:'24 samples left->right, 0=window low, Z=window high (base36)',
@@ -393,4 +566,4 @@ function encodeVisualChart(frames,now=Date.now(),livePx=null,plans=[]){
   };
 }
 
-module.exports={instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch,VISUAL_LOOKBACKS,encodeVisualChart};
+module.exports={instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch,VISUAL_LOOKBACKS,HTF_CANDLE_LIMITS,encodeVisualChart,encodeHtfCandleMatrices};

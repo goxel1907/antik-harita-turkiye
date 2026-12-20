@@ -437,8 +437,8 @@ test('R299 commander sends revalidated 1m and 3m with the current trigger or wit
   }
 });
 
-test('R341 rollover inside approved review: fresh JEV WAIT is final, exactly one recheck and zero orders',async()=>{
-  const nowRef={now:Date.parse('2026-12-13T06:10:58Z')},sent=[],orders=[];
+test('R341/R344 15m thesis rollover inside approved review: zero stale orders, 15m stale blocked cleanly',async()=>{
+  const nowRef={now:Date.parse('2026-12-13T06:14:58Z')},sent=[],orders=[];
   const framesFn=async()=>{
     const f=buildAllFrames(nowRef.now,98.9,1);f.requireShortFrames=true;
     for(const [tf,ms] of [['1m',60000],['3m',180000]]){
@@ -460,8 +460,7 @@ test('R341 rollover inside approved review: fresh JEV WAIT is final, exactly one
     sp.setConfig({commanderScan:true});await sp.scanTick();
     for(let i=0;i<12;i++)await new Promise(resolve=>setImmediate(resolve));
     assert.equal(orders.length,0);
-    assert.equal(sent.length,2,JSON.stringify([sp.status().recentDecisions,sp.status().lastError,sp.status().telemetry.blocked]));
-    assert.equal(sent[1].evidence.reviewSeven.refreshAfter,'SPARTACUS_REVIEW_NEW_CANDLE');
-    assert.equal(sent[1].evidence.reviewSeven.frames['1m'].at-sent[0].evidence.reviewSeven.frames['1m'].at,60000);
+    assert.equal(sent.length,1);
+    assert.equal(sp.status().telemetry.blocked.SPARTACUS_CLOSED_15M_STALE,1);
   }finally{sp.stop()}
 });

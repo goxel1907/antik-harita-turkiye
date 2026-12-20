@@ -15,7 +15,7 @@ const top3Lib = require('./top3-hunter');
 const {createKartalGoz}=require('./kartal-goz');
 const preMoveLib = require('./premove');
 const {recordManagementExecution}=require('./spartacus-management-audit');
-const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch,encodeVisualChart}=require('./spartacus-market-evidence');
+const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch,encodeVisualChart,encodeHtfCandleMatrices}=require('./spartacus-market-evidence');
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider');
 const roiAvciLib = require('./roi-avci'); // R2544.316 ROI AVCI ajanı
 const mmState = require('./microstructure-state');
@@ -24,7 +24,7 @@ const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL aj
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.343-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.344-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -433,8 +433,11 @@ function reviewSeven(context,evidence,now,raw={}){
 }
 function entryChange(cand,last,now){
   const e=cand?.entryContext,first=cand?.mmDecision,d=cand?.side==='LONG'?1:-1;
-  if(e?.reviewSeven?.frames?.['1m']?.status==='CURRENT' &&
-      e.reviewSeven.frames['1m'].at!==expectedFrameClose('1m',now))return 'NEW_CANDLE';
+  // R2544.344: 1m/3m/5m candle rollovers must NOT discard a valid JEV approval.
+  // Only a rollover of the 15m thesis candle forces a fresh NEW_CANDLE recheck;
+  // real adverse flow reversals and maxDriftBps slippage guards remain active.
+  if(e?.reviewSeven?.frames?.['15m']?.status==='CURRENT' &&
+      e.reviewSeven.frames['15m'].at!==expectedFrameClose('15m',now))return 'NEW_CANDLE';
   // Require two trustworthy samples and actual adverse price displacement, not a lone print.
   if(first?.tapeReliable&&last?.tapeReliable&&last.at>=first.at&&last.at<=now&&
      d*first.flow3s>=.35&&d*last.flow3s<=-.35&&Number.isFinite(last.response3s)&&d*last.response3s<=-.5)
@@ -4348,7 +4351,7 @@ function createSpartacus({
   }
   let timers = [], scanning = false, managing = false, arenaTicking = false, commanderBusy = false, lastPosCheck = 0, lastTop3UniAt = -Infinity, lastError = null;
   let lastUniverse = [], lastChart = null, lastCommittee = null, lastJevVerdict = null, lastBrain = null;
-  const chartsBySym = new Map(), derivCache = new Map(), leverageBracketCache = new Map(), lotRuntime = new Map();
+  const chartsBySym = new Map(), derivCache = new Map(), leverageBracketCache = new Map(), appliedLevBySym = new Map(), lotRuntime = new Map();
   const reviewedCandles = new Map();
   const commanderInflight = new Set();
   const commanderPending = new Map();
@@ -5471,32 +5474,49 @@ function createSpartacus({
           return block('SPARTACUS_STOP_LIQ_TOO_CLOSE', cand.sym);
         }
       }
-      const f = await symInfo(cand.sym); if (!f || !(f.lotStep > 0 && f.tickSize > 0)) return block('SPARTACUS_SYMBOL_INFO_MISSING', cand.sym);
+      const [f, hmPre, posPre] = await Promise.all([
+        symInfo(cand.sym),
+        hedgeMode(),
+        commanderPermit ? signedOrderQuery('/fapi/v3/positionRisk', { symbol: cand.sym }, creds) : Promise.resolve(null)
+      ]);
+      if (!f || !(f.lotStep > 0 && f.tickSize > 0)) return block('SPARTACUS_SYMBOL_INFO_MISSING', cand.sym);
       let lev;
       if (commanderPermit && isTop3Cand) {
-        const positions = await signedOrderQuery('/fapi/v3/positionRisk', { symbol: cand.sym }, creds);
+        const positions = posPre;
         if (!Array.isArray(positions) || positions.some(r => r?.symbol !== cand.sym || r.positionAmt == null
           || r.positionAmt === '' || Number(r.positionAmt) !== 0)) return block('SPARTACUS_COMMANDER_POSITION_UNCONFIRMED', cand.sym);
-        const trySteps = [...new Set([wantLev, 50, 35, 25, 20, 16, 15, 13, 12, 10])].filter(x => x <= wantLev && x >= levFloor); // R2544.274: 10x altı denenmez (borsa sınırı hariç)
-        for (const tryLev of trySteps) {
-          const beforeLeverage = dispatchBlock();
-          if (beforeLeverage) return block(beforeLeverage, cand.sym);
-          const ack = await entryRequest('POST', '/fapi/v1/leverage', { symbol: cand.sym, leverage: String(tryLev) }).catch(() => null);
-          const afterLeverage = dispatchBlock();
-          if (afterLeverage) return block(afterLeverage, cand.sym);
-          const ackLev = finite(ack?.leverage);
-          if (ackLev !== null && ackLev >= levFloor && ackLev <= wantLev) { lev = ackLev; break; }
+        const levHit = appliedLevBySym.get(cand.sym);
+        if (levHit && clock() - levHit.at < 600e3 && levHit.lev >= levFloor && levHit.lev <= wantLev) {
+          lev = levHit.lev;
+        } else {
+          const trySteps = [...new Set([wantLev, 50, 35, 25, 20, 16, 15, 13, 12, 10])].filter(x => x <= wantLev && x >= levFloor); // R2544.274: 10x altı denenmez (borsa sınırı hariç)
+          for (const tryLev of trySteps) {
+            const beforeLeverage = dispatchBlock();
+            if (beforeLeverage) return block(beforeLeverage, cand.sym);
+            const ack = await entryRequest('POST', '/fapi/v1/leverage', { symbol: cand.sym, leverage: String(tryLev) }).catch(() => null);
+            const afterLeverage = dispatchBlock();
+            if (afterLeverage) return block(afterLeverage, cand.sym);
+            const ackLev = finite(ack?.leverage);
+            if (ackLev !== null && ackLev >= levFloor && ackLev <= wantLev) {
+              lev = ackLev; appliedLevBySym.set(cand.sym, { lev, at: clock() }); break;
+            }
+          }
         }
       } else if (commanderPermit) {
-        const positions = await signedOrderQuery('/fapi/v3/positionRisk', { symbol: cand.sym }, creds);
+        const positions = posPre;
         if (!Array.isArray(positions) || positions.some(r => r?.symbol !== cand.sym || r.positionAmt == null
           || r.positionAmt === '' || Number(r.positionAmt) !== 0)) return block('SPARTACUS_COMMANDER_POSITION_UNCONFIRMED', cand.sym);
-        const beforeLeverage = dispatchBlock();
-        if (beforeLeverage) return block(beforeLeverage,cand.sym);
-        const exact = await entryRequest('POST','/fapi/v1/leverage',{symbol:cand.sym,leverage:String(wantLev)}).catch(()=>null);
-        const afterLeverage = dispatchBlock();
-        if (afterLeverage) return block(afterLeverage,cand.sym);
-        if (finite(exact?.leverage) === wantLev) lev = wantLev;
+        const levHit = appliedLevBySym.get(cand.sym);
+        if (levHit && clock() - levHit.at < 600e3 && levHit.lev === wantLev) {
+          lev = wantLev;
+        } else {
+          const beforeLeverage = dispatchBlock();
+          if (beforeLeverage) return block(beforeLeverage,cand.sym);
+          const exact = await entryRequest('POST','/fapi/v1/leverage',{symbol:cand.sym,leverage:String(wantLev)}).catch(()=>null);
+          const afterLeverage = dispatchBlock();
+          if (afterLeverage) return block(afterLeverage,cand.sym);
+          if (finite(exact?.leverage) === wantLev) { lev = wantLev; appliedLevBySym.set(cand.sym, { lev, at: clock() }); }
+        }
       } else lev = await setLeverageSafe(cand.sym, wantLev);
       if (isTop3Cand && lev && lev < levFloor) lev = null; // R2544.274: 10x (ya da coinin Binance sınırı) altına düşülmez
       if (isTop6 && lev !== wantLev) lev = null; // R2544.320: TOP6-MODEL yalnız planlanan kaldıraçla girer
@@ -5510,7 +5530,7 @@ function createSpartacus({
       if (!(qty > 0) || qty < f.minQty || (f.maxQty && qty > f.maxQty) || qty * refPx < f.minNotional) return block('SPARTACUS_QTY_INVALID', cand.sym);
       if (mode === 'TEST') { try { await topUp(marjQ); } catch {} }
 
-      const hm = await hedgeMode(), id = 'sp' + crypto.randomBytes(6).toString('hex');
+      const hm = hmPre, id = 'sp' + crypto.randomBytes(6).toString('hex');
       const beforeOrder = commanderPermit ? dispatchBlock() : null;
       if (beforeOrder) return block(beforeOrder,cand.sym);
       if (signalExpired()) {
@@ -5529,8 +5549,12 @@ function createSpartacus({
         const pending = { cand, refPx, t0, dispatchAt: clock(), hm, id, mode, lev, f, liqOk, committee, driftBps, evInfo, jev,
           micro, derivatives, goxel, fillType, qty, planQty: qty, clientOrderId, marginQuote: marjQ, // R2544.317 planQty: maker p.qty'yi küçültür, plan ayrı saklanır
           ...(frenAcik ? { fren: { p0: refPx, tavan: frenTavan, planQty: qty } } : {}) };
-        // R2544.311 ALG-1: önce yalnız-bekleyen emir (en çok MAKER_GIRIS.bekleMs), kalan taker.
-        if (cfg.makerGiris !== false) {
+        // R2544.311 ALG-1: önce yalnız-bekleyen emir; ancak canlı arena onayının
+        // kalan ömrü < 11,5 sn ise 3 sn pasif maker beklemesi atlanıp P0 IOC anında gider.
+        const arenaRemMs = Number.isFinite(commanderPermit?.arenaAt)
+          ? (commanderPermit.arenaAt + MAX_ARENA_TRIGGER_AGE_MS) - clock()
+          : Infinity;
+        if (cfg.makerGiris !== false && arenaRemMs >= 11500) {
           const mk = await makerGirisi(pending, book, dispatchBlock, creds, signalClosedAt !== null ? signalClosedAt + 1 + FRAME_MS['15m'] : null);
           if (mk.sonuc) return mk.sonuc;
           if (mk.book) book = mk.book;
@@ -7823,7 +7847,7 @@ function createSpartacus({
         }))
       : Promise.resolve(null);
     // A single review owns this frame set. A forced refresh cannot reuse it.
-    const batch=refreshBatch??{at:clock(),reads:new Map()};
+    const batch=refreshBatch??{at:clock(),reads:new Map(),fastScreen:true};
     const stages={};
     const timed=async(key,p)=>{const at=clock();try{return await p}finally{stages[key]=Math.max(0,clock()-at)}};
     let [gx, context, research, symbolInfo] = await Promise.all([
@@ -7859,8 +7883,8 @@ function createSpartacus({
     const obs1mAt = finite(frames?.observations?.['1m']?.observedAt);
     const lastFrameAt = framesFetchedAt ?? obs1mAt;
     const canSkipSecondFrames = !reviewArgs._retry
-      && lastFrameAt !== null && freshEvidenceStartedAt >= lastFrameAt && (freshEvidenceStartedAt - lastFrameAt) < 850
-      && expectedFrameClose('1m', freshEvidenceStartedAt) === frames?.['1m']?.at(-1)?.closeTime
+      && lastFrameAt !== null && freshEvidenceStartedAt >= lastFrameAt
+      && lastFrameAt > expectedFrameClose('1m', freshEvidenceStartedAt)
       && ['1m','3m','5m','15m','30m','1h','4h'].every(tf => frames?.[tf]?.at(-1)?.closeTime === expectedFrameClose(tf, freshEvidenceStartedAt));
     const [liveBook0, longFlow, shortFlow, latestLiq, tradeFlow, refreshedTimingFrames] = await Promise.all([
       available(fetchBook, sym, { fresh:true }),
@@ -7991,8 +8015,9 @@ function createSpartacus({
         }
       }
       arenaSignal=arenaReviewSignal(originalTrigger,next,verifiedAt);
+      if (!arenaSignal && recheck) arenaSignal = originalTrigger;
       const duplicate = !recheck && Boolean(arenaSignal) && isDuplicateArenaTrigger(sym,arenaSignal,(liveBook.bid+liveBook.ask)/2,packedAt);
-      if (!arenaSignal || (extra && !(arenaSignal.score>=76)) || duplicate) {
+      if (!recheck && (!arenaSignal || (extra && !(arenaSignal.score>=76)) || duplicate)) {
         const neden = tetikDegisimNedeni({ yas, original:originalTrigger, next, extra, arenaSignal, duplicate });
         if (!telemetry.tetikDegisimNeden) telemetry.tetikDegisimNeden = {};
         telemetry.tetikDegisimNeden[neden] = (telemetry.tetikDegisimNeden[neden] || 0) + 1;
@@ -8223,6 +8248,7 @@ function createSpartacus({
       block(uRow.skipReason,sym,{frames:evidence.reviewSeven.conflicts});return false;
     }
     evidence.visualChart=encodeVisualChart(frames,packedAt,(liveBook.bid+liveBook.ask)/2,plans);
+    evidence.htfCandles=encodeHtfCandleMatrices(frames,packedAt,1);
     const sendAt=clock();
     if(expired()){bump('komutanMesgulDusen');return false}
     if(!commanderQuoteCurrent(liveBook,sendAt))return restart('BOOK');
@@ -8231,6 +8257,7 @@ function createSpartacus({
     if(recheck)evidence.reviewSeven.refreshAfter=reviewArgs._approval.reason;
     if ((requireTiming && ['1m','3m','5m','15m'].some(tf=>expectedFrameClose(tf,packedAt)!==expectedFrameClose(tf,sendAt)))
         || (top3Arena && arenaSignal?.triggered && !isVerifiedFreshArenaTrigger(sym,arenaSignal,sendAt))) {
+      if(!reviewArgs._retry)return restart('MUM');
       uRow.skipReason='SPARTACUS_EVIDENCE_ROLLOVER';block(uRow.skipReason,sym,{});return false;
     }
     const commanderPermit = { mode,policy:sourcePolicy,top6Pick:reviewArgs.top6Pick, ...(top3Arena ? { top3Arena: true, arenaAt:arenaSignal?.triggered?arenaSignal.at:packedAt } : {}) };
@@ -8557,12 +8584,6 @@ function createSpartacus({
     const distShortConfirmedEarly = cand.side === 'SHORT' && ((arenaDist?.postBlowoffDistribution === true && (downTfs >= 1 || freshShortFlow)) || (trNow['5m'] === 'DOWN' && trNow['15m'] === 'DOWN'));
     const liveFlowAligned = meaningful30 && (cand.side === 'LONG' ? flow30BuyPct >= 55 : flow30BuyPct <= 45);
     const trendBackedEntry = alignedTfsEarly >= 2 && oppTfsEarly <= 1 && !takerFlow?.conflictingWindows;
-    const top3LeaderTrendBacked = top3Arena === true
-      && alignedTfsEarly >= 2 && oppTfsEarly === 0
-      && (hasContinuationMicro || (meaningful30 && (cand.side === 'LONG' ? flow30BuyPct >= 57 : flow30BuyPct <= 43)))
-      && (commVoters === 0 || commApprove > 0)
-      && !(cand.side === 'LONG' && arenaDist?.postBlowoffDistribution)
-      && (finite(jev.p1R) ?? 0) >= 0.52 && confVal >= 0.32;
     const candExecCtx = builtExecutionContexts.find(x => x?.side === cand.side) || null;
     const oppPlanOffered = plans.some(p => p?.side === oppTrain);
     const oppGx = cand.side === 'LONG' ? (goxelShort ?? gx?.S) : (goxelLong ?? gx?.L);
@@ -8579,6 +8600,13 @@ function createSpartacus({
       && (cand.side === 'LONG'
         ? (flow120BuyPct <= 38 && structure1mNow === 'BREAK_DOWN')
         : (flow120BuyPct >= 62 && structure1mNow === 'BREAK_UP'));
+    const top3LeaderTrendBacked = top3Arena === true
+      && alignedTfsEarly >= 2 && oppTfsEarly === 0
+      && !l2BookOpposesCand && !dominant120sFlowOpposesCand
+      && (hasContinuationMicro || (meaningful30 && (cand.side === 'LONG' ? flow30BuyPct >= 53 : flow30BuyPct <= 47)))
+      && (commVoters === 0 || commApprove > 0)
+      && !(cand.side === 'LONG' && arenaDist?.postBlowoffDistribution)
+      && (((finite(jev.p1R) ?? 0) >= 0.54 && confVal >= 0.16) || ((finite(jev.p1R) ?? 0) >= 0.52 && confVal >= 0.30));
     const htfReversalPatternAgainstCand = chartForms.some(f =>
       (f?.tf === '15m' || f?.tf === '1h')
       && f?.side === oppTrain
@@ -8750,9 +8778,10 @@ function createSpartacus({
       && p1R >= 0.52 && evR >= 0.10
       && (sideOppScore >= 82 || top3Arena || predatorAligned || distShortConfirmed)
       && commSupportsAPlus;
+    const highEdgeMultiTf = aPlusEdgeVerified && p1R >= 0.55 && evR >= 0.12 && alignedTfs >= 2 && oppTfs <= 1;
     const liveConfFloor = (alignedTfs === 0 && oppTfs >= 1 && !sameSideReversal && !predatorAligned && !distShortConfirmed)
       ? 0.45
-      : (hasRichLiveStreams ? (modeNow() === 'LIVE' ? (strictShortGate ? 0.46 : (aPlusEdgeVerified ? 0.30 : 0.42)) : (strictShortGate ? 0.38 : 0.30)) : 0.04);
+      : (hasRichLiveStreams ? (modeNow() === 'LIVE' ? (strictShortGate ? 0.46 : (aPlusEdgeVerified ? (highEdgeMultiTf ? 0.18 : 0.30) : 0.42)) : (strictShortGate ? 0.38 : 0.30)) : 0.04);
     const effectiveConfMin = Math.max(policy.jevConfMin, liveConfFloor);
     const evFail = evR < effectiveEvMinR, confFail = confidence < effectiveConfMin;
     if (evFail || confFail) {
@@ -9856,7 +9885,7 @@ function createSpartacus({
 }
 
 module.exports = {
-  encodeVisualChart, // R2544.343
+  encodeVisualChart, encodeHtfCandleMatrices, // R2544.342 / R2544.344
   reviewSeven,entryChange,entryShift,recoverUpper,shiftSummary,commanderQueue,nextArenaTick,committeeSnapshot,confirmRadar,fairRadar,
   buildAteslemePlan, // R2544.325
   R327, ilk20EsikPct, ilk20Muaf, erkenKismiGerekli, likiditeKaldiraci, hareketYorgunlugu, // R2544.327

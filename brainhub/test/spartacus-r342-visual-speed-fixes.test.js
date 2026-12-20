@@ -59,7 +59,7 @@ test('R342 T1: encodeVisualChart 7 dilimde doğru yapı, curve(24), POC/VAH/VAL 
     { side: 'SHORT', px: upWave.at(-1), stopPx: upWave.at(-1) + 5, targetPx: upWave.at(-1) - 8 }
   ];
   const vc = evLib.encodeVisualChart(frames, NOW, upWave.at(-1), plans);
-  assert.match(vc.version, /^R34[23]_VISUAL_CHART_V[12]$/);
+  assert.match(vc.version, /^R34[234]_(VISUAL_CHART|UNRESTRICTED_CHART)_V[123]$/);
   assert.equal(vc.authority, 'JEV_ONLY');
   assert.equal(vc.advisoryOnly, true);
   assert.deepEqual(vc.lookbacks, { '1m': 120, '3m': 150, '5m': 120, '15m': 120, '30m': 96, '1h': 96, '4h': 84 });
@@ -100,7 +100,7 @@ test('R342 T2: visualChart gerçek arşiv paketine eklendiğinde 192 KB altında
     '4h': mkBars('4h', upWave.slice(-84))
   }, NOW, upWave.at(-1), [{ side: 'LONG', px: 115, stopPx: 112, targetPx: 121 }]);
   const rawBytes = Buffer.byteLength(JSON.stringify(vc), 'utf8');
-  assert.ok(rawBytes <= 11000, 'visualChart ham boyutu <= 11 KB (R343 narrative+schema): ' + rawBytes);
+  assert.ok(rawBytes <= 18000, 'visualChart ham boyutu <= 18 KB (R344 V3 unrestricted geometry): ' + rawBytes);
   const nextState = structuredClone(expanded);
   nextState.record.evidence.visualChart = vc;
   const encoded = jcc.encodeDecisionState(nextState);

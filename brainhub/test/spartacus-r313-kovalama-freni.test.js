@@ -356,10 +356,10 @@ test('R341 stale and future live commander permission cannot place orders even w
  }
 });
 
-test('R341 rollover after approval cancels before order, original clock cannot be extended',async()=>{
- const f=fixture();f.cand.entryContext={at:f.at,reviewSeven:{frames:{'1m':{at:f.at-1,status:'CURRENT'}}}};
- const sp=createSpartacus(f.opts);f.advance(60001);
- assert.equal(await f.giris(sp),'SPARTACUS_REVIEW_NEW_CANDLE');
+test('R341/R344 1m rollover allowed; 15m thesis rollover cancels before order',async()=>{
+ const f=fixture();f.cand.entryContext={at:f.at,reviewSeven:{frames:{'15m':{at:Math.floor(f.at/900000)*900000-1,status:'CURRENT'}}}};
+ const sp=createSpartacus(f.opts);f.advance(900001);
+ assert.equal(await sp._test.executeApprovedEntry({sym:f.cand.sym,uRow:f.uRow,cand:{...f.cand},signalClosedAt:null,jev:null,evInfo:null,gx:null,micro:null,liq:null,deriv:null,comm:null,entryStyle:'MARKET_NOW',levWant:10,commanderPermit:{mode:'LIVE',policy:writeConfig(f.root,{})}}),'SPARTACUS_REVIEW_NEW_CANDLE');
  assert.equal(posts(f).length,0);assert.equal(f.pos(),0);
 });
 test('R341 reliable reversal blocks stale approval before POST but not on one print',async()=>{

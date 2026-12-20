@@ -1280,6 +1280,12 @@ async function derivativesContext(symbol,review=false) {
   derivativesCache.set(symbol,{at:now,result:out});
   return out;
 }
+function cachedDerivatives(symbol,maxAgeMs=30000){
+  const c=derivativesCache.get(symbol);
+  if(!c||c.result?.available!==true)return null;
+  const age=Date.now()-c.at;
+  return age>=0&&age<=maxAgeMs?c.result:null;
+}
 
 // A forced refresh may share a new map with its synchronous Goxel sibling only.
 function claimReviewBatch(sym,batch,forced){
@@ -2763,4 +2769,4 @@ async function globalContext() {
   globalCache = { at: now, result };
   return result;
 }
-module.exports = { reviewFrame,reviewSettled,preloadCvd,spotDepth,compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, cachedRestDepth, cachedRestCvd120, ensureRestL2Depth, cachedRestL2Depth, commanderTradeFlow, globalCacheValid, globalContext, symbolContext, preMoveProbe, derivativesContext, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, renderTradingViewSvg, buildPositionChartModel, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };
+module.exports = { reviewFrame,reviewSettled,preloadCvd,spotDepth,compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, cachedRestDepth, cachedRestCvd120, ensureRestL2Depth, cachedRestL2Depth, commanderTradeFlow, globalCacheValid, globalContext, symbolContext, preMoveProbe, derivativesContext, cachedDerivatives, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, renderTradingViewSvg, buildPositionChartModel, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };

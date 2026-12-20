@@ -41,8 +41,9 @@ for(const [s,d] of [['LONG',1],['SHORT',-1]]){
   a.equal(change(null,tape(-d),s),null);
  });
 }
-test('341 crossed 1m cannot execute on prior approval even on a quiet tape',()=>{
- a.equal(change(null,null,side,now+60000),'NEW_CANDLE');
+test('341/344 1m rollover keeps approval; 15m thesis rollover triggers NEW_CANDLE',()=>{
+ a.equal(change(null,null,side,now+60000),null);
+ a.equal(change(null,null,side,now+900000),'NEW_CANDLE');
  a.equal(change(null,null,side,now),null);
 });
 test('341 legacy archives distinguish missing from neutral and unconfirmed from confirmed',()=>{
