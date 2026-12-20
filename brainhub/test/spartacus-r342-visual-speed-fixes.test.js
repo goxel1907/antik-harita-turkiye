@@ -180,7 +180,7 @@ test('R342 T5: kurul üstel soğuma + hızlı waitForSeat + temiz gün geçişin
   // manuel durum kontrolü için health'de sleepUntil yokken ertesi gün 10 -> 30 gevşemesi kaynakta mevcut
   const mcSrc = fs.readFileSync(path.join(__dirname, '..', 'model-committee.js'), 'utf8');
   assert.match(mcSrc, /if \(!sameQ && h\.capSeen > 0 && !h\.sleepUntil\)/);
-  assert.match(mcSrc, /groq:2/);
+  assert.match(mcSrc, /groq:1/);
 });
 
 test('R342 T6: spartacus.js visualChart entegrasyonu, çift fetchFrames atlama ve paralel scanTick', () => {

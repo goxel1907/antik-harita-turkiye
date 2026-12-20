@@ -8910,28 +8910,43 @@ function createSpartacus({
       };
       const readCandidate = async idx => {
         const sym=uniRows[idx].sym, symbolStartedAt=clock();
-        // R342: fast-skip clearly wide-spread symbols from fresh stream snapshot; otherwise overlap book + frames + deriv.
+        // R342: use fresh stream snapshot to skip wide spreads immediately or overlap book+frames+deriv;
+        // without a fresh stream quote, check REST book first to preserve R301 (no wasted candles on wide spreads).
         const snap0=typeof streamSnapshotOf==='function'?streamSnapshotOf(sym):null;
         const streamFresh=snap0?.bid>0&&snap0?.ask>=snap0.bid&&(tetikAkisYasi(snap0).ok||(finite(snap0?.bookAgeMs)!==null&&snap0.bookAgeMs<=2000));
-        if(streamFresh){
-          const lc0=liquidityCheck({bid:snap0.bid,ask:snap0.ask,bq:snap0.bidQty??null,aq:snap0.askQty??null,
-            quoteVolume:finite(list[idx]?.quoteVolume),l2DepthUsd:finite(snap0?.l2DepthUsd),
-            notional:cfg.marginQuote*cfg.leverage,cfg});
-          if(lc0&&!lc0.ok)return {idx,lc:lc0};
-        }
+        const lc0=streamFresh?liquidityCheck({bid:snap0.bid,ask:snap0.ask,bq:snap0.bidQty??null,aq:snap0.askQty??null,
+          quoteVolume:finite(list[idx]?.quoteVolume),l2DepthUsd:finite(snap0?.l2DepthUsd),
+          notional:cfg.marginQuote*cfg.leverage,cfg}):null;
+        if(lc0&&!lc0.ok)return {idx,lc:lc0};
         const alreadyReviewed15m=useCommander&&!isTop3Row(uniRows[idx])&&reviewedCandles.get(sym)===closeNow;
         const cachedChart=alreadyReviewed15m?chartsBySym.get(sym):null;
         const canReuseReviewedFrames=Boolean(cachedChart?.frames&&cachedChart.closed5mAt===expectedFrameClose('5m',symbolStartedAt));
-        const [book,snapMicro0,frames,derivEarly]=await Promise.all([
-          typeof fetchBook==='function'?fetchBook(sym).catch(()=>null):null,
-          typeof microstructureOf==='function'?Promise.resolve().then(()=>microstructureOf(sym,'LONG',null)).catch(()=>null):null,
-          canReuseReviewedFrames?Promise.resolve(cachedChart.frames):fetchFrames(sym).catch(()=>null),
-          (!alreadyReviewed15m&&(cfg.commanderScan||idx<6))?getDerivCached(sym):Promise.resolve(derivCache.get(sym)?.val||null)
-        ]);
-        const lc=book?liquidityCheck({bid:book.bid,ask:book.ask,bq:book.bq,aq:book.aq,
-          quoteVolume:finite(list[idx]?.quoteVolume),l2DepthUsd:finite(snapMicro0?.l2DepthUsd),
-          notional:cfg.marginQuote*cfg.leverage,cfg}):null;
-        if(lc&&!lc.ok)return {idx,lc};
+        let book,snapMicro0,lc,frames,derivEarly;
+        if(streamFresh){
+          [book,snapMicro0,frames,derivEarly]=await Promise.all([
+            typeof fetchBook==='function'?fetchBook(sym).catch(()=>null):null,
+            typeof microstructureOf==='function'?Promise.resolve().then(()=>microstructureOf(sym,'LONG',null)).catch(()=>null):null,
+            canReuseReviewedFrames?Promise.resolve(cachedChart.frames):fetchFrames(sym).catch(()=>null),
+            (!alreadyReviewed15m&&(cfg.commanderScan||idx<6))?getDerivCached(sym):Promise.resolve(derivCache.get(sym)?.val||null)
+          ]);
+          lc=book?liquidityCheck({bid:book.bid,ask:book.ask,bq:book.bq,aq:book.aq,
+            quoteVolume:finite(list[idx]?.quoteVolume),l2DepthUsd:finite(snapMicro0?.l2DepthUsd),
+            notional:cfg.marginQuote*cfg.leverage,cfg}):null;
+          if(lc&&!lc.ok)return {idx,lc};
+        }else{
+          [book,snapMicro0]=await Promise.all([
+            typeof fetchBook==='function'?fetchBook(sym).catch(()=>null):null,
+            typeof microstructureOf==='function'?Promise.resolve().then(()=>microstructureOf(sym,'LONG',null)).catch(()=>null):null
+          ]);
+          lc=book?liquidityCheck({bid:book.bid,ask:book.ask,bq:book.bq,aq:book.aq,
+            quoteVolume:finite(list[idx]?.quoteVolume),l2DepthUsd:finite(snapMicro0?.l2DepthUsd),
+            notional:cfg.marginQuote*cfg.leverage,cfg}):null;
+          if(lc&&!lc.ok)return {idx,lc};
+          [frames,derivEarly]=await Promise.all([
+            canReuseReviewedFrames?Promise.resolve(cachedChart.frames):fetchFrames(sym).catch(()=>null),
+            (!alreadyReviewed15m&&(cfg.commanderScan||idx<6))?getDerivCached(sym):Promise.resolve(derivCache.get(sym)?.val||null)
+          ]);
+        }
         return {idx,symbolStartedAt,book,snapMicro0,lc,frames,derivEarly,framesReadyAt:clock()};
       };
       let batch=[];
