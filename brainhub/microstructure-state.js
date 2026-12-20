@@ -121,7 +121,20 @@ function pairedQuotes(t,spots,now,local){
     return out;
   };
   const current=window(spots,local,750),past=window(spots,local-3000,750);
-  if(!current.length||!past.length)return {reason:!current.length?'NO_FRESH_SPOT':'NO_SPOT_REFERENCE'};
+  if(!current.length)return {reason:'NO_FRESH_SPOT'};
+  // R342: only when the 3.0-3.75s reference is empty, allow an observed real pair
+  // inside [local-4500, local-1200] (closest to 3000ms) with identical skew/age limits.
+  let warmRef=null,warmBack=null;
+  if(!past.length){
+    let bestDist=Infinity;
+    for(let i=spots.length-1;i>=0;i--){
+      const x=spots[i];if(x.at<local-4500)break;
+      if(!ok(x)||!Number.isFinite(x.ask)||x.at>local-1200)continue;
+      const dist=Math.abs((local-x.at)-3000);
+      if(dist<bestDist){bestDist=dist;warmRef=x;warmBack=local-x.at;}
+    }
+    if(!warmRef)return {reason:'NO_SPOT_REFERENCE'};
+  }
   let best=null,reason='NO_PERP_PAIR';
   const dense=t.pairTickerHistory;
   const ticker=dense?.length&&dense.at(-1).at>=(t.bookHistory.at(-1)?.at??0)?dense:t.bookHistory;
@@ -142,7 +155,7 @@ function pairedQuotes(t,spots,now,local){
       }
       return pick;
     };
-    const a=endPoint(0,current),b=endPoint(3000,past);
+    const a=endPoint(0,current),b=past.length?endPoint(3000,past):endPoint(warmBack,[warmRef]);
     if(!a||!b){if(a||b)reason='MISSING_OR_SKEWED_PAIR';continue;}
     const cost=a.cost+b.cost;
     if(!best||cost<best.cost)best={a,b,src,cost};

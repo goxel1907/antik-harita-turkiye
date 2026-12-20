@@ -15,7 +15,7 @@ const top3Lib = require('./top3-hunter');
 const {createKartalGoz}=require('./kartal-goz');
 const preMoveLib = require('./premove');
 const {recordManagementExecution}=require('./spartacus-management-audit');
-const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch}=require('./spartacus-market-evidence');
+const {instrumentEvidence,STUB_KNOWLEDGE_RE,selectCoinResearch,encodeVisualChart}=require('./spartacus-market-evidence');
 const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider');
 const roiAvciLib = require('./roi-avci'); // R2544.316 ROI AVCI ajanı
 const mmState = require('./microstructure-state');
@@ -24,7 +24,7 @@ const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL aj
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.341-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.342-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -7024,6 +7024,7 @@ function createSpartacus({
                 row.chartPulse.packedAt=sendAt;
                 row.chartPulse.frames=spartacusFrameContext(fr,sendAt);
               }
+              if(fr)row.visualChart=encodeVisualChart(fr,sendAt,row.curPx??l.curPx,[{side:l.side,px:l.entryPrice,stopPx:l.stopPx,targetPx:l.targetPx}]);
               let bars=null;
               try{bars=normCandles(fr?.['1m']);}catch{}
               row.exitContext=l.lastExitContext=mmState.exitContext({row,bars,now:sendAt});
@@ -7724,7 +7725,7 @@ function createSpartacus({
     };
     // Overlap independent market reads only. The final post-vote evidence
     // still comes from a new observation, never from a queued quote.
-    let refreshCore=null,refreshGoxel=null,refreshBatch=null;
+    let refreshCore=null,refreshGoxel=null,refreshBatch=null,framesFetchedAt=null;
     if(refresh){
       if(top3Arena&&arenaSignal?.triggered&&!isVerifiedFreshArenaTrigger(sym,arenaSignal,clock())){bump('postaTetikBayat');return false}
       if(typeof warmSymbol==='function')try{warmSymbol(sym,{localL2:true,activeCandidate:true,top3Arena,commanderReview:true})}catch{}
@@ -7742,7 +7743,7 @@ function createSpartacus({
         uRow.skipReason='SPARTACUS_REFRESH_UNAVAILABLE';bump('postaTazeVeriYok');return false;
       }
       if(closedAt!==expectedFrameClose('15m',clock()))return restart('MUM');
-      frames=f;book=b;deriv=d;liq=null;
+      frames=f;framesFetchedAt=clock();book=b;deriv=d;liq=null;
       ev=evaluateCandidate({sym,frames,ticker:{symbol:sym,priceChangePercent:uRow.chg24,lastPrice:(b.bid+b.ask)/2},cfg:policy,now:clock()});
       if(!ev?.humanChart){uRow.skipReason='SPARTACUS_CHART_NOT_CURRENT';return false}
       bump('postaTazelendi');
@@ -7834,15 +7835,22 @@ function createSpartacus({
     }
     stages.voteGrace=Math.max(0,clock()-voteAt);
     const freshEvidenceStartedAt = clock();
+    const obs1mAt = finite(frames?.observations?.['1m']?.observedAt);
+    const lastFrameAt = framesFetchedAt ?? obs1mAt;
+    const canSkipSecondFrames = !reviewArgs._retry
+      && lastFrameAt !== null && freshEvidenceStartedAt >= lastFrameAt && (freshEvidenceStartedAt - lastFrameAt) < 850
+      && expectedFrameClose('1m', freshEvidenceStartedAt) === frames?.['1m']?.at(-1)?.closeTime
+      && ['1m','3m','5m','15m','30m','1h','4h'].every(tf => frames?.[tf]?.at(-1)?.closeTime === expectedFrameClose(tf, freshEvidenceStartedAt));
     const [liveBook0, longFlow, shortFlow, latestLiq, tradeFlow, refreshedTimingFrames] = await Promise.all([
       available(fetchBook, sym, { fresh:true }),
       available(microstructureOf, sym, 'LONG', deriv),
       available(microstructureOf, sym, 'SHORT', deriv),
       available(liquidationsOf, sym, fallbackLiqPx),
       available(commanderTradeFlow, sym, clock()),
-      timed('timingFrames',available(fetchFrames, sym, { fresh:true })),
+      canSkipSecondFrames ? Promise.resolve(null) : timed('timingFrames',available(fetchFrames, sym, { fresh:true })),
       !finished&&!partial&&elapsed<KURUL_BEKLEME_MS&&grace>0 ? settleWithin(Promise.race([committeePromise,firstVote]),grace) : null
     ]);
+    if(canSkipSecondFrames){stages.timingFrames=0;bump('ciftMumAtlandi');}
     let liveBook = liveBook0;
     if(refreshedTimingFrames) frames=refreshedTimingFrames;
     const freshEvidenceReadyAt = clock();
@@ -8185,6 +8193,7 @@ function createSpartacus({
       uRow.skipReason='SPARTACUS_CLOSE_CONFLICT';
       block(uRow.skipReason,sym,{frames:evidence.reviewSeven.conflicts});return false;
     }
+    evidence.visualChart=encodeVisualChart(frames,packedAt,(liveBook.bid+liveBook.ask)/2,plans);
     const sendAt=clock();
     if(expired()){bump('komutanMesgulDusen');return false}
     if(!commanderQuoteCurrent(liveBook,sendAt))return restart('BOOK');
@@ -8901,21 +8910,28 @@ function createSpartacus({
       };
       const readCandidate = async idx => {
         const sym=uniRows[idx].sym, symbolStartedAt=clock();
-        const [book,snapMicro0]=await Promise.all([
+        // R342: fast-skip clearly wide-spread symbols from fresh stream snapshot; otherwise overlap book + frames + deriv.
+        const snap0=typeof streamSnapshotOf==='function'?streamSnapshotOf(sym):null;
+        const streamFresh=snap0?.bid>0&&snap0?.ask>=snap0.bid&&(tetikAkisYasi(snap0).ok||(finite(snap0?.bookAgeMs)!==null&&snap0.bookAgeMs<=2000));
+        if(streamFresh){
+          const lc0=liquidityCheck({bid:snap0.bid,ask:snap0.ask,bq:snap0.bidQty??null,aq:snap0.askQty??null,
+            quoteVolume:finite(list[idx]?.quoteVolume),l2DepthUsd:finite(snap0?.l2DepthUsd),
+            notional:cfg.marginQuote*cfg.leverage,cfg});
+          if(lc0&&!lc0.ok)return {idx,lc:lc0};
+        }
+        const alreadyReviewed15m=useCommander&&!isTop3Row(uniRows[idx])&&reviewedCandles.get(sym)===closeNow;
+        const cachedChart=alreadyReviewed15m?chartsBySym.get(sym):null;
+        const canReuseReviewedFrames=Boolean(cachedChart?.frames&&cachedChart.closed5mAt===expectedFrameClose('5m',symbolStartedAt));
+        const [book,snapMicro0,frames,derivEarly]=await Promise.all([
           typeof fetchBook==='function'?fetchBook(sym).catch(()=>null):null,
-          typeof microstructureOf==='function'?Promise.resolve().then(()=>microstructureOf(sym,'LONG',null)).catch(()=>null):null
+          typeof microstructureOf==='function'?Promise.resolve().then(()=>microstructureOf(sym,'LONG',null)).catch(()=>null):null,
+          canReuseReviewedFrames?Promise.resolve(cachedChart.frames):fetchFrames(sym).catch(()=>null),
+          (!alreadyReviewed15m&&(cfg.commanderScan||idx<6))?getDerivCached(sym):Promise.resolve(derivCache.get(sym)?.val||null)
         ]);
         const lc=book?liquidityCheck({bid:book.bid,ask:book.ask,bq:book.bq,aq:book.aq,
           quoteVolume:finite(list[idx]?.quoteVolume),l2DepthUsd:finite(snapMicro0?.l2DepthUsd),
           notional:cfg.marginQuote*cfg.leverage,cfg}):null;
         if(lc&&!lc.ok)return {idx,lc};
-        const alreadyReviewed15m=useCommander&&!isTop3Row(uniRows[idx])&&reviewedCandles.get(sym)===closeNow;
-        const cachedChart=alreadyReviewed15m?chartsBySym.get(sym):null;
-        const canReuseReviewedFrames=Boolean(cachedChart?.frames&&cachedChart.closed5mAt===expectedFrameClose('5m',symbolStartedAt));
-        const [frames,derivEarly]=await Promise.all([
-          canReuseReviewedFrames?Promise.resolve(cachedChart.frames):fetchFrames(sym).catch(()=>null),
-          (!alreadyReviewed15m&&(cfg.commanderScan||idx<6))?getDerivCached(sym):Promise.resolve(derivCache.get(sym)?.val||null)
-        ]);
         return {idx,symbolStartedAt,book,snapMicro0,lc,frames,derivEarly,framesReadyAt:clock()};
       };
       let batch=[];
@@ -9333,7 +9349,9 @@ function createSpartacus({
 
       const top3Rows = lastUniverse.filter(isTop3Row).slice(0, 3);
       if (typeof warmSymbol === 'function') {
-        const allRadarSyms = lastUniverse.map(u => u.sym).filter(s => /^[A-Z0-9]{1,28}USDT$/.test(s));
+        const atesWarmSyms = (Array.isArray(liveSnap?.atesleme?.aktif) ? liveSnap.atesleme.aktif : [])
+          .slice(0, 10).map(x => String(x?.sym || '').toUpperCase()).filter(s => /^[A-Z0-9]{1,28}USDT$/.test(s));
+        const allRadarSyms = [...new Set([...lastUniverse.map(u => u.sym).filter(s => /^[A-Z0-9]{1,28}USDT$/.test(s)), ...atesWarmSyms])];
         const openSyms = [...lots.values()].filter(stillOpen).map(l => l.sym);
         const protSyms = [...new Set([...openSyms, ...allRadarSyms])];
         if (top3Rows.length) {
@@ -9794,6 +9812,7 @@ function createSpartacus({
 }
 
 module.exports = {
+  encodeVisualChart, // R2544.342
   reviewSeven,entryChange,entryShift,recoverUpper,shiftSummary,commanderQueue,nextArenaTick,committeeSnapshot,confirmRadar,fairRadar,
   buildAteslemePlan, // R2544.325
   R327, ilk20EsikPct, ilk20Muaf, erkenKismiGerekli, likiditeKaldiraci, hareketYorgunlugu, // R2544.327

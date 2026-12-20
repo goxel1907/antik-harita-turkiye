@@ -115,4 +115,229 @@ function selectCoinResearch({references=[],localEntries=[],githubRepos=[],chart=
   return {verifiedResearch:rankedRefs,localResearch,githubReferences};
 }
 
-module.exports={instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch};
+// R2544.342: 7-timeframe visual chart encoder for JEV (text-only model).
+// Encodes closed-candle geometry into a compact ~5.5 KB raw structure so JEV can
+// "see" TradingView silhouettes, ZigZag structure, regression curvature, volume
+// profile (POC/VAH/VAL), wick rejections and recent candle anatomy. Advisory only.
+const VISUAL_LOOKBACKS=Object.freeze({'1m':120,'3m':150,'5m':120,'15m':120,'30m':96,'1h':96,'4h':84});
+const VISUAL_TF_MS=Object.freeze({'1m':60000,'3m':180000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'4h':14400000});
+const B36='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const vr=(v,d=4)=>(v!==null&&v!==undefined&&Number.isFinite(Number(v)))?Number(Number(v).toFixed(d)):null;
+const vpx=v=>{const n=Number(v);if(!Number.isFinite(n)||n<=0)return null;return n>=100?vr(n,2):n>=1?vr(n,4):n>=0.01?vr(n,6):vr(n,8);};
+
+function normClosedBars(raw,now){
+  const list=Array.isArray(raw)?raw:(Array.isArray(raw?.candles)?raw.candles:[]);
+  const out=[];
+  for(const b of list){
+    const ct=Number(b?.closeTime),o=Number(b?.open),h=Number(b?.high),l=Number(b?.low),c=Number(b?.close);
+    if(!Number.isFinite(ct)||ct>=now||!(o>0&&h>0&&l>0&&c>0)||h<l)continue;
+    const v=Number(b?.volume),qv=Number(b?.quoteVolume);
+    out.push({ct,o,h,l,c,v:Number.isFinite(v)&&v>=0?v:0,qv:Number.isFinite(qv)&&qv>=0?qv:0});
+  }
+  out.sort((a,b)=>a.ct-b.ct);
+  return out;
+}
+function computeAtr14(bars){
+  if(bars.length<2)return null;
+  const start=Math.max(1,bars.length-14);
+  let sum=0,cnt=0;
+  for(let i=start;i<bars.length;i++){
+    const b=bars[i],pc=bars[i-1].c;
+    sum+=Math.max(b.h-b.l,Math.abs(b.h-pc),Math.abs(b.l-pc));cnt++;
+  }
+  return cnt?sum/cnt:null;
+}
+function linReg(ys,offset=0){
+  const n=ys.length;if(n<3)return null;
+  let sx=0,sy=0,sxx=0,sxy=0;
+  for(let i=0;i<n;i++){const x=offset+i,y=ys[i];sx+=x;sy+=y;sxx+=x*x;sxy+=x*y;}
+  const den=n*sxx-sx*sx;if(!(den>0))return null;
+  const slope=(n*sxy-sx*sy)/den,intercept=(sy-slope*sx)/n;
+  let ssTot=0,ssRes=0,mean=sy/n;
+  for(let i=0;i<n;i++){const x=offset+i,fit=intercept+slope*x;ssTot+=(ys[i]-mean)**2;ssRes+=(ys[i]-fit)**2;}
+  const r2=ssTot>0?Math.max(0,Math.min(1,1-ssRes/ssTot)):0;
+  const sd=Math.sqrt(ssRes/n);
+  return {slope,intercept,r2,sd};
+}
+function buildSwings(bars,atr){
+  const lastC=bars.at(-1).c;
+  const thresh=Math.max((atr||0)*1.1,lastC*0.0035);
+  const pivots=[];
+  let dir=0,extIdx=0,extPx=bars[0].c;
+  for(let i=1;i<bars.length;i++){
+    const b=bars[i];
+    if(dir===0){
+      if(b.h-bars[0].l>=thresh){dir=1;extIdx=i;extPx=b.h;pivots.push({t:'L',i:0,px:bars[0].l});}
+      else if(bars[0].h-b.l>=thresh){dir=-1;extIdx=i;extPx=b.l;pivots.push({t:'H',i:0,px:bars[0].h});}
+    }else if(dir===1){
+      if(b.h>=extPx){extIdx=i;extPx=b.h;}
+      else if(extPx-b.l>=thresh){pivots.push({t:'H',i:extIdx,px:extPx});dir=-1;extIdx=i;extPx=b.l;}
+    }else{
+      if(b.l<=extPx){extIdx=i;extPx=b.l;}
+      else if(b.h-extPx>=thresh){pivots.push({t:'L',i:extIdx,px:extPx});dir=1;extIdx=i;extPx=b.h;}
+    }
+  }
+  return {pivots,dir,extIdx,extPx,thresh};
+}
+function classifyStructure(pivots,atr){
+  const hs=pivots.filter(p=>p.t==='H'),ls=pivots.filter(p=>p.t==='L');
+  if(hs.length<2||ls.length<2)return 'INSUFFICIENT_SWINGS';
+  const h1=hs.at(-2).px,h2=hs.at(-1).px,l1=ls.at(-2).px,l2=ls.at(-1).px;
+  const tol=Math.max((atr||0)*0.35,Math.max(h2,l2)*0.0015);
+  const eqH=Math.abs(h2-h1)<=tol,eqL=Math.abs(l2-l1)<=tol;
+  const hh=h2>h1+tol,lh=h2<h1-tol,hl=l2>l1+tol,ll=l2<l1-tol;
+  if(eqH&&pivots.at(-1).t==='H')return 'DOUBLE_TOP';
+  if(eqL&&pivots.at(-1).t==='L')return 'DOUBLE_BOTTOM';
+  if(hh&&hl)return 'HH_HL';
+  if(lh&&ll)return 'LH_LL';
+  if(lh&&hl)return 'CONVERGING_COIL';
+  if(lh&&(eqL||!ll)&&Math.max(...hs.map(p=>p.px))>h2+tol)return 'LOWER_HIGH_DOME';
+  if(hl&&(eqH||!hh)&&Math.min(...ls.map(p=>p.px))<l2-tol)return 'HIGHER_LOW_BASE';
+  if(lh)return 'LOWER_HIGH_DOME';
+  if(hl)return 'HIGHER_LOW_BASE';
+  return 'RANGE_CHOP';
+}
+function encodeFrameVisual(tf,raw,now,livePx){
+  const maxBars=VISUAL_LOOKBACKS[tf]||96;
+  const all=normClosedBars(raw,now);
+  const bars=all.slice(-maxBars);
+  if(bars.length<20)return {available:false,reason:'INSUFFICIENT_BARS',bars:bars.length};
+  const n=bars.length,last=bars[n-1],atr=computeAtr14(bars);
+  const high=Math.max(...bars.map(b=>b.h)),low=Math.min(...bars.map(b=>b.l));
+  const span=high-low;
+  if(!(span>0))return {available:false,reason:'FLAT_RANGE',bars:n};
+  const pos=p=>Math.max(0,Math.min(100,Math.round((p-low)/span*100)));
+  const posPct=pos(last.c);
+  const livePosPct=Number.isFinite(livePx)&&livePx>0?pos(livePx):null;
+  const ddAtr=atr>0?vr((high-last.c)/atr,2):null;
+  const rlAtr=atr>0?vr((last.c-low)/atr,2):null;
+  // 24-point quantized ASCII price silhouette (0=low, Z=high) + 4 quarter positions
+  let curve='';
+  for(let k=0;k<24;k++){
+    const idx=Math.min(n-1,Math.floor((k+0.5)*n/24));
+    const q=Math.max(0,Math.min(35,Math.round((bars[idx].c-low)/span*35)));
+    curve+=B36[q];
+  }
+  const qPos=[0,1,2,3].map(qi=>{
+    const s=Math.floor(qi*n/4),e=Math.max(s+1,Math.floor((qi+1)*n/4));
+    return pos(bars[e-1].c);
+  });
+  // Causal ZigZag skeleton & active leg
+  const zz=buildSwings(bars,atr);
+  const swings=zz.pivots.slice(-6).map(p=>[p.t,n-1-p.i,vpx(p.px),pos(p.px)]);
+  const structure=classifyStructure(zz.pivots,atr);
+  const lastPiv=zz.pivots.at(-1),prevPiv=zz.pivots.length>=2?zz.pivots.at(-2):null;
+  const activeLeg=lastPiv?{
+    dir:lastPiv.t==='L'?'UP':'DOWN',
+    bars:n-1-lastPiv.i,
+    atrMult:atr>0?vr((last.c-lastPiv.px)/atr,2):null,
+    retraceRatio:prevPiv&&Math.abs(lastPiv.px-prevPiv.px)>0?vr(Math.abs(last.c-lastPiv.px)/Math.abs(lastPiv.px-prevPiv.px),2):null
+  }:null;
+  // Regression channel & curvature (dome / acceleration)
+  const closes=bars.map(b=>b.c);
+  const reg=linReg(closes);
+  const split=Math.floor(n*2/3);
+  const rEarly=linReg(closes.slice(0,split),0),rLate=linReg(closes.slice(split),split);
+  const slopeAtrPer10=reg&&atr>0?vr(reg.slope*10/atr,2):null;
+  const curvature=rEarly&&rLate&&atr>0?vr((rLate.slope-rEarly.slope)*10/atr,2):null;
+  const zScore=reg&&reg.sd>0?vr((last.c-(reg.intercept+reg.slope*(n-1)))/reg.sd,2):null;
+  // 12-bin volume profile (POC / 70% value area) + recent up-volume share
+  const bins=12,volBins=new Float64Array(bins);
+  let totVol=0;
+  for(const b of bars){
+    const w=b.qv>0?b.qv:b.v*((b.h+b.l+b.c)/3);
+    const tp=(b.h+b.l+b.c)/3;
+    const bi=Math.max(0,Math.min(bins-1,Math.floor((tp-low)/span*bins)));
+    volBins[bi]+=w;totVol+=w;
+  }
+  let pocBin=0;for(let i=1;i<bins;i++)if(volBins[i]>volBins[pocBin])pocBin=i;
+  let vaLow=pocBin,vaHigh=pocBin,vaVol=volBins[pocBin];
+  while(vaVol<totVol*0.70&&(vaLow>0||vaHigh<bins-1)){
+    const upV=vaHigh<bins-1?volBins[vaHigh+1]:-1,dnV=vaLow>0?volBins[vaLow-1]:-1;
+    if(upV>=dnV){vaHigh++;vaVol+=volBins[vaHigh];}else{vaLow--;vaVol+=volBins[vaLow];}
+  }
+  const pocPx=vpx(low+(pocBin+0.5)*span/bins);
+  const valPx=vpx(low+vaLow*span/bins),vahPx=vpx(low+(vaHigh+1)*span/bins);
+  const zone=last.c>low+(vaHigh+1)*span/bins?'ABOVE_VAH':last.c<low+vaLow*span/bins?'BELOW_VAL':'IN_VALUE';
+  const tail15=bars.slice(-15);let upV15=0,allV15=0;
+  for(const b of tail15){const w=b.qv>0?b.qv:b.v;allV15+=w;if(b.c>=b.o)upV15+=w;}
+  // Wick rejection & untouched equal high/low pools
+  let topSupplyReject=0,bottomDemandAbsorb=0;
+  const topLine=low+span*0.75,botLine=low+span*0.25;
+  for(const b of bars){
+    const rng=b.h-b.l;if(!(rng>0))continue;
+    const uw=(b.h-Math.max(b.o,b.c))/rng,lw=(Math.min(b.o,b.c)-b.l)/rng;
+    if(b.h>=topLine&&uw>=0.45)topSupplyReject++;
+    if(b.l<=botLine&&lw>=0.45)bottomDemandAbsorb++;
+  }
+  const eqTol=Math.max((atr||0)*0.45,last.c*0.002);
+  const hiPiv=zz.pivots.filter(p=>p.t==='H'&&p.px>=last.c),loPiv=zz.pivots.filter(p=>p.t==='L'&&p.px<=last.c);
+  const hasEqH=hiPiv.some((a,i)=>hiPiv.slice(i+1).some(b=>Math.abs(a.px-b.px)<=eqTol));
+  const hasEqL=loPiv.some((a,i)=>loPiv.slice(i+1).some(b=>Math.abs(a.px-b.px)<=eqTol));
+  const untouchedEqHighAtr=hasEqH&&atr>0?vr((Math.min(...hiPiv.map(p=>p.px))-last.c)/atr,2):null;
+  const untouchedEqLowAtr=hasEqL&&atr>0?vr((last.c-Math.max(...loPiv.map(p=>p.px)))/atr,2):null;
+  // Last 5 closed candle anatomy: [dir, bodyPct, uWickPct, lWickPct, relVol]
+  const avgVol20=bars.slice(-20).reduce((s,b)=>s+(b.qv>0?b.qv:b.v),0)/Math.min(20,n);
+  const last5=bars.slice(-5).map(b=>{
+    const rng=b.h-b.l,dir=b.c>b.o?'+':b.c<b.o?'-':'0';
+    if(!(rng>0))return [dir,0,0,0,0];
+    const body=Math.round(Math.abs(b.c-b.o)/rng*100);
+    const uw=Math.round((b.h-Math.max(b.o,b.c))/rng*100);
+    const lw=Math.round((Math.min(b.o,b.c)-b.l)/rng*100);
+    const rv=avgVol20>0?vr((b.qv>0?b.qv:b.v)/avgVol20,2):null;
+    return [dir,body,uw,lw,rv];
+  });
+  return {
+    available:true,bars:n,lookbackMin:Math.round(n*(VISUAL_TF_MS[tf]||60000)/60000),
+    low:vpx(low),high:vpx(high),rangePct:vr(span/low*100,2),posPct,livePosPct,
+    drawdownFromHighAtr:ddAtr,rallyFromLowAtr:rlAtr,
+    curve,qPos,structure,swings,activeLeg,
+    channel:{slopeAtrPer10,r2:reg?vr(reg.r2,2):null,zScore,curvature},
+    volumeProfile:{pocPx,valPx,vahPx,zone,pocDistAtr:atr>0?vr((last.c-pocPx)/atr,2):null,upVolShare15:allV15>0?vr(upV15/allV15,2):null},
+    wicks:{topSupplyReject,bottomDemandAbsorb,untouchedEqHighAtr,untouchedEqLowAtr},
+    last5
+  };
+}
+function encodeVisualChart(frames,now=Date.now(),livePx=null,plans=[]){
+  const tfs={};
+  for(const tf of Object.keys(VISUAL_LOOKBACKS)){
+    tfs[tf]=encodeFrameVisual(tf,frames?.[tf],now,livePx);
+  }
+  const bullS=new Set(['HH_HL','HIGHER_LOW_BASE','DOUBLE_BOTTOM']);
+  const bearS=new Set(['LH_LL','LOWER_HIGH_DOME','DOUBLE_TOP']);
+  const sideSummary=side=>{
+    const long=side==='LONG',aligned=[],opposing=[],overext=[],rejectAgainst=[],valueAlign=[];
+    for(const [tf,v] of Object.entries(tfs)){
+      if(!v.available)continue;
+      if((long&&bullS.has(v.structure))||(!long&&bearS.has(v.structure)))aligned.push(tf);
+      else if((long&&bearS.has(v.structure))||(!long&&bullS.has(v.structure)))opposing.push(tf);
+      if((long&&((v.channel.zScore??0)>=1.85||v.posPct>=92))||(!long&&((v.channel.zScore??0)<=-1.85||v.posPct<=8)))overext.push(tf);
+      const lastBar=v.last5.at(-1);
+      if(lastBar&&((long&&lastBar[2]>=55&&v.posPct>=75)||(!long&&lastBar[3]>=55&&v.posPct<=25)))rejectAgainst.push(tf);
+      if((long&&v.volumeProfile.zone==='ABOVE_VAH')||(!long&&v.volumeProfile.zone==='BELOW_VAL'))valueAlign.push(tf);
+    }
+    const plan=(Array.isArray(plans)?plans:[]).find(p=>p?.side===side);
+    const ref15=tfs['15m']?.available?tfs['15m']:tfs['5m']?.available?tfs['5m']:null;
+    let planGeometry=null;
+    if(plan&&ref15){
+      const sameSwings=ref15.swings.filter(s=>s[0]===(long?'L':'H')).map(s=>s[2]).filter(Number.isFinite);
+      const lastSw=sameSwings.length?sameSwings.at(-1):null;
+      const stop=Number(plan.stopPx),tgt=Number(plan.targetPx);
+      planGeometry={
+        refTf:tfs['15m']?.available?'15m':'5m',
+        stopBehindSwing:lastSw&&Number.isFinite(stop)?(long?stop<=lastSw:stop>=lastSw):null,
+        targetBeforeOppositePoc:Number.isFinite(tgt)&&Number.isFinite(ref15.volumeProfile.pocPx)
+          ?(long?(tgt<=ref15.volumeProfile.pocPx||plan.px>=ref15.volumeProfile.pocPx):(tgt>=ref15.volumeProfile.pocPx||plan.px<=ref15.volumeProfile.pocPx)):null
+      };
+    }
+    return {alignedStructures:aligned,opposingStructures:opposing,overextendedTfs:overext,rejectionAgainstTfs:rejectAgainst,valueZoneAlignment:valueAlign,planGeometry};
+  };
+  return {
+    version:'R342_VISUAL_CHART_V1',authority:'JEV_ONLY',advisoryOnly:true,
+    lookbacks:VISUAL_LOOKBACKS,curveLegend:'24 samples left->right, 0=window low, Z=window high (base36)',
+    frames:tfs,
+    summary:{LONG:sideSummary('LONG'),SHORT:sideSummary('SHORT')}
+  };
+}
+
+module.exports={instrumentEvidence,benchmarkComparison,STUB_KNOWLEDGE_RE,selectCoinResearch,VISUAL_LOOKBACKS,encodeVisualChart};

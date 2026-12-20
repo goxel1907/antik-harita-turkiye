@@ -78,7 +78,7 @@ test('R2544.17 curated OSS registry karar kalitesi araştırma kaynaklarını i�
 });
 
 test('R2544.27 sürüm kimliği',()=>{
-  assert.match(src('server.js'),/const RUNTIME_RELEASE='R2544.341'/);
-  assert.match(src('office-dashboard/office-server.js'),/OFFICE_VERSION = '2.5.291-R2544.341-JEV-Brain'/);
+  assert.match(src('server.js'),/const RUNTIME_RELEASE='R2544.342'/);
+  assert.match(src('office-dashboard/office-server.js'),/OFFICE_VERSION = '2.5.292-R2544.342-JEV-Brain'/);
   assert.match(src('server.js'),/R2544_27_BINANCE_RATE_LIMIT_GUARD/);
 });

@@ -65,7 +65,7 @@ const isGone = (rec, now = Date.now()) => { const why = rec && rec.lastOk === fa
 // R2544.103: Groq free = ~8K tokens per minute per model (prompt + max_tokens); two Groq members asked in the same minute overflow it
 // R2544.112: Google AI Studio quota is per MODEL (each Gemini model its own daily pool) -> up to 5 Gemini seats; a cap may now be above perProvider
 // R2544.115: every image-reading model the user connected joins (Gemini: each model its own daily quota); GitHub = Copilot premium requests -> 2
-const PROVIDER_CAP = { ollama:1, groq:1, gemini:8, github:2, 'cloudflare-ai':4, 'cloudflare-workers-ai':4, cf:4, nvidia:6, requesty:2 }; // R2544.156 NVIDIA 6: the thinking models get their own time; free, ~40 req/min // R2544.120: cf = Cloudflare in 9Router // R2544.119: Mistral and Cohere are paid (user 03.11) -> no seat; Z.ai Flash 3, Requesty 200/day -> 2
+const PROVIDER_CAP = { ollama:1, groq:2, gemini:8, github:2, 'cloudflare-ai':4, 'cloudflare-workers-ai':4, cf:4, nvidia:6, requesty:2 }; // R342 groq 2 (backup seat; poll still asks 1 per provider first) // R2544.156 NVIDIA 6: the thinking models get their own time; free, ~40 req/min // R2544.120: cf = Cloudflare in 9Router // R2544.119: Mistral and Cohere are paid (user 03.11) -> no seat; Z.ai Flash 3, Requesty 200/day -> 2
 function pickRouterExtras(ids, { have = new Set(), strong = /./, perProvider = 3, max = 12, candidates = [], gone = () => false, caps = PROVIDER_CAP } = {}) {
   const per = new Map(), out = [], cand = new Set(candidates), seen = new Set();
   for (const m of [...(Array.isArray(candidates) ? candidates : []), ...(Array.isArray(ids) ? ids : [])]) {
@@ -146,6 +146,8 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
     // that pool day are remembered as its daily allowance (capSeen) and spread over the next days.
     if (DAILY_POOL.test(id)) { const r = health[id], qd = nextPacificMidnight(clock()), sameQ = h.qDay === qd;
       r.qDay = qd; r.okQ = (sameQ ? h.okQ || 0 : 0) + (ok ? 1 : 0);
+      // R342: on a new Pacific day without prior quota sleep, gradually relax stale small capSeen ceilings.
+      if (!sameQ && h.capSeen > 0 && !h.sleepUntil) r.capSeen = h.capSeen >= 120 ? null : Math.round(h.capSeen * 2 + 10);
       if (ok) { r.quotaSince = null; r.sleepUntil = null; }
       else if (QUOTA_RE.test(err)) { r.quotaSince = h.quotaSince || clock();
         if (clock() - r.quotaSince >= 3 * 60000 && r.consecutiveFail >= 3) { r.sleepUntil = qd; r.capSeen = Math.max(h.capSeen || 0, r.okQ); } } } };
@@ -162,7 +164,11 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
   const withTimeout = (p, ms) => { let t; return Promise.race([Promise.resolve(p).finally(() => clearTimeout(t)), new Promise(r => { t = setTimeout(() => r({ ok:false, reason:'COMMITTEE_TIMEOUT' }), ms); })]); };
   // R2544.100: a member that answered "busy" (429, not a monthly quota) is asked again after 10 min instead of waiting for the hourly probe
   const RETRY_BUSY_MS = 10 * 60000;
-  const busyAgain = m => { const h = health[m.id]; if (!h || h.lastOk !== false || !/\b429\b|RATE_LIMIT|fetch failed|ECONNREFUSED|ECONNRESET|socket hang up/i.test(String(h.error || ''))) return false; /* R2544.101: 9Router down at boot -> back in 10 min, not 1 h */ const q = quotaOf(h.error, h.at); return q?.kind !== 'MONTHLY' && clock() - (Number(h.at) || 0) >= RETRY_BUSY_MS; };
+  const busyAgain = m => { const h = health[m.id]; if (!h || h.lastOk !== false) return false;
+    const errStr = String(h.error || ''), ageOk = clock() - (Number(h.at) || 0) >= RETRY_BUSY_MS;
+    if (ageOk && (h.consecutiveFail || 0) <= 2 && /EMPTY_ANSWER|RESPONSE_SCHEMA_INVALID|RESPONSE_TRUNCATED/i.test(errStr)) return true;
+    if (!/\b429\b|RATE_LIMIT|fetch failed|ECONNREFUSED|ECONNRESET|socket hang up/i.test(errStr)) return false; /* R2544.101: 9Router down at boot -> back in 10 min, not 1 h */
+    const q = quotaOf(h.error, h.at); return q?.kind !== 'MONTHLY' && ageOk; };
   async function probe({ force = false } = {}) {
     if (probing) return null;
     // R2544.104 (kullanıcı 02.11: "neden bekliyor, yüzlerce model var"): a member that was never asked (a new candidate that took a dropped
@@ -265,18 +271,22 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
     const progressive=typeof onProgress==='function'&&shortFastPoll;
     // Only a soft timeout can be probed. Keep health, provider, pace and bench exclusions.
     const recoveryMs=fastReview&&progressive?30000:60000;
+    const memberRecoveryMs=m=>{const qt=health[m.id]?.quickTimeouts||0;return qt<=2?recoveryMs:Math.min(15*60000,recoveryMs*Math.pow(2,Math.min(5,qt-2)));};
+    const chronicallySlow=m=>{const h=health[m.id]||{};return shortFastPoll&&(h.callsToday||0)>=4&&((h.msToday||0)/h.callsToday)>Number(callTimeoutMs)*2&&(h.quickTimeouts||0)>=4&&voteRank(m.id)!==0;};
     // Allow one recovery in a vacant seat. Never displace a ready voter or skip its cooldown.
     const vacant=fastReview&&eligible.length===1&&Number(n)>1;
-    if(progressive&&(!eligible.length||vacant)&&ready.length>eligible.length&&clock()-recoveryAt>=(fastReview?5000:recoveryMs)){
-      const m=ready.filter(x=>!eligible.includes(x)).sort((a,b)=>health[a.id].lastQuickTimeoutAt-health[b.id].lastQuickTimeoutAt)[0];
-      if(clock()-health[m.id].lastQuickTimeoutAt>=recoveryMs){eligible.push(m);recoveryAt=clock();}
+    const cooling=ready.filter(x=>!eligible.includes(x)&&!chronicallySlow(x));
+    if(progressive&&(!eligible.length||vacant)&&cooling.length&&clock()-recoveryAt>=(fastReview?5000:recoveryMs)){
+      const m=cooling.sort((a,b)=>health[a.id].lastQuickTimeoutAt-health[b.id].lastQuickTimeoutAt)[0];
+      if(clock()-health[m.id].lastQuickTimeoutAt>=memberRecoveryMs(m)){eligible.push(m);recoveryAt=clock();}
     }
     if(progressive&&!eligible.length&&fastReview&&waitSignal&&!waitSignal.aborted){
       // No request has started. A free seat may appear while Goxel builds this SAME review.
       // Never share a vote. One recheck, with all health, pace, busy and cooldown gates intact.
       const start=clock();
-      const due=Math.max(recoveryAt+5000,Math.min(...ready.map(m=>health[m.id].lastQuickTimeoutAt+recoveryMs)))-start;
-      if(quickBusy.size||due>0&&due<=1200){
+      const fastBusy=[...quickBusy].some(id=>(health[id]?.quickTimeouts||0)<2);
+      const due=cooling.length?Math.max(recoveryAt+5000,Math.min(...cooling.map(m=>health[m.id].lastQuickTimeoutAt+memberRecoveryMs(m))))-start:Infinity;
+      if(fastBusy||due>0&&due<=1200){
         await waitForSeat(waitSignal,Math.min(1200,due>0?due:1200));
         if(!waitSignal.aborted&&clock()>=start&&clock()-start<=1200)
           return poll({system,prompt,validate,parse,size:n,filter,callTimeoutMs,onProgress,fastReview});
