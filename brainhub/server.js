@@ -2041,8 +2041,48 @@ async function spartacusFetchFrames(sym, { fresh = false } = {}){
   return task;
 }
 const spPendingFrames=new Map();
-const spRawTfCache=new Map(),spEngine=require('./engine');
 const SPARTACUS_KLINE_LIMITS=Object.freeze({'1m':121,'3m':151,'5m':121,'15m':121,'30m':97,'1h':97,'4h':85});
+async function readSpartacusFrames(sym,fresh){
+  const now=Date.now(),c=spFrameCache.get(sym);
+  const upper=['30m','1h','4h'];
+  const current=(set,tf)=>set?.[tf]?.at(-1)?.closeTime===expectedFrameClose(tf,now);
+  if(!fresh&&c&&now-c.at<12000&&['1m','3m','5m','15m',...upper].every(tf=>current(c.frames,tf)))return c.frames;
+  const out={observations:{},requireShortFrames:true,candleSource:'BINANCE_USDM'},htf=spHtfCache.get(sym);
+  const wantTfs=['1m','3m','5m','15m'].filter(tf=>{
+    const hit=!fresh&&typeof fastSpRawOf==='function'?fastSpRawOf(sym,tf,now):null;
+    if(hit){out[tf]=hit.candles;out.observations[tf]=hit.observation;return false;}
+    return true;
+  });
+  for(const tf of upper){
+    if(!fresh&&htf&&now-htf.at<180000&&current(htf,tf)){
+      out[tf]=htf[tf];out.observations[tf]=htf.observations[tf];
+    }else wantTfs.push(tf);
+  }
+  await Promise.all(wantTfs.map(async tf=>{
+    const requestAt=Date.now(),lim=SPARTACUS_KLINE_LIMITS[tf]||96;
+    try{const r=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=${tf}&limit=${lim}`,{signal:AbortSignal.timeout(8000)});
+      if(r.ok){
+        const raw=await r.json();
+        const frame=parseSpartacusFrame(raw,Date.now(),requestAt);
+        out[tf]=frame.candles;
+        out.observations[tf]=frame.observation;
+        if(typeof saveSpRawTf==='function')saveSpRawTf(sym,tf,raw,frame.candles,frame.observation);
+      }}catch{}
+  }));
+  if(wantTfs.some(tf=>upper.includes(tf))){
+    const saved={at:now,observations:{}};
+    for(const tf of upper){
+      if(!current(out,tf)){delete out[tf];delete out.observations[tf];continue;}
+      saved[tf]=out[tf];saved.observations[tf]=out.observations[tf];
+    }
+    if(!(spHtfCache.get(sym)?.at>now))spHtfCache.set(sym,saved);
+    if(spHtfCache.size>60)spHtfCache.delete(spHtfCache.keys().next().value);
+  }
+  if(out['5m']&&out['15m']&&!(spFrameCache.get(sym)?.at>now)){spFrameCache.set(sym,{at:now,frames:out});if(spFrameCache.size>60){const k=spFrameCache.keys().next().value;spFrameCache.delete(k);}}
+  return out;
+}
+const {buildMarketMakerEvidence}=require('./market-maker-evidence');
+const spRawTfCache=new Map(),spEngine=require('./engine');
 function saveSpRawTf(sym,tf,raw,candles,observation){
   let m=spRawTfCache.get(sym);if(!m){m=new Map();spRawTfCache.set(sym,m);}
   const closeAt=candles?.at(-1)?.closeTime??null;
@@ -2094,46 +2134,6 @@ function buildFastGxScreen(sym,now=Date.now()){
   }:null;
   return {k,sc,hasFlow:Boolean(sc&&sc.taker!==null&&sc.oiChgPct!==null&&sc.imb1!==null)};
 }
-async function readSpartacusFrames(sym,fresh){
-  const now=Date.now(),c=spFrameCache.get(sym);
-  const upper=['30m','1h','4h'];
-  const current=(set,tf)=>set?.[tf]?.at(-1)?.closeTime===expectedFrameClose(tf,now);
-  if(!fresh&&c&&now-c.at<12000&&['1m','3m','5m','15m',...upper].every(tf=>current(c.frames,tf)))return c.frames;
-  const out={observations:{},requireShortFrames:true,candleSource:'BINANCE_USDM'},htf=spHtfCache.get(sym),wantTfs=[];
-  for(const tf of ['1m','3m','5m','15m']){
-    const hit=!fresh?fastSpRawOf(sym,tf,now):null;
-    if(hit){out[tf]=hit.candles;out.observations[tf]=hit.observation;}
-    else wantTfs.push(tf);
-  }
-  for(const tf of upper){
-    if(!fresh&&htf&&now-htf.at<180000&&current(htf,tf)){
-      out[tf]=htf[tf];out.observations[tf]=htf.observations[tf];
-    }else wantTfs.push(tf);
-  }
-  await Promise.all(wantTfs.map(async tf=>{
-    const requestAt=Date.now(),lim=SPARTACUS_KLINE_LIMITS[tf]||96;
-    try{const r=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=${tf}&limit=${lim}`,{signal:AbortSignal.timeout(8000)});
-      if(r.ok){
-        const raw=await r.json();
-        const frame=parseSpartacusFrame(raw,Date.now(),requestAt);
-        out[tf]=frame.candles;
-        out.observations[tf]=frame.observation;
-        saveSpRawTf(sym,tf,raw,frame.candles,frame.observation);
-      }}catch{}
-  }));
-  if(wantTfs.some(tf=>upper.includes(tf))){
-    const saved={at:now,observations:{}};
-    for(const tf of upper){
-      if(!current(out,tf)){delete out[tf];delete out.observations[tf];continue;}
-      saved[tf]=out[tf];saved.observations[tf]=out.observations[tf];
-    }
-    if(!(spHtfCache.get(sym)?.at>now))spHtfCache.set(sym,saved);
-    if(spHtfCache.size>60)spHtfCache.delete(spHtfCache.keys().next().value);
-  }
-  if(out['5m']&&out['15m']&&!(spFrameCache.get(sym)?.at>now)){spFrameCache.set(sym,{at:now,frames:out});if(spFrameCache.size>60){const k=spFrameCache.keys().next().value;spFrameCache.delete(k);}}
-  return out;
-}
-const {buildMarketMakerEvidence}=require('./market-maker-evidence');
 const spRadarStream=typeof market.StreamingMarket==='function'
   ? new market.StreamingMarket({maxSymbols:28,localL2MaxSymbols:8,localL2BurstSlots:4,publicShardSize:7,tradeShards:true})
   : market.marketStream;
