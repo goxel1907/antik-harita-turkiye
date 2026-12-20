@@ -7329,6 +7329,23 @@ function createSpartacus({
     const actor = isLocal ? 'LOCAL_PROTECTION' : 'JEV_MODEL';
     const isModelDecision = !isLocal;
     const prevStopPx = numOrNull(l.stopPx);
+    const logRow = {
+      at: now, actor, isModelDecision, action: act, effectiveAction: act,
+      applied: null, exchangeConfirmed: null, outcomeReason: 'PENDING',
+      previousStopPx: prevStopPx, requestedStopPx: null,
+      calculatedStopPx: null, finalStopPx: prevStopPx,
+      pnlR: currentPositionPrice(l, now) ? r2(l.curPct / l.slPct) : null,
+      reason: reason || null, evidenceRef, decision, requestId: managementTrace?.requestId || null
+    };
+    if (isModelDecision) {
+      l.lastJev = { action: act, at: now, reason: reason || null, evidenceRef, decision, requestId: managementTrace?.requestId || null, applied: null, outcomeReason: 'PENDING', calculatedStopPx: null };
+    } else {
+      l.lastLocalProtection = { action: act, at: now, reason: reason || null, applied: null, outcomeReason: 'PENDING', calculatedStopPx: null };
+    }
+    if (!Array.isArray(l.jevManageLog)) l.jevManageLog = [];
+    l.jevManageLog.push(logRow);
+    if (l.jevManageLog.length > 8) l.jevManageLog = l.jevManageLog.slice(-8);
+    saveOpen();
     let execRes = { ok: true, applied: false, exchangeConfirmed: false, reason: 'HOLD' };
     let effectiveAction = act, reqStopPx = null, calcStopPx = null;
     if (act === 'EXIT_NOW') {
@@ -7368,22 +7385,20 @@ function createSpartacus({
       }
     }
     const outcomeReason = execRes?.reason ?? (execRes?.applied ? 'APPLIED' : (act === 'HOLD' ? 'HOLD' : 'NOT_APPLIED'));
-    const logRow = {
-      at: now, actor, isModelDecision, action: act, effectiveAction,
-      applied: Boolean(execRes?.applied), exchangeConfirmed: Boolean(execRes?.exchangeConfirmed),
-      outcomeReason, previousStopPx: prevStopPx, requestedStopPx: numOrNull(reqStopPx),
-      calculatedStopPx: calcStopPx, finalStopPx: numOrNull(l.stopPx),
-      pnlR: currentPositionPrice(l, now) ? r2(l.curPct / l.slPct) : null,
-      reason: reason || null, evidenceRef, decision, requestId: managementTrace?.requestId || null
-    };
-    if (isModelDecision) {
-      l.lastJev = { action: act, at: now, reason: reason || null, evidenceRef, decision, requestId: managementTrace?.requestId || null, applied: logRow.applied, outcomeReason, calculatedStopPx: calcStopPx };
-    } else {
-      l.lastLocalProtection = { action: act, at: now, reason: reason || null, applied: logRow.applied, outcomeReason, calculatedStopPx: calcStopPx };
+    Object.assign(logRow, {
+      effectiveAction,
+      applied: Boolean(execRes?.applied),
+      exchangeConfirmed: Boolean(execRes?.exchangeConfirmed),
+      outcomeReason,
+      requestedStopPx: numOrNull(reqStopPx),
+      calculatedStopPx: calcStopPx,
+      finalStopPx: numOrNull(l.stopPx)
+    });
+    if (isModelDecision && l.lastJev && l.lastJev.at === now && l.lastJev.requestId === logRow.requestId) {
+      Object.assign(l.lastJev, { applied: logRow.applied, outcomeReason, calculatedStopPx: calcStopPx });
+    } else if (!isModelDecision && l.lastLocalProtection && l.lastLocalProtection.at === now && l.lastLocalProtection.reason === logRow.reason) {
+      Object.assign(l.lastLocalProtection, { applied: logRow.applied, outcomeReason, calculatedStopPx: calcStopPx });
     }
-    if (!Array.isArray(l.jevManageLog)) l.jevManageLog = [];
-    l.jevManageLog.push(logRow);
-    if (l.jevManageLog.length > 8) l.jevManageLog = l.jevManageLog.slice(-8);
     if (managementTrace?.requestId) {
       const mSum = recentJevManageSummaries.find(s => s.requestId === managementTrace.requestId);
       const mp = mSum?.positions?.find(p => p.id === l.id);
