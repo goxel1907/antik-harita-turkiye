@@ -436,3 +436,32 @@ test('R299 commander sends revalidated 1m and 3m with the current trigger or wit
     }
   }
 });
+
+test('R341 rollover inside approved review: fresh JEV WAIT is final, exactly one recheck and zero orders',async()=>{
+  const nowRef={now:Date.parse('2026-12-13T06:10:58Z')},sent=[],orders=[];
+  const framesFn=async()=>{
+    const f=buildAllFrames(nowRef.now,98.9,1);f.requireShortFrames=true;
+    for(const [tf,ms] of [['1m',60000],['3m',180000]]){
+      f[tf]=makeBars(nowRef.now,ms,72,100,0.01,0.14);
+      f.observations[tf]={requestAt:nowRef.now-300,observedAt:nowRef.now-50};
+    }
+    return f;
+  };
+  const {sp}=makeHarness({nowRef,universeFn:async()=>[{symbol:'TOP1USDT',tier:'TOP6',rank:1,priceChangePercent:42.5,highPrice:105,lowPrice:70,lastPrice:100,quoteVolume:180e6}],
+    streamFn:sym=>makeVacuumStream(sym,nowRef.now,100,'LONG'),framesFn,onOrder:o=>orders.push(o),
+    contextFn:async sym=>makeCommanderContext(sym,nowRef.now,100,'UP'),
+    jevFn:async req=>{
+      assert.ok(req.plans.some(plan=>plan.side==="LONG"));sent.push(req);if(sent.length>1)return {ok:true,called:true,decision:'WAIT',reason:'EVIDENCE'};
+      nowRef.now+=2500;
+      return {ok:true,called:true,decision:'APPROVE',side:'LONG',p1R:.68,confidence:.66,forecasts:{LONG:.68,SHORT:.2},reason:'FLOW',entryTrace:{requestId:'r341-t1',status:'REPLIED'}};
+    }});
+  try{
+    sp.setConfig({commanderScan:false});await sp.top3ArenaTick();
+    sp.setConfig({commanderScan:true});await sp.scanTick();
+    for(let i=0;i<12;i++)await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(orders.length,0);
+    assert.equal(sent.length,2,JSON.stringify([sp.status().recentDecisions,sp.status().lastError,sp.status().telemetry.blocked]));
+    assert.equal(sent[1].evidence.reviewSeven.refreshAfter,'SPARTACUS_REVIEW_NEW_CANDLE');
+    assert.equal(sent[1].evidence.reviewSeven.frames['1m'].at-sent[0].evidence.reviewSeven.frames['1m'].at,60000);
+  }finally{sp.stop()}
+});

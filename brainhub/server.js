@@ -2046,7 +2046,7 @@ async function readSpartacusFrames(sym,fresh){
   const upper=['30m','1h','4h'];
   const current=(set,tf)=>set?.[tf]?.at(-1)?.closeTime===expectedFrameClose(tf,now);
   if(!fresh&&c&&now-c.at<12000&&['1m','3m','5m','15m',...upper].every(tf=>current(c.frames,tf)))return c.frames;
-  const out={observations:{},requireShortFrames:true},htf=spHtfCache.get(sym),wantTfs=['1m','3m','5m','15m'];
+  const out={observations:{},requireShortFrames:true,candleSource:'BINANCE_USDM'},htf=spHtfCache.get(sym),wantTfs=['1m','3m','5m','15m'];
   for(const tf of upper){
     if(htf&&now-htf.at<180000&&current(htf,tf)){
       out[tf]=htf[tf];out.observations[tf]=htf.observations[tf];

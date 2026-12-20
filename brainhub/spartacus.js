@@ -383,9 +383,9 @@ function reviewSeven(context,evidence,now,raw={}){
     const status=!f?.available?'MISSING':f.synthetic?'SYNTHETIC':
       at!==expected||c?.closeTime!==expected?'STALE':!(c?.close>0&&Number.isFinite(c.close))?'INVALID':'CURRENT';
     if(status!=='CURRENT'){frames[tf]={status,at,close:null,trend:null};continue}
-    const exact=bar?.closeTime===at?bar.close:f.exchangeClose;
+    const exact=raw.candleSource==='BINANCE_USDM'&&bar?.closeTime===at?bar.close:f.exchangeClose;
     // Compare with the minute that actually ended each higher interval, not today's latest minute.
-    if(raw.requireShortFrames===true&&tf!=='1m'){
+    if(raw.candleSource==='BINANCE_USDM'&&tf!=='1m'){
       const ref=normCandles(raw['1m'])?.find(b=>b.closeTime===at);
       if(ref&&Number.isFinite(exact)&&ref.close!==exact)conflicts.add(tf);
     }

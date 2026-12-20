@@ -54,7 +54,7 @@ test('341 legacy archives distinguish missing from neutral and unconfirmed from 
 test('341 reference must end at the same minute as 15m, not latest 1m',()=>{
  const c=bundle(),t=now+60000,end=now-124;
  c.timingFrames['1m'].asOf=end+60000;c.timingFrames['1m'].closedCandle.closeTime=end+60000;
- const raw={requireShortFrames:true,'1m':[{closeTime:end,close:.0002945},{closeTime:end+60000,close:.0002944}]};
+ const raw={requireShortFrames:true,candleSource:'BINANCE_USDM','1m':[{closeTime:end,close:.0002945},{closeTime:end+60000,close:.0002944}]};
  a.ok(sp.reviewSeven(c,evidence,t,raw).conflicts.includes('15m'));
  raw['1m'][0].close=.0002944;a.deepEqual(sp.reviewSeven(c,evidence,t,raw).conflicts,[]);
 });
