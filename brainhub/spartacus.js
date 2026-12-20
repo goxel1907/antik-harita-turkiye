@@ -464,8 +464,9 @@ function evaluateRefereeQuotaDecision({ lot, danger, posRow = {}, revTrig = null
   const levelLost = Boolean(posRow?.thesisGuard?.thesisBroken || revTrig?.reason === 'EVENT_STRUCTURE_BREAK' || ['1m', '3m', '5m'].some(tf => posRow?.kartalGoz?.structure?.[tf]?.valid && (posRow.kartalGoz.structure[tf].observations || []).some(o => isLong ? o === 'BREAK_DOWN' : o === 'BREAK_UP')));
   const lossAccelerated = Boolean((rDelta !== null && rDelta <= -0.12) || (lossVelocityRPerMin !== null && lossVelocityRPerMin <= -0.15 && danger?.curR <= -0.28));
   const postUncertainAcceleration = Boolean(prevState?.choice === 'HOLD_UNCERTAIN' && danger?.curR < 0 && ((adverseFlow && priceProgressAgainst && (levelLost || lossAccelerated)) || (rDelta !== null && rDelta <= -0.18)));
-  const severeDrop = Boolean(prevState && Number.isFinite(prevState.curR) && danger?.curR <= prevState.curR - 0.25);
-  const effCoolMs = danger?.execEmerg ? Math.min(baseCoolMs, 20_000) : (postUncertainAcceleration ? Math.min(baseCoolMs, 30_000) : severeDrop ? Math.min(baseCoolMs, 45_000) : baseCoolMs);
+  const prevR = prevState && Number.isFinite(prevState.curR) ? prevState.curR : finite(lot?.lastJevRefereeR);
+  const severeDrop = prevR !== null && Number.isFinite(danger?.curR) && danger.curR <= prevR - 0.25;
+  const effCoolMs = postUncertainAcceleration ? Math.min(baseCoolMs, 30_000) : ((danger?.execEmerg || severeDrop) ? Math.min(baseCoolMs, 45_000) : baseCoolMs);
   if (usedCalls >= maxCalls) return { allow: false, skipReason: 'QUOTA_EXHAUSTED', effCoolMs, postUncertainAcceleration, signalsKey };
   if (sinceRef < effCoolMs) return { allow: false, skipReason: 'COOLDOWN_ACTIVE', effCoolMs, postUncertainAcceleration, signalsKey };
   if (usedCalls >= 1 && !danger?.execEmerg && prevState && signalsKey === prevState.signalsKey && rDelta !== null && Math.abs(rDelta) < 0.08 && !levelLost && !postUncertainAcceleration) {
