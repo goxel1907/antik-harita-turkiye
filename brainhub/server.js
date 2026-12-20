@@ -1999,9 +1999,11 @@ async function spartacusFetchUniverse(c){
 }
 const spFrameCache=new Map(),spHtfCache=new Map();
 let spBulkBook={at:0,map:new Map()},spBulkPending=null,spBboBackoffUntil=0;
+const spPendingPosBook=new Map();
 async function spartacusFetchBook(sym,{fresh=false,position=false,bboFallback=false}={}){
   const s=String(sym||'').toUpperCase(),now=Date.now();
   if(bboFallback&&now<spBboBackoffUntil)return null;
+  if(position&&spPendingPosBook.has(s))return spPendingPosBook.get(s);
   if(!fresh&&!bboFallback){
     if(now-spBulkBook.at>4000||!spBulkBook.map.size){
       if(!spBulkPending) spBulkPending=(async()=>{
@@ -2019,14 +2021,44 @@ async function spartacusFetchBook(sym,{fresh=false,position=false,bboFallback=fa
     const hit=spBulkBook.map.get(s);
     if(hit && Date.now()-spBulkBook.at<=4000)return hit;
   }
-  const reqAt=Date.now();
-  const res=await fetch('https://fapi.binance.com/fapi/v1/ticker/bookTicker?symbol='+encodeURIComponent(s),{signal:AbortSignal.timeout(bboFallback?500:position?1800:6000)});
-  if(res.status===429||res.status===418){spBboBackoffUntil=Date.now()+15000;return null;}
-  if(!res.ok)return null;
-  const row=await res.json(),recvAt=Date.now();
-  const quote=parseSpartacusBookTicker(row,s,recvAt);
-  if(quote)quote.rttMs=Math.max(0,recvAt-reqAt);
-  return position&&quote?{...quote,symbol:s}:quote;
+  const run=async()=>{
+    const reqAt=Date.now();
+    try{
+      const res=await fetch('https://fapi.binance.com/fapi/v1/ticker/bookTicker?symbol='+encodeURIComponent(s),{signal:AbortSignal.timeout(bboFallback?500:position?1800:6000)});
+      if(res.status===429||res.status===418){
+        spBboBackoffUntil=Date.now()+15000;
+        return position?{ok:false,symbol:s,errorReason:'RATE_LIMIT_429',httpStatus:res.status}:null;
+      }
+      if(!res.ok)return position?{ok:false,symbol:s,errorReason:'BOOK_HTTP_OR_NET_ERROR',httpStatus:res.status}:null;
+      const row=await res.json(),recvAt=Date.now();
+      const quote=parseSpartacusBookTicker(row,s,recvAt);
+      if(quote)quote.rttMs=Math.max(0,recvAt-reqAt);
+      if(position&&quote&&recvAt-(quote.exchangeAt||0)>2400&&Date.now()>=spBboBackoffUntil){
+        try{
+          const dRes=await fetch('https://fapi.binance.com/fapi/v1/depth?symbol='+encodeURIComponent(s)+'&limit=5',{signal:AbortSignal.timeout(900)});
+          if(dRes.status===429||dRes.status===418){
+            spBboBackoffUntil=Date.now()+15000;
+          }else if(dRes.ok){
+            const d=await dRes.json(),dRecv=Date.now();
+            const dBid=Number(d?.bids?.[0]?.[0]),dAsk=Number(d?.asks?.[0]?.[0]);
+            const dExAt=Number(d?.E),dUid=Number(d?.lastUpdateId);
+            if(dBid>0&&dAsk>dBid&&Number.isSafeInteger(dExAt)&&dExAt>0&&Number.isSafeInteger(dUid)&&dExAt>(quote.exchangeAt||0)){
+              return {symbol:s,bid:dBid,ask:dAsk,bq:Number(d.bids[0][1])||null,aq:Number(d.asks[0][1])||null,exchangeAt:dExAt,transactionAt:Number(d?.T)||null,updateId:dUid,receivedAt:dRecv,source:'REST_DEPTH5',rttMs:Math.max(0,dRecv-reqAt)};
+            }
+          }
+        }catch{}
+      }
+      return position&&quote?{...quote,symbol:s,source:'REST_SYMBOL'}:quote;
+    }catch(e){
+      if(!position)throw e;
+      const isTimeout=e?.name==='TimeoutError'||e?.name==='AbortError'||/timeout|abort/i.test(String(e?.message||''));
+      return {ok:false,symbol:s,errorReason:isTimeout?'BOOK_TIMEOUT':'BOOK_HTTP_OR_NET_ERROR'};
+    }
+  };
+  if(!position)return run();
+  const task=run().finally(()=>{if(spPendingPosBook.get(s)===task)spPendingPosBook.delete(s);});
+  spPendingPosBook.set(s,task);
+  return task;
 }
 // Only simultaneous non-forced readers may share the same candle fetch.
 // A final evidence refresh must always perform its own fresh request.

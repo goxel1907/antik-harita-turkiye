@@ -41,14 +41,22 @@ function createKartalGoz() {
     // R301: use real exchange clocks only. A fresh quote does not repair trade
     // coverage, replace a missing trade, or make an old bookTicker series fresh.
     const validPair = q => num(q?.bid)>0 && num(q?.ask)>q.bid;
+    const l2qSrc = stream?.localL2;
+    const l2qAge = age(l2qSrc?.lastEventAt, now);
+    const l2qValid = identityValid && l2qSrc?.available === true && l2qSrc.sequenceHealthy === true && l2qAge !== null && l2qAge <= 5000;
     const dq = stream?.depthQuote;
     const depthOk = identityValid && dq?.source==='WS_DEPTH20' && dq.at===stream.depthAsOf && fresh(dq.at,now,5000) && validPair(dq);
+    const l2q = l2qValid && l2qSrc?.topQuote && fresh(l2qSrc.topQuote.exchangeAt, now, 3000) && validPair(l2qSrc.topQuote) ? l2qSrc.topQuote : null;
     const restOk = identityValid && verifiedBook?.symbol===symbol && validPair(verifiedBook)
       && fresh(verifiedBook.exchangeAt,now,5000) && fresh(verifiedBook.receivedAt,now,5000);
-    const fallback = !nativeFresh && (restOk && (!depthOk || verifiedBook.exchangeAt>=dq.at) ? verifiedBook : depthOk ? dq : null);
+    const fallback = !nativeFresh && (
+      (restOk && (!depthOk || verifiedBook.exchangeAt >= dq.at) && (!l2q || verifiedBook.exchangeAt >= l2q.exchangeAt)) ? verifiedBook
+        : (l2q && (!depthOk || l2q.exchangeAt >= dq.at)) ? l2q
+          : depthOk ? dq : null
+    );
     const quoteFresh = nativeFresh || !!fallback;
-    const quoteSource = nativeFresh ? 'WS_BOOKTICKER' : !fallback ? 'UNAVAILABLE' : fallback===dq ? 'WS_DEPTH20' : 'REST_BOOK';
-    const quoteAt = fallback ? (fallback===dq ? dq.at : verifiedBook.exchangeAt) : num(stream?.bookAsOf);
+    const quoteSource = nativeFresh ? 'WS_BOOKTICKER' : !fallback ? 'UNAVAILABLE' : fallback === dq ? 'WS_DEPTH20' : fallback === l2q ? 'WS_LOCAL_L2' : 'REST_BOOK';
+    const quoteAt = fallback ? (fallback === dq ? dq.at : fallback.exchangeAt) : num(stream?.bookAsOf);
     const spread = fallback ? (fallback.ask-fallback.bid)*20000/(fallback.ask+fallback.bid) : num(stream?.spreadBps);
     const tradeFresh = identityValid && fresh(tradeAt, now, 5000);
     const windows = {};
@@ -66,7 +74,7 @@ function createKartalGoz() {
         if (['BUY_PRICE_PROGRESS', 'SELL_PRESSURE_PRICE_UP', 'SELL_PRESSURE_WITHOUT_PROGRESS'].includes(state)) add('LONG', key + ':' + state);
         if (['SELL_PRICE_PROGRESS', 'BUY_PRESSURE_PRICE_DOWN', 'BUY_PRESSURE_WITHOUT_PROGRESS'].includes(state)) add('SHORT', key + ':' + state);
       }
-      windows[key] = { valid, state, reason: valid ? null : 'MISSING_STALE_OR_PARTIAL_FLOW', tradeAt, quoteAt, quoteSource,
+      windows[key] = { valid, state, reason: valid ? null : 'MISSING_STALE_OR_PARTIAL_FLOW', tradeAt, sourceAt: tradeAt, ageMs: age(tradeAt, now), quoteAt, quoteAgeMs: age(quoteAt, now), quoteSource,
         buyRatio, moveBps, trades, coverageMs, spreadBps: spread, buyQuote: num(w?.buyQuote), sellQuote: num(w?.sellQuote) };
     }
     // R2544.345 Item 2: separate executed trade tape vs book mid-price response E = dir * deltaMidBps / max(spreadBps, tickBps)
@@ -333,7 +341,7 @@ function createKartalGoz() {
       return { state, reasons, advisoryOnly: true };
     };
     const runnerExitEvidence = { LONG: buildRunnerSignal('LONG'), SHORT: buildRunnerSignal('SHORT') };
-    return { version: 'KARTAL_GOZ_V1', symbol: key, at: now, authority: 'EVIDENCE_ONLY_JEV_FINAL', canVeto: false, canExecute: false, canSize: false,
+    return { version: 'KARTAL_GOZ_V1', symbol: key, at: now, flowAsOf: tradeAt, flowAgeMs: age(tradeAt, now), bookAsOf: quoteAt, bookAgeMs: age(quoteAt, now), authority: 'EVIDENCE_ONLY_JEV_FINAL', canVeto: false, canExecute: false, canSize: false,
       participantIntent: 'UNKNOWN', universe: { rank: num(rank), tier: typeof tier === 'string' ? tier : null, rankIsDirection: false },
       calibration: { status: 'DESCRIPTIVE_HEURISTICS_NOT_VALIDATED_EDGE', pressureRatio: [.4, .6], progressFloor: 'CURRENT_SPREAD_BPS', minimumCoverage: .8, maximumAgeMs: 5000 },
       windows, passiveAbsorption, subMinute, kyleLambda, vpinBurst, multiLevelBook, derivativesRegime, runnerExitEvidence, structure: chart, theses,
