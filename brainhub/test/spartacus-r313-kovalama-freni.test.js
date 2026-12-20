@@ -77,7 +77,7 @@ function fixture({ maker = 'none', side = 'LONG', cfg = {}, onGtx = null, klines
   };
   const permit = { mode: 'LIVE', policy };
   const uRow = {};
-  const giris = sp => sp._test.executeApprovedEntry({ sym: cand.sym, uRow, cand: { ...cand }, signalClosedAt: cand.closedAt, jev: null, evInfo: null, gx: null, micro: null, liq: null, deriv: null, comm: null, entryStyle: 'MARKET_NOW', levWant: 10, commanderPermit: permit });
+  const giris = (sp,extra={}) => sp._test.executeApprovedEntry({ sym: cand.sym, uRow, cand: { ...cand }, signalClosedAt: cand.closedAt, jev: null, evInfo: null, gx: null, micro: null, liq: null, deriv: null, comm: null, entryStyle: 'MARKET_NOW', levWant: 10, commanderPermit: { ...permit,...extra } });
   const open = sp => sp.openLot({ cand: { ...cand }, book: book(), signalClosedAt: cand.closedAt, entryStyle: 'MARKET_NOW', leverageWant: 10, commanderPermit: permit });
   const lotRows = () => { const f = path.join(dataDir, 'spartacus', 'spartacus-open.json'); if (!fs.existsSync(f)) return []; const j = JSON.parse(fs.readFileSync(f, 'utf8')); return (Array.isArray(j) ? j : (j.lots || Object.values(j))).filter(r => r && r.sym === cand.sym); };
   return { opts, giris, open, calls, stops, cur, uRow, root, lotRows, advance: ms => { offset += ms; }, elapsed: () => offset, pos: () => pos, at };
@@ -334,4 +334,24 @@ test('R313 kaynak bağlantıları: Office düğmesi + satır, sunucu izin listes
   assert.match(off, /id="spBtnFren"/);
   assert.match(off, /KOVALAMA FRENİ/);
   assert.match(off, /spSave\(\{kovalamaFreni:/);
+});
+
+for(const wait of [3000,127000])test('R341 Top3 original signal timestamp survives price return at '+wait+' ms',async()=>{
+ const f=fixture({onGtx:c=>{if(c.ask===100.01){c.bid=100.02;c.ask=100.04}}});
+ const sp=createSpartacus(f.opts);
+ try{
+   await f.giris(sp,{arenaAt:f.at});
+   assert.equal(durum(sp).bekleyen.length,1);
+   const sent=posts(f).length;f.advance(wait);f.cur.ask=100;f.cur.bid=99.98;
+   await sp._test.frenTick();
+   assert.equal(f.lotRows().length,wait>15000?0:1);
+   if(wait>15000)assert.equal(posts(f).length,sent);
+   assert.equal(durum(sp).bekleyen.length,0)
+ }finally{sp.stop()}
+});
+test('R341 stale and future live commander permission cannot place orders even with a fresh book',async()=>{
+ for(const delta of [-15001,1,NaN]){
+   const f=fixture(),sp=createSpartacus(f.opts);
+   try{await f.giris(sp,{arenaAt:f.at+delta});assert.equal(posts(f).length,0);assert.equal(f.pos(),0)}finally{sp.stop()}
+ }
 });

@@ -123,7 +123,9 @@ function pairedQuotes(t,spots,now,local){
   const current=window(spots,local,750),past=window(spots,local-3000,750);
   if(!current.length||!past.length)return {reason:!current.length?'NO_FRESH_SPOT':'NO_SPOT_REFERENCE'};
   let best=null,reason='NO_PERP_PAIR';
-  for(const [src,h] of [['BOOK_TICKER',t.bookHistory],['DEPTH20',t.depthBestHistory||[]]]){
+  const dense=t.pairTickerHistory;
+  const ticker=dense?.length&&dense.at(-1).at>=(t.bookHistory.at(-1)?.at??0)?dense:t.bookHistory;
+  for(const [src,h] of [['BOOK_TICKER',ticker],['DEPTH20',t.depthBestHistory||[]]]){
     const endPoint=(back,points)=>{
       let pick=null;
       for(const q of window(h,now-back,500).slice(0,back===0?1:undefined)){
@@ -268,10 +270,19 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
     if(review)priorityUntil=now+11000;
     focusKey=sym;focusEnd=now+11000;sampleDepth();
   }
+  // Once the entry snapshot is frozen, keep the next candidate's 3s history warm.
+  // Do not change the global request schedule, rate cooldown or active ownership.
+  function releaseReview(sym,next){
+    if(stopped||focusKey!==sym)return;
+    priorityUntil=holdUntil=0;
+    if(next&&next!==sym&&eligibleDepth(next))focus(next);
+  }
   async function sampleDepth(){
     const sym=focusKey,started=clock(),generation=epoch;
     if(!sym||started>=focusEnd||busy||started<nextDepth||!eligibleDepth(sym))return;
-    const recent=rows=>rows?.at(-1)?.at>=started-250&&rows.some(x=>x.at<=started-3000&&x.at>=started-3300);
+    const t=states.get(sym);
+    const recent=rows=>rows?.at(-1)?.at>=started-250&&Array.isArray(t?.bookHistory)&&
+      Boolean(pairedQuotes(t,rows,alignedNow(started),started).a);
     if(recent(spots.get(sym))||recent(backup?.samples(sym)))return;
     busy=true;nextDepth=started+500;
     try{
@@ -515,7 +526,7 @@ function createObserver({states,dir,Socket,clock=Date.now,alignedNow=at=>at,spot
     outcomes.length=0;
     try{ws?.close();}catch{}ws=null;spots.clear();watching.clear();last.clear();drain();
   }
-  return {read,record,watch,stop,pollSpot,focus,...(secondary?{samples:sym=>spots.get(sym)||[],syncWatch(keys){
+  return {read,record,watch,stop,pollSpot,focus,releaseReview,...(secondary?{samples:sym=>spots.get(sym)||[],syncWatch(keys){
       for(const k of watching.keys())if(!keys.includes(k)){watching.delete(k);spots.delete(k)}
       watch(keys);
     }}:{}),status:()=>({...metrics,readySpot:readyCount(clock()),backupAccepted:backup?.status().spotAccepted??0,

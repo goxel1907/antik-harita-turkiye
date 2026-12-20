@@ -7255,13 +7255,17 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
       const z=await g('/fapi/v1/klines',{symbol:sym,interval:i,endTime:String(end),limit:String(n)});return Array.isArray(z)?z:[];};
     // R337: two bounded waves; no speculative orders, no reuse across an hourly close.
     const hc=gxHtf.get(sym);
-    let htf=hc&&now>=hc.at&&now-hc.at<15*60000&&Math.floor(now/3600000)===Math.floor(hc.at/3600000)?hc.k:null;
-    const [[tk,oi,dp,px],m5,m15]=await Promise.all([flowJob,kl('5m',TB.FETCH.m5),kl('15m',TB.FETCH.m15)]);
+    let htf=batch?.freshFor!==sym&&hc&&now>=hc.at&&now-hc.at<15*60000&&Math.floor(now/3600000)===Math.floor(hc.at/3600000)?hc.k:null;
+    const lower=Promise.all([flowJob,kl('5m',TB.FETCH.m5),kl('15m',TB.FETCH.m15)]);
+    const upper=()=>Promise.all([kl('1h',TB.FETCH.h1),kl('4h',TB.FETCH.h4),kl('1d',TB.FETCH.d1)]);
+    // Shared reads already enter the same rate limiter. A slow flow request need not pin them.
+    const early=!htf&&batch?.reads&&batch.at===now?upper().catch(()=>null):null;
+    const [[tk,oi,dp,px],m5,m15]=await lower;
     const mark=finite(px?.markPrice),oiv=Array.isArray(oi)?oi.map(x=>finite(x?.sumOpenInterestValue)).filter(x=>x>0):[];
     const sc={taker:Array.isArray(tk)&&tk.length?finite(tk[tk.length-1]?.buySellRatio):null,imb1:mark?IZ.book(dp,mark)?.imb1??null:null,oiChgPct:oiv.length>=4?Number(((oiv[oiv.length-1]/oiv[0]-1)*100).toFixed(2)):null};
     let pk=null;try{
       if(!htf){
-        const [h1,h4,d1]=await Promise.all([kl('1h',TB.FETCH.h1),kl('4h',TB.FETCH.h4),kl('1d',TB.FETCH.d1)]);
+        const [h1,h4,d1]=await (early||upper());
         htf={h1,h4,d1};
         if(h1.length&&h4.length&&d1.length)gxHtf.set(sym,{at:now,k:htf});
       }

@@ -242,14 +242,22 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
     return Boolean(h && (h.quickTimeouts || 0) >= 2 && Number.isFinite(h.lastQuickTimeoutAt) && clock() >= h.lastQuickTimeoutAt && clock() - h.lastQuickTimeoutAt < QUICK_TIMEOUT_COOL_MS);
   };
   let recoveryAt=-Infinity;
-  const quickBusy=new Set(),reviewHistory=new Map();
+  const quickBusy=new Set(),reviewHistory=new Map(),seatWaiters=new Set();
+  function waitForSeat(signal,delay){
+    return new Promise(resolve=>{
+      const done=()=>{seatWaiters.delete(done);clearTimeout(timer);signal.removeEventListener('abort',done);resolve()};
+      const timer=setTimeout(done,delay);timer.unref?.();
+      seatWaiters.add(done);signal.addEventListener('abort',done,{once:true});
+      if(signal.aborted)done();
+    });
+  }
   // Only schema-validated answers to a real fast review count. A ping is not an opinion.
   function voteRank(id){
     const x=reviewHistory.get(id);
     if(!x||clock()<x.at||clock()-x.at>10*60000)return 1;
     return x.ok&&x.ms<=3000?0:x.ok?1:2;
   }
-  async function poll({ system, prompt, validate, parse, size:n = 99, filter = null, callTimeoutMs = null, onProgress = null, fastReview = false }) {
+  async function poll({ system, prompt, validate, parse, size:n = 99, filter = null, callTimeoutMs = null, onProgress = null, fastReview = false, waitSignal = null }) {
     const fastBounded = Number(callTimeoutMs) > 0;
     const shortFastPoll = fastBounded && Number(callTimeoutMs) <= 8000;
     const ready=healthy().filter(m=>(!fastReview||!quickBusy.has(m.id))&&(!fastBounded||!benched(m))&&paceOk(m)&&(typeof filter!=='function'||filter(m.id)===true));
@@ -263,6 +271,17 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
       const m=ready.filter(x=>!eligible.includes(x)).sort((a,b)=>health[a.id].lastQuickTimeoutAt-health[b.id].lastQuickTimeoutAt)[0];
       if(clock()-health[m.id].lastQuickTimeoutAt>=recoveryMs){eligible.push(m);recoveryAt=clock();}
     }
+    if(progressive&&!eligible.length&&fastReview&&waitSignal&&!waitSignal.aborted){
+      // No request has started. A free seat may appear while Goxel builds this SAME review.
+      // Never share a vote. One recheck, with all health, pace, busy and cooldown gates intact.
+      const start=clock();
+      const due=Math.max(recoveryAt+5000,Math.min(...ready.map(m=>health[m.id].lastQuickTimeoutAt+recoveryMs)))-start;
+      if(quickBusy.size||due>0&&due<=1200){
+        await waitForSeat(waitSignal,Math.min(1200,due>0?due:1200));
+        if(!waitSignal.aborted&&clock()>=start&&clock()-start<=1200)
+          return poll({system,prompt,validate,parse,size:n,filter,callTimeoutMs,onProgress,fastReview});
+      }
+    }
     if(progressive&&!eligible.length)return {ok:false,reason:ready.length?'QUICK_COOLING':'NO_ELIGIBLE_MEMBER',votes:[],asked:0};
     let team;
     if (fastBounded) {
@@ -271,7 +290,14 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
         const x = health[m.id] || {};
         return x.day === today && x.callsToday ? (x.msToday || 0) / x.callsToday : (Number(x.latencyMs) || 1e9);
       };
-      eligible.sort((a, b) => (fastReview&&progressive?voteRank(a.id)-voteRank(b.id):0)||lat(a)-lat(b));
+      // Prefer actual validated vote latency, not probe speed. Freeze rank for this poll.
+      const ranks=new Map();
+      if(fastReview&&progressive)for(const m of eligible){
+        const rank=voteRank(m.id);
+        ranks.set(m,{rank,ms:rank===0?reviewHistory.get(m.id).ms:lat(m)});
+      }
+      eligible.sort((a,b)=>ranks.size?
+        ranks.get(a).rank-ranks.get(b).rank||ranks.get(a).ms-ranks.get(b).ms||lat(a)-lat(b):lat(a)-lat(b));
       const target = Math.max(1, Number(n) || 99);
       // R303: preserve fastest-first order while preventing one rate-limited provider from taking every seat.
       team = [];
@@ -306,7 +332,7 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
         if(quick)reviewHistory.set(m.id,{at:clock(),ok:result.ok,ms:result.ms});
         return result;
       }
-      finally{if(quick)quickBusy.delete(m.id)}
+      finally{if(quick){quickBusy.delete(m.id);for(const done of [...seatWaiters])done()}}
     });
     if(progressive){
       const received=[];

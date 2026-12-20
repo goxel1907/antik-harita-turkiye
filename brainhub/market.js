@@ -736,6 +736,15 @@ class StreamingMarket {
         // R2544.316: bölünmüş düzende defterin tepesi iki kaynaktan (bookTicker | depth20) gelir; daha eski olay saatli mesaj tazeyi ezmez.
         if (!this.publicShardSize || !(state.book?.at > eventAt))
           state.book = { bid, ask, bidQty, askQty, at:eventAt || now, receivedAt:now, updateId:finite(data.u), src:'BOOKTICKER' };
+        // R341: independent 25 ms bins for spot matching. Retain actual timestamps,
+        // never rewrite the slower bookHistory used by OFI and trade features.
+        const pairs=state.pairTickerHistory??=[],last=pairs.at(-1),id=finite(data.u);
+        if(eventAt<=now+3000&&(!last||eventAt>=last.at&&
+          (id==null||last.updateId==null?eventAt>last.at:id>last.updateId))){
+          const row={at:eventAt,receivedAt:now,bid,ask,updateId:id};
+          if(last&&Math.floor(last.at/25)===Math.floor(eventAt/25))pairs[pairs.length-1]=row;
+          else {pairs.push(row);if(pairs.length>200)pairs.splice(0,40)}
+        }
         if(!state.lastBookHistoryAt || (eventAt||now)-state.lastBookHistoryAt>=100){
           state.bookHistory.push({at:eventAt||now,receivedAt:now,updateId:finite(data.u),bid,ask,bidQty:Math.max(0,bidQty||0),askQty:Math.max(0,askQty||0)});
           state.lastBookHistoryAt=eventAt||now;
@@ -1272,10 +1281,19 @@ async function derivativesContext(symbol,review=false) {
   return out;
 }
 
+// A forced refresh may share a new map with its synchronous Goxel sibling only.
+function claimReviewBatch(sym,batch,forced){
+  if(!(batch?.reads instanceof Map))return false;
+  if(!forced)return !batch.freshFor;
+  if(batch.freshFor!==sym||batch.claimed||!Object.isExtensible(batch))return false;
+  batch.claimed=true;
+  return true;
+}
 async function frameSet(symbol, base = FUTURES, path = '/fapi/v1/klines', options = {}) {
   const forceFresh = options?.forceFresh === true;
   const cacheKey = `${base}:${symbol}`;
   const cached = frameCache.get(cacheKey);
+  const shareReview=options.commander&&base===FUTURES&&claimReviewBatch(symbol,options.batch,forceFresh);
   const readAt=Date.now(), required=options.commander?[1,3,5,15]:[5,15];
   if (!forceFresh && cached && readAt>=cached.at && readAt-cached.at<30000 &&
     required.every(n=>cached.result?.frames?.[n+'m']?.asOf===Math.floor(readAt/(60000*n))*(60000*n)-1)) return cached.result;
@@ -1285,7 +1303,7 @@ async function frameSet(symbol, base = FUTURES, path = '/fapi/v1/klines', option
     while (next < NATIVE_FRAMES.length) {
       const frame = NATIVE_FRAMES[next++];
       try {
-        const shared=options.commander&&!forceFresh&&options.batch?.reads&&base===FUTURES&&['5m','15m','1h','4h','1d'].includes(frame);
+        const shared=shareReview&&['5m','15m','1h','4h','1d'].includes(frame);
         const {data,requestedAt}=shared
           ?await reviewFrame(symbol,frame,frame==='15m'?180:72,options.batch)
           :await getJson(base,`${path}?symbol=${symbol}&interval=${frame}&limit=${frame==='15m'?180:72}`,12000,

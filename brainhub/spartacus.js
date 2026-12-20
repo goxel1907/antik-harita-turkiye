@@ -24,7 +24,7 @@ const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL aj
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.340-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.341-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -1042,6 +1042,13 @@ function karMerdiveniTabani(bestR, bestPct, lvlPct, cfg = KAR_MERDIVENI) {
   return floorPct > lvlPct ? { binding: true, lvlPct: floorPct, oldLvlPct: lvlPct } : { binding: false, lvlPct };
 }
 // H: sözü verilen süreden fazla beklemeden sonucu al; gelmezse KURUL_BEKLENIYOR işareti döner (söz iptal edilmez, sonra okunabilir).
+// Budget is optional and cancellable. Only latency, never a prior opinion, can cross reviews.
+function firstVoteGrace({now,elapsed,last,budget,urgent}){
+  if(urgent||elapsed<0||60000-now%60000<=budget+250)return 0;
+  if(elapsed<budget)return budget-elapsed;
+  if(!last||now<last.at||now-last.at>600000||last.ms>3000||last.ms>elapsed+budget)return 0;
+  return Math.min(budget,Math.max(0,last.ms+50-elapsed));
+}
 function settleWithin(promise, ms) {
   return new Promise(resolve => {
     let done = false;
@@ -4215,7 +4222,7 @@ function createSpartacus({
   const merdivenAcik = () => !cikisGolge.merdivenKapali && KAR_MERDIVENI.k > 0;
   const erkenKismiAcik = () => !cikisGolge.erkenKismiKapali && cfg?.erkenKismi !== false; // R2544.328: son 20 çözülen çıkışta net eksiyse oto-kapanır
   const commanderMailbox=commanderQueue(KOMUTAN_POSTA_MS);
-  let drainScheduled=false,commanderEpoch=0;
+  let drainScheduled=false,commanderEpoch=0,lastVoteTiming=null,wakeVote=null,activeSeatWindow=null;
   function expireMailbox(){
     const n=commanderMailbox.expire(clock());
     if(n)telemetry.komutanMesgulDusen=(telemetry.komutanMesgulDusen||0)+n;
@@ -5204,6 +5211,13 @@ function createSpartacus({
 
   // R2544.312: makerGiris / gelecekCanli anahtarını açıp kapamak uçuştaki girişi (JEV kararı, maker beklemesi) iptal etmez.
   const izinOzu = c => { const { makerGiris, gelecekCanli, kovalamaFreni, roiAvci, atesleme: _ates, top6Model: _t6, top6ModelMarj: _t6m, ilk20Kural: _i20, erkenKismi: _ek, ...r } = c || {}; return JSON.stringify(r); }; // R2544.315 roiAvci // R2544.313: fren anahtarı da
+  // R341: the review, maker and IOC all own the SAME trigger deadline.
+  // A fresh bid after a pullback does not grant a fresh JEV authorization.
+  function arenaExpired(permit,now=clock()){
+    if(!permit||!Object.hasOwn(permit,'arenaAt'))return false;
+    const at=permit.arenaAt;
+    return !Number.isFinite(at)||!Number.isFinite(now)||now<at||now-at>MAX_ARENA_TRIGGER_AGE_MS;
+  }
   function hasCommanderPermission(permit) {
     if (!permit) return true;
     const current = readConfig(root);
@@ -5230,6 +5244,7 @@ function createSpartacus({
     const marjQ = isTop6 ? commanderPermit.policy.top6ModelMarj : cfg.marginQuote;
     const licBlock = entryLicenseBlock();
     if (licBlock) return block(licBlock, cand?.sym);
+    if(arenaExpired(commanderPermit))return block('SPARTACUS_ARENA_APPROVAL_EXPIRED',cand?.sym);
     if (!hasCommanderPermission(commanderPermit)) return block('SPARTACUS_COMMANDER_POLICY_CHANGED', cand?.sym);
     if (hasCommanderPending()) return block('SPARTACUS_COMMANDER_RECOVERY_REQUIRED', cand?.sym);
     if (!enabledNow(cfg)) return block(mode === 'TEST' ? 'SPARTACUS_TEST_OFF' : 'SPARTACUS_LIVE_OFF', cand?.sym);
@@ -5240,6 +5255,7 @@ function createSpartacus({
     if (signalExpired()) return block('SPARTACUS_CLOSED_15M_STALE', cand.sym, { side: cand.side, setup: cand.setup, signalClosedAt });
     let lastMMCheck=null,mmVeto=null;
     const dispatchBlock = () => {
+      if(arenaExpired(commanderPermit))return 'SPARTACUS_ARENA_APPROVAL_EXPIRED';
       if(mmVeto)return mmVeto;
       if(commanderPermit && mmObserver){
         const p=observeMM(cand.sym,derivatives), reason=mmState.guard(p,cand.side);
@@ -7192,7 +7208,8 @@ function createSpartacus({
     const stopAbs = finite(once?.stopAbs) ?? (finite(cand.stopPx) > 0 ? finite(cand.stopPx) : (L ? cand.px * (1 - cand.stopPct) : cand.px * (1 + cand.stopPct)));
     const targetAbs = finite(once?.targetAbs) ?? (finite(cand.targetPx) > 0 ? finite(cand.targetPx) : (L ? cand.px * (1 + cand.targetPct) : cand.px * (1 - cand.targetPct)));
     const sinyalSonu = Number.isFinite(a.signalClosedAt) ? a.signalClosedAt + 1 + FRAME_MS['15m'] - FREN.payMs : Infinity;
-    const expiresAt = finite(once?.expiresAt) ?? Math.min(now + FREN.bekleMs, sinyalSonu);
+    const triggerEnd=Number.isFinite(a.commanderPermit?.arenaAt)?a.commanderPermit.arenaAt+MAX_ARENA_TRIGGER_AGE_MS:Infinity;
+    const expiresAt = Math.min(triggerEnd,finite(once?.expiresAt) ?? Math.min(now + FREN.bekleMs, sinyalSonu));
     const kovalaPx = finite(once?.kovalaPx) ?? finite(a.kovalaPx);
     const kayit = { id: once?.id || ('fr' + now.toString(36) + sym.slice(0, 6)), sym, side: cand.side, p0, kovalaPx, stopAbs, targetAbs, at: finite(once?.at) ?? now, expiresAt, tekrar, mode: mod,
       args: { sym, uRow, cand, jev: a.jev, evInfo: a.evInfo, gx: a.gx, micro: a.micro, liq: a.liq, deriv: a.deriv, comm: a.comm, entryStyle: a.entryStyle, levWant: a.levWant, commanderPermit: a.commanderPermit } };
@@ -7211,6 +7228,13 @@ function createSpartacus({
   }
   async function frenTick(now = clock()) {
     for (const p of [...fren.pending.values()]) {
+      if(arenaExpired(p.args.commanderPermit,now)){
+        fren.pending.delete(p.sym);
+        frenSay('dolmadi',p.mode,{sym:p.sym,side:p.side,p0:p.p0,neden:'SPARTACUS_ARENA_APPROVAL_EXPIRED'});
+        frenKacanEkle(p,'SPARTACUS_ARENA_APPROVAL_EXPIRED');
+        telemetry.arenaOnayBayat=(telemetry.arenaOnayBayat||0)+1;
+        continue;
+      }
       if (p.nextTryAt && now < p.nextTryAt && now < p.expiresAt) continue;
       if (p.mode !== modeNow() || !enabledNow(cfg) || !armed() || cfg.kovalamaFreni === false) {
         fren.pending.delete(p.sym); frenSay('engel', p.mode, { sym: p.sym, side: p.side, p0: p.p0, neden: 'ANAHTAR' }); continue;
@@ -7410,6 +7434,11 @@ function createSpartacus({
       pushDecision({ at: clock(), sym, side: cand.side, setup: cand.setup, action: 'SHADOW_SIGNAL', score: cand.score, p1R: evInfo?.p1R ?? null, evR: evInfo?.evR ?? null, jev: jev?.decision || 'NO_JEV', reason: (!enabledNow(cfg) ? 'ANAHTAR_KAPALI' : 'IZIN_YOK') + (cand.entryReasonTr ? ' • ' + cand.entryReasonTr : '') });
       return;
     }
+    if(arenaExpired(commanderPermit)){
+      telemetry.arenaOnayBayat=(telemetry.arenaOnayBayat||0)+1;
+      if(uRow)uRow.skipReason='SPARTACUS_ARENA_APPROVAL_EXPIRED';
+      return block('SPARTACUS_ARENA_APPROVAL_EXPIRED',sym,{side:cand.side});
+    }
     // R2544.273: JEV onayından sonra hemen girme; geri çekilme bekle (tetiklenince aynı yol geriCekilmeTetik=true ile tekrar çağrılır)
     if (!geriCekilmeTetik && (finite(cfg.geriCekilmeR) || 0) > 0) {
       if (signalClosedAt !== null && signalClosedAt !== expectedFrameClose('15m', clock())) {
@@ -7453,7 +7482,7 @@ function createSpartacus({
       ? await Promise.resolve().then(() => microstructureOf(sym, cand.side, deriv)).catch(() => null)
       : null;
     const order = await openLot({ cand, book: bNow, l2DepthUsd: orderMicro?.l2DepthUsd, goxel: gx, micro, liq, derivatives: deriv, committee: comm, jev, evInfo, driftBps, entryStyle, leverageWant: levWant, signalClosedAt, commanderPermit });
-    if(order.reason?.startsWith('MM_')||cand.top6Pick&&order.reason)uRow.skipReason=order.reason;
+    if(order.reason==='SPARTACUS_ARENA_APPROVAL_EXPIRED'||order.reason?.startsWith('MM_')||cand.top6Pick&&order.reason)uRow.skipReason=order.reason;
     if (order.reason === 'SPARTACUS_LIMIT_UNFILLED' && order.fren) { frenKaydet({ sym, uRow, cand, signalClosedAt, jev, evInfo, gx, micro, liq, deriv, comm, entryStyle, levWant, commanderPermit, p0: order.fren.p0, kovalaPx: order.fren.kovalaPx }); return; } // R2544.313
     if (order.reason === 'SPARTACUS_CLOSED_15M_STALE') uRow.skipReason = '15M_MUM_YENILENDI';
     if (order.reason === 'SPARTACUS_COMMANDER_POLICY_CHANGED') uRow.skipReason = 'JEV_AYAR_DEGISTI';
@@ -7497,6 +7526,10 @@ function createSpartacus({
       const at=reviewArgs._postaAt??(arenaSignal?.triggered&&Number.isFinite(arenaSignal.at)?arenaSignal.at:reviewStartedAt);
       const result=commanderMailbox.put({...reviewArgs,_drain:false,_mode:modeNow()},at,reviewStartedAt);
       bump('komutanMesgulBekletilen');bump('posta_'+result);
+      if(commanderMailbox.size){
+        wakeVote?.();
+        try{mmObserver?.focus?.(commanderMailbox.peek().args.sym)}catch{bump('spotWarmError')}
+      }
       if(reviewArgs._scanTicket&&['added','merged'].includes(result)){
         reviewArgs._scanTicket.accepted=true;
         bump('postaTaramaSirada');
@@ -7556,6 +7589,14 @@ function createSpartacus({
       return false;
     }
     commanderBusy = true;
+    let handedOff=false;
+    const seatWindow=activeSeatWindow=new AbortController();
+    const handoff=()=>{
+      if(handedOff||epoch!==commanderEpoch)return;
+      handedOff=true;
+      try{mmObserver?.releaseReview?.(sym,commanderMailbox.peek()?.args?.sym??reviewArgs._scanTicket?.remaining?.[0]?.sym)}
+      catch{bump('spotWarmError')}
+    };
     try {
     const refresh=reviewArgs._drain||spartacusFrameContext(frames,clock())['15m'].closedStatus!=='CURRENT';
     // Rebuild only before a JEV dispatch. No recycled decision or stale plan on rollover.
@@ -7569,13 +7610,20 @@ function createSpartacus({
     };
     // Overlap independent market reads only. The final post-vote evidence
     // still comes from a new observation, never from a queued quote.
-    let refreshCore=null;
+    let refreshCore=null,refreshGoxel=null,refreshBatch=null;
     if(refresh){
       if(top3Arena&&arenaSignal?.triggered&&!isVerifiedFreshArenaTrigger(sym,arenaSignal,clock())){bump('postaTetikBayat');return false}
       if(typeof warmSymbol==='function')try{warmSymbol(sym,{localL2:true,activeCandidate:true,top3Arena,commanderReview:true})}catch{}
       const safe=(fn,...args)=>Promise.resolve().then(()=>fn?.(...args)).catch(()=>null);
-      refreshCore=safe(commanderMarket,sym,{fresh:true});
-      const [f,b,d]=await Promise.all([safe(fetchFrames,sym,{fresh:true}),safe(fetchBook,sym,{fresh:true}),safe(derivativesOf,sym)]);
+      refreshBatch={at:clock(),reads:new Map(),freshFor:sym};
+      refreshCore=safe(commanderMarket,sym,{fresh:true,batch:refreshBatch});
+      if(typeof goxelCheck==='function')telemetry.goxelChecks++;
+      refreshGoxel=safe(goxelCheck,sym,refreshBatch);
+      const [f,earlyBook,d]=await Promise.all([safe(fetchFrames,sym,{fresh:true}),safe(fetchBook,sym,{fresh:true}),safe(derivativesOf,sym)]);
+      let b=earlyBook;
+      if(!expired()&&f&&closedAt===expectedFrameClose('15m',clock())&&!commanderQuoteCurrent(b,clock())){
+        bump('postaDefterTekrar');b=await safe(fetchBook,sym,{fresh:true});
+      }
       if(expired()||!commanderQuoteCurrent(b,clock())||f==null||spartacusFrameContext(f,clock())['15m'].closedStatus!=='CURRENT'){
         uRow.skipReason='SPARTACUS_REFRESH_UNAVAILABLE';bump('postaTazeVeriYok');return false;
       }
@@ -7614,33 +7662,39 @@ function createSpartacus({
       ? Promise.resolve().then(() => fn(...args)).catch(() => null)
       : null;
     if (typeof warmSymbol === 'function') { try { warmSymbol(sym, { localL2: true, activeCandidate: true, top3Arena, commanderReview:true }); } catch {} }
-    if (typeof goxelCheck === 'function') telemetry.goxelChecks++;
+    if (!refreshGoxel&&typeof goxelCheck === 'function') telemetry.goxelChecks++;
     const shouldAskCommittee = Boolean(policy.committeeEnabled && typeof commanderMarket === 'function' && (!top3Arena || provisional.length > 0) && typeof committeeVote === 'function');
     const committeeStartAt = clock();
     let committeeMs = 0;
     const earlyMicroForComm = shouldAskCommittee && typeof streamSnapshotOf === 'function' ? streamSnapshotOf(sym) : null;
     let firstVoteMs=null,partial=null,completed=null,finished=!shouldAskCommittee,absence=shouldAskCommittee?'NO_VALID_VOTE':'OFF',firstReady;
     const firstVote=new Promise(resolve=>{firstReady=resolve});
+    const noteVote=ms=>{
+      if(firstVoteMs!=null||epoch!==commanderEpoch)return;
+      firstVoteMs=ms;
+      if(ms>0&&ms<=3000)lastVoteTiming={at:clock(),ms};
+    };
     const committeePromise = shouldAskCommittee
       ? (telemetry.committeeCalls++, available(committeeVote, {
           sym, cand: { side:'BOTH', setup:'JEV_COMMANDER_15M', tier:uRow?.tier??null, rank:uRow?.rank??null, humanChart:ev.humanChart },
           reviewPlans:provisional, gx:null, micro:earlyMicroForComm, liq, derivatives:deriv,
-          onPartial:v=>{if(v?.voters>0){partial=v;firstVoteMs??=Math.max(0,clock()-committeeStartAt);firstReady(v)}},
+          waitSignal:seatWindow.signal,
+          onPartial:v=>{if(v?.voters>0){partial=v;noteVote(Math.max(0,clock()-committeeStartAt));firstReady(v)}},
           onUnavailable:why=>{if(['TIMEOUT','QUICK_COOLING','NO_ELIGIBLE_MEMBER','NO_VALID_VOTE'].includes(why))absence=why}
          }).then(res => {
-          finished=true;completed=res;committeeMs=Math.max(0,clock()-committeeStartAt);if(res?.voters>0)firstVoteMs??=committeeMs;
+          finished=true;completed=res;committeeMs=Math.max(0,clock()-committeeStartAt);if(res?.voters>0)noteVote(committeeMs);
           bump('kurul_'+(res?'VALID':absence));return res;
         }))
       : Promise.resolve(null);
     // A single review owns this frame set. A forced refresh cannot reuse it.
-    const batch={at:clock(),reads:refreshCore?null:new Map()};
+    const batch=refreshBatch??{at:clock(),reads:new Map()};
     const stages={};
     const timed=async(key,p)=>{const at=clock();try{return await p}finally{stages[key]=Math.max(0,clock()-at)}};
     let [gx, context, research, symbolInfo] = await Promise.all([
-      timed('goxel',available(goxelCheck, sym,batch)),timed('marketCore',refreshCore??available(commanderMarket, sym, {batch})),
+      timed('goxel',refreshGoxel??available(goxelCheck, sym,batch)),timed('marketCore',refreshCore??available(commanderMarket, sym, {batch})),
       timed('research',available(commanderResearch, sym)),timed('symbol',available(symInfo, sym))
     ]);
-    // Rest of market acquisition overlaps voting. The 300 ms allowance starts at dispatch.
+    // Market acquisition overlaps voting. Never delay an arena trigger or a queued review.
     if(expired()){bump('komutanMesgulDusen');bump('postaHazirlikGecikti');return false}
     const core15 = context?.coreFrames?.['15m'];
     if (context?.symbol !== sym || core15?.available !== true || core15.asOf !== closedAt || core15.closedCandle?.closeTime !== closedAt) {
@@ -7654,6 +7708,17 @@ function createSpartacus({
     const fallbackLiqPx = book?.bid > 0 && book?.ask >= book.bid
       ? (book.bid + book.ask) / 2
       : (finite(core15?.close) ?? finite(ev?.humanChart?.fiboOte?.equilibrium));
+    seatWindow.abort(); // close unused seat requests before the final market refresh
+    const voteAt=clock(),elapsed=voteAt-committeeStartAt;
+    const grace=!finished&&!partial?firstVoteGrace({now:voteAt,elapsed,last:lastVoteTiming,budget:KURUL_BEKLEME_MS,
+      urgent:top3Arena||arenaSignal?.triggered||reviewArgs._drain||commanderMailbox.size||refresh}):0;
+    if(grace>0&&elapsed>=KURUL_BEKLEME_MS){
+      const incoming=new Promise(done=>{wakeVote=done});
+      try{await settleWithin(Promise.race([committeePromise,firstVote,incoming]),grace)}
+      finally{wakeVote=null}
+      if(expired())return false;
+    }
+    stages.voteGrace=Math.max(0,clock()-voteAt);
     const freshEvidenceStartedAt = clock();
     const [liveBook0, longFlow, shortFlow, latestLiq, tradeFlow, refreshedTimingFrames] = await Promise.all([
       available(fetchBook, sym, { fresh:true }),
@@ -7662,7 +7727,7 @@ function createSpartacus({
       available(liquidationsOf, sym, fallbackLiqPx),
       available(commanderTradeFlow, sym, clock()),
       timed('timingFrames',available(fetchFrames, sym, { fresh:true })),
-      !finished&&!partial ? settleWithin(Promise.race([committeePromise,firstVote]),Math.max(0,KURUL_BEKLEME_MS-(clock()-committeeStartAt))) : null
+      !finished&&!partial&&elapsed<KURUL_BEKLEME_MS&&grace>0 ? settleWithin(Promise.race([committeePromise,firstVote]),grace) : null
     ]);
     let liveBook = liveBook0;
     if(refreshedTimingFrames) frames=refreshedTimingFrames;
@@ -8009,7 +8074,7 @@ function createSpartacus({
         || (top3Arena && arenaSignal?.triggered && !isVerifiedFreshArenaTrigger(sym,arenaSignal,sendAt))) {
       uRow.skipReason='SPARTACUS_EVIDENCE_ROLLOVER';block(uRow.skipReason,sym,{});return false;
     }
-    const commanderPermit = { mode,policy:sourcePolicy,top6Pick:reviewArgs.top6Pick, ...(top3Arena ? { top3Arena: true } : {}) };
+    const commanderPermit = { mode,policy:sourcePolicy,top6Pick:reviewArgs.top6Pick, ...(top3Arena ? { top3Arena: true, arenaAt:arenaSignal?.triggered?arenaSignal.at:packedAt } : {}) };
     if (!hasCommanderPermission(commanderPermit) || !enabledNow(policy) || !armed()) return false;
     if (top3Arena) {
       top3ArenaState.jevDispatches++;
@@ -8032,6 +8097,7 @@ function createSpartacus({
     }
     if(reviewArgs._retry)bump('yenidenGonderim_'+reviewArgs._retry);
     if(refresh)bump('tazeIncelemeJev');
+    handoff();
     auditMM('ENTRY',sym,mmBefore,{packedAt,tier:uRow.tier,rank:uRow.rank,top6Pick:reviewArgs.top6Pick,committeeStatus,voters:committeeSent?.voters??0});
     const jev = await available(jevCommander, {sym,plans,evidence,coreMarketPacket,auditTiming:{
       committeeMs, candidateToSendMs:Math.max(0,sendAt-candidateAt),
@@ -8582,7 +8648,7 @@ function createSpartacus({
       gx:sideGx,micro:cand.side==='LONG'?longFlow:shortFlow,
       liq:latestLiq,deriv,comm:committee,entryStyle,levWant:top3Arena?(cand.safeLev??policy.leverage):policy.leverage,commanderPermit});
     return true;
-    } finally { commanderBusy = false; komutanPostasiniIsle(); }
+    } finally { seatWindow.abort();handoff();commanderBusy = false; komutanPostasiniIsle(); }
   }
   // R2544.308 H: komutan boşalınca posta kutusundaki en taze tetik (≤ 15 sn) yeniden incelenir; saat/tazelik denetimleri aynen uygulanır.
   function komutanPostasiniIsle() {
@@ -9467,7 +9533,7 @@ function createSpartacus({
     for (const t of timers) t.unref?.();
     setTimeout(() => { scanTick().catch(() => {}); }, 8000).unref?.();
   }
-  function stop() { commanderEpoch++;commanderMailbox.clear();mmObserver?.stop(); for (const t of timers) clearInterval(t); timers = []; try { top6Model?.stop?.(); } catch {} }
+  function stop() { commanderEpoch++;activeSeatWindow?.abort();wakeVote?.();lastVoteTiming=null;commanderMailbox.clear();mmObserver?.stop(); for (const t of timers) clearInterval(t); timers = []; try { top6Model?.stop?.(); } catch {} }
 
   function top6ModelStatus() { // R2544.320 Office kartı
     if (!top6Model || typeof top6Model.durum !== 'function') return null;
