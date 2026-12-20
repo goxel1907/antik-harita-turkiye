@@ -590,7 +590,7 @@ function exitContext({row,bars,now}){
  const q=row.quoteEvidence?.last;
  if(!fresh(q?.freshnessAt??q?.exchangeAt??q?.observedAt,3000)||!fresh(q?.receivedAt??q?.observedAt,3000))return null;
  const givebackR=[row.mfeR,row.pnlR].every(Number.isFinite)?Math.round(1000*Math.max(0,row.mfeR-row.pnlR))/1000:null;
- const view={canExecute:false,asOf:now,givebackR,closedAt:null,flow:null,burst1m:null,vp:null,pastZone:null};
+ const view={canExecute:false,asOf:now,givebackR,closedAt:null,closedWindowStartAt:null,ageSinceClosedMs:null,flow:null,flowSource:null,burst1m:null,vp:null,pastZone:null};
  const o=row.marketLiquidations;
  if(o?.symbol===row.sym&&fresh(o.asOf,60000)&&Array.isArray(o.observed?.zones)){
   const near=o.observed.zones.filter(x=>x&&fresh(x.lastAt,900000)&&Number.isFinite(x.quote)&&x.quote>0&&
@@ -605,9 +605,12 @@ function exitContext({row,bars,now}){
     [x.low,x.high,x.close,x.open].every(v=>Number.isFinite(v)&&v>0)&&x.low<=Math.min(x.close,x.open)&&x.high>=Math.max(x.open,x.close)))return view;
  const r=reaction(b,d);
  view.closedAt=end;
+ view.closedWindowStartAt=end-119999;
+ view.ageSinceClosedMs=now-end;
  if(b.slice(-2).every(x=>Number.isFinite(x.quoteVolume)&&x.quoteVolume>0&&Number.isFinite(x.takerBuyQuote)&&x.takerBuyQuote>=0&&x.takerBuyQuote<=x.quoteVolume))
   {
     view.flow=r.ride?'FOLLOW':r.adverse?'AGAINST':'MIXED';
+    view.flowSource='CLOSED_2X1M_BARS';
     const last=b.at(-1),imbalance=d*(2*last.takerBuyQuote/last.quoteVolume-1);
     view.burst1m=last.quoteVolume>=50000&&Math.abs(imbalance)>.3&&d*(last.close-last.open)*imbalance>0
       ? (imbalance>0?'WITH':'AGAINST'):'NONE';
