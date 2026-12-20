@@ -858,7 +858,7 @@ class StreamingMarket {
     const softDepth = depthFresh ? depthSoftContext(state.depth.bids, state.depth.asks) : null;
     const available = Boolean(bookFresh && ageMs !== null && ageMs <= this.staleMs);
     const markFresh = Boolean(state.mark && now >= state.mark.at && now - state.mark.at <= 3000);
-    return {
+    const outSnap = {
       available,
       symbol,
       markPrice:markFresh ? state.mark.price : null, markAgeMs:state.mark && now >= state.mark.at ? now - state.mark.at : null,
@@ -917,6 +917,8 @@ class StreamingMarket {
         'Force-order records are observed liquidation prints, not all future liquidation levels.'
       ]
     };
+    Object.defineProperty(outSnap, '_recentTrades30s', { value: state.trades.filter(x => x.at > now - 30000 && x.at <= now), enumerable: false });
+    return outSnap;
   }
   health() {
     const now = this.now();
@@ -1125,7 +1127,7 @@ async function commanderTradeFlow(symbol, now = Date.now(), stream = marketStrea
   const ws=snap&&(!snap.symbol||snap.symbol===sym)?snap?.orderFlow?.windows:null;
   const streamCurrent=Boolean(ws&&snap?.aggTradeStreamSince>0&&alignedNow-snap.aggTradeStreamSince>=120000&&snap.cvdCoverageMs>=120000&&
     snap.cvdAsOf>0&&snap.cvdAsOf<=alignedNow&&alignedNow-snap.cvdAsOf<=5000&&keys.every(k=>ws?.[k]));
-  let source='BINANCE_WS_AGGTRADES',lastTradeAt=snap?.cvdAsOf??null,windows=ws;
+  let source='BINANCE_WS_AGGTRADES',lastTradeAt=snap?.cvdAsOf??null,windows=ws,rawTrades30s=streamCurrent?(snap?._recentTrades30s||[]):[];
   let reason=null;
   if(!streamCurrent){
     source='BINANCE_REST_AGGTRADES';
@@ -1139,13 +1141,14 @@ async function commanderTradeFlow(symbol, now = Date.now(), stream = marketStrea
     }
     if(!Array.isArray(rows))return {available:false,symbol:sym,source,asOf:now,fetchedAt:now,reason:'REST_UNAVAILABLE'};
     if(rows.length>=1000)return {available:false,symbol:sym,source,asOf:now,fetchedAt:now,reason:'REST_WINDOW_TRUNCATED'};
-    const trades=rows.map(t=>({at:Number(t?.T),price:Number(t?.p),quote:Number(t?.p)*Number(t?.q),
+    const trades=rows.map(t=>({id:Number.isSafeInteger(Number(t?.a))?Number(t.a):undefined,at:Number(t?.T),price:Number(t?.p),quote:Number(t?.p)*Number(t?.q),
       sign:t?.m===true?-1:t?.m===false?1:0})).sort((a,b)=>a.at-b.at);
     if(trades.some(t=>!Number.isSafeInteger(t.at)||t.at<now-windowMs||t.at>Math.max(now,alignedNow)+2000||
       !Number.isFinite(t.quote)||t.quote<=0||t.price<=0||!t.sign)){
       return {available:false,symbol:sym,source,asOf:now,fetchedAt:now,reason:'REST_INVALID_TRADES'};
     }
     lastTradeAt=trades.at(-1)?.at??null;
+    rawTrades30s=trades.filter(t=>t.at>now-30000&&t.at<=Math.max(now,alignedNow)+2000);
     if(stream?.tradeShards&&typeof stream.recoverTape==='function'){
       stream.recoverTape(sym,rows,stream.alignedNow(stream.now()));
     }
@@ -1185,7 +1188,7 @@ async function commanderTradeFlow(symbol, now = Date.now(), stream = marketStrea
   const conflictingWindows=outWindows['30s']?.valid&&outWindows['120s']?.valid
     ? outWindows['30s'].deltaQuote*outWindows['120s'].deltaQuote<0
     : null;
-  return {
+  const outFlow = {
     available:true,
     flowValid,
     interpretation:flowValid?'VALID_FLOW':'UNKNOWN',
@@ -1199,6 +1202,8 @@ async function commanderTradeFlow(symbol, now = Date.now(), stream = marketStrea
     ...(reason?{reason}:{}),
     windows:outWindows
   };
+  Object.defineProperty(outFlow, '_recentTrades30s', { value: rawTrades30s, enumerable: false });
+  return outFlow;
 }
 
 function modeledLiquidationDensityFromOi(rows, markPrice){
@@ -1267,7 +1272,7 @@ async function derivativesContext(symbol,review=false) {
     source:'Binance USD-M public REST',
     asOf:now,
     openInterest:{
-      lastBucketAt:finite(hist.at(-1)?.timestamp),current:finite(by.openInterest?.openInterest),
+      lastBucketAt:finite(hist.at(-1)?.timestamp),sampleAt:finite(hist.at(-1)?.timestamp),fetchedAt:now,current:finite(by.openInterest?.openInterest),
       time:finite(by.openInterest?.time),
       delta5mPct:oiDeltaPct===null?null:round(oiDeltaPct,4),
       valueDelta5mPct:oiValueDeltaPct===null?null:round(oiValueDeltaPct,4),

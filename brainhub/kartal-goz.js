@@ -32,7 +32,7 @@ function structure(frames, now) {
 
 function createKartalGoz() {
   const history = new Map();
-  return function observe({ symbol, now, rank = null, tier = null, stream = null, frames = null, deriv = null, verifiedBook = null } = {}) {
+  return function observe({ symbol, now, rank = null, tier = null, stream = null, frames = null, deriv = null, verifiedBook = null, tickSize = null } = {}) {
     const theses = { LONG: { support: [], oppose: [] }, SHORT: { support: [], oppose: [] } };
     const add = (side, label) => { theses[side].support.push(label); theses[side === 'LONG' ? 'SHORT' : 'LONG'].oppose.push(label); };
     const tradeAt = num(stream?.cvdAsOf);
@@ -69,6 +69,71 @@ function createKartalGoz() {
       windows[key] = { valid, state, reason: valid ? null : 'MISSING_STALE_OR_PARTIAL_FLOW', tradeAt, quoteAt, quoteSource,
         buyRatio, moveBps, trades, coverageMs, spreadBps: spread, buyQuote: num(w?.buyQuote), sellQuote: num(w?.sellQuote) };
     }
+    // R2544.345 Item 2: separate executed trade tape vs book mid-price response E = dir * deltaMidBps / max(spreadBps, tickBps)
+    const midNow = nativeFresh
+      ? (num(stream?.bid) > 0 && num(stream?.ask) > num(stream?.bid) ? (num(stream.bid) + num(stream.ask)) / 2 : null)
+      : (fallback ? (fallback.bid + fallback.ask) / 2 : null);
+    const tickPx = num(tickSize) > 0 ? num(tickSize) : null;
+    const tickBps = tickPx !== null && midNow > 0 ? Math.round((tickPx / midNow) * 10000 * 1000) / 1000 : null;
+    const denomBpsRaw = quoteFresh && spread !== null && spread >= 0 ? Math.max(spread, tickBps ?? 0) : null;
+    const denomBps = denomBpsRaw !== null && denomBpsRaw > 0 ? Math.round(denomBpsRaw * 1000) / 1000 : null;
+    const absWindows = {};
+    for (const [key, ms] of [['30s', 30000], ['120s', 120000]]) {
+      const ww = windows[key];
+      const rawW = stream?.orderFlow?.windows?.[key];
+      const bq = num(ww?.buyQuote), sq = num(ww?.sellQuote);
+      const grossQ = bq !== null && sq !== null && bq >= 0 && sq >= 0 ? Math.round((bq + sq) * 100) / 100 : null;
+      const covOk = num(ww?.coverageMs) !== null && ww.coverageMs >= ms * 0.8 && ww.coverageMs <= ms;
+      const imbalanceF = tradeFresh && num(ww?.trades) > 0 && covOk && grossQ !== null && grossQ > 0
+        ? Math.round(((bq - sq) / grossQ) * 10000) / 10000 : null;
+      const ofiWin = stream?.level1Ofi?.windows?.[key];
+      const expMidWin = stream?.midWindows?.[key];
+      const ofiMidValid = Boolean(nativeFresh && ofiWin?.available === true && num(ofiWin.coverageMs) >= ms * 0.8 && num(ofiWin.coverageMs) <= ms && num(ofiWin.priceMoveBps) !== null);
+      const expMidValid = Boolean(quoteFresh && expMidWin?.midSource === 'BOOK_MID' && num(expMidWin.coverageMs) >= ms * 0.8 && num(expMidWin.coverageMs) <= ms && num(expMidWin.deltaMidBps) !== null);
+      const deltaMidBps = expMidValid ? num(expMidWin.deltaMidBps) : (ofiMidValid ? num(ofiWin.priceMoveBps) : null);
+      const midSource = expMidValid ? 'BOOK_MID' : (ofiMidValid ? 'WS_BOOKTICKER_MID' : 'UNAVAILABLE');
+      const responseE = imbalanceF !== null && deltaMidBps !== null && denomBps !== null && denomBps > 0
+        ? { LONG: Math.round((deltaMidBps / denomBps) * 10000) / 10000, SHORT: Math.round((-deltaMidBps / denomBps) * 10000) / 10000 }
+        : { LONG: null, SHORT: null };
+      const minTr = key === '30s' ? 10 : 25;
+      const minGross = key === '30s' ? 1000 : 2500;
+      const reliable = Boolean(imbalanceF !== null && num(ww?.trades) >= minTr && grossQ !== null && grossQ >= minGross && quoteFresh && deltaMidBps !== null && denomBps !== null);
+      absWindows[key] = {
+        buyQuote: bq, sellQuote: sq, grossQuote: grossQ, imbalanceF,
+        executedPriceMoveBps: tradeFresh && covOk ? num(rawW?.priceMoveBps) : null,
+        deltaMidBps, midSource, midPriceNow: midNow,
+        spreadBps: quoteFresh ? spread : null, tickBps, denomBps,
+        responseE, coverageMs: num(ww?.coverageMs), trades: num(ww?.trades),
+        lastTradeAgeMs: age(tradeAt, now), reliable,
+        state: ww?.state ?? 'UNKNOWN'
+      };
+    }
+    const s30 = windows['30s'].state, s120 = windows['120s'].state;
+    let absRegime = 'INSUFFICIENT_OR_STALE_DATA';
+    if (windows['30s'].valid && windows['120s'].valid) {
+      if (s120 === 'SELL_PRICE_PROGRESS' && s30 === 'SELL_PRESSURE_WITHOUT_PROGRESS') absRegime = 'SELL_CONTINUES_120S_DECELERATING_OR_ABSORBED_30S';
+      else if (s120 === 'BUY_PRICE_PROGRESS' && s30 === 'BUY_PRESSURE_WITHOUT_PROGRESS') absRegime = 'BUY_CONTINUES_120S_DECELERATING_OR_ABSORBED_30S';
+      else if (s120 === 'SELL_PRICE_PROGRESS' && s30 === 'SELL_PRICE_PROGRESS') absRegime = 'ALIGNED_SELL_PROGRESS';
+      else if (s120 === 'BUY_PRICE_PROGRESS' && s30 === 'BUY_PRICE_PROGRESS') absRegime = 'ALIGNED_BUY_PROGRESS';
+      else if (s120 === 'SELL_PRESSURE_WITHOUT_PROGRESS' && s30 === 'SELL_PRESSURE_WITHOUT_PROGRESS') absRegime = 'PASSIVE_SELL_ABSORPTION_BOTH_WINDOWS';
+      else if (s120 === 'BUY_PRESSURE_WITHOUT_PROGRESS' && s30 === 'BUY_PRESSURE_WITHOUT_PROGRESS') absRegime = 'PASSIVE_BUY_ABSORPTION_BOTH_WINDOWS';
+      else if (s120 === 'BALANCED_PRESSURE' && s30 === 'BALANCED_PRESSURE') absRegime = 'GENUINELY_NEUTRAL_FLOW';
+      else absRegime = 'MIXED_HORIZONS';
+    }
+    const passiveAbsorption = {
+      windows: absWindows,
+      horizonComparison: {
+        long120sState: s120,
+        short30sState: s30,
+        regime: absRegime,
+        hypotheses: {
+          continuation: s120 === 'SELL_PRICE_PROGRESS' ? '120s sell pressure achieved downward displacement' : (s120 === 'BUY_PRICE_PROGRESS' ? '120s buy pressure achieved upward displacement' : null),
+          absorption: s30 === 'SELL_PRESSURE_WITHOUT_PROGRESS' ? '30s sell imbalance (F<0) produced <1 spread progress (possible passive bid absorption or pause)' : (s30 === 'BUY_PRESSURE_WITHOUT_PROGRESS' ? '30s buy imbalance (F>0) produced <1 spread progress (possible passive ask absorption or pause)' : null)
+        },
+        participantIntent: 'UNKNOWN_UNPROVABLE'
+      },
+      semantics: 'F=(buy-sell)/(buy+sell); E=dir*deltaMidBps/max(spreadBps,tickBps); book mid never substituted by last trade price'
+    };
     const chart = structure(frames, now);
     for (const [tf, c] of Object.entries(chart)) if (c.valid) for (const label of c.observations) {
       add(['BREAK_UP', 'LOW_SWEEP_RECLAIM'].includes(label) ? 'LONG' : 'SHORT', tf + ':' + label);
@@ -271,7 +336,7 @@ function createKartalGoz() {
     return { version: 'KARTAL_GOZ_V1', symbol: key, at: now, authority: 'EVIDENCE_ONLY_JEV_FINAL', canVeto: false, canExecute: false, canSize: false,
       participantIntent: 'UNKNOWN', universe: { rank: num(rank), tier: typeof tier === 'string' ? tier : null, rankIsDirection: false },
       calibration: { status: 'DESCRIPTIVE_HEURISTICS_NOT_VALIDATED_EDGE', pressureRatio: [.4, .6], progressFloor: 'CURRENT_SPREAD_BPS', minimumCoverage: .8, maximumAgeMs: 5000 },
-      windows, subMinute, kyleLambda, vpinBurst, multiLevelBook, derivativesRegime, runnerExitEvidence, structure: chart, theses,
+      windows, passiveAbsorption, subMinute, kyleLambda, vpinBurst, multiLevelBook, derivativesRegime, runnerExitEvidence, structure: chart, theses,
       sequence: { samples, transition, semantics: 'ORDERED_OVERLAPPING_WINDOW_OBSERVATIONS_NOT_INDEPENDENT_EVENTS' },
       displayedLiquidity: { valid: l2Valid, ageMs: l2Age, sequenceHealthy: l2?.sequenceHealthy === true,
         pulls: l2Valid ? l2?.liquidityPull?.side ?? null : null, replenishment: l2Valid ? l2?.replenishment?.side ?? null : null,

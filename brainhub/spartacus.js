@@ -172,9 +172,19 @@ function computeMmTrapAndConsensus({ side, form1m, micro, kartalGoz, higherTrend
     canVeto: false
   };
   const supportingAgents = [], opposingAgents = [];
+  const dedupedObservationRefs = [];
   if (kartalGoz?.theses?.[s]) {
-    if (kartalGoz.theses[s].support?.length) supportingAgents.push('KARTAL_GOZ:' + kartalGoz.theses[s].support.slice(0, 3).join(','));
-    if (kartalGoz.theses[s].oppose?.length) opposingAgents.push('KARTAL_GOZ:' + kartalGoz.theses[s].oppose.slice(0, 3).join(','));
+    const filterKg = arr => arr.filter(lbl => {
+      if (kgAbsorbAgainst && kg30State && lbl === '30s:' + kg30State) {
+        dedupedObservationRefs.push('kartalGoz.windows.30s');
+        return false;
+      }
+      return true;
+    }).slice(0, 3);
+    const sup = filterKg(kartalGoz.theses[s].support || []);
+    const opp = filterKg(kartalGoz.theses[s].oppose || []);
+    if (sup.length) supportingAgents.push('KARTAL_GOZ:' + sup.join(','));
+    if (opp.length) opposingAgents.push('KARTAL_GOZ:' + opp.join(','));
   }
   const desiredTrend = isLong ? 'UP' : isShort ? 'DOWN' : null;
   let higherTfAligned = null;
@@ -200,6 +210,7 @@ function computeMmTrapAndConsensus({ side, form1m, micro, kartalGoz, higherTrend
     supportCount: sc, opposeCount: oc,
     alignment: (sc + oc) === 0 ? 'INSUFFICIENT' : sc > oc ? 'ALIGNED' : oc > sc ? 'OPPOSED' : 'MIXED',
     higherTfAligned,
+    ...(dedupedObservationRefs.length ? { dedupedObservationRefs } : {}),
     advisoryOnly: true
   };
   const formationEvidence = {
@@ -263,9 +274,211 @@ function executionContextEvidence(lot,frames,micro,now,opts={}) {
     ...mmEvidence,
     semantics:'1m execution geometry and 15m thesis are distinct; forming candles are unconfirmed; no automatic action or veto.'};
 }
+// R2544.345 Item 1: ordered second-level sweep & reclaim sequence from real trade prints.
+// Keeps closed-candle state strictly separate and refuses to infer reversals from a single tick or gapped window.
+function evaluateSecondLevelTest({ side, level, levelKind = null, levelKnownAt = null, now, trades = null, tickSize = null, spreadBps = null, l2DepthUsd = null, bookMid = null } = {}) {
+  const dir = side === 'LONG' ? 1 : side === 'SHORT' ? -1 : 0;
+  const lvl = finite(level);
+  const tick = finite(tickSize) > 0 ? finite(tickSize) : null;
+  const spr = finite(spreadBps) !== null && finite(spreadBps) >= 0 ? finite(spreadBps) : null;
+  const depth = finite(l2DepthUsd);
+  const knownAt = finite(levelKnownAt);
+  if (!dir || !(lvl > 0)) return { available: false, state: 'NO_LEVEL', level: null, levelSource: levelKind ?? null, advisoryOnly: true };
+  if (knownAt !== null && Number.isFinite(now) && knownAt > now) {
+    return { available: false, state: 'LEVEL_NOT_YET_KNOWN', reason: 'LEVEL_FORMED_AFTER_DECISION_TIME', level: lvl, levelSource: levelKind ?? null, levelKnownAt: knownAt, levelKnownBeforeEntry: false, evaluatedAt: now, tickSize: tick, spreadBps: spr, l2DepthUsd: depth, advisoryOnly: true };
+  }
+  const rows = (Array.isArray(trades) ? trades : [])
+    .filter(t => Number.isFinite(t?.at) && Number.isFinite(now) && t.at <= now && t.at >= now - 30000 && Number.isFinite(t?.price) && t.price > 0)
+    .sort((a, b) => a.at - b.at || (Number.isSafeInteger(a.id) && Number.isSafeInteger(b.id) ? a.id - b.id : 0));
+  const hasIdGap = rows.some((t, i) => i > 0 && Number.isSafeInteger(t.id) && Number.isSafeInteger(rows[i - 1].id) && t.id > rows[i - 1].id + 1);
+  const hasTimeGap = rows.some((t, i) => i > 0 && t.at - rows[i - 1].at > 12000);
+  const staleTail = rows.length > 0 && now - rows.at(-1).at > 10000;
+  if (hasIdGap || hasTimeGap || rows.length < 3 || staleTail) {
+    return {
+      available: false, state: 'UNKNOWN',
+      reason: hasIdGap ? 'SEQUENCE_ID_GAP' : hasTimeGap ? 'WINDOW_TIME_GAP' : rows.length < 3 ? 'INSUFFICIENT_SAMPLES' : 'STALE_LAST_TRADE',
+      level: lvl, levelSource: levelKind ?? null, levelKnownAt: knownAt, levelKnownBeforeEntry: true,
+      tickSize: tick, spreadBps: spr, l2DepthUsd: depth, sampleCount: rows.length, lastTradeAt: rows.at(-1)?.at ?? null, advisoryOnly: true
+    };
+  }
+  const halfSpreadPx = spr !== null ? lvl * (spr * 0.5 / 10000) : 0;
+  const touchTol = Math.max(tick || 0, halfSpreadPx, lvl * 0.00005);
+  const meaningfulBreachPx = Math.max(tick || 0, halfSpreadPx * 0.5, lvl * 0.00005);
+  const sequence = [];
+  const pushEvt = e => { if (sequence.at(-1) !== e) sequence.push(e); };
+  let firstTouchAt = null, lastTouchAt = null, firstBreachAt = null, extremePx = null, extremeAt = null;
+  let breachPrints = 0, reclaimAt = null, reclaimPrints = 0, reLostAt = null, reLostPrints = 0;
+  for (const t of rows) {
+    const px = t.price;
+    if (Math.abs(px - lvl) <= touchTol) {
+      if (firstTouchAt === null) firstTouchAt = t.at;
+      lastTouchAt = t.at;
+      if (firstBreachAt === null) pushEvt('TEST');
+    }
+    const isBeyond = dir * (px - lvl) > 0;
+    const isInside = dir * (lvl - px) > 0;
+    if (isBeyond) {
+      if (firstBreachAt === null) firstBreachAt = t.at;
+      if (reclaimAt === null) { breachPrints++; pushEvt('BREACH'); }
+      else { reLostPrints++; if (reLostAt === null) reLostAt = t.at; pushEvt('RE_LOSS'); }
+      if (extremePx === null || dir * (px - extremePx) > 0) { extremePx = px; extremeAt = t.at; }
+      lastTouchAt = t.at;
+    } else if (isInside && firstBreachAt !== null && reLostAt === null) {
+      reclaimPrints++;
+      if (reclaimAt === null) reclaimAt = t.at;
+      pushEvt('RECLAIM');
+    }
+  }
+  const lastPx = rows.at(-1).price;
+  const endBeyond = dir * (lastPx - lvl) > 0;
+  const endInside = dir * (lvl - lastPx) > 0;
+  const maxExcursionPx = extremePx !== null ? dir * (extremePx - lvl) : 0;
+  const reclaimMarginPx = endInside ? dir * (lvl - lastPx) : 0;
+  if (reLostAt !== null && endBeyond && reLostPrints >= 2) pushEvt('CONTINUATION');
+  else if (firstBreachAt !== null && reclaimAt === null && endBeyond && breachPrints >= 2) pushEvt('CONTINUATION');
+  let state;
+  if (firstBreachAt === null) state = firstTouchAt !== null ? 'TESTED_HELD' : 'NOT_REACHED';
+  else if (breachPrints === 1 && maxExcursionPx <= (tick || 0) * 1.0001 + 1e-12) state = 'SINGLE_TICK_POKE_UNCONFIRMED';
+  else if (reclaimAt !== null && reLostAt !== null && endBeyond) state = 'FAKE_RECLAIM_RELOST';
+  else if (reclaimAt !== null && endInside) {
+    state = (reclaimPrints >= 2 || (reclaimMarginPx >= Math.max(tick || 0, meaningfulBreachPx) && (rows.at(-1).at - reclaimAt >= 250 || rows.filter(r => r.at >= reclaimAt).length >= 2)))
+      ? 'SWEPT_AND_RECLAIMED' : 'TENTATIVE_RECLAIM_UNCONFIRMED';
+  } else if (endBeyond && breachPrints >= 2 && maxExcursionPx >= meaningfulBreachPx) state = 'SUSTAINED_BREAK_BEYOND';
+  else state = 'BREACH_UNCONFIRMED';
+  return {
+    available: true, state, sequence, level: lvl, levelSource: levelKind ?? null,
+    levelKnownAt: knownAt, levelKnownBeforeEntry: true,
+    tickSize: tick, spreadBps: spr, l2DepthUsd: depth, sampleCount: rows.length,
+    firstTouchAt, firstBreachAt, extremePx, extremeAt, reclaimAt, reLostAt, lastTouchAt,
+    lastTradeAt: rows.at(-1).at,
+    breachDurationMs: firstBreachAt !== null ? ((reclaimAt ?? rows.at(-1).at) - firstBreachAt) : null,
+    holdAfterReclaimMs: reclaimAt !== null && reLostAt === null && endInside ? (now - reclaimAt) : null,
+    currentMid: finite(bookMid), advisoryOnly: true
+  };
+}
+// R2544.345 Item 4: stage-specific (PLAN | PRE_ORDER | POST_FILL) immediate barrier vs conditional distant pool
+// without double-deducting spread, commission, slippage, or tick size.
+function computeStageBarrierGeometry({ stage = 'PLAN', side, refPx, planPx = null, stopPx, tickSize = null, spreadBps = null, feeR = null, immediateLevel = null, immediateKind = null, closedTest = 'UNKNOWN', secondLevelTest = null, distantPoolPx = null, distantPoolKind = null, distantPoolFallbackR = null } = {}) {
+  const sign = side === 'LONG' ? 1 : side === 'SHORT' ? -1 : 0;
+  const rpx = finite(refPx), spx = finite(stopPx), ppx = finite(planPx);
+  const riskPx = sign && rpx > 0 && spx > 0 ? sign * (rpx - spx) : null;
+  if (!(riskPx > 0)) return { stage, valid: false, reason: 'INVALID_RISK_BASE' };
+  const immPx = finite(immediateLevel), immKnown = immPx !== null && immPx > 0;
+  const grossImmR = immKnown ? r4(sign * (immPx - rpx) / riskPx) : null;
+  const barrierCleared = immKnown
+    ? (closedTest === 'CLOSED_BEYOND' || secondLevelTest?.state === 'SUSTAINED_BREAK_BEYOND' || (grossImmR < -0.02 && secondLevelTest?.state !== 'SWEPT_AND_RECLAIMED'))
+    : null;
+  const distPx = finite(distantPoolPx), distKnown = distPx !== null && distPx > 0;
+  const grossDistR = distKnown ? r4(sign * (distPx - rpx) / riskPx) : (finite(distantPoolFallbackR) !== null ? r4(distantPoolFallbackR) : null);
+  const tickR = finite(tickSize) > 0 ? r4(finite(tickSize) / riskPx) : null;
+  const spreadR = finite(spreadBps) !== null && finite(spreadBps) >= 0 ? r4((rpx * finite(spreadBps) / 10000) / riskPx) : null;
+  const deltaVsPlanR = ppx !== null && ppx > 0 ? r4(sign * (ppx - rpx) / riskPx) : 0;
+  const feeVal = finite(feeR);
+  return {
+    stage, valid: true, refPx: rpx, stopPx: spx, riskPx: rPx(riskPx),
+    immediateBarrier: {
+      price: immKnown ? immPx : null,
+      kind: immediateKind ?? null,
+      grossRoomR: grossImmR,
+      netAfterFeeR: grossImmR !== null && feeVal !== null ? r4(grossImmR - feeVal) : grossImmR,
+      closedTest: closedTest ?? 'UNKNOWN',
+      secondLevelState: secondLevelTest?.state ?? 'UNKNOWN',
+      cleared: barrierCleared
+    },
+    conditionalDistantTarget: {
+      price: distKnown ? distPx : null,
+      kind: distantPoolKind ?? '15M_LIQUIDITY_POOL',
+      grossTargetR: grossDistR,
+      conditionalOnBarrierClearance: immKnown ? barrierCleared !== true : false,
+      directlyAccessibleNow: immKnown ? barrierCleared === true : (grossDistR !== null)
+    },
+    friction: {
+      refIncludesEntrySpreadAndSlippage: true,
+      roundTripFeeR: feeVal !== null ? r4(feeVal) : null,
+      tickStepR: tickR,
+      observedSpreadR: spreadR,
+      deltaVsPlanEntryR: deltaVsPlanR,
+      doubleDeducted: false
+    }
+  };
+}
+// R2544.345 Item 4: collapse multiple interpretations on the same candle (e.g. 15m doji + wick reject) into 1 confirmation.
+function dedupeFormationsByCandle(formations = []) {
+  const byCandle = new Map();
+  for (const f of Array.isArray(formations) ? formations : []) {
+    if (!f || !f.tf || !f.side) continue;
+    const candleKey = String(f.tf) + ':' + String(f.candleAt ?? f.closeTime ?? f.barAt ?? 'LATEST_CLOSED') + ':' + String(f.side);
+    let g = byCandle.get(candleKey);
+    if (!g) {
+      g = { tf: f.tf, side: f.side, status: f.status ?? null, candleKey, labels: [], independentConfirmationCount: 1, sameCandleMerged: false };
+      byCandle.set(candleKey, g);
+    }
+    const label = String(f.name || f.type || f.pattern || 'FORMATION');
+    if (!g.labels.includes(label)) g.labels.push(label);
+    if (f.status === 'CONFIRMED') g.status = 'CONFIRMED';
+    g.sameCandleMerged = g.labels.length > 1;
+  }
+  return [...byCandle.values()];
+}
+// R2544.345 Item 3: detect composite weak-tape opposite flip + barrier reclaim + adverse price move (pre-order only).
+function detectPreOrderAmbiguousShift({ cand, firstMM, currentMM, decisionBook, freshBook, secondLevelTest, now } = {}) {
+  const d = cand?.side === 'LONG' ? 1 : cand?.side === 'SHORT' ? -1 : 0;
+  const weakOppositeTape = Boolean(
+    d && firstMM?.tapeReliable === true && currentMM?.state === 'OBSERVED' && !currentMM?.tapeReliable
+    && finite(firstMM.flow3s) !== null && finite(currentMM.flow3s) !== null
+    && (finite(currentMM.trades3s) ?? 0) >= 1
+    && d * firstMM.flow3s >= 0.35 && d * currentMM.flow3s <= -0.35
+  );
+  const decMid = decisionBook?.bid > 0 && decisionBook?.ask >= decisionBook.bid ? (decisionBook.bid + decisionBook.ask) / 2 : finite(cand?.px);
+  const curMid = freshBook?.bid > 0 && freshBook?.ask >= freshBook.bid ? (freshBook.bid + freshBook.ask) / 2 : null;
+  const execRef = d === 1 ? finite(freshBook?.ask) : d === -1 ? finite(freshBook?.bid) : null;
+  const adversePriceMove = Boolean(
+    d && ((curMid > 0 && decMid > 0 && d * (curMid - decMid) < 0) || (execRef > 0 && finite(cand?.px) > 0 && d * (execRef - finite(cand.px)) < 0))
+  );
+  const lvl = finite(cand?.entryContext?.localTest?.level ?? secondLevelTest?.level);
+  const barrierReclaimedAgainst = Boolean(
+    ['SWEPT_AND_RECLAIMED', 'TENTATIVE_RECLAIM_UNCONFIRMED'].includes(secondLevelTest?.state)
+    || (d && lvl > 0 && curMid > 0 && d * (curMid - lvl) < 0 && secondLevelTest?.firstBreachAt != null)
+  );
+  return {
+    triggered: weakOppositeTape && adversePriceMove && barrierReclaimedAgainst,
+    at: Number.isFinite(now) ? now : null,
+    weakOppositeTape, adversePriceMove, barrierReclaimedAgainst,
+    flowFrom: finite(firstMM?.flow3s), flowTo: finite(currentMM?.flow3s),
+    trades3s: finite(currentMM?.trades3s), usd3s: finite(currentMM?.usd3s)
+  };
+}
+// R2544.345 Item 5: within-quota referee budget manager (never raises user's maxCalls).
+function evaluateRefereeQuotaDecision({ lot, danger, posRow = {}, revTrig = null, maxCalls = 2, baseCoolMs = 180000, now = Date.now() } = {}) {
+  const usedCalls = finite(lot?.jevRefereeCalls) || 0;
+  const sinceRef = now - (finite(lot?.lastJevRefereeAt) || 0);
+  const prevState = lot?.lastJevRefereeState || null;
+  const signalsKey = [...(Array.isArray(danger?.signals) ? danger.signals : [])].sort().join('|');
+  const rDelta = prevState && Number.isFinite(prevState.curR) && Number.isFinite(danger?.curR) ? danger.curR - prevState.curR : null;
+  const dtSec = prevState && prevState.at > 0 && now > prevState.at ? (now - prevState.at) / 1000 : null;
+  const lossVelocityRPerMin = rDelta !== null && dtSec >= 5 ? (rDelta / dtSec) * 60 : null;
+  const w30 = posRow?.kartalGoz?.windows?.['30s'];
+  const isLong = lot?.side === 'LONG';
+  const adverseFlow = Boolean(posRow?.executionContext?.flowContradiction?.active || (w30?.valid && (isLong ? w30.state === 'SELL_PRICE_PROGRESS' : w30.state === 'BUY_PRICE_PROGRESS')));
+  const priceProgressAgainst = Boolean((rDelta !== null && rDelta <= -0.08) || (w30?.valid && (isLong ? w30.moveBps < -(w30.spreadBps || 0) : w30.moveBps > (w30.spreadBps || 0))));
+  const levelLost = Boolean(posRow?.thesisGuard?.thesisBroken || revTrig?.reason === 'EVENT_STRUCTURE_BREAK' || ['1m', '3m', '5m'].some(tf => posRow?.kartalGoz?.structure?.[tf]?.valid && (posRow.kartalGoz.structure[tf].observations || []).some(o => isLong ? o === 'BREAK_DOWN' : o === 'BREAK_UP')));
+  const lossAccelerated = Boolean((rDelta !== null && rDelta <= -0.12) || (lossVelocityRPerMin !== null && lossVelocityRPerMin <= -0.15 && danger?.curR <= -0.28));
+  const postUncertainAcceleration = Boolean(prevState?.choice === 'HOLD_UNCERTAIN' && danger?.curR < 0 && ((adverseFlow && priceProgressAgainst && (levelLost || lossAccelerated)) || (rDelta !== null && rDelta <= -0.18)));
+  const severeDrop = Boolean(prevState && Number.isFinite(prevState.curR) && danger?.curR <= prevState.curR - 0.25);
+  const effCoolMs = danger?.execEmerg ? Math.min(baseCoolMs, 20_000) : (postUncertainAcceleration ? Math.min(baseCoolMs, 30_000) : severeDrop ? Math.min(baseCoolMs, 45_000) : baseCoolMs);
+  if (usedCalls >= maxCalls) return { allow: false, skipReason: 'QUOTA_EXHAUSTED', effCoolMs, postUncertainAcceleration, signalsKey };
+  if (sinceRef < effCoolMs) return { allow: false, skipReason: 'COOLDOWN_ACTIVE', effCoolMs, postUncertainAcceleration, signalsKey };
+  if (usedCalls >= 1 && !danger?.execEmerg && prevState && signalsKey === prevState.signalsKey && rDelta !== null && Math.abs(rDelta) < 0.08 && !levelLost && !postUncertainAcceleration) {
+    return { allow: false, skipReason: 'DUPLICATE_UNCHANGED_EVENT', effCoolMs, postUncertainAcceleration, signalsKey };
+  }
+  if (maxCalls >= 2 && usedCalls === maxCalls - 1 && prevState?.choice === 'HOLD_UNCERTAIN' && danger?.curR < 0 && (danger?.bestR ?? 0) < 0.45 && !danger?.execEmerg && !postUncertainAcceleration && !severeDrop && !posRow?.thesisGuard?.thesisBroken) {
+    return { allow: false, skipReason: 'FINAL_SLOT_RESERVED_FOR_CRITICAL_ACCELERATION', effCoolMs, postUncertainAcceleration, signalsKey };
+  }
+  return { allow: true, skipReason: null, effCoolMs, postUncertainAcceleration, signalsKey, levelLost, adverseFlow, lossVelocityRPerMin: lossVelocityRPerMin !== null ? r2(lossVelocityRPerMin) : null };
+}
 // Same side convention for LONG resistance and SHORT support. A price across
 // the level is not proof that a completed candle accepted the breakout.
-function levelEvidence(plan,chart,x,sharedFirst){
+function levelEvidence(plan,chart,x,sharedFirst,secondOpts=null){
   const long=plan.side==='LONG', sign=long?1:-1, level=long?chart?.above:chart?.below;
   const a=level?.price, px=plan.px, stop=plan.stopPx;
   const known=[a,px].every(v=>Number.isFinite(v)&&v>0);
@@ -279,12 +492,20 @@ function levelEvidence(plan,chart,x,sharedFirst){
     closedTest=sign*(last.close-a)>0?'CLOSED_BEYOND':
       last.close===a?'AT_LEVEL':sign*(extreme-a)>=0?'REJECTED':'NOT_REACHED';
   }
+  const secondLevelTest=secondOpts?evaluateSecondLevelTest({
+    side:plan.side, level:known?a:null, levelKind:level?.kind??null,
+    levelKnownAt:level?.knownAt??sharedFirst?.lastClosedAt??null,
+    now:secondOpts.now, trades:secondOpts.trades, tickSize:secondOpts.tickSize,
+    spreadBps:secondOpts.spreadBps, l2DepthUsd:secondOpts.l2DepthUsd, bookMid:secondOpts.bookMid
+  }):null;
   return {level:known?a:null,roomR:known&&risk>0?r4(sign*(a-px)/risk):null,
     pool15mR:Number.isFinite(plan.nextLiqR)?plan.nextLiqR:null,closedTest,
+    ...(secondLevelTest?{secondLevelTest}:{}),
     sweepAgainst:x?.mmTrapRisk?.adverseSweep??null,flowConflict:x?.flow?.windowConflict??null,advisoryOnly:true};
 }
 function buildSideComparisonEvidence({ plans = [], unavailableSides = {}, goxelLong = null, goxelShort = null, executionContexts = [], humanChart = null, kartalGoz = null, orderFlow = null, takerFlow = null } = {}) {
   const forms = Array.isArray(humanChart?.formations) ? humanChart.formations : [];
+  const mergedForms = dedupeFormationsByCandle(forms);
   const mlOfi5 = numOrNull(kartalGoz?.multiLevelBook?.ofi5s);
   const w120 = takerFlow?.windows?.['120s'];
   const flow120BuyPct = w120?.valid !== false ? numOrNull(w120?.buyPct) : null;
@@ -298,6 +519,8 @@ function buildSideComparisonEvidence({ plans = [], unavailableSides = {}, goxelL
     const mlD20 = numOrNull(kartalGoz?.multiLevelBook?.depth20Imbalance) ?? numOrNull(orderFlow?.[side]?.depth20Imbalance);
     const confFor = forms.filter(f => f?.side === side && f?.status === 'CONFIRMED').map(f => `${f.tf}:${f.name}`).slice(0, 4);
     const confAgainst = forms.filter(f => f?.side === opp && f?.status === 'CONFIRMED').map(f => `${f.tf}:${f.name}`).slice(0, 4);
+    const indepFor = mergedForms.filter(g => g.side === side && g.status === 'CONFIRMED').length;
+    const indepAgainst = mergedForms.filter(g => g.side === opp && g.status === 'CONFIRMED').length;
     const l2Support = (mlOfi5 === null && mlD20 === null) ? 'UNKNOWN' : (
       side === 'LONG'
         ? ((mlD20 !== null && mlD20 >= 0.03 && (mlOfi5 === null || mlOfi5 >= 0)) ? 'ALIGNED' : ((mlD20 !== null && mlD20 <= -0.02) || (mlOfi5 !== null && mlOfi5 <= -0.04) ? 'OPPOSED' : 'NEUTRAL'))
@@ -321,6 +544,8 @@ function buildSideComparisonEvidence({ plans = [], unavailableSides = {}, goxelL
       goxelAgainst: numOrNull(gx?.against),
       confirmedFormationsFor: confFor,
       confirmedFormationsAgainst: confAgainst,
+      independentConfirmedCandlesFor: indepFor,
+      independentConfirmedCandlesAgainst: indepAgainst,
       mmTrapLevel: ec?.mmTrapRisk?.level ?? null,
       mmTrapScore: numOrNull(ec?.mmTrapRisk?.score),
       flowContradiction: ec?.flowContradiction?.active === true,
@@ -425,6 +650,16 @@ function reviewSeven(context,evidence,now,raw={}){
     const distR=lvl=>(refPx>0&&stopPct>0&&lvl&&Number.isFinite(lvl.p))?r4(Math.abs(lvl.p-refPx)/(refPx*stopPct)):null;
     const oppWall=sideLevels.find(l=>wallRe[side].test(String(l.k||'')))||null;
     const magLvl=sideLevels.find(l=>magnetRe[side].test(String(l.k||'')))||null;
+    const localExec=evidence.executionContexts?.find(x=>x.side===side);
+    const barrierGeo=refPx>0&&stopPct>0?computeStageBarrierGeometry({
+      stage:'PLAN',side,refPx,planPx:refPx,stopPx:side==='LONG'?refPx*(1-stopPct):refPx*(1+stopPct),
+      tickSize:evidence?.instrument?.tickSize??null,spreadBps:evidence?.binance?.spreadBps??null,
+      feeR:evidence?.sideComparison?.[side]?.feeR??null,
+      immediateLevel:local?.level??null,immediateKind:nearestKind,
+      closedTest:local?.closedTest??'UNKNOWN',secondLevelTest:local?.secondLevelTest??null,
+      distantPoolPx:magLvl?.p??null,distantPoolKind:magLvl?.k??'15M_LIQUIDITY_POOL',
+      distantPoolFallbackR:evidence?.sideComparison?.[side]?.pool15mR??local?.pool15mR??null
+    }):null;
     out[side]={opposingTF:Object.keys(frames).filter(tf=>frames[tf].trend===(side==='LONG'?'DOWN':'UP')),
       against:thesis?.oppose??null,support:thesis?.support??null,
       rejection:local?.closedTest!=null&&local.closedTest!=='UNKNOWN'?local.closedTest==='REJECTED':null,
@@ -433,7 +668,13 @@ function reviewSeven(context,evidence,now,raw={}){
       opposingWallR:distR(oppWall),
       opposingWallKind:oppWall?.k??null,
       liquidityMagnetR:distR(magLvl),
-      pool15mR:evidence?.sideComparison?.[side]?.pool15mR??local?.pool15mR??null};
+      pool15mR:evidence?.sideComparison?.[side]?.pool15mR??local?.pool15mR??null,
+      ...(local?.secondLevelTest?{secondLevelTest:local.secondLevelTest}:{}),
+      ...(barrierGeo?.valid?{immediateBarrier:barrierGeo.immediateBarrier,conditionalDistantTarget:barrierGeo.conditionalDistantTarget,barrierFriction:barrierGeo.friction}:{}),
+      independentConfirmedCandlesFor:evidence?.sideComparison?.[side]?.independentConfirmedCandlesFor??null,
+      independentConfirmedCandlesAgainst:evidence?.sideComparison?.[side]?.independentConfirmedCandlesAgainst??null,
+      dedupedByCandle:true,
+      flowConflict:localExec?.flowContradiction?.active??null};
   }
   return out;
 }
@@ -1315,9 +1556,11 @@ function commanderDerivatives(context,fallback,now){
   const fresh=x=>Number.isFinite(x?.asOf)&&x.asOf<=now&&now-x.asOf<=60000;
   if(d?.available&&fresh(d)){
     const funding=d.funding||{},mark=funding.markPrice==null?null:finite(funding.markPrice),index=funding.indexPrice==null?null:finite(funding.indexPrice);
-    return {available:true,asOf:d.asOf,source:d.source||'CORE_MARKET_PACKET',ageMs:now-d.asOf,
+    const oiSampleAt=finite(d.openInterest?.sampleAt??d.openInterest?.lastBucketAt??d.bucketTimes?.oiDelta5m);
+    const oiSampleAgeMs=oiSampleAt!==null&&now>=oiSampleAt?now-oiSampleAt:null;
+    return {available:true,asOf:d.asOf,fetchedAt:d.asOf,fetchAgeMs:now-d.asOf,source:d.source||'CORE_MARKET_PACKET',ageMs:now-d.asOf,
       bucketAgeMin:d.bucketAgeMin??null,bucketTimes:d.bucketTimes??null,
-      oi:{current:d.openInterest?.current??null,time:d.openInterest?.time??null,delta5mPct:d.oiDelta5mPct??d.openInterest?.delta5mPct??null,valueUsd:d.openInterest?.valueLast??null},
+      oi:{current:d.openInterest?.current??null,time:d.openInterest?.time??null,sampleAt:oiSampleAt,sampleAgeMs:oiSampleAgeMs,fetchedAt:d.asOf,delta5mPct:d.oiDelta5mPct??d.openInterest?.delta5mPct??null,valueUsd:d.openInterest?.valueLast??null},
       funding:{ratePct:d.fundingRate==null?null:d.fundingRate*100,markPrice:mark,indexPrice:index,time:funding.time??null,basisBps:mark>0&&index>0?(mark/index-1)*10000:null},
       takerBuySellRatio:d.takerBuySellRatio??null,topTraderPosLS:d.topTraderLongShortRatio??null,
       globalAccLS:d.globalLongShortRatio??null,modeledLiqDensity:d.modeledLiquidation??null};
@@ -1333,7 +1576,7 @@ function commanderDerivativePair(context,fallback,now){
     freshness:d.freshness??(d.available?'CURRENT':'STALE'),reason:d.reason??null,
     fundingRate:d.funding?.ratePct==null?null:d.funding.ratePct/100,funding:d.funding?{
       markPrice:d.funding.markPrice??null,indexPrice:d.funding.indexPrice??null,time:d.funding.time??null}:null,
-    openInterest:d.oi?{current:d.oi.current??null,time:d.oi.time??null,delta5mPct:d.oi.delta5mPct??null,valueLast:d.oi.valueUsd??null}:null,
+    openInterest:d.oi?{current:d.oi.current??null,time:d.oi.time??null,sampleAt:d.oi.sampleAt??null,sampleAgeMs:d.oi.sampleAgeMs??null,fetchedAt:d.oi.fetchedAt??d.fetchedAt??d.asOf??null,delta5mPct:d.oi.delta5mPct??null,valueLast:d.oi.valueUsd??null}:null,
     oiDelta5mPct:d.oi?.delta5mPct??null,takerBuySellRatio:d.takerBuySellRatio??null,
     topTraderLongShortRatio:d.topTraderPosLS??null,globalLongShortRatio:d.globalAccLS??null,
     modeledLiquidation:d.modeledLiqDensity??null,bucketAgeMin:d.bucketAgeMin??null,bucketTimes:d.bucketTimes??null};
@@ -4357,6 +4600,13 @@ function createSpartacus({
   }
   let timers = [], scanning = false, managing = false, arenaTicking = false, commanderBusy = false, lastPosCheck = 0, lastTop3UniAt = -Infinity, lastError = null;
   let lastUniverse = [], lastChart = null, lastCommittee = null, lastJevVerdict = null, lastBrain = null;
+  const recheckedApprovals = new Set();
+  const markRechecked = k => { recheckedApprovals.add(k); if (recheckedApprovals.size > 256) recheckedApprovals.delete(recheckedApprovals.values().next().value); };
+  const recordHybridSkip = (reason, lot = null, danger = null) => {
+    if (!telemetry.hybridSkipReasons) telemetry.hybridSkipReasons = {};
+    telemetry.hybridSkipReasons[reason] = (telemetry.hybridSkipReasons[reason] || 0) + 1;
+    if (lot) lot.lastHybridSkip = { at: clock(), reason, curR: danger ? r2(danger.curR) : null, usedCalls: lot.jevRefereeCalls || 0, maxCalls: cfg.jevManageMaxCalls };
+  };
   const chartsBySym = new Map(), derivCache = new Map(), leverageBracketCache = new Map(), appliedLevBySym = new Map(), lotRuntime = new Map();
   const reviewedCandles = new Map();
   const commanderInflight = new Set();
@@ -5306,6 +5556,16 @@ function createSpartacus({
       entryPrice: ep, signalPx: refPx, scanPx: cand.px, driftBps: driftBps ?? null, slippageBps, spreadBps: liqOk.spreadBps,
       stopPx, initialStopPx: stopPx, targetPx: finalTargetPx,
       nextLiqPx: cand.nextLiqPx ?? null, nextLiqR: cand.nextLiqR ?? null,
+      ...(cand.preOrderGeometry ? { preOrderGeometry: cand.preOrderGeometry } : {}),
+      postFillGeometry: computeStageBarrierGeometry({
+        stage: 'POST_FILL', side: cand.side, refPx: ep, planPx: cand.px, stopPx,
+        tickSize: f.tickSize, spreadBps: liqOk.spreadBps, feeR: cand.feeR ?? null,
+        immediateLevel: cand.entryContext?.localTest?.level ?? null,
+        closedTest: cand.entryContext?.localTest?.closedTest ?? 'UNKNOWN',
+        secondLevelTest: cand.entryContext?.localTest?.secondLevelTest ?? null,
+        distantPoolPx: cand.nextLiqPx ?? null, distantPoolFallbackR: cand.nextLiqR ?? null
+      }),
+      appliedGate: cand.appliedGate ? { ...cand.appliedGate, appliedLeverage: lev, marginQuote } : { appliedLeverage: lev, marginQuote },
       entryReasonTr: cand.entryReasonTr || null, entryContext:cand.entryContext??null,
       top6Pick:cand.top6Pick??null,mmDecision:cand.mmDecision??null,mmDispatch:cand.mmDispatch??null,
       mmFill:mmState.brief(observeMM(cand.sym,derivatives)),
@@ -6917,7 +7177,7 @@ function createSpartacus({
               now: clock()
             });
             const pgPulse = lotSnapNow ? computeVolatilePulseKinematics({ snap: lotSnapNow, frames: framesByLot.get(l.id) || null, deriv: recentDeriv(l.sym,clock()), now: clock() }) : null;
-            const kgLot = kartalGoz({symbol:l.sym,now:clock(),stream:lotSnapNow,verifiedBook:currentPositionPrice(l,clock())?{symbol:l.sym,...l.quoteEvidence?.last}:null,frames:framesByLot.get(l.id),deriv:recentDeriv(l.sym,clock())});
+            const kgLot = kartalGoz({symbol:l.sym,now:clock(),stream:lotSnapNow,verifiedBook:currentPositionPrice(l,clock())?{symbol:l.sym,...l.quoteEvidence?.last}:null,frames:framesByLot.get(l.id),deriv:recentDeriv(l.sym,clock()),tickSize:finite(l.tickSize)});
             const higherFormations = chartPulse ? [
               ...(chartPulse.m5Patterns || []),
               ...(chartPulse.m15Patterns || []),
@@ -6981,8 +7241,15 @@ function createSpartacus({
               const nowCheck = clock();
               const commElapsed = nowCheck - (lot.lastCommitteeManageAt || 0);
               const worseForComm = Number.isFinite(lot.lastCommitteeManageR) && danger.curR <= lot.lastCommitteeManageR - 0.20;
-              if (!danger.askFreeCommittee || (commElapsed < 20_000 && !danger.execEmerg && !worseForComm)) {
+              if (!danger.askFreeCommittee) {
                 telemetry.hybridLocalHolds = (telemetry.hybridLocalHolds || 0) + 1;
+                recordHybridSkip('LOCAL_NO_DANGER', lot, danger);
+                lot.lastHybridManage = { at: nowCheck, stage: 'LOCAL_AGENTS', action: 'HOLD', signals: danger.signals };
+                continue;
+              }
+              if (commElapsed < 20_000 && !danger.execEmerg && !worseForComm) {
+                telemetry.hybridLocalHolds = (telemetry.hybridLocalHolds || 0) + 1;
+                recordHybridSkip('COMMITTEE_COOLDOWN_20S', lot, danger);
                 lot.lastHybridManage = { at: nowCheck, stage: 'LOCAL_AGENTS', action: 'HOLD', signals: danger.signals };
                 continue;
               }
@@ -7003,21 +7270,21 @@ function createSpartacus({
               // R329 Free votes provide context only. AGENTS_ONLY has no authority to pay or close.
               if (!freeAlarm || manageMode==='AGENTS_ONLY') {
                 telemetry.hybridCommitteeHolds=(telemetry.hybridCommitteeHolds||0)+1;
+                recordHybridSkip(manageMode==='AGENTS_ONLY'?'AGENTS_ONLY_MODE':'COMMITTEE_NO_ALARM', lot, danger);
                 lot.lastHybridManage={at:clock(),stage:'FREE_COMMITTEE',action:'HOLD',majority:commRes?.majority||null,voters};
                 auditMM('ADVISORY',lot.sym,null,{id:lot.id,mode:manageMode,majority:commRes?.majority||null,voters,exitV,partV,tightV});
                 continue;
               }
               const maxCalls = danger.bestR >= 2.0 ? Math.max(3, cfg.jevManageMaxCalls) : cfg.jevManageMaxCalls;
               const baseCoolMs = cfg.jevManageCooldownSec * 1000;
-              const severeDrop = Number.isFinite(lot.lastJevRefereeR) && danger.curR <= lot.lastJevRefereeR - 0.25;
-              const effCoolMs = (danger.execEmerg || severeDrop) ? Math.min(baseCoolMs, 45_000) : baseCoolMs;
+              const qDec = evaluateRefereeQuotaDecision({ lot, danger, posRow, revTrig, maxCalls, baseCoolMs, now: clock() });
               const usedCalls = lot.jevRefereeCalls || 0;
-              const sinceRef = clock() - (lot.lastJevRefereeAt || 0);
-              if (usedCalls >= maxCalls || sinceRef < effCoolMs) {
+              if (!qDec.allow) {
                 telemetry.hybridCooldownSkips = (telemetry.hybridCooldownSkips || 0) + 1;
+                recordHybridSkip(qDec.skipReason, lot, danger);
                 const lastCapBestR = numOrNull(lot.lastHybridCapTightenBestR);
                 const sinceCapTighten = clock() - (lot.lastHybridCapTightenAt || 0);
-                const canCapTighten = usedCalls >= maxCalls
+                const canCapTighten = qDec.skipReason === 'QUOTA_EXHAUSTED'
                   && danger.severeLocalDanger
                   && (danger.curR >= TRAIL.jevTightMinR || danger.bestR >= 0.65)
                   && sinceCapTighten >= 90_000
@@ -7035,11 +7302,12 @@ function createSpartacus({
               lot.jevRefereeCalls = usedCalls + 1;
               lot.lastJevRefereeAt = clock();
               lot.lastJevRefereeR = danger.curR;
+              lot.lastJevRefereePendingSignalsKey = qDec.signalsKey;
               telemetry.hybridRefereeEscalations = (telemetry.hybridRefereeEscalations || 0) + 1;
               posRow.freeCommitteeAlarm = commRes
-                ? { ...commRes, localDangerSignals: danger.signals }
-                : { voters: 0, majority: null, fallbackReason: 'FREE_COMMITTEE_UNAVAILABLE_SEVERE_LOCAL_DANGER', localDangerSignals: danger.signals };
-              lot.lastHybridManage = { at: clock(), stage: 'JEV_REFEREE', callIndex: lot.jevRefereeCalls, maxCalls, signals: danger.signals };
+                ? { ...commRes, localDangerSignals: danger.signals, postUncertainAcceleration: qDec.postUncertainAcceleration }
+                : { voters: 0, majority: null, fallbackReason: 'FREE_COMMITTEE_UNAVAILABLE_SEVERE_LOCAL_DANGER', localDangerSignals: danger.signals, postUncertainAcceleration: qDec.postUncertainAcceleration };
+              lot.lastHybridManage = { at: clock(), stage: 'JEV_REFEREE', callIndex: lot.jevRefereeCalls, maxCalls, signals: danger.signals, postUncertainAcceleration: qDec.postUncertainAcceleration };
               escalated.push(posRow);
             }
             openList = escalated;
@@ -7083,7 +7351,17 @@ function createSpartacus({
               telemetry.managementAuditFailures=(telemetry.managementAuditFailures||0)+1;
               telemetry.lastAuditError=res.managementTrace.reason;
             }else if(res?.managementTrace?.recorded){telemetry.lastAuditSuccessAt=clock();telemetry.lastAuditError=null;}
-            if(!res?.ok)telemetry.lastManageError={at:clock(),reason:res?.reason||'NO_RESPONSE'};
+            if(!res?.ok){
+              telemetry.lastManageError={at:clock(),reason:res?.reason||'NO_RESPONSE'};
+              if(hybridMode){
+                for(const row of openList){
+                  const l=lots.get(row.id);
+                  if(!l||!stillOpen(l))continue;
+                  if(res?.called===false&&(l.jevRefereeCalls||0)>0)l.jevRefereeCalls--;
+                  recordHybridSkip(res?.called===false?'JEV_UNSENT_RETRYABLE':'JEV_PROVIDER_ERROR_LOCAL_GUARD_ACTIVE',l,null);
+                }
+              }
+            }
             if (res && res.ok) {
               telemetry.jevOk++;
               for (const actJev of res.posActions || []) {
@@ -7097,6 +7375,15 @@ function createSpartacus({
                       decision: { ...(actJev.decision || {}), exitSource: 'EXIT_GROUP_MAJORITY', exitSum: cogunluk.exitSum, holdSum: cogunluk.holdSum,
                         labelArgmax: cogunluk.labelArgmax, originalAction: actJev.action, curR: cogunluk.curR } }
                   : actJev;
+                if (lot && hybridMode) {
+                  const sPct = finite(lot.slPct) || 0.01;
+                  lot.lastJevRefereeState = {
+                    at: clock(), curR: (finite(lot.curPct) || 0) / sPct,
+                    choice: actJev.decision?.choice ?? null, action: act.action,
+                    signalsKey: lot.lastJevRefereePendingSignalsKey ?? (lot.lastHybridManage?.signals || []).slice().sort().join('|')
+                  };
+                  delete lot.lastJevRefereePendingSignalsKey;
+                }
                 if (cogunluk) {
                   telemetry.cikisCogunlugu = (telemetry.cikisCogunlugu || 0) + 1;
                   journal('SPARTACUS_CIKIS_COGUNLUGU', lot.sym, { id: lot.id, side: lot.side, choice: actJev.decision?.choice ?? null, ...cogunluk });
@@ -7609,7 +7896,88 @@ function createSpartacus({
       block('SPARTACUS_FRESH_BOOK_MISSING', sym, { side: cand.side, setup: cand.setup });
       return;
     }
-    const bNow = freshBook;
+    let bNow = freshBook;
+    if (cand.entryContext && (hasOpen(sym) || symbolBusy(sym) || hasCommanderPending())) {
+      uRow.skipReason = 'SPARTACUS_SYMBOL_BUSY';
+      return block('SPARTACUS_SYMBOL_BUSY', sym, { side: cand.side, stage: 'PRE_ORDER_RECONCILE' });
+    }
+    const nowPre = clock();
+    const preSnap = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(sym) : null;
+    const preTrades = preSnap?._recentTrades30s || cand._recentTrades30s || null;
+    const preLocalLvl = finite(cand.entryContext?.localTest?.level);
+    const preSecondLevel = preTrades && preLocalLvl > 0
+      ? evaluateSecondLevelTest({ side: cand.side, level: preLocalLvl, levelKind: cand.entryContext?.localTest?.kind ?? null, levelKnownAt: cand.entryContext?.at ?? null, now: nowPre, trades: preTrades, tickSize: cand.tickSize ?? null, spreadBps: bNow.bid > 0 && bNow.ask >= bNow.bid ? ((bNow.ask - bNow.bid) / ((bNow.ask + bNow.bid) / 2)) * 10000 : null, bookMid: (bNow.bid + bNow.ask) / 2 })
+      : null;
+    if (commanderPermit && mmObserver) {
+      const preSample = mmState.brief(observeMM(sym, deriv));
+      const directChange = entryChange(cand, preSample, nowPre);
+      if (directChange) {
+        if (uRow) uRow.skipReason = 'SPARTACUS_REVIEW_' + directChange;
+        return 'SPARTACUS_REVIEW_' + directChange;
+      }
+      const ambig = detectPreOrderAmbiguousShift({ cand, firstMM: cand.mmDecision, currentMM: preSample, decisionBook: cand.decisionBook, freshBook: bNow, secondLevelTest: preSecondLevel, now: nowPre });
+      if (ambig.triggered) {
+        const eventKey = sym + ':' + signalClosedAt + ':' + (cand.entryContext?.at ?? 0);
+        if (cand._probedOnce || recheckedApprovals.has(eventKey)) {
+          uRow.skipReason = 'SPARTACUS_PRE_ORDER_EVIDENCE_UNCERTAIN';
+          return block('SPARTACUS_PRE_ORDER_EVIDENCE_UNCERTAIN', sym, { side: cand.side, reason: 'RECHECK_ALREADY_ATTEMPTED' });
+        }
+        const remPermitMs = Number.isFinite(commanderPermit?.arenaAt)
+          ? (commanderPermit.arenaAt + MAX_ARENA_TRIGGER_AGE_MS) - clock()
+          : ((signalClosedAt + 900001) - clock());
+        if (remPermitMs <= 300 || arenaExpired(commanderPermit) || !hasCommanderPermission(commanderPermit) || !armed()) {
+          uRow.skipReason = 'SPARTACUS_ARENA_APPROVAL_EXPIRED';
+          return block('SPARTACUS_ARENA_APPROVAL_EXPIRED', sym, { side: cand.side, stage: 'AMBIGUOUS_PROBE_BUDGET' });
+        }
+        cand._probedOnce = true;
+        telemetry.preOrderAmbiguousProbes = (telemetry.preOrderAmbiguousProbes || 0) + 1;
+        await bekle(Math.min(250, Math.max(50, remPermitMs - 250)));
+        if (hasOpen(sym) || symbolBusy(sym) || hasCommanderPending() || arenaExpired(commanderPermit) || (signalClosedAt !== null && signalClosedAt !== expectedFrameClose('15m', clock())) || !hasCommanderPermission(commanderPermit) || !armed()) {
+          uRow.skipReason = 'SPARTACUS_ARENA_APPROVAL_EXPIRED';
+          return block('SPARTACUS_ARENA_APPROVAL_EXPIRED', sym, { side: cand.side, stage: 'AMBIGUOUS_PROBE_POST_WAIT' });
+        }
+        const freshBook2 = typeof fetchBook === 'function' ? await fetchBook(sym, { fresh: true }).catch(() => null) : null;
+        const postSample = mmState.brief(observeMM(sym, deriv));
+        const nowPost = clock();
+        if (!freshBook2 || !(freshBook2.bid > 0 && freshBook2.ask >= freshBook2.bid) || postSample?.state !== 'OBSERVED' || (Number.isFinite(postSample.at) && Number.isFinite(preSample?.at) && postSample.at < preSample.at)) {
+          uRow.skipReason = 'SPARTACUS_PRE_ORDER_EVIDENCE_UNCERTAIN';
+          return block('SPARTACUS_PRE_ORDER_EVIDENCE_UNCERTAIN', sym, { side: cand.side, reason: 'PROBE_MISSING_OR_OUT_OF_ORDER' });
+        }
+        const postSnap = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(sym) : null;
+        const postTrades = postSnap?._recentTrades30s || preTrades;
+        const postSecondLevel = postTrades && preLocalLvl > 0
+          ? evaluateSecondLevelTest({ side: cand.side, level: preLocalLvl, levelKind: cand.entryContext?.localTest?.kind ?? null, levelKnownAt: cand.entryContext?.at ?? null, now: nowPost, trades: postTrades, tickSize: cand.tickSize ?? null, bookMid: (freshBook2.bid + freshBook2.ask) / 2 })
+          : preSecondLevel;
+        const dSign = cand.side === 'LONG' ? 1 : -1;
+        const decMid = cand.decisionBook?.bid > 0 && cand.decisionBook?.ask >= cand.decisionBook.bid ? (cand.decisionBook.bid + cand.decisionBook.ask) / 2 : cand.px;
+        const postMid = (freshBook2.bid + freshBook2.ask) / 2;
+        const postReclaimOrAdverse = ['SWEPT_AND_RECLAIMED', 'TENTATIVE_RECLAIM_UNCONFIRMED'].includes(postSecondLevel?.state) || (decMid > 0 && dSign * (postMid - decMid) < 0);
+        if (entryChange(cand, postSample, nowPost) || (Number.isFinite(postSample.flow3s) && dSign * postSample.flow3s <= 0 && postReclaimOrAdverse)) {
+          markRechecked(eventKey);
+          telemetry.preOrderEvidenceShiftRechecks = (telemetry.preOrderEvidenceShiftRechecks || 0) + 1;
+          if (uRow) uRow.skipReason = 'SPARTACUS_REVIEW_EVIDENCE_SHIFT';
+          return 'SPARTACUS_REVIEW_EVIDENCE_SHIFT';
+        }
+        if (!(Number.isFinite(postSample.flow3s) && dSign * postSample.flow3s >= 0.20) || postReclaimOrAdverse) {
+          uRow.skipReason = 'SPARTACUS_PRE_ORDER_EVIDENCE_UNCERTAIN';
+          return block('SPARTACUS_PRE_ORDER_EVIDENCE_UNCERTAIN', sym, { side: cand.side, reason: 'PROBE_INDECISIVE' });
+        }
+        bNow = freshBook2;
+      }
+    }
+    const LPreGeo = cand.side === 'LONG';
+    const refPrePx = LPreGeo ? bNow.ask : bNow.bid;
+    const preStopAbs = finite(cand.stopPx) > 0 ? finite(cand.stopPx) : (LPreGeo ? cand.px * (1 - cand.stopPct) : cand.px * (1 + cand.stopPct));
+    cand.preOrderGeometry = computeStageBarrierGeometry({
+      stage: 'PRE_ORDER', side: cand.side, refPx: refPrePx, planPx: cand.px, stopPx: preStopAbs,
+      tickSize: cand.tickSize ?? null,
+      spreadBps: bNow.bid > 0 && bNow.ask >= bNow.bid ? ((bNow.ask - bNow.bid) / ((bNow.ask + bNow.bid) / 2)) * 10000 : null,
+      feeR: cand.feeR ?? null,
+      immediateLevel: cand.entryContext?.localTest?.level ?? null,
+      closedTest: cand.entryContext?.localTest?.closedTest ?? 'UNKNOWN',
+      secondLevelTest: preSecondLevel,
+      distantPoolFallbackR: cand.nextLiqR ?? null
+    });
     let driftBps = null;
     if (bookFresh && cand.px > 0) {
       const L = cand.side === 'LONG';
@@ -7629,7 +7997,7 @@ function createSpartacus({
       ? await Promise.resolve().then(() => microstructureOf(sym, cand.side, deriv)).catch(() => null)
       : null;
     const order = await openLot({ cand, book: bNow, l2DepthUsd: orderMicro?.l2DepthUsd, goxel: gx, micro, liq, derivatives: deriv, committee: comm, jev, evInfo, driftBps, entryStyle, leverageWant: levWant, signalClosedAt, commanderPermit });
-    if(!order.ok&&['SPARTACUS_REVIEW_NEW_CANDLE','SPARTACUS_REVIEW_FLOW_REVERSAL'].includes(order.reason)){
+    if(!order.ok&&['SPARTACUS_REVIEW_NEW_CANDLE','SPARTACUS_REVIEW_FLOW_REVERSAL','SPARTACUS_REVIEW_EVIDENCE_SHIFT'].includes(order.reason)){
       if(uRow)uRow.skipReason=order.reason;
       return order.reason;
     }
@@ -8188,12 +8556,17 @@ function createSpartacus({
       distributionRegime: arenaDist?.postBlowoffDistribution ? 'POST_BLOWOFF_DISTRIBUTION' : 'ACTIVE_MOMENTUM',
       drawdownFromHigh24Pct: arenaDist ? r2((arenaDist.drawdownFromHigh24 || 0) * 100) : null
     } : null;
-    const evidenceKartalGoz = kartalGoz({symbol:sym,now:clock(),rank:uRow.rank,tier:uRow.tier,stream:liveSnapForPulse,frames,deriv,verifiedBook:{symbol:sym,...liveBook}});
+    const evidenceKartalGoz = kartalGoz({symbol:sym,now:clock(),rank:uRow.rank,tier:uRow.tier,stream:liveSnapForPulse,frames,deriv,verifiedBook:{symbol:sym,...liveBook},tickSize:tickSizePre});
+    const recentTradesForTest = liveSnapForPulse?._recentTrades30s || takerFlow?._recentTrades30s || null;
     let firstClosed1m;
     const builtExecutionContexts = plans.map((plan,idx)=>{
       const x=executionContextEvidence({...plan,sym},frames,managementMicroContext(plan.side==='LONG'?longFlow:shortFlow,packedAt,sym,quoteVerifiedForFlow),packedAt,{omitCandles:idx>0,kartalGoz:evidenceKartalGoz,higherTrends:chartNow?.trends,formations:ev?.humanChart?.formations});
       if(idx===0)firstClosed1m=x.closed1m;
-      return {...x,localTest:levelEvidence(plan,chartNow,x,firstClosed1m)};
+      return {...x,localTest:levelEvidence(plan,chartNow,x,firstClosed1m,{
+        now:packedAt, trades:recentTradesForTest, tickSize:tickSizePre,
+        spreadBps:marketGate.spreadBps, l2DepthUsd:plan.side==='LONG'?longFlow?.l2DepthUsd:shortFlow?.l2DepthUsd,
+        bookMid:(liveBook.bid+liveBook.ask)/2
+      })};
     });
     const sideComparison = buildSideComparisonEvidence({
       plans, unavailableSides, goxelLong, goxelShort,
@@ -8811,6 +9184,21 @@ function createSpartacus({
       return true;
     }
     telemetry.evGate.passed++;
+    const appliedGate = {
+      effectiveConfMin, basePolicyConfMin: policy.jevConfMin, liveConfFloor,
+      exceptionApplied: highEdgeMultiTf ? 'HIGH_EDGE_MULTI_TF_0.18' : (aPlusEdgeVerified ? 'A_PLUS_EDGE_0.30' : (strictShortGate ? 'STRICT_SHORT_FLOOR' : null)),
+      effectiveEvMinR, evR, p1R, confidence,
+      lane: cand.lane || (top3Arena ? 'TOP3_ARENA' : 'STANDARD'),
+      modelLine: cand.top6Pick ? 'TOP6_MODEL' : (cand.top3Agent || null),
+      plannedLeverage: top3Arena ? (cand.safeLev ?? policy.leverage) : policy.leverage
+    };
+    cand.appliedGate = appliedGate;
+    cand.decisionBook = { bid: liveBook.bid, ask: liveBook.ask };
+    cand.tickSize = tickSizePre ?? null;
+    if (recentTradesForTest) Object.defineProperty(cand, '_recentTrades30s', { value: recentTradesForTest, enumerable: false });
+    if (lastJevVerdict && lastJevVerdict.sym === sym) {
+      lastJevVerdict.appliedGate = appliedGate;
+    }
     // R2544.308 E TERS TREND KAPISI (istisnasız): 5m ve 15m işlemin tersine, 1h lehte değilse JEV onayı uygulanmaz.
     // Bütün eski kalkanlardan SONRA çalışır: yalnız onların istisnayla geçirdiği işlemleri keser (ölçülen 22 işlem tam bunlardı;
     // 400 CANLI işlemde n22, −0,40R, −45,70 $). Eski istisnalar (aynı yön dönüş, kinematik, avcı tuzağı) kayda yazılır, gölgede ölçülür.
@@ -9239,6 +9627,7 @@ function createSpartacus({
               continue;
             }
             telemetry.evGate.passed++;
+            cand.appliedGate = { effectiveConfMin: cfg.jevConfMin, basePolicyConfMin: cfg.jevConfMin, liveConfFloor: null, exceptionApplied: null, effectiveEvMinR: cfg.evMinR, evR: evInfo?.evR ?? null, p1R: evInfo?.p1R ?? null, confidence: evInfo?.confidence ?? null, lane: cand.lane || 'STANDARD', modelLine: cand.top3Agent || null, plannedLeverage: levWant };
           } else {
             lastJevVerdict = { at: clock(), sym, side: cand.side, setup: cand.setup, decision: 'UNAVAILABLE', requestBytes: jev?.requestBytes ?? null, reason: jev?.reason || 'NO_RESPONSE' };
             uRow.skipReason = 'JEV_YOK';
@@ -9902,6 +10291,7 @@ function createSpartacus({
 
 module.exports = {
   encodeVisualChart, encodeHtfCandleMatrices, // R2544.342 / R2544.345
+  evaluateSecondLevelTest, computeStageBarrierGeometry, dedupeFormationsByCandle, detectPreOrderAmbiguousShift, evaluateRefereeQuotaDecision, // R2544.345 CYS
   reviewSeven,entryChange,entryShift,recoverUpper,shiftSummary,commanderQueue,nextArenaTick,committeeSnapshot,confirmRadar,fairRadar,
   buildAteslemePlan, // R2544.325
   R327, ilk20EsikPct, ilk20Muaf, erkenKismiGerekli, likiditeKaldiraci, hareketYorgunlugu, // R2544.327
