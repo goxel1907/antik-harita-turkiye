@@ -1,5 +1,5 @@
 'use strict';
-// R2544.344: Complete 786-bar 7-timeframe payload (htfCandles 396 raw bars +
+// R2544.345: Complete 786-bar 7-timeframe payload (htfCandles 396 raw bars +
 // executionContexts 390 raw bars), unrestricted V3 mathematical chart geometry
 // (8-pivot coords, projected diagonal trendlines, continuous Fibo/harmonic ratios,
 // EMA/VWAP/RSI/BB squeeze/divergences), 185 KB overflow valve, 15m-only NEW_CANDLE,
@@ -110,7 +110,7 @@ test('R344 T3: real live R343 archive packets + 396 HTF bars + V3 geometry fit <
   }
   console.log('R344_ARCHIVE_MAX_WIRE_BYTES', maxWire, 'VC3_RAW', Buffer.byteLength(JSON.stringify(vc)), 'HTF_RAW', Buffer.byteLength(JSON.stringify(htf)));
   const jevSrc = fs.readFileSync(path.join(__dirname, '..', 'jev-decision.js'), 'utf8');
-  assert.ok(jevSrc.includes('if(wb<=185000)break;'), '185 KB overflow valve present');
+  assert.ok(jevSrc.includes('if(wireBytesOf()<=185000)break;'), '185 KB overflow valve present');
 });
 
 test('R344 T4: Zero-REST cache exports & server fast RAM snapshot wiring exist', () => {

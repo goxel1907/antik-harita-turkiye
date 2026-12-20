@@ -7248,9 +7248,15 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
   // the screens Goxel reads for one coin now (takers, book, open interest + the 5m..1d chart reading)
   async function gxScreens(sym,now,batch=null){const g=async(p,params)=>{try{return await transport._fetchJson('GET',p,{params,...(batch?{publicPriority:'REVIEW'}:{})});}catch{return null;}};
     const fast=batch&&!batch.freshFor&&typeof batch.fastScreenFn==='function'?batch.fastScreenFn(sym,now):null;
-    if(fast?.hasFlow&&fast.k?.['5m']&&fast.k?.['15m']&&fast.k?.['1h']&&fast.k?.['4h']&&fast.k?.['1d']){
+    if(fast?.k?.['5m']&&fast.k?.['15m']&&fast.k?.['1h']&&fast.k?.['4h']&&fast.k?.['1d']){
       let pk=null;try{pk=KESIF.packet({k:{m5:fast.k['5m'],m15:fast.k['15m'],h1:fast.k['1h'],h4:fast.k['4h'],d1:fast.k['1d']},t:now});}catch{pk=null;}
-      if(pk)return {sc:fast.sc,pk};
+      if(pk&&fast.hasFlow)return {sc:fast.sc,pk};
+      if(pk){
+        const [tk,oi,dp,px]=await Promise.all([g('/futures/data/takerlongshortRatio',{symbol:sym,period:'5m',limit:'2'}),g('/futures/data/openInterestHist',{symbol:sym,period:'5m',limit:'4'}),g('/fapi/v1/depth',{symbol:sym,limit:'500'}),g('/fapi/v1/premiumIndex',{symbol:sym})]);
+        const mark=finite(px?.markPrice),oiv=Array.isArray(oi)?oi.map(x=>finite(x?.sumOpenInterestValue)).filter(x=>x>0):[];
+        const sc={taker:Array.isArray(tk)&&tk.length?finite(tk[tk.length-1]?.buySellRatio):null,imb1:mark?IZ.book(dp,mark)?.imb1??null:null,oiChgPct:oiv.length>=4?Number(((oiv[oiv.length-1]/oiv[0]-1)*100).toFixed(2)):null};
+        return {sc,pk};
+      }
     }
     const flowJob= Promise.all([g('/futures/data/takerlongshortRatio',{symbol:sym,period:'5m',limit:'2'}),g('/futures/data/openInterestHist',{symbol:sym,period:'5m',limit:'4'}),g('/fapi/v1/depth',{symbol:sym,limit:'500'}),g('/fapi/v1/premiumIndex',{symbol:sym})]);
     const end=now-1,kl=async(i,n)=>{

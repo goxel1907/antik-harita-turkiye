@@ -115,7 +115,7 @@ function selectCoinResearch({references=[],localEntries=[],githubRepos=[],chart=
   return {verifiedResearch:rankedRefs,localResearch,githubReferences};
 }
 
-// R2544.344: Unrestricted 7-timeframe chart geometry V3 + complete HTF raw candle
+// R2544.345: Unrestricted 7-timeframe chart geometry V3 + complete HTF raw candle
 // matrices (15m:120, 30m:96, 1h:96, 4h:84 = 396 closed bars, paired with 1m/3m/5m
 // 390 closed bars in executionContexts -> 786 complete closed bars). Supplies
 // pattern-agnostic mathematical primitives (8-pivot coords, projected diagonal
@@ -131,7 +131,7 @@ const VISUAL_SCHEMA=Object.freeze({
   pivots:'[[type(H|L), barsAgo, price, heightPct, rsi14, relVolVs20, takerBuyPct]] (last 8)',
   trendlines:'projected upper/lower diagonals at last bar, slopeAtr10, shape, breakoutState, distAtr',
   fibo:'major leg retracements (0.382..0.786), ext (1.272/1.618) + 4-leg harmonicRatios',
-  auction:'rsi14, ema20/50/200, emaStack, vwapPx, bbWidthAtr, squeeze, highDiv/lowDiv [dPxPct,dRsi,dBuyPct]',
+  auction:'rsi14, ema20/50, emaSlow/emaSlowPeriod, ema200 (only when >=200 bars; else ema200PartialSeed), emaStack, vwapPx, bbWidthAtr, squeeze, highDiv/lowDiv [dPxPct,dRsi,dBuyPct]',
   last5:'[[dir(+|-|0), bodyPct, upperWickPct, lowerWickPct, relVolVs20]] (oldest->newest)',
   volumeProfile:'12-bin POC/70% value area; zone=BELOW_VAL|IN_VALUE|ABOVE_VAH; upVolShare15=last15 bull vol share'
 });
@@ -139,17 +139,21 @@ const B36='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const vr=(v,d=4)=>(v!==null&&v!==undefined&&Number.isFinite(Number(v)))?Number(Number(v).toFixed(d)):null;
 const vpx=v=>{const n=Number(v);if(!Number.isFinite(n)||n<=0)return null;return n>=100?vr(n,2):n>=1?vr(n,4):n>=0.01?vr(n,6):vr(n,8);};
 
+const strictNum=v=>(v!==null&&v!==undefined&&v!==''&&typeof v!=='boolean'&&Number.isFinite(Number(v)))?Number(v):null;
 function normClosedBars(raw,now){
   const list=Array.isArray(raw)?raw:(Array.isArray(raw?.candles)?raw.candles:[]);
   const out=[];
   for(const b of list){
-    const ct=Number(b?.closeTime),o=Number(b?.open),h=Number(b?.high),l=Number(b?.low),c=Number(b?.close);
-    if(!Number.isFinite(ct)||ct>=now||!(o>0&&h>0&&l>0&&c>0)||h<l)continue;
-    const v=Number(b?.volume),qv=Number(b?.quoteVolume),tbq=Number(b?.takerBuyQuote);
-    out.push({ct,o,h,l,c,v:Number.isFinite(v)&&v>=0?v:0,qv:Number.isFinite(qv)&&qv>=0?qv:0,tbq:Number.isFinite(tbq)&&tbq>=0?tbq:null});
+    const ct=strictNum(b?.closeTime),o=strictNum(b?.open),h=strictNum(b?.high),l=strictNum(b?.low),c=strictNum(b?.close);
+    if(ct===null||ct>=now||!(o>0&&h>0&&l>0&&c>0)||h<l)continue;
+    const v=strictNum(b?.volume),qv=strictNum(b?.quoteVolume),tbq=strictNum(b?.takerBuyQuote);
+    out.push({ct,o,h,l,c,v:v!==null&&v>=0?v:0,qv:qv!==null&&qv>=0?qv:0,tbq:tbq!==null&&tbq>=0?tbq:null});
   }
   out.sort((a,b)=>a.ct-b.ct);
   return out;
+}
+function isContiguousBars(bars,stepMs){
+  return Boolean(stepMs>0&&Array.isArray(bars)&&bars.length>=1&&bars.every((b,i)=>i===0||b.ct-bars[i-1].ct===stepMs));
 }
 function rsiSeries(closes,period=14){
   const n=closes.length,out=new Array(n).fill(null);
@@ -252,6 +256,7 @@ function encodeHtfCandleMatrices(frames,now=Date.now(),scale=1){
     const lim=Math.max(36,Math.round(baseLim*scale));
     const bars=normClosedBars(frames?.[tf],now).slice(-lim);
     if(bars.length<16){out[tf]={available:false,bars:bars.length};continue;}
+    if(!isContiguousBars(bars,VISUAL_TF_MS[tf])){out[tf]={available:false,reason:'CANDLE_SERIES_GAP',bars:bars.length};continue;}
     out[tf]={
       available:true,
       bars:bars.length,
@@ -337,6 +342,7 @@ function encodeFrameVisual(tf,raw,now,livePx){
   const all=normClosedBars(raw,now);
   const bars=all.slice(-maxBars);
   if(bars.length<20)return {available:false,reason:'INSUFFICIENT_BARS',bars:bars.length};
+  if(!isContiguousBars(bars,VISUAL_TF_MS[tf]))return {available:false,reason:'CANDLE_SERIES_GAP',bars:bars.length};
   const n=bars.length,last=bars[n-1],atr=computeAtr14(bars);
   const high=Math.max(...bars.map(b=>b.h)),low=Math.min(...bars.map(b=>b.l));
   const span=high-low;
@@ -420,13 +426,18 @@ function encodeFrameVisual(tf,raw,now,livePx){
   // R344 unrestricted primitives: RSI/EMA/VWAP/BB squeeze + 8-pivot coords + trendlines + Fibo/harmonics
   const rsiArr=rsiSeries(closes,14);
   const rsiNow=vr(rsiArr[n-1],1);
-  const ema20=vpx(emaLast(closes,20)),ema50=vpx(emaLast(closes,50)),ema200=n>=60?vpx(emaLast(closes,200)):null;
+  const ema20=vpx(emaLast(closes,20)),ema50=vpx(emaLast(closes,50));
+  const ema200=n>=200?vpx(emaLast(closes,200)):null;
+  const emaSlowPeriod=n>=200?200:(n>=60?Math.min(100,n):null);
+  const emaSlow=emaSlowPeriod?vpx(emaLast(closes,emaSlowPeriod)):null;
+  const ema200PartialSeed=n>=60&&n<200?{px:vpx(emaLast(closes,200)),seedBars:n}:null;
+  const slowEma=ema200??emaSlow;
   let emaStack='MIXED';
   if(ema20!==null&&ema50!==null){
     const spreadPct=Math.abs(ema20-ema50)/last.c;
     if(spreadPct<=0.0025)emaStack='COMPRESSED_COIL';
-    else if(ema20>ema50&&(ema200===null||ema50>=ema200))emaStack='BULL_RIBBON';
-    else if(ema20<ema50&&(ema200===null||ema50<=ema200))emaStack='BEAR_RIBBON';
+    else if(ema20>ema50&&(slowEma===null||ema50>=slowEma))emaStack='BULL_RIBBON';
+    else if(ema20<ema50&&(slowEma===null||ema50<=slowEma))emaStack='BEAR_RIBBON';
   }
   let pvSum=0,vSum=0;
   for(const b of bars){const w=b.qv>0?b.qv:b.v*((b.h+b.l+b.c)/3);pvSum+=((b.h+b.l+b.c)/3)*w;vSum+=w;}
@@ -459,7 +470,7 @@ function encodeFrameVisual(tf,raw,now,livePx){
   const hiPivsAll=zz.pivots.filter(p=>p.t==='H'),loPivsAll=zz.pivots.filter(p=>p.t==='L');
   const trendlines=buildTrendlines(zz.pivots,n-1,last.c,atr);
   const fibo=buildFiboHarmonics(bars,zz.pivots,last.c);
-  const auction={rsi14:rsiNow,ema20,ema50,ema200,emaStack,vwapPx,vwapDistAtr,bbWidthAtr:bbNow,squeeze,highDiv:divPair(hiPivsAll),lowDiv:divPair(loPivsAll)};
+  const auction={rsi14:rsiNow,ema20,ema50,emaSlow,emaSlowPeriod,ema200,...(ema200PartialSeed?{ema200PartialSeed}:{}),emaStack,vwapPx,vwapDistAtr,bbWidthAtr:bbNow,squeeze,highDiv:divPair(hiPivsAll),lowDiv:divPair(loPivsAll)};
   const last5=bars.slice(-5).map(b=>{
     const rng=b.h-b.l,dir=b.c>b.o?'+':b.c<b.o?'-':'0';
     if(!(rng>0))return [dir,0,0,0,0];

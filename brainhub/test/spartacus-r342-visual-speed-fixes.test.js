@@ -105,7 +105,8 @@ test('R342 T2: visualChart gerçek arşiv paketine eklendiğinde 192 KB altında
   nextState.record.evidence.visualChart = vc;
   const encoded = jcc.encodeDecisionState(nextState);
   const wireBytes = Buffer.byteLength(JSON.stringify(encoded), 'utf8');
-  assert.ok(wireBytes < 165000, 'en büyük gerçek paket + visualChart < 165 KB: ' + wireBytes);
+  const byteCap = nextState.record?.evidence?.htfCandles ? 185000 : 165000;
+  assert.ok(wireBytes < byteCap, `en büyük gerçek paket + visualChart < ${byteCap}: ` + wireBytes);
   const roundTrip = jcc.expandDecisionState(encoded);
   assert.deepEqual(roundTrip.record.evidence.visualChart, vc, 'visualChart kayıpsız geri açılır');
 });

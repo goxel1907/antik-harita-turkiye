@@ -24,7 +24,7 @@ const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL aj
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.344-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.345-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -375,6 +375,7 @@ function shiftSummary(rows){
   return {scope:'SAME_SETUP_SIDE_ENTRY_ONLY',wins,losses};
 }
 function reviewSeven(context,evidence,now,raw={}){
+  const SEVEN_STEP_MS={'1m':60000,'3m':180000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'4h':14400000};
   const frames={},conflicts=new Set(),byClose=new Map();
   for(const tf of ['1m','3m','5m','15m','30m','1h','4h']){
     const f=context?.timingFrames?.[tf]??context?.coreFrames?.[tf]??context?.higherContext?.[tf];
@@ -384,6 +385,11 @@ function reviewSeven(context,evidence,now,raw={}){
       at!==expected||c?.closeTime!==expected?'STALE':!(c?.close>0&&Number.isFinite(c.close))?'INVALID':'CURRENT';
     if(status!=='CURRENT'){frames[tf]={status,at,close:null,trend:null};continue}
     const exact=raw.candleSource==='BINANCE_USDM'&&bar?.closeTime===at?bar.close:f.exchangeClose;
+    const stepMs=SEVEN_STEP_MS[tf];
+    const closedSeq=Array.isArray(bars)?bars.filter(b=>Number.isFinite(b?.closeTime)&&b.closeTime<=expected):[];
+    if(raw.candleSource==='BINANCE_USDM'&&stepMs>0&&closedSeq.length>=2&&closedSeq.some((b,i)=>i>0&&b.closeTime-closedSeq[i-1].closeTime!==stepMs)){
+      frames[tf]={status:'GAPPED',at,close:null,trend:null};conflicts.add(tf);continue;
+    }
     // Compare with the minute that actually ended each higher interval, not today's latest minute.
     if(raw.candleSource==='BINANCE_USDM'&&tf!=='1m'){
       const ref=normCandles(raw['1m'])?.find(b=>b.closeTime===at);
@@ -433,7 +439,7 @@ function reviewSeven(context,evidence,now,raw={}){
 }
 function entryChange(cand,last,now){
   const e=cand?.entryContext,first=cand?.mmDecision,d=cand?.side==='LONG'?1:-1;
-  // R2544.344: 1m/3m/5m candle rollovers must NOT discard a valid JEV approval.
+  // R2544.345: 1m/3m/5m candle rollovers must NOT discard a valid JEV approval.
   // Only a rollover of the 15m thesis candle forces a fresh NEW_CANDLE recheck;
   // real adverse flow reversals and maxDriftBps slippage guards remain active.
   if(e?.reviewSeven?.frames?.['15m']?.status==='CURRENT' &&
@@ -5485,38 +5491,28 @@ function createSpartacus({
         const positions = posPre;
         if (!Array.isArray(positions) || positions.some(r => r?.symbol !== cand.sym || r.positionAmt == null
           || r.positionAmt === '' || Number(r.positionAmt) !== 0)) return block('SPARTACUS_COMMANDER_POSITION_UNCONFIRMED', cand.sym);
-        const levHit = appliedLevBySym.get(cand.sym);
-        if (levHit && clock() - levHit.at < 600e3 && levHit.lev >= levFloor && levHit.lev <= wantLev) {
-          lev = levHit.lev;
-        } else {
-          const trySteps = [...new Set([wantLev, 50, 35, 25, 20, 16, 15, 13, 12, 10])].filter(x => x <= wantLev && x >= levFloor); // R2544.274: 10x altı denenmez (borsa sınırı hariç)
-          for (const tryLev of trySteps) {
-            const beforeLeverage = dispatchBlock();
-            if (beforeLeverage) return block(beforeLeverage, cand.sym);
-            const ack = await entryRequest('POST', '/fapi/v1/leverage', { symbol: cand.sym, leverage: String(tryLev) }).catch(() => null);
-            const afterLeverage = dispatchBlock();
-            if (afterLeverage) return block(afterLeverage, cand.sym);
-            const ackLev = finite(ack?.leverage);
-            if (ackLev !== null && ackLev >= levFloor && ackLev <= wantLev) {
-              lev = ackLev; appliedLevBySym.set(cand.sym, { lev, at: clock() }); break;
-            }
+        const trySteps = [...new Set([wantLev, 50, 35, 25, 20, 16, 15, 13, 12, 10])].filter(x => x <= wantLev && x >= levFloor); // R2544.274: 10x altı denenmez (borsa sınırı hariç)
+        for (const tryLev of trySteps) {
+          const beforeLeverage = dispatchBlock();
+          if (beforeLeverage) return block(beforeLeverage, cand.sym);
+          const ack = await entryRequest('POST', '/fapi/v1/leverage', { symbol: cand.sym, leverage: String(tryLev) }).catch(() => null);
+          const afterLeverage = dispatchBlock();
+          if (afterLeverage) return block(afterLeverage, cand.sym);
+          const ackLev = finite(ack?.leverage);
+          if (ackLev !== null && ackLev === tryLev && ackLev >= levFloor && ackLev <= wantLev) {
+            lev = ackLev; appliedLevBySym.set(cand.sym, { lev, at: clock() }); break;
           }
         }
       } else if (commanderPermit) {
         const positions = posPre;
         if (!Array.isArray(positions) || positions.some(r => r?.symbol !== cand.sym || r.positionAmt == null
           || r.positionAmt === '' || Number(r.positionAmt) !== 0)) return block('SPARTACUS_COMMANDER_POSITION_UNCONFIRMED', cand.sym);
-        const levHit = appliedLevBySym.get(cand.sym);
-        if (levHit && clock() - levHit.at < 600e3 && levHit.lev === wantLev) {
-          lev = wantLev;
-        } else {
-          const beforeLeverage = dispatchBlock();
-          if (beforeLeverage) return block(beforeLeverage,cand.sym);
-          const exact = await entryRequest('POST','/fapi/v1/leverage',{symbol:cand.sym,leverage:String(wantLev)}).catch(()=>null);
-          const afterLeverage = dispatchBlock();
-          if (afterLeverage) return block(afterLeverage,cand.sym);
-          if (finite(exact?.leverage) === wantLev) { lev = wantLev; appliedLevBySym.set(cand.sym, { lev, at: clock() }); }
-        }
+        const beforeLeverage = dispatchBlock();
+        if (beforeLeverage) return block(beforeLeverage,cand.sym);
+        const exact = await entryRequest('POST','/fapi/v1/leverage',{symbol:cand.sym,leverage:String(wantLev)}).catch(()=>null);
+        const afterLeverage = dispatchBlock();
+        if (afterLeverage) return block(afterLeverage,cand.sym);
+        if (finite(exact?.leverage) === wantLev) { lev = wantLev; appliedLevBySym.set(cand.sym, { lev, at: clock() }); }
       } else lev = await setLeverageSafe(cand.sym, wantLev);
       if (isTop3Cand && lev && lev < levFloor) lev = null; // R2544.274: 10x (ya da coinin Binance sınırı) altına düşülmez
       if (isTop6 && lev !== wantLev) lev = null; // R2544.320: TOP6-MODEL yalnız planlanan kaldıraçla girer
@@ -7770,9 +7766,19 @@ function createSpartacus({
     };
     // Overlap independent market reads only. The final post-vote evidence
     // still comes from a new observation, never from a queued quote.
-    let refreshCore=null,refreshGoxel=null,refreshBatch=null,framesFetchedAt=null;
+    let refreshCore=null,refreshGoxel=null,refreshBatch=null,framesFetchedAt=null,recheckTriggerStatus=null;
     if(refresh){
-      if(top3Arena&&arenaSignal?.triggered&&!isVerifiedFreshArenaTrigger(sym,arenaSignal,clock())){bump('postaTetikBayat');return false}
+      if(top3Arena&&arenaSignal?.triggered&&!isVerifiedFreshArenaTrigger(sym,arenaSignal,clock())){
+        if(!recheck){bump('postaTetikBayat');return false}
+        if(!canUsePositionSlot(false).ok){
+          bump('postaTetikBayat');
+          uRow.skipReason = 'SPARTACUS_TRIGGER_CHANGED';
+          block('SPARTACUS_TRIGGER_CHANGED',sym,{recheck:true,status:'TRIGGER_EXPIRED'});
+          return false;
+        }
+        recheckTriggerStatus={previousTrigger:originalTrigger?.trigger??null,previousSide:originalTrigger?.side??null,previousAgent:originalTrigger?.agent??null,currentTriggered:false,currentSide:null,currentTrigger:null,status:'TRIGGER_EXPIRED'};
+        top3Arena=false;arenaSignal=null;
+      }
       if(typeof warmSymbol==='function')try{warmSymbol(sym,{localL2:true,activeCandidate:true,top3Arena,commanderReview:true})}catch{}
       const safe=(fn,...args)=>Promise.resolve().then(()=>fn?.(...args)).catch(()=>null);
       refreshBatch={at:clock(),reads:new Map(),freshFor:sym};
@@ -8015,9 +8021,18 @@ function createSpartacus({
         }
       }
       arenaSignal=arenaReviewSignal(originalTrigger,next,verifiedAt);
-      if (!arenaSignal && recheck) arenaSignal = originalTrigger;
       const duplicate = !recheck && Boolean(arenaSignal) && isDuplicateArenaTrigger(sym,arenaSignal,(liveBook.bid+liveBook.ask)/2,packedAt);
-      if (!recheck && (!arenaSignal || (extra && !(arenaSignal.score>=76)) || duplicate)) {
+      if (recheck && (!arenaSignal || (extra && !(arenaSignal.score>=76)))) {
+        const status=next?.triggered&&next?.side&&next.side!==originalTrigger?.side?'OPPOSITE_DIRECTION':'TRIGGER_VANISHED';
+        recheckTriggerStatus={previousTrigger:originalTrigger?.trigger??null,previousSide:originalTrigger?.side??null,previousAgent:originalTrigger?.agent??null,currentTriggered:Boolean(next?.triggered),currentSide:next?.side??null,currentTrigger:next?.trigger??null,status};
+        top3Arena=false;
+        arenaSignal=null;
+        if(!canUsePositionSlot(false).ok){
+          uRow.skipReason = 'SPARTACUS_TRIGGER_CHANGED';
+          block(uRow.skipReason,sym,{recheck:true,...recheckTriggerStatus});
+          return false;
+        }
+      } else if (!recheck && (!arenaSignal || (extra && !(arenaSignal.score>=76)) || duplicate)) {
         const neden = tetikDegisimNedeni({ yas, original:originalTrigger, next, extra, arenaSignal, duplicate });
         if (!telemetry.tetikDegisimNeden) telemetry.tetikDegisimNeden = {};
         telemetry.tetikDegisimNeden[neden] = (telemetry.tetikDegisimNeden[neden] || 0) + 1;
@@ -8217,6 +8232,7 @@ function createSpartacus({
       volatilePulse: volatilePulse.wire,
       opportunity,
       ...(top3ArenaEvidence ? { top3Arena: top3ArenaEvidence } : {}),
+      ...(recheckTriggerStatus ? { recheckTriggerStatus } : {}),
       radar:{ tier:uRow.tier, rank:uRow.rank, approach:uRow.approach??null, change24Pct:uRow.chg24, volumeM:uRow.volM, velocity:uRow.velocity },
       binance:{book:liveBook, takerFlow, spreadBps:marketGate.spreadBps, derivatives:deriv,
         orderFlow:{LONG:longFlow,SHORT:shortFlow}, liquidations:latestLiq},
@@ -9879,13 +9895,13 @@ function createSpartacus({
     start, stop, status, scanTick, manageTick, top3ArenaTick, openLot, closeLot, onPrice, applyJevManage, hasOpen,
     hasCommanderPending,
     hasCommanderExposure: () => hasCommanderPending() || [...lots.values()].some(l=>l.setup==='JEV_COMMANDER_15M'),
-    readConfig: () => readConfig(root), setConfig: patch => { cfg = writeConfig(root, patch, clock()); return cfg; }, lossCheck, liveLoss,
+    readConfig: () => readConfig(root), setConfig: patch => { appliedLevBySym.clear(); cfg = writeConfig(root, patch, clock()); return cfg; }, lossCheck, liveLoss,
     _test: { radarSubmit, ateslemeStatus, ateslemeSlotGate, ateslemeIslenen, ateslemeLotSayisi, ilk20Tick, ilk20Degerlendir, ilk20Status, top6ModelTick, top6Yonet, top6SureDoldu, top6LotSayisi, normalLotSayisi, tetikGolgeEkle, tetikGolgeTick, tetikGolgeStatus, tetikGolgeRows: () => tetikGolge.rows, tamMarjTamamla, tamMarjGerekli, lotlar: () => [...lots.values()], bboDogrula, bboKurtar, roiHuni, roiYonet, roiAvciState, roiAvciStatus, karaKutu, karaKutuEkle, karaKutuTick, karaKutuStatus, frenTick, frenKarneTick, frenStatus, fren, frenKaydet, frenPlanSonuc, makerStatus, makerGirisi, commanderPending, gelecekSonucYaz, gelecekOzet, gelecekSonuc, gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, erkenKismiGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox.peek(), setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
   };
 }
 
 module.exports = {
-  encodeVisualChart, encodeHtfCandleMatrices, // R2544.342 / R2544.344
+  encodeVisualChart, encodeHtfCandleMatrices, // R2544.342 / R2544.345
   reviewSeven,entryChange,entryShift,recoverUpper,shiftSummary,commanderQueue,nextArenaTick,committeeSnapshot,confirmRadar,fairRadar,
   buildAteslemePlan, // R2544.325
   R327, ilk20EsikPct, ilk20Muaf, erkenKismiGerekli, likiditeKaldiraci, hareketYorgunlugu, // R2544.327

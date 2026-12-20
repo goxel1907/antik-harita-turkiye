@@ -197,7 +197,8 @@ test('R343 T6: real live archive packets with R343_VISUAL_CHART_V2 stay < 165 KB
     const encoded = jcc.encodeDecisionState(nextState);
     const wireBytes = Buffer.byteLength(JSON.stringify(encoded), 'utf8');
     if (wireBytes > maxWire) maxWire = wireBytes;
-    assert.ok(wireBytes < 165000, `packet ${path.basename(f.p)} wireBytes=${wireBytes} >= 165000`);
+    const byteCap = nextState.record?.evidence?.htfCandles ? 185000 : 165000;
+    assert.ok(wireBytes < byteCap, `packet ${path.basename(f.p)} wireBytes=${wireBytes} >= ${byteCap}`);
     const roundTrip = jcc.expandDecisionState(encoded);
     assert.deepEqual(roundTrip.record.evidence.visualChart, vc, 'visualChart lossless round-trip');
     if (nextState.record.evidence.reviewSeven?.LONG) {

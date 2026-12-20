@@ -1077,7 +1077,7 @@ async function ensureRestL2Depth(symbol, now = Date.now(),review=false) {
   if (cached?.result && Number.isFinite(cached.at) && now >= cached.at && now - cached.at < 30000) return cached.result;
   const book = await getJson(FUTURES, `/fapi/v1/depth?symbol=${s}&limit=500`, 7000,{priority:review?'REVIEW':null});
   const parse = rows => (Array.isArray(rows) ? rows : []).map(x => [finite(x?.[0]), finite(x?.[1])]).filter(x => x[0] > 0 && x[1] > 0);
-  const bids = parse(book?.bids), asks = parse(book?.asks);
+  const bids = parse(book?.bids).sort((a, b) => b[0] - a[0]), asks = parse(book?.asks).sort((a, b) => a[0] - b[0]);
   if (!bids.length || !asks.length) return null;
   const bestBid = Math.max(...bids.map(x => x[0])), bestAsk = Math.min(...asks.map(x => x[0]));
   const mid = bestBid > 0 && bestAsk >= bestBid ? (bestBid + bestAsk) / 2 : null;
@@ -1098,7 +1098,7 @@ async function ensureRestL2Depth(symbol, now = Date.now(),review=false) {
     bidNotional, askNotional, imbalance,
     bidWalls: topWalls(b30, bidNotional), askWalls: topWalls(a30, askNotional)
   };
-  l2DepthCache.set(s, { at: result.at, result });
+  l2DepthCache.set(s, { at: result.at, result, rawDepth: { bids, asks } });
   if (l2DepthCache.size > 120) { for (const k of [...l2DepthCache.keys()].slice(0, 30)) l2DepthCache.delete(k); }
   return result;
 }
@@ -1106,6 +1106,14 @@ function cachedRestL2Depth(symbol, now = Date.now(), maxAgeMs = 30000) {
   const hit = l2DepthCache.get(String(symbol || '').toUpperCase());
   if (!hit?.result || !Number.isFinite(hit.at) || now < hit.at || now - hit.at > maxAgeMs) return null;
   return hit.result;
+}
+function cachedDepth500(symbol, now = Date.now(), maxAgeMs = 5000) {
+  const s = String(symbol || '').toUpperCase();
+  const local = marketStream?.localL2?.bookLevels?.(s, now, 500);
+  if (local) return local;
+  const hit = l2DepthCache.get(s);
+  if (!hit?.rawDepth || !Number.isFinite(hit.at) || now < hit.at || now - hit.at > maxAgeMs) return null;
+  return { bids: hit.rawDepth.bids, asks: hit.rawDepth.asks, at: hit.at, source: 'REST_DEPTH500_CACHE' };
 }
 
 async function commanderTradeFlow(symbol, now = Date.now(), stream = marketStream) {
@@ -1226,7 +1234,7 @@ async function derivativesContext(symbol,review=false) {
   const reuseModelHist=cachedModelHist&&cachedModelHist.bucket15m===bucket15m&&Array.isArray(cachedModelHist.rows)&&cachedModelHist.rows.length>0;
   const endpoints=[
     ['/fapi/v1/openInterest?symbol='+symbol,'openInterest'],
-    ['/futures/data/openInterestHist?symbol='+symbol+'&period=5m&limit=3','openInterestHist'],
+    ['/futures/data/openInterestHist?symbol='+symbol+'&period=5m&limit=4','openInterestHist'],
     ...(reuseModelHist?[]:[['/futures/data/openInterestHist?symbol='+symbol+'&period=15m&limit=360','openInterestModelHist']]),
     ['/fapi/v1/premiumIndex?symbol='+symbol,'premium'],
     ['/futures/data/takerlongshortRatio?symbol='+symbol+'&period=5m&limit=3','taker'],
@@ -1249,6 +1257,8 @@ async function derivativesContext(symbol,review=false) {
   const last=hist.length?Number(hist.at(-1)?.sumOpenInterestValue):null;
   const oiDeltaPct=Number.isFinite(prevQ)&&prevQ!==0&&Number.isFinite(lastQ)?(lastQ-prevQ)/prevQ*100:null;
   const oiValueDeltaPct=Number.isFinite(prev)&&prev!==0&&Number.isFinite(last)?(last-prev)/prev*100:null;
+  const oiv4=hist.slice(-4).map(x=>finite(x?.sumOpenInterestValue)).filter(x=>x!==null&&x>0);
+  const oiValue4BucketPct=oiv4.length>=4?Number(((oiv4[oiv4.length-1]/oiv4[0]-1)*100).toFixed(2)):null;
   const lastRow=x=>Array.isArray(x)&&x.length?x.at(-1):null;
   const tak=lastRow(by.taker), tp=lastRow(by.topPosition), ta=lastRow(by.topAccount), ga=lastRow(by.globalAccount);
   const modeledLiquidation=modeledLiquidationDensityFromOi(by.openInterestModelHist,finite(by.premium?.markPrice));
@@ -1261,6 +1271,7 @@ async function derivativesContext(symbol,review=false) {
       time:finite(by.openInterest?.time),
       delta5mPct:oiDeltaPct===null?null:round(oiDeltaPct,4),
       valueDelta5mPct:oiValueDeltaPct===null?null:round(oiValueDeltaPct,4),
+      valueChange4BucketPct:oiValue4BucketPct,
       deltaBasis:'CONTRACTS_LAST_TWO_5M_BUCKETS',
       valueLast:Number.isFinite(last)?round(last,2):null
     },
@@ -2769,4 +2780,4 @@ async function globalContext() {
   globalCache = { at: now, result };
   return result;
 }
-module.exports = { reviewFrame,reviewSettled,preloadCvd,spotDepth,compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, cachedRestDepth, cachedRestCvd120, ensureRestL2Depth, cachedRestL2Depth, commanderTradeFlow, globalCacheValid, globalContext, symbolContext, preMoveProbe, derivativesContext, cachedDerivatives, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, renderTradingViewSvg, buildPositionChartModel, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };
+module.exports = { reviewFrame,reviewSettled,preloadCvd,spotDepth,compactLiquidationContext, positionLiquidations, bybitLiquidations, warmChartContext, cachedChartContext, chartContextFromSnapshot, liquidationHistory, restCvd120, cachedRestDepth, cachedRestCvd120, ensureRestL2Depth, cachedRestL2Depth, cachedDepth500, commanderTradeFlow, globalCacheValid, globalContext, symbolContext, preMoveProbe, derivativesContext, cachedDerivatives, modeledLiquidationDensityFromOi, chartContext, atomicMirrorContext, renderChartPng, renderPositionChartSvg, renderTradingViewSvg, buildPositionChartModel, validSymbol, StreamingMarket, marketStream, liquidationZones, liquidationVelocity, depthImbalance, depthSoftContext, depthDynamics, flowWindowStats, bookTickerFlowStats, flowTradeClockStats, tradeClockNoiseBps, bookTickerEventClockStats };

@@ -121,7 +121,13 @@ function normalizeState(input){
   return state;
 }
 
+const encodedStateMemo=new WeakMap();
 function encodeDecisionState(original){
+  const canMemo=object(original);
+  let memoRaw=null;
+  if(canMemo){
+    try{memoRaw=JSON.stringify(original);const hit=encodedStateMemo.get(original);if(hit&&hit.rawJson===memoRaw)return hit.encoded;}catch{}
+  }
   // Existing dictionaries remain the single source of row/value semantics.
   let packet=original;
   for(const encode of [encodeMarketPacket,internMarketValues,compactMarketFieldNames])packet=encode(packet).packet;
@@ -148,7 +154,9 @@ function encodeDecisionState(original){
     fields:Object.fromEntries(Object.entries(packet.wire.fields).map(([tag,keys])=>[rowTags.get(tag),keys])),
     ...(packet.wire.keys?{keys:packet.wire.keys}:{}),...(packet.wire.values?{values:packet.wire.values.map(visit)}:{})}};
   if(JSON.stringify(expandDecisionState(candidate))!==JSON.stringify(original))throw new Error('JEV_COMPLETE_ROUND_TRIP_FAILED');
-  return [original,packet,candidate].reduce((a,b)=>jsonBytes(a)<=jsonBytes(b)?a:b);
+  const chosen=[original,packet,candidate].reduce((a,b)=>jsonBytes(a)<=jsonBytes(b)?a:b);
+  if(canMemo&&memoRaw!==null)encodedStateMemo.set(original,{rawJson:memoRaw,encoded:chosen});
+  return chosen;
 }
 
 function rejectSecrets(value){
