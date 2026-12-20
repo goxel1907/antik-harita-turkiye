@@ -2413,6 +2413,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     const questions={};
     list.forEach((c,i)=>{questions['coin_'+(i+1)]={type:'choice',instructions:c.s+': which direction may the executor scalp in the next '+permitSec+' s?',
       criteria:{LONG_OK:'Only long scalps (buy dips / pullbacks / bid imbalance).',SHORT_OK:'Only short scalps (fade exhausted pumps / ask imbalance).',BOTH_OK:'Both directions; the order flow decides.',NONE:'No scalping on this coin now.'}};});
+    const preSerializeBytes=(()=>{try{return Buffer.byteLength(JSON.stringify(state),'utf8');}catch{return null;}})();
     const out=await decisions({model:cfg.model,state,questions},{reserve:true});
     if(!out.ok)return {ok:false,called:out.called!==false,reason:out.reason||'JEV_FAILED',budget:out.budget};
     const a=out.data?.answers||{},perms={};
@@ -2458,6 +2459,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       criteria:{HOLD:'Keep holding: trend/flow still supports the trade (automatic trailing stop stays active).',TIGHTEN:'Keep holding, but immediately move stop closer to lock profit (risk-reducing only).',EXIT_NOW:'Close at market immediately: flow/structure turned against us or profit is peaking.'}};});
     const ask={NONE:'No question to the committee.'};list.forEach((c,i)=>{ask['C'+(i+1)]='Ask about '+c.s;});
     questions.ask_committee={type:'choice',instructions:'Which ONE coin should the free-model committee assess for your next round?',criteria:ask};
+    const preSerializeBytes=(()=>{try{return Buffer.byteLength(JSON.stringify(state),'utf8');}catch{return null;}})();
     const out=await decisions({model:cfg.model,state,questions},{reserve:true});
     if(!out.ok)return {ok:false,called:out.called!==false,reason:out.reason||'JEV_FAILED',budget:out.budget};
     const a=out.data?.answers||{},plans={},perms={};
@@ -2527,6 +2529,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       if(R.lesson&&R.lesson.byYourReason){R.lesson={rounds:R.lesson.rounds,youBetter:R.lesson.youBetter,ruleBetter:R.lesson.ruleBetter,youNetUsd:R.lesson.youNetUsd,ruleNetUsd:R.lesson.ruleNetUsd};continue;}
       if(R.karne){R.karne=null;continue;}break;}
     const requestBytes=size(state,questions);if(worst()>SEPET_MAX_BYTES)return {ok:false,called:false,reason:'SEPET_PAKET_46KB_ASILDI',requestBytes:worst()};
+    const preSerializeBytes=(()=>{try{return Buffer.byteLength(JSON.stringify(state),'utf8');}catch{return null;}})();
     const out=await decisions({model:cfg.model,state,questions},{reserve:true});
     if(!out.ok)return {ok:false,called:out.called!==false,reason:out.reason||'JEV_FAILED',budget:out.budget,requestBytes};
     const a=out.data?.answers||{},pickOf=k=>{const v=choiceValue(a[k]);if(v==='NONE')return {sym:null};const m=/^C(\d{1,2})$/.exec(String(v||''));return m&&list[Number(m[1])-1]?{sym:list[Number(m[1])-1].s}:null;};
@@ -2661,6 +2664,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     const state={description:buildCommanderDescription(evidence),
       ...(coreMarketPacket?{coreMarketPacket}:{}),
       record:{contract:SPARTACUS_COMMANDER_CONTRACT,ownerTF:spartacusOwnerTF(Object.values(executablePlans)),thesisTF:'15m',symbol:sym,executablePlans,evidence}};
+    const preSerializeBytes=(()=>{try{return Buffer.byteLength(JSON.stringify(state),'utf8');}catch{return null;}})();
     // R2544.345: staged <=185KB safety valve with dynamic exact bar counts + single-pass memoized encoding.
     {
       const wireBytesOf=()=>{try{return Buffer.byteLength(JSON.stringify(encodeDecisionState(state)),'utf8');}catch{return Infinity;}};
@@ -2727,7 +2731,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
       questions:{decision:{type:'choice',instructions:'Select the best action now for '+sym+'.',criteria:choices},
         ...questions,reason:{type:'choice',instructions:'What is the decisive evidence family?',criteria:reasons}}
     },{reserve:true,auditTiming:{...(auditTiming||{}),packMs:Math.max(0,clock()-packStartedAt)}});
-    const result={called:out.called!==false,requestBytes:out.requestSize?.bytes??null,entryTrace:out.entryTrace??null};
+    const result={called:out.called!==false,preSerializeBytes,requestBytes:out.requestSize?.bytes??null,entryTrace:out.entryTrace??null};
     if(!out.ok||out.decisionOwner==='COMMITTEE')return {...result,ok:false,reason:out.reason||'SPARTACUS_COMMANDER_NO_JEV'};
     const a=out.data?.answers||{};
     const side=String(choiceValue(a.decision)||'').toUpperCase();
@@ -2776,6 +2780,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     const questions=Object.fromEntries(list.map((p,i)=>['pos_'+(i+1),{type:'choice',
       instructions:p.sym+' '+p.side+' position '+p.id+': choose one complete management action from supplied facts. Current PnL '+(Number.isFinite(p.pnlR)?p.pnlR+'R':'unknown')+'; compare this position entryContext, closed chartPulse, microContext, quoteEvidence and lessons.'+(p.top3Arena?' (TOP3_ARENA wave runner: let protected trailing stops carry big trends; avoid premature exits below +0.90R or weak-confidence clips.)':'')+(p.partialDone?' Partial profit is ALREADY TAKEN (partialDone=true, stopPhase='+(p.stopPhase||'BASABAS')+'); do NOT repeat PARTIAL_PROFIT or PARTIAL_LEVEL — choose HOLD_THESIS, TIGHTEN_PROFIT, or an EXIT_* option.':''),
       criteria:Object.fromEntries(Object.entries(options).map(([k,v])=>[k,v.text]))}]));
+    const preSerializeBytes=(()=>{try{return Buffer.byteLength(JSON.stringify(state),'utf8');}catch{return null;}})();
     const out=await decisions({model:cfg.model,state,questions},{reserve:true});
     // Only split a local preflight rejection. Never replay a paid or ambiguous call.
     if(!out.ok&&out.called===false&&out.reason==='JEV_COMPLETE_CONTEXT_TOO_LARGE'&&list.length>1){
@@ -2788,7 +2793,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
         managementTrace:parts.find(x=>x.managementTrace?.recorded===false)?.managementTrace||null,
         costUsd:parts.reduce((a,x)=>a+(x.costUsd||0),0),budget:parts.at(-1).budget};
     }
-    if(!out.ok)return {ok:false,called:out.called!==false,reason:out.reason||'JEV_FAILED',budget:out.budget,managementTrace:out.entryTrace||null};
+    if(!out.ok)return {ok:false,called:out.called!==false,preSerializeBytes,requestBytes:out.requestSize?.bytes??null,reason:out.reason||'JEV_FAILED',budget:out.budget,managementTrace:out.entryTrace||null};
     const a=out.data?.answers||{},posActions=[],invalidPositions=[];
     list.forEach((p,i)=>{
       const answer=a['pos_'+(i+1)],choice=String(choiceValue(answer)||'').toUpperCase(),option=options[choice];
@@ -2797,7 +2802,7 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
         decision:{contract:'SP_JOINT_ACTION_EVIDENCE_V1',choice,confidence:finiteNumber(answer?.confidence),
           probabilities:answer?.probabilities??null,reasonStatus:'JOINT_CHOICE_LABEL'},managementTrace:out.entryTrace||null});
     });
-    return {ok:posActions.length>0,called:true,posActions,invalidPositions,
+    return {ok:posActions.length>0,called:true,preSerializeBytes,requestBytes:out.requestSize?.bytes??null,posActions,invalidPositions,
       ...(invalidPositions.length?{reason:'SPARTACUS_MANAGE_SCHEMA_MISMATCH'}:{}),
       managementTrace:out.entryTrace||null,costUsd:out.costUsd,durationMs:out.durationMs,budget:out.budget};
   }

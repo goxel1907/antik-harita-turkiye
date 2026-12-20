@@ -24,7 +24,7 @@ const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL aj
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.345-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.346-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -306,8 +306,11 @@ function evaluateSecondLevelTest({ side, level, levelKind = null, levelKnownAt =
   const meaningfulBreachPx = Math.max(tick || 0, halfSpreadPx * 0.5, lvl * 0.00005);
   const sequence = [];
   const pushEvt = e => { if (sequence.at(-1) !== e) sequence.push(e); };
+  let phase = 'INITIAL';
   let firstTouchAt = null, lastTouchAt = null, firstBreachAt = null, extremePx = null, extremeAt = null;
-  let breachPrints = 0, reclaimAt = null, reclaimPrints = 0, reLostAt = null, reLostPrints = 0;
+  let breachPrints = 0, reclaimAt = null, lastReclaimAt = null, reclaimCount = 0, reclaimPrints = 0;
+  let reLostAt = null, lastReLostAt = null, reLossCount = 0, reLostPrints = 0;
+  let currentLegAt = null, currentLegPrints = 0, totalBeyondDurationMs = 0, activeBeyondStartAt = null;
   for (const t of rows) {
     const px = t.price;
     if (Math.abs(px - lvl) <= touchTol) {
@@ -319,40 +322,72 @@ function evaluateSecondLevelTest({ side, level, levelKind = null, levelKnownAt =
     const isInside = dir * (lvl - px) > 0;
     if (isBeyond) {
       if (firstBreachAt === null) firstBreachAt = t.at;
-      if (reclaimAt === null) { breachPrints++; pushEvt('BREACH'); }
-      else { reLostPrints++; if (reLostAt === null) reLostAt = t.at; pushEvt('RE_LOSS'); }
+      if (phase === 'INITIAL') {
+        phase = 'BEYOND'; activeBeyondStartAt = t.at; currentLegAt = t.at; currentLegPrints = 1;
+        breachPrints++; pushEvt('BREACH');
+      } else if (phase === 'INSIDE_AFTER_BREACH') {
+        phase = 'BEYOND'; activeBeyondStartAt = t.at; currentLegAt = t.at; currentLegPrints = 1;
+        reLossCount++; reLostPrints++;
+        if (reLostAt === null) reLostAt = t.at;
+        lastReLostAt = t.at;
+        pushEvt('RE_LOSS');
+      } else {
+        currentLegPrints++;
+        if (reLossCount === 0) breachPrints++; else reLostPrints++;
+      }
       if (extremePx === null || dir * (px - extremePx) > 0) { extremePx = px; extremeAt = t.at; }
       lastTouchAt = t.at;
-    } else if (isInside && firstBreachAt !== null && reLostAt === null) {
+    } else if (isInside && firstBreachAt !== null) {
       reclaimPrints++;
-      if (reclaimAt === null) reclaimAt = t.at;
-      pushEvt('RECLAIM');
+      if (phase === 'BEYOND') {
+        if (activeBeyondStartAt !== null && t.at >= activeBeyondStartAt) totalBeyondDurationMs += (t.at - activeBeyondStartAt);
+        activeBeyondStartAt = null;
+        phase = 'INSIDE_AFTER_BREACH';
+        reclaimCount++;
+        if (reclaimAt === null) reclaimAt = t.at;
+        lastReclaimAt = t.at;
+        currentLegAt = t.at;
+        currentLegPrints = 1;
+        pushEvt('RECLAIM');
+      } else {
+        currentLegPrints++;
+      }
     }
+  }
+  if (activeBeyondStartAt !== null && rows.at(-1).at >= activeBeyondStartAt) {
+    totalBeyondDurationMs += (rows.at(-1).at - activeBeyondStartAt);
   }
   const lastPx = rows.at(-1).price;
   const endBeyond = dir * (lastPx - lvl) > 0;
   const endInside = dir * (lvl - lastPx) > 0;
   const maxExcursionPx = extremePx !== null ? dir * (extremePx - lvl) : 0;
   const reclaimMarginPx = endInside ? dir * (lvl - lastPx) : 0;
-  if (reLostAt !== null && endBeyond && reLostPrints >= 2) pushEvt('CONTINUATION');
-  else if (firstBreachAt !== null && reclaimAt === null && endBeyond && breachPrints >= 2) pushEvt('CONTINUATION');
+  if (reLossCount > 0 && endBeyond && currentLegPrints >= 2) pushEvt('CONTINUATION');
+  else if (firstBreachAt !== null && reclaimCount === 0 && endBeyond && breachPrints >= 2) pushEvt('CONTINUATION');
+  const finalLegConfirmedReclaim = endInside && lastReclaimAt !== null && (
+    currentLegPrints >= 2 || (reclaimMarginPx >= Math.max(tick || 0, meaningfulBreachPx) && (rows.at(-1).at - lastReclaimAt >= 250 || rows.filter(r => r.at >= lastReclaimAt).length >= 2))
+  );
   let state;
   if (firstBreachAt === null) state = firstTouchAt !== null ? 'TESTED_HELD' : 'NOT_REACHED';
-  else if (breachPrints === 1 && maxExcursionPx <= (tick || 0) * 1.0001 + 1e-12) state = 'SINGLE_TICK_POKE_UNCONFIRMED';
-  else if (reclaimAt !== null && reLostAt !== null && endBeyond) state = 'FAKE_RECLAIM_RELOST';
-  else if (reclaimAt !== null && endInside) {
-    state = (reclaimPrints >= 2 || (reclaimMarginPx >= Math.max(tick || 0, meaningfulBreachPx) && (rows.at(-1).at - reclaimAt >= 250 || rows.filter(r => r.at >= reclaimAt).length >= 2)))
-      ? 'SWEPT_AND_RECLAIMED' : 'TENTATIVE_RECLAIM_UNCONFIRMED';
-  } else if (endBeyond && breachPrints >= 2 && maxExcursionPx >= meaningfulBreachPx) state = 'SUSTAINED_BREAK_BEYOND';
+  else if (breachPrints === 1 && reclaimCount <= 1 && reLossCount === 0 && maxExcursionPx <= (tick || 0) * 1.0001 + 1e-12) state = 'SINGLE_TICK_POKE_UNCONFIRMED';
+  else if (reclaimCount >= 1 && reLossCount >= 1 && endBeyond) state = (currentLegPrints >= 2 || maxExcursionPx >= meaningfulBreachPx) ? 'FAKE_RECLAIM_RELOST' : 'MULTI_CROSS_UNCONFIRMED';
+  else if (reclaimCount >= 1 && reLossCount >= 1 && endInside) state = finalLegConfirmedReclaim ? 'MULTI_SWEEP_RECLAIMED' : 'MULTI_CROSS_UNCONFIRMED';
+  else if (reclaimAt !== null && endInside) state = finalLegConfirmedReclaim ? 'SWEPT_AND_RECLAIMED' : 'TENTATIVE_RECLAIM_UNCONFIRMED';
+  else if (endBeyond && breachPrints >= 2 && maxExcursionPx >= meaningfulBreachPx) state = 'SUSTAINED_BREAK_BEYOND';
   else state = 'BREACH_UNCONFIRMED';
   return {
     available: true, state, sequence, level: lvl, levelSource: levelKind ?? null,
     levelKnownAt: knownAt, levelKnownBeforeEntry: true,
     tickSize: tick, spreadBps: spr, l2DepthUsd: depth, sampleCount: rows.length,
-    firstTouchAt, firstBreachAt, extremePx, extremeAt, reclaimAt, reLostAt, lastTouchAt,
+    firstTouchAt, firstBreachAt, extremePx, extremeAt, reclaimAt, firstReclaimAt: reclaimAt, lastReclaimAt,
+    reLostAt, lastReLostAt, reclaimCount, reLossCount, lastTouchAt,
     lastTradeAt: rows.at(-1).at,
+    finalLegStartAt: currentLegAt,
+    finalLegDurationMs: currentLegAt !== null ? (rows.at(-1).at - currentLegAt) : null,
+    finalLegPrints: currentLegPrints,
+    totalBeyondDurationMs: firstBreachAt !== null ? totalBeyondDurationMs : null,
     breachDurationMs: firstBreachAt !== null ? ((reclaimAt ?? rows.at(-1).at) - firstBreachAt) : null,
-    holdAfterReclaimMs: reclaimAt !== null && reLostAt === null && endInside ? (now - reclaimAt) : null,
+    holdAfterReclaimMs: endInside && lastReclaimAt !== null ? (now - lastReclaimAt) : null,
     currentMid: finite(bookMid), advisoryOnly: true
   };
 }
@@ -366,7 +401,7 @@ function computeStageBarrierGeometry({ stage = 'PLAN', side, refPx, planPx = nul
   const immPx = finite(immediateLevel), immKnown = immPx !== null && immPx > 0;
   const grossImmR = immKnown ? r4(sign * (immPx - rpx) / riskPx) : null;
   const barrierCleared = immKnown
-    ? (closedTest === 'CLOSED_BEYOND' || secondLevelTest?.state === 'SUSTAINED_BREAK_BEYOND' || (grossImmR < -0.02 && secondLevelTest?.state !== 'SWEPT_AND_RECLAIMED'))
+    ? (closedTest === 'CLOSED_BEYOND' || secondLevelTest?.state === 'SUSTAINED_BREAK_BEYOND' || (grossImmR < -0.02 && !['SWEPT_AND_RECLAIMED', 'MULTI_SWEEP_RECLAIMED', 'TENTATIVE_RECLAIM_UNCONFIRMED', 'MULTI_CROSS_UNCONFIRMED'].includes(secondLevelTest?.state)))
     : null;
   const distPx = finite(distantPoolPx), distKnown = distPx !== null && distPx > 0;
   const grossDistR = distKnown ? r4(sign * (distPx - rpx) / riskPx) : (finite(distantPoolFallbackR) !== null ? r4(distantPoolFallbackR) : null);
@@ -437,7 +472,7 @@ function detectPreOrderAmbiguousShift({ cand, firstMM, currentMM, decisionBook, 
   );
   const lvl = finite(cand?.entryContext?.localTest?.level ?? secondLevelTest?.level);
   const barrierReclaimedAgainst = Boolean(
-    ['SWEPT_AND_RECLAIMED', 'TENTATIVE_RECLAIM_UNCONFIRMED'].includes(secondLevelTest?.state)
+    ['SWEPT_AND_RECLAIMED', 'MULTI_SWEEP_RECLAIMED', 'TENTATIVE_RECLAIM_UNCONFIRMED', 'MULTI_CROSS_UNCONFIRMED'].includes(secondLevelTest?.state)
     || (d && lvl > 0 && curMid > 0 && d * (curMid - lvl) < 0 && secondLevelTest?.firstBreachAt != null)
   );
   return {
@@ -448,108 +483,139 @@ function detectPreOrderAmbiguousShift({ cand, firstMM, currentMM, decisionBook, 
     trades3s: finite(currentMM?.trades3s), usd3s: finite(currentMM?.usd3s)
   };
 }
-// R2544.345 ALGO Item 1: keep DECISION, PRE_ORDER, POST_FILL, and MANAGEMENT provenance distinct (no timestamp merging).
-function buildSourceProvenanceManifest({ stage = 'DECISION', at = null, book = null, takerFlow = null, kartalGoz = null, mm = null, deriv = null, committeeSent = null, committeePending = false, committeeStatus = null } = {}) {
-  const now = Number.isFinite(at) ? at : null;
-  const ageOf = ts => (now !== null && Number.isFinite(ts) && now >= ts) ? now - ts : null;
+// R2544.346 ALGO Item 1/3: keep DECISION, PRE_ORDER, POST_FILL, and MANAGEMENT provenance distinct with separate source vs delivery ages.
+function buildSourceProvenanceManifest({ stage = 'DECISION', at = null, book = null, takerFlow = null, kartalGoz = null, mm = null, deriv = null, committeeSent = null, committeePending = false, committeeStatus = null, missingReasons = null } = {}) {
+  const now = numOrNull(at);
+  const ageOf = ts => (now !== null && ts !== null && ts > 0 && now >= ts) ? now - ts : null;
   const tw30 = takerFlow?.windows?.['30s'] || null;
   const kg30 = kartalGoz?.windows?.['30s'] || null;
   const kg120 = kartalGoz?.windows?.['120s'] || null;
   const oi = deriv?.oi || null;
-  const commVoters = finite(committeeSent?.voters) || 0;
+  const commVoters = numOrNull(committeeSent?.voters) ?? 0;
   const commStatus = committeeSent ? (committeeSent.pending ? 'PARTIAL' : 'READY') : (committeeStatus || (committeePending ? 'PENDING' : 'NO_VALID_VOTE'));
+  const bookSrcAt = numOrNull(book?.exchangeAt) ?? numOrNull(book?.freshnessAt) ?? numOrNull(book?.observedAt);
+  const bookRecvAt = numOrNull(book?.receivedAt) ?? numOrNull(book?.observedAt);
+  const bookValid = Boolean(book && numOrNull(book.bid) > 0 && numOrNull(book.ask) >= numOrNull(book.bid));
+  const bookSrcAge = ageOf(bookSrcAt);
+  const bookDelivAge = ageOf(bookRecvAt);
+  const tw30SrcAt = numOrNull(takerFlow?.lastTradeAt) ?? numOrNull(takerFlow?.asOf);
+  const tw30RecvAt = numOrNull(takerFlow?.fetchedAt) ?? numOrNull(takerFlow?.asOf);
+  const tw30Rel = Boolean(takerFlow?.available === true && (numOrNull(tw30?.trades) ?? 0) >= 3 && (numOrNull(tw30?.coverageMs) ?? 0) >= 24000);
+  const kgWinProv = (ms, kw) => {
+    const tAt = numOrNull(kw?.tradeAt) ?? numOrNull(kartalGoz?.flowAsOf);
+    const qAt = numOrNull(kw?.quoteAt) ?? numOrNull(kartalGoz?.bookAsOf);
+    const tAge = ageOf(tAt);
+    return kw ? {
+      windowMs: ms,
+      sourceAt: tAt,
+      quoteSourceAt: qAt,
+      sourceAgeMs: tAge,
+      ageMs: tAge,
+      coverageMs: numOrNull(kw.coverageMs),
+      trades: numOrNull(kw.trades),
+      buyRatio: numOrNull(kw.buyRatio),
+      reliable: kw.valid === true,
+      missingReason: kw.valid === true ? null : (kw.reason || 'WINDOW_INVALID')
+    } : {
+      windowMs: ms, sourceAt: null, quoteSourceAt: null, sourceAgeMs: null, ageMs: null,
+      coverageMs: null, trades: null, buyRatio: null, reliable: false,
+      missingReason: missingReasons?.[ms === 30000 ? 'kartalFlow30s' : 'kartalFlow120s'] || 'KARTAL_NOT_OBSERVED_AT_STAGE'
+    };
+  };
+  const oiSampleAt = numOrNull(oi?.sampleAt) ?? numOrNull(oi?.lastBucketAt) ?? numOrNull(deriv?.bucketTimes?.oiDelta5m);
+  const oiFetchAt = numOrNull(oi?.fetchedAt) ?? numOrNull(deriv?.fetchedAt) ?? numOrNull(deriv?.asOf);
+  const oiDelta = numOrNull(oi?.delta5mPct);
+  const spotAligned = mm?.spot?.state === 'ALIGNED';
   return {
     stage,
     at: now,
     book: book ? {
-      sourceAt: finite(book.exchangeAt) ?? finite(book.observedAt) ?? null,
-      receivedAt: finite(book.receivedAt) ?? null,
-      ageMs: ageOf(finite(book.receivedAt) ?? finite(book.exchangeAt)),
-      bid: finite(book.bid), ask: finite(book.ask),
-      reliable: Boolean(book.bid > 0 && book.ask >= book.bid)
-    } : { sourceAt: null, receivedAt: null, ageMs: null, bid: null, ask: null, reliable: false },
+      sourceAt: bookSrcAt,
+      receivedAt: bookRecvAt,
+      sourceAgeMs: bookSrcAge,
+      deliveryAgeMs: bookDelivAge,
+      sourceToReceiptLagMs: (bookSrcAt !== null && bookRecvAt !== null && bookRecvAt >= bookSrcAt) ? bookRecvAt - bookSrcAt : null,
+      ageMs: bookSrcAge ?? bookDelivAge,
+      bid: numOrNull(book.bid), ask: numOrNull(book.ask),
+      reliable: bookValid,
+      missingReason: bookValid ? null : 'INVALID_OR_MISSING_BBO'
+    } : { sourceAt: null, receivedAt: null, sourceAgeMs: null, deliveryAgeMs: null, sourceToReceiptLagMs: null, ageMs: null, bid: null, ask: null, reliable: false, missingReason: missingReasons?.book || 'BOOK_NOT_OBSERVED' },
     flow3s: mm ? {
       windowMs: 3000,
-      sourceAt: finite(mm.eventAt) ?? finite(mm.at) ?? null,
-      receivedAt: finite(mm.at) ?? null,
-      tradeAgeMs: finite(mm.tradeAgeMs),
-      trades: finite(mm.trades3s),
-      quoteUsd: finite(mm.usd3s),
-      flow: finite(mm.flow3s),
+      sourceAt: numOrNull(mm.eventAt) ?? numOrNull(mm.at),
+      receivedAt: numOrNull(mm.at),
+      tradeAgeMs: numOrNull(mm.tradeAgeMs),
+      trades: numOrNull(mm.trades3s),
+      quoteUsd: numOrNull(mm.usd3s),
+      flow: numOrNull(mm.flow3s),
       reliable: mm.tapeReliable === true,
-      status: mm.state ?? 'UNKNOWN'
-    } : { windowMs: 3000, sourceAt: null, receivedAt: null, tradeAgeMs: null, trades: null, quoteUsd: null, flow: null, reliable: false, status: 'UNAVAILABLE' },
+      status: mm.state ?? 'UNKNOWN',
+      missingReason: mm.tapeReliable === true ? null : (mm.state !== 'OBSERVED' ? (mm.state || 'MM_NOT_OBSERVED') : 'SPARSE_OR_STALE_3S_TAPE')
+    } : { windowMs: 3000, sourceAt: null, receivedAt: null, tradeAgeMs: null, trades: null, quoteUsd: null, flow: null, reliable: false, status: 'UNAVAILABLE', missingReason: missingReasons?.flow3s || 'MM_NOT_OBSERVED' },
     takerFlow30s: takerFlow ? {
       windowMs: 30000,
-      sourceAt: finite(takerFlow.lastTradeAt) ?? finite(takerFlow.asOf) ?? null,
-      receivedAt: finite(takerFlow.fetchedAt) ?? finite(takerFlow.asOf) ?? null,
-      ageMs: ageOf(finite(takerFlow.lastTradeAt) ?? finite(takerFlow.asOf)),
-      coverageMs: finite(tw30?.coverageMs),
-      trades: finite(tw30?.trades),
-      buyRatio: finite(tw30?.buyPct) !== null ? r4(finite(tw30.buyPct) / 100) : finite(tw30?.buyRatio),
-      reliable: Boolean(takerFlow.available === true && (finite(tw30?.trades) ?? 0) >= 3 && (finite(tw30?.coverageMs) ?? 0) >= 24000),
-      source: takerFlow.source ?? null
-    } : { windowMs: 30000, sourceAt: null, receivedAt: null, ageMs: null, coverageMs: null, trades: null, buyRatio: null, reliable: false, source: null },
-    kartalFlow30s: kg30 ? {
-      windowMs: 30000,
-      sourceAt: finite(kartalGoz?.flowAsOf) ?? null,
-      ageMs: finite(kartalGoz?.flowAgeMs) ?? ageOf(finite(kartalGoz?.flowAsOf)),
-      coverageMs: finite(kg30.coverageMs),
-      trades: finite(kg30.trades),
-      buyRatio: finite(kg30.buyRatio),
-      reliable: kg30.valid === true
-    } : { windowMs: 30000, sourceAt: null, ageMs: null, coverageMs: null, trades: null, buyRatio: null, reliable: false },
-    kartalFlow120s: kg120 ? {
-      windowMs: 120000,
-      sourceAt: finite(kartalGoz?.flowAsOf) ?? null,
-      ageMs: finite(kartalGoz?.flowAgeMs) ?? ageOf(finite(kartalGoz?.flowAsOf)),
-      coverageMs: finite(kg120.coverageMs),
-      trades: finite(kg120.trades),
-      buyRatio: finite(kg120.buyRatio),
-      reliable: kg120.valid === true
-    } : { windowMs: 120000, sourceAt: null, ageMs: null, coverageMs: null, trades: null, buyRatio: null, reliable: false },
+      sourceAt: tw30SrcAt,
+      receivedAt: tw30RecvAt,
+      sourceAgeMs: ageOf(tw30SrcAt),
+      deliveryAgeMs: ageOf(tw30RecvAt),
+      ageMs: ageOf(tw30SrcAt),
+      coverageMs: numOrNull(tw30?.coverageMs),
+      trades: numOrNull(tw30?.trades),
+      buyRatio: numOrNull(tw30?.buyPct) !== null ? r4(numOrNull(tw30.buyPct) / 100) : numOrNull(tw30?.buyRatio),
+      reliable: tw30Rel,
+      source: takerFlow.source ?? null,
+      missingReason: tw30Rel ? null : (takerFlow.available === true ? 'SPARSE_OR_PARTIAL_TAKER_WINDOW' : (takerFlow.reason || 'TAKER_FLOW_UNAVAILABLE'))
+    } : { windowMs: 30000, sourceAt: null, receivedAt: null, sourceAgeMs: null, deliveryAgeMs: null, ageMs: null, coverageMs: null, trades: null, buyRatio: null, reliable: false, source: null, missingReason: missingReasons?.takerFlow30s || 'NOT_FETCHED_AT_STAGE' },
+    kartalFlow30s: kgWinProv(30000, kg30),
+    kartalFlow120s: kgWinProv(120000, kg120),
     spot: mm?.spot ? {
-      sourceAt: finite(mm.spot.asOf) ?? null,
-      ageMs: finite(mm.spot.ageMs),
-      skewMs: finite(mm.spot.skewMs),
-      state: mm.spot.state ?? 'UNKNOWN',
+      sourceAt: numOrNull(mm.spot.asOf),
+      ageMs: numOrNull(mm.spot.ageMs),
+      skewMs: numOrNull(mm.spot.skewMs),
+      state: mm.spot.state ?? 'UNAVAILABLE',
       phase: mm.spot.phase ?? null,
-      reliable: mm.spot.state === 'ALIGNED'
-    } : { sourceAt: null, ageMs: null, skewMs: null, state: 'UNAVAILABLE', phase: null, reliable: false },
+      reliable: spotAligned,
+      missingReason: spotAligned ? null : (mm.spot.reason || 'SPOT_NOT_ALIGNED')
+    } : { sourceAt: null, ageMs: null, skewMs: null, state: 'UNAVAILABLE', phase: null, reliable: false, missingReason: missingReasons?.spot || 'MM_NOT_OBSERVED' },
     futuresPerp: mm?.spot ? {
-      sourceAt: finite(mm.bookAt) ?? null,
-      ageMs: finite(mm.spot.perpAgeMs),
-      spanMs: finite(mm.spot.perpSpanMs),
+      sourceAt: numOrNull(mm.bookAt),
+      ageMs: numOrNull(mm.spot.perpAgeMs),
+      spanMs: numOrNull(mm.spot.perpSpanMs),
       source: mm.spot.perpSource ?? mm.bookSource ?? null,
-      reliable: mm.state === 'OBSERVED'
-    } : { sourceAt: finite(mm?.bookAt), ageMs: null, spanMs: null, source: mm?.bookSource ?? null, reliable: mm?.state === 'OBSERVED' },
+      reliable: mm.state === 'OBSERVED',
+      missingReason: mm.state === 'OBSERVED' ? null : (mm.state || 'PERP_NOT_OBSERVED')
+    } : { sourceAt: numOrNull(mm?.bookAt), ageMs: null, spanMs: null, source: mm?.bookSource ?? null, reliable: mm?.state === 'OBSERVED', missingReason: mm?.state === 'OBSERVED' ? null : 'MM_NOT_OBSERVED' },
     openInterest: oi ? {
-      sampleAt: finite(oi.sampleAt) ?? finite(deriv?.bucketTimes?.oiDelta5m) ?? null,
-      fetchedAt: finite(oi.fetchedAt) ?? finite(deriv?.fetchedAt) ?? null,
-      sampleAgeMs: finite(oi.sampleAgeMs) ?? ageOf(finite(oi.sampleAt) ?? finite(deriv?.bucketTimes?.oiDelta5m)),
-      fetchAgeMs: finite(deriv?.fetchAgeMs) ?? ageOf(finite(oi.fetchedAt) ?? finite(deriv?.fetchedAt)),
-      delta5mPct: finite(oi.delta5mPct),
-      reliable: Boolean((finite(oi.sampleAt) ?? finite(deriv?.bucketTimes?.oiDelta5m)) !== null && finite(oi.delta5mPct) !== null)
-    } : { sampleAt: null, fetchedAt: null, sampleAgeMs: null, fetchAgeMs: null, delta5mPct: null, reliable: false },
+      sampleAt: oiSampleAt,
+      fetchedAt: oiFetchAt,
+      sampleAgeMs: now !== null ? ageOf(oiSampleAt) : numOrNull(oi.sampleAgeMs),
+      fetchAgeMs: now !== null ? ageOf(oiFetchAt) : numOrNull(deriv?.fetchAgeMs),
+      delta5mPct: oiDelta,
+      reliable: Boolean(oiSampleAt !== null && oiDelta !== null),
+      missingReason: (oiSampleAt !== null && oiDelta !== null) ? null : (deriv?.reason || 'OI_SAMPLE_OR_DELTA_MISSING')
+    } : { sampleAt: null, fetchedAt: null, sampleAgeMs: null, fetchAgeMs: null, delta5mPct: null, reliable: false, missingReason: missingReasons?.openInterest || 'OI_UNAVAILABLE' },
     l2Depth: {
-      sourceAt: finite(kartalGoz?.bookAsOf) ?? finite(mm?.bookAt) ?? null,
-      ageMs: finite(kartalGoz?.bookAgeMs),
+      sourceAt: numOrNull(kartalGoz?.bookAsOf) ?? numOrNull(mm?.bookAt),
+      ageMs: numOrNull(kartalGoz?.bookAgeMs),
       valid: kartalGoz?.displayedLiquidity?.valid === true || mm?.depthValid === true,
-      reliable: Boolean(kartalGoz?.displayedLiquidity?.valid === true || mm?.depthValid === true)
+      reliable: Boolean(kartalGoz?.displayedLiquidity?.valid === true || mm?.depthValid === true),
+      missingReason: (kartalGoz?.displayedLiquidity?.valid === true || mm?.depthValid === true) ? null : 'L2_DEPTH_STALE_OR_MISSING'
     },
     committee: {
       status: commStatus,
       voters: commVoters,
       majority: committeeSent?.majority ?? null,
-      countsAsSupport: commVoters > 0
+      countsAsSupport: commVoters > 0,
+      missingReason: commVoters > 0 ? null : commStatus
     }
   };
 }
-// R2544.345 ALGO Item 2: separate closed 2x1m FOLLOW/AGAINST from forming 1m and live 3s/30s/120s tape.
+// R2544.346 ALGO Item 2 & Codex #1: valid=true + non-future + fresh timestamps strictly required for reliability.
 function buildManageMultiHorizonFlow({ side, exitContext = null, executionContext = null, kartalGoz = null, mm = null, microContext = null, quoteEvidence = null, now = null } = {}) {
   const isLong = side === 'LONG', isShort = side === 'SHORT';
+  const refNow = numOrNull(now);
   const qLast = quoteEvidence?.last || null;
-  const spreadBps = qLast?.bid > 0 && qLast?.ask >= qLast.bid ? r2(((qLast.ask - qLast.bid) / ((qLast.ask + qLast.bid) / 2)) * 10000) : finite(mm?.spreadBps);
+  const spreadBps = qLast?.bid > 0 && qLast?.ask >= qLast.bid ? r2(((qLast.ask - qLast.bid) / ((qLast.ask + qLast.bid) / 2)) * 10000) : numOrNull(mm?.spreadBps);
   const w30 = kartalGoz?.windows?.['30s'] || null;
   const w120 = kartalGoz?.windows?.['120s'] || null;
   const pa30 = kartalGoz?.passiveAbsorption?.windows?.['30s'] || null;
@@ -558,58 +624,78 @@ function buildManageMultiHorizonFlow({ side, exitContext = null, executionContex
   const closed2x1m = {
     label: exitContext?.flow ?? null,
     source: exitContext?.flowSource ?? (exitContext?.flow ? 'CLOSED_2X1M_BARS' : null),
-    windowStartAt: exitContext?.closedWindowStartAt ?? null,
-    windowEndAt: exitContext?.closedAt ?? null,
-    ageSinceClosedMs: finite(exitContext?.ageSinceClosedMs) ?? (Number.isFinite(now) && Number.isFinite(exitContext?.closedAt) && now >= exitContext.closedAt ? now - exitContext.closedAt : null),
+    windowStartAt: numOrNull(exitContext?.closedWindowStartAt),
+    windowEndAt: numOrNull(exitContext?.closedAt),
+    ageSinceClosedMs: numOrNull(exitContext?.ageSinceClosedMs) ?? (refNow !== null && numOrNull(exitContext?.closedAt) !== null && refNow >= exitContext.closedAt ? refNow - exitContext.closedAt : null),
     burst1m: exitContext?.burst1m ?? null
   };
   const forming1m = f1 ? {
     status: f1.status ?? null,
-    openAt: finite(f1.openTime) ?? finite(f1.openAt) ?? null,
-    observedAt: finite(f1.observedAt) ?? null,
-    open: finite(f1.open), high: finite(f1.high), low: finite(f1.low), close: finite(f1.close),
-    signedMoveBps: (finite(f1.open) > 0 && finite(f1.close) > 0) ? r2((isLong ? 1 : isShort ? -1 : 0) * ((f1.close / f1.open) - 1) * 10000) : null,
+    openAt: numOrNull(f1.openTime) ?? numOrNull(f1.openAt),
+    observedAt: numOrNull(f1.observedAt),
+    open: numOrNull(f1.open), high: numOrNull(f1.high), low: numOrNull(f1.low), close: numOrNull(f1.close),
+    signedMoveBps: (numOrNull(f1.open) > 0 && numOrNull(f1.close) > 0) ? r2((isLong ? 1 : isShort ? -1 : 0) * ((f1.close / f1.open) - 1) * 10000) : null,
     timingOnlyNotClosed: true
   } : null;
   const live3s = {
     windowMs: 3000,
-    endAt: finite(mm?.eventAt) ?? finite(mm?.at) ?? null,
-    tradeAgeMs: finite(mm?.tradeAgeMs),
-    trades: finite(mm?.trades3s),
-    usd: finite(mm?.usd3s),
-    flow: finite(mm?.flow3s),
-    response: finite(mm?.response3s),
-    ofi3s: finite(mm?.ofi3s),
+    endAt: numOrNull(mm?.eventAt) ?? numOrNull(mm?.at),
+    tradeAgeMs: numOrNull(mm?.tradeAgeMs),
+    trades: numOrNull(mm?.trades3s),
+    usd: numOrNull(mm?.usd3s),
+    flow: numOrNull(mm?.flow3s),
+    response: numOrNull(mm?.response3s),
+    ofi3s: numOrNull(mm?.ofi3s),
     spreadBps,
     reliable: mm?.tapeReliable === true
   };
   const l2SupportState = microContext?.state ?? null;
-  const l2DepthUsd = finite(microContext?.l2?.depthUsd ?? microContext?.l2DepthUsd);
+  const l2DepthUsd = numOrNull(microContext?.l2?.depthUsd ?? microContext?.l2DepthUsd);
   const packWin = (ms, w, pa) => {
-    const buyRatio = finite(w?.buyRatio);
-    const execMove = finite(w?.moveBps ?? w?.priceMoveBps ?? pa?.executedPriceMoveBps);
-    const reliable = Boolean(w?.valid === true || ((finite(w?.trades) ?? 0) >= 3 && (finite(w?.coverageMs) ?? 0) >= ms * 0.8));
-    const favorableTapeAdversePrice = Boolean(reliable && buyRatio !== null && execMove !== null && (
+    const buyRatio = numOrNull(w?.buyRatio);
+    const execMove = numOrNull(w?.moveBps ?? w?.priceMoveBps ?? pa?.executedPriceMoveBps);
+    const trades = numOrNull(w?.trades);
+    const coverageMs = numOrNull(w?.coverageMs);
+    const tradeAt = numOrNull(w?.tradeAt) ?? numOrNull(kartalGoz?.flowAsOf);
+    const quoteAt = numOrNull(w?.quoteAt) ?? numOrNull(kartalGoz?.bookAsOf);
+    const hasFutureTs = refNow !== null && ((tradeAt !== null && tradeAt > refNow) || (quoteAt !== null && quoteAt > refNow));
+    const tradeFreshNow = refNow !== null ? (tradeAt !== null && tradeAt > 0 && tradeAt <= refNow && refNow - tradeAt <= 5000) : (tradeAt !== null && tradeAt > 0);
+    const quoteFreshNow = refNow === null || quoteAt === null || (quoteAt > 0 && quoteAt <= refNow && refNow - quoteAt <= 5000);
+    const covOk = trades !== null && trades >= 3 && coverageMs !== null && coverageMs >= ms * 0.8 && coverageMs <= ms;
+    const valid = w?.valid === true;
+    const reliable = Boolean(valid && !hasFutureTs && tradeFreshNow && quoteFreshNow && buyRatio !== null && buyRatio >= 0 && buyRatio <= 1 && execMove !== null && covOk);
+    const invalidReason = reliable ? null
+      : (w?.valid === false ? (w.reason || 'WINDOW_MARKED_INVALID')
+        : (!valid ? 'WINDOW_NOT_VALIDATED'
+          : (hasFutureTs ? 'FUTURE_TIMESTAMP'
+            : (!tradeFreshNow ? 'MISSING_OR_STALE_TRADE_TIME'
+              : (!quoteFreshNow ? 'STALE_QUOTE_TIME' : 'INSUFFICIENT_TRADES_OR_COVERAGE')))));
+    const favorableTapeAdversePrice = Boolean(reliable && (
       (isLong && buyRatio >= 0.53 && execMove <= -3) || (isShort && buyRatio <= 0.47 && execMove >= 3)
     ));
     return {
       windowMs: ms,
-      endAt: finite(kartalGoz?.flowAsOf) ?? null,
-      ageMs: finite(kartalGoz?.flowAgeMs),
-      coverageMs: finite(w?.coverageMs),
-      trades: finite(w?.trades),
+      valid,
+      endAt: tradeAt,
+      quoteAt,
+      ageMs: (refNow !== null && tradeAt !== null && tradeAt <= refNow) ? refNow - tradeAt : null,
+      quoteAgeMs: (refNow !== null && quoteAt !== null && quoteAt <= refNow) ? refNow - quoteAt : null,
+      futureTimestamp: hasFutureTs,
+      coverageMs,
+      trades,
       buyRatio,
-      imbalanceF: finite(pa?.imbalanceF),
+      imbalanceF: numOrNull(pa?.imbalanceF),
       executedMoveBps: execMove,
-      deltaMidBps: finite(pa?.deltaMidBps),
-      responseE: side && pa?.responseE ? finite(pa.responseE[side]) : null,
+      deltaMidBps: numOrNull(pa?.deltaMidBps),
+      responseE: side && pa?.responseE ? numOrNull(pa.responseE[side]) : null,
       state: w?.state ?? null,
       passiveState: pa?.state ?? null,
       l2SupportState,
       l2DepthUsd,
       spreadBps,
       favorableTapeAdversePrice,
-      reliable
+      reliable,
+      invalidReason
     };
   };
   const live30s = packWin(30000, w30, pa30);
@@ -739,23 +825,28 @@ function evaluateRefereeQuotaDecision({ lot, danger, posRow = {}, revTrig = null
   const postHoldConfirmedBreakdown = Boolean(unprotectedZone && ['HOLD_THESIS', 'HOLD_UNCERTAIN'].includes(prevState?.choice) && danger?.curR <= -0.15 && adverseFlow && priceProgressAgainst && (levelLost || lossAccelerated || danger?.curR <= -0.28));
   const prevR = prevState && Number.isFinite(prevState.curR) ? prevState.curR : finite(lot?.lastJevRefereeR);
   const severeDrop = prevR !== null && Number.isFinite(danger?.curR) && danger.curR <= prevR - 0.25;
-  const effCoolMs = (postUncertainAcceleration || postHoldConfirmedBreakdown) ? Math.min(baseCoolMs, 30_000) : ((danger?.execEmerg || severeDrop) ? Math.min(baseCoolMs, 45_000) : baseCoolMs);
-  if (usedCalls >= maxCalls) return { allow: false, skipReason: 'QUOTA_EXHAUSTED', effCoolMs, postUncertainAcceleration, postHoldConfirmedBreakdown, signalsKey };
+  const isConfirmedLossAccel = postUncertainAcceleration || postHoldConfirmedBreakdown;
+  const isEmergencyOrDrop = Boolean(danger?.execEmerg || severeDrop);
+  const effCoolMs = isConfirmedLossAccel ? Math.min(baseCoolMs, 30_000) : (isEmergencyOrDrop ? Math.min(baseCoolMs, 45_000) : baseCoolMs);
+  const cooldownRule = isConfirmedLossAccel ? 'CONFIRMED_LOSING_BREAKDOWN_30S' : (isEmergencyOrDrop ? 'EMERGENCY_OR_SEVERE_DROP_45S' : 'STANDARD_COOLDOWN');
+  const fallbackCoolMs = isEmergencyOrDrop ? Math.min(baseCoolMs, 45_000) : baseCoolMs;
+  const bypassedStandardOrEmergencyCooldown = Boolean(isConfirmedLossAccel && sinceRef < fallbackCoolMs);
+  if (usedCalls >= maxCalls) return { allow: false, skipReason: 'QUOTA_EXHAUSTED', effCoolMs, cooldownRule, bypassedStandardOrEmergencyCooldown, maxCalls, postUncertainAcceleration, postHoldConfirmedBreakdown, signalsKey };
   if (usedCalls === 0 && maxCalls <= 2 && lotAgeMs !== null && lotAgeMs < 45_000 && danger?.curR > -0.12 && (danger?.bestR ?? 0) < 0.25 && !danger?.execEmerg && !levelLost && !posRow?.thesisGuard?.thesisBroken) {
-    return { allow: false, skipReason: 'EARLY_FLAT_NOISE_SLOT_PRESERVED', effCoolMs, postUncertainAcceleration, postHoldConfirmedBreakdown, signalsKey };
+    return { allow: false, skipReason: 'EARLY_FLAT_NOISE_SLOT_PRESERVED', effCoolMs, cooldownRule, bypassedStandardOrEmergencyCooldown, maxCalls, postUncertainAcceleration, postHoldConfirmedBreakdown, signalsKey };
   }
-  if (sinceRef < effCoolMs) return { allow: false, skipReason: 'COOLDOWN_ACTIVE', effCoolMs, postUncertainAcceleration, postHoldConfirmedBreakdown, signalsKey };
+  if (sinceRef < effCoolMs) return { allow: false, skipReason: 'COOLDOWN_ACTIVE', effCoolMs, cooldownRule, bypassedStandardOrEmergencyCooldown, maxCalls, postUncertainAcceleration, postHoldConfirmedBreakdown, signalsKey };
   if (usedCalls >= 1 && !danger?.execEmerg && prevState && signalsKey === prevState.signalsKey && rDelta !== null && Math.abs(rDelta) < 0.08 && !levelLost && !postUncertainAcceleration && !postHoldConfirmedBreakdown) {
-    return { allow: false, skipReason: 'DUPLICATE_UNCHANGED_EVENT', effCoolMs, postUncertainAcceleration, postHoldConfirmedBreakdown, signalsKey };
+    return { allow: false, skipReason: 'DUPLICATE_UNCHANGED_EVENT', effCoolMs, cooldownRule, bypassedStandardOrEmergencyCooldown, maxCalls, postUncertainAcceleration, postHoldConfirmedBreakdown, signalsKey };
   }
   if (maxCalls >= 2 && usedCalls === maxCalls - 1 && !danger?.execEmerg && !severeDrop && !posRow?.thesisGuard?.thesisBroken && !postUncertainAcceleration && !postHoldConfirmedBreakdown) {
     const reserveUncertain = prevState?.choice === 'HOLD_UNCERTAIN' && danger?.curR < 0 && (danger?.bestR ?? 0) < 0.45;
     const reserveUnprotected = unprotectedZone && ['HOLD_THESIS', 'HOLD_UNCERTAIN'].includes(prevState?.choice) && danger?.curR > -0.15 && !levelLost;
     if (reserveUncertain || reserveUnprotected) {
-      return { allow: false, skipReason: 'FINAL_SLOT_RESERVED_FOR_CRITICAL_ACCELERATION', effCoolMs, postUncertainAcceleration, postHoldConfirmedBreakdown, signalsKey };
+      return { allow: false, skipReason: 'FINAL_SLOT_RESERVED_FOR_CRITICAL_ACCELERATION', effCoolMs, cooldownRule, bypassedStandardOrEmergencyCooldown, maxCalls, postUncertainAcceleration, postHoldConfirmedBreakdown, signalsKey };
     }
   }
-  return { allow: true, skipReason: null, effCoolMs, postUncertainAcceleration, postHoldConfirmedBreakdown, signalsKey, levelLost, adverseFlow, lossVelocityRPerMin: lossVelocityRPerMin !== null ? r2(lossVelocityRPerMin) : null };
+  return { allow: true, skipReason: null, effCoolMs, cooldownRule, bypassedStandardOrEmergencyCooldown, maxCalls, postUncertainAcceleration, postHoldConfirmedBreakdown, signalsKey, levelLost, adverseFlow, lossVelocityRPerMin: lossVelocityRPerMin !== null ? r2(lossVelocityRPerMin) : null };
 }
 // Same side convention for LONG resistance and SHORT support. A price across
 // the level is not proof that a completed candle accepted the breakout.
@@ -1293,7 +1384,9 @@ function evaluateHybridRefereeDanger(lot, posRow = {}, revTrig = null) {
   const kg = posRow?.kartalGoz || {};
   const tg = posRow?.thesisGuard || {};
   const pg = posRow?.profitGuard || {};
-  const flowBad = ec.flowContradiction?.active === true;
+  const mhf30 = posRow?.multiHorizonFlow?.live30s;
+  const kg30Adverse = Boolean(mhf30?.reliable === true && mhf30.buyRatio !== null && (side === 'LONG' ? mhf30.buyRatio <= 0.38 : side === 'SHORT' ? mhf30.buyRatio >= 0.62 : false));
+  const flowBad = ec.flowContradiction?.active === true || posRow?.multiHorizonFlow?.divergence?.live30sAdverse === true || kg30Adverse;
   const trapHigh = ec.mmTrapRisk?.level === 'HIGH' || (numOrNull(ec.mmTrapRisk?.score) ?? 0) >= 0.65;
   const structBreak = revTrig?.reason === 'EVENT_STRUCTURE_BREAK' || tg.thesisBroken === true;
   const execEmerg = tg.executionEmergency === true || lot?.stopAlgoId == null;
@@ -4490,6 +4583,8 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
         ...(x.exitStudy?{hold1R:{hypothetical:true,status:x.exitStudy.one.status,deltaUsd:x.exitStudy.one.deltaUsd}}:{}),
         microState: x.microState ?? null, mfeR: x.mfeR ?? null, maeR: x.maeR ?? null,
         stopMoves: x.stopMoves ?? null, partialDone: x.partialDone ?? null,
+        ...(numOrNull(x.jevAppliedStopMoves) !== null ? { jevAppliedStopMoves: x.jevAppliedStopMoves } : {}),
+        ...(numOrNull(x.failedOrNoopStopRequests) !== null ? { failedOrNoopStopRequests: x.failedOrNoopStopRequests } : {}),
         mmTrapRisk: x.mmTrapRisk ?? null, flowContradiction: x.flowContradiction ?? null
       }
     };
@@ -4884,6 +4979,37 @@ function createSpartacus({
   const recheckedApprovals = new Set();
   const markRechecked = k => { recheckedApprovals.add(k); if (recheckedApprovals.size > 256) recheckedApprovals.delete(recheckedApprovals.values().next().value); };
   const finalizedLotIds = new Set();
+  const recentJevEntrySummaries = [];
+  const recentJevManageSummaries = [];
+  const cloneSafe = v => { try { return v == null ? v : JSON.parse(JSON.stringify(v)); } catch { return v; } };
+  const recordJevDigest = (stage, row) => {
+    const arr = stage === 'ENTRY' ? recentJevEntrySummaries : recentJevManageSummaries;
+    arr.push(row);
+    if (arr.length > 24) arr.splice(0, arr.length - 24);
+    if (dir) {
+      try {
+        const f = path.join(dir, 'spartacus-request-digests.jsonl');
+        fs.appendFileSync(f, JSON.stringify({ stage, ...row }) + '\n', 'utf8');
+        if (Math.random() < 0.05) {
+          const lines = fs.readFileSync(f, 'utf8').trim().split('\n');
+          if (lines.length > 240) fs.writeFileSync(f, lines.slice(-200).join('\n') + '\n', 'utf8');
+        }
+      } catch {}
+    }
+  };
+  const recordStopReq = (l, { actor, reason, phase, previousStopPx, requestedRawPx, calculatedStopPx, applied, outcomeReason, exchangeConfirmed, algoId = null }) => {
+    if (!l) return;
+    if (!Array.isArray(l.stopRequestLog)) l.stopRequestLog = [];
+    const at = clock();
+    const last = l.stopRequestLog.at(-1);
+    if (last && last.actor === actor && last.reason === reason && last.calculatedStopPx === calculatedStopPx && last.outcomeReason === outcomeReason && !applied && at - last.at <= 30_000) {
+      last.repeatCount = (last.repeatCount || 1) + 1;
+      last.lastAt = at;
+      return;
+    }
+    l.stopRequestLog.push({ at, lastAt: at, repeatCount: 1, actor, reason: reason || null, phase: phase || null, previousStopPx: numOrNull(previousStopPx), requestedRawPx: numOrNull(requestedRawPx), calculatedStopPx: numOrNull(calculatedStopPx), applied: Boolean(applied), exchangeConfirmed: Boolean(exchangeConfirmed), outcomeReason: outcomeReason || null, algoId: algoId ?? null });
+    if (l.stopRequestLog.length > 16) l.stopRequestLog.splice(0, l.stopRequestLog.length - 16);
+  };
   const skipCategoryOf = r => {
     if (r === 'QUOTA_EXHAUSTED' || r === 'FINAL_SLOT_RESERVED_FOR_CRITICAL_ACCELERATION') return 'QUOTA';
     if (r === 'COOLDOWN_ACTIVE' || r === 'COMMITTEE_COOLDOWN_20S') return 'COOLDOWN';
@@ -5868,15 +5994,41 @@ function createSpartacus({
       entryReasonTr: cand.entryReasonTr || null, entryContext:cand.entryContext??null,
       top6Pick:cand.top6Pick??null,mmDecision:cand.mmDecision??null,mmDispatch:cand.mmDispatch??null,
       mmFill:mmState.brief(observeMM(cand.sym,derivatives)),
-      stageSnapshots: {
-        decision: cand.decisionProvenance ?? null,
-        preOrder: { provenance: cand.preOrderProvenance ?? null, geometry: cand.preOrderGeometry ?? null },
-        fill: { at: clock(), entryPrice: ep, slippageBps, fillType }
-      },
+      stageSnapshots: (() => {
+        const fillAt = clock();
+        const fillSnap = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(cand.sym) : null;
+        const fillKg = kartalGoz({ symbol: cand.sym, now: fillAt, stream: fillSnap, verifiedBook: { symbol: cand.sym, bid: ep, ask: ep, exchangeAt: fillAt, receivedAt: fillAt }, tickSize: f.tickSize });
+        const mmFillObj = mmState.brief(observeMM(cand.sym, derivatives));
+        const postGeo = computeStageBarrierGeometry({
+          stage: 'POST_FILL', side: cand.side, refPx: ep, planPx: cand.px, stopPx,
+          tickSize: f.tickSize, spreadBps: liqOk.spreadBps, feeR: cand.feeR ?? null,
+          immediateLevel: cand.entryContext?.localTest?.level ?? null,
+          closedTest: cand.entryContext?.localTest?.closedTest ?? 'UNKNOWN',
+          secondLevelTest: cand.entryContext?.localTest?.secondLevelTest ?? null,
+          distantPoolPx: cand.nextLiqPx ?? null, distantPoolFallbackR: cand.nextLiqR ?? null
+        });
+        return {
+          decision: cloneSafe(cand.decisionProvenance ?? null),
+          preOrder: { provenance: cloneSafe(cand.preOrderProvenance ?? null), geometry: cloneSafe(cand.preOrderGeometry ?? null) },
+          fill: {
+            at: fillAt, entryPrice: ep, executedQty: executed,
+            entryOrderId: entry?.orderId == null ? null : String(entry.orderId),
+            slippageBps, spreadBps: liqOk.spreadBps, fillType,
+            geometry: cloneSafe(postGeo),
+            provenance: buildSourceProvenanceManifest({
+              stage: 'POST_FILL', at: fillAt,
+              book: { bid: ep, ask: ep, exchangeAt: fillAt, receivedAt: fillAt },
+              kartalGoz: fillKg, mm: mmFillObj, deriv: derivatives,
+              missingReasons: { takerFlow30s: 'NOT_REFETCHED_AT_POST_FILL_USE_KARTAL_WS' }
+            })
+          }
+        };
+      })(),
       p1R: evInfo?.p1R ?? finite(jev?.p1R), evR: evInfo?.evR ?? null, jevConf: evInfo?.confidence ?? finite(jev?.confidence),
       committeeSummary: commSum, microState: micro?.state || null,
       oiDelta5m: derivatives?.oi?.delta5mPct ?? null, fundingPct: derivatives?.funding?.ratePct ?? null,
       ...(pending ? {entryClientOrderId:pending.clientOrderId,jevTraceId:jev?.entryTrace?.requestId??null} : {}),
+      entryJevTraceId: jev?.entryTrace?.requestId ?? cand.entryJevTraceId ?? null,
       stopAlgoId: stop.ok ? stop.algoId : null, tickSize: f.tickSize, lotStep: f.lotStep, minQty: f.minQty,
       hedge: hm, leverage: lev, marginQuote: marginQuote, plannedSlPct:cand.stopPct, slPct: slPctEff, tpPct: finalTargetPx > 0 ? Math.abs(finalTargetPx - ep) / ep : cand.targetPct,
       fillType, openedAt: clock(), bestPx: ep, bestPct: 0, worstPct: 0, curPx: ep, curPct: 0,
@@ -6185,13 +6337,20 @@ function createSpartacus({
 
   // Güvenli stop taşıma: ÖNCE yeni stop, onaylanırsa eski stop iptal; asla genişlemez!
   async function moveStop(l, wantPx, phase, reason) {
-    if (!l || l.status !== 'OPEN' || !(wantPx > 0)) return { ok: false, reason: 'STOP_MOVE_INVALID' };
+    const actor = reason === 'JEV_TIGHTEN' ? 'JEV_MODEL' : 'LOCAL_PROTECTION';
+    const prevStop = numOrNull(l?.stopPx);
+    const reqRaw = numOrNull(wantPx);
+    const finishSkip = (skipReason, calcPx = null, extra = {}) => {
+      recordStopReq(l, { actor, reason, phase, previousStopPx: prevStop, requestedRawPx: reqRaw, calculatedStopPx: calcPx, applied: false, exchangeConfirmed: false, outcomeReason: skipReason });
+      return { ok: false, applied: false, exchangeConfirmed: false, reason: skipReason, previousStopPx: prevStop, requestedRawPx: reqRaw, calculatedStopPx: calcPx, algoId: null, ...extra };
+    };
+    if (!l || l.status !== 'OPEN' || !(wantPx > 0)) return finishSkip('STOP_MOVE_INVALID');
     const L = l.side === 'LONG', tick = finite(l.tickSize) || (await symInfo(l.sym))?.tickSize;
     let px = tick > 0 ? tickPx(wantPx, tick, L ? 'down' : 'up') : r4(wantPx);
-    if (!(px > 0)) return { ok: false, reason: 'STOP_MOVE_TICK_INVALID' };
-    if (L ? px <= l.stopPx : px >= l.stopPx) return { ok: false, reason: 'STOP_NOT_TIGHTER' };
+    if (!(px > 0)) return finishSkip('STOP_MOVE_TICK_INVALID');
+    if (L ? px <= l.stopPx : px >= l.stopPx) return finishSkip('STOP_NOT_TIGHTER', px);
     const refPx = finite(l.curPx) > 0 ? finite(l.curPx) : l.entryPrice;
-    if (L ? px >= refPx * (1 - TRAIL.curRoomPct) : px <= refPx * (1 + TRAIL.curRoomPct)) return { ok: false, reason: 'STOP_TOO_CLOSE_TO_PRICE' };
+    if (L ? px >= refPx * (1 - TRAIL.curRoomPct) : px <= refPx * (1 + TRAIL.curRoomPct)) return finishSkip('STOP_TOO_CLOSE_TO_PRICE', px);
     const nowMs = clock();
     const obsMarkPx = (l.liquidation?.available === true && finite(l.liquidation?.markPrice) > 0
       && finite(l.liquidation?.observedAt) > 0 && nowMs >= l.liquidation.observedAt && nowMs - l.liquidation.observedAt <= 15000)
@@ -6205,13 +6364,13 @@ function createSpartacus({
           ? (L ? l.entryPrice * (1 + beFloor) : l.entryPrice * (1 - beFloor))
           : null;
         if (!(clamped > 0) || (L ? clamped <= l.stopPx : clamped >= l.stopPx) || (minPhasePx !== null && (L ? clamped < minPhasePx : clamped > minPhasePx))) {
-          return { ok: false, reason: 'STOP_WAIT_MARK_SYNC' };
+          return finishSkip('STOP_WAIT_MARK_SYNC', clamped > 0 ? clamped : px);
         }
         px = clamped;
         telemetry.stopMoveMarkClamps++;
       }
     }
-    const creds = credentials(); if (!credentialsReady(creds)) return { ok: false, reason: 'BINANCE_CREDENTIALS_REQUIRED' };
+    const creds = credentials(); if (!credentialsReady(creds)) return finishSkip('BINANCE_CREDENTIALS_REQUIRED', px);
     const nextIdx = (l.stopMoves || 0) + 1, oldAlgo = l.stopAlgoId;
     const ns = await transport.placeRunnerStop({ symbol: l.sym, side: l.side, hedgeMode: l.hedge, quantity: l.qty, triggerPrice: px, clientAlgoId: 'SPS' + l.id + 'm' + nextIdx, credentials: creds });
     if (!ns || !ns.ok) {
@@ -6222,24 +6381,26 @@ function createSpartacus({
           const closed = await closeLot(l, 'KAR_STOPU').catch(() => null);
           if (closed?.ok) {
             telemetry.stopImmediateCloses++;
-            return { ok: true, closedImmediate: true, phase: 'KAR_STOPU' };
+            recordStopReq(l, { actor, reason, phase: 'KAR_STOPU', previousStopPx: prevStop, requestedRawPx: reqRaw, calculatedStopPx: px, applied: true, exchangeConfirmed: true, outcomeReason: 'CLOSED_IMMEDIATE_KAR_STOPU' });
+            return { ok: true, applied: true, exchangeConfirmed: true, closedImmediate: true, phase: 'KAR_STOPU', previousStopPx: prevStop, requestedRawPx: reqRaw, calculatedStopPx: px };
           }
         }
         if (l.stopAlgoId !== null && l.stopAlgoId !== undefined) {
-          return { ok: false, reason: 'STOP_IMMEDIATE_TRIGGER_SKIPPED', exchangeCode: -2021 };
+          return finishSkip('STOP_IMMEDIATE_TRIGGER_SKIPPED', px, { exchangeCode: -2021 });
         }
       }
       lastError = 'spStopMove: ' + String(ns?.reason || 'FAILED').slice(0, 80);
-      return { ok: false, reason: ns?.reason || 'STOP_MOVE_FAILED' };
+      return finishSkip(ns?.reason || 'STOP_MOVE_FAILED', px);
     }
     if (oldAlgo !== null && oldAlgo !== undefined && oldAlgo !== ns.algoId) await transport.cancelAlgoOrder({ algoId: oldAlgo, credentials: creds }).catch(() => null);
     const oldPx = l.stopPx; l.stopPx = px; l.stopAlgoId = ns.algoId; l.stopPhase = phase || l.stopPhase; l.stopMoves = nextIdx; l.lastMoveAt = clock(); telemetry.stopMoves++;
     if (!Array.isArray(l.stopHistory)) l.stopHistory = [];
-    l.stopHistory.push({ at: l.lastMoveAt, from: oldPx, to: px, phase: l.stopPhase, reason: reason || null, bestR: r2((l.bestPct || 0) / (l.slPct || 0.01)) });
+    l.stopHistory.push({ at: l.lastMoveAt, actor, from: oldPx, to: px, phase: l.stopPhase, reason: reason || null, bestR: r2((l.bestPct || 0) / (l.slPct || 0.01)) });
     if (l.stopHistory.length > 8) l.stopHistory = l.stopHistory.slice(-8);
+    recordStopReq(l, { actor, reason, phase: l.stopPhase, previousStopPx: oldPx, requestedRawPx: reqRaw, calculatedStopPx: px, applied: true, exchangeConfirmed: ns.ok === true, outcomeReason: 'MOVED', algoId: ns.algoId ?? null });
     saveOpen();
     journal('SPARTACUS_STOP_TASINDI', l.sym, { id: l.id, mode: l.mode, side: l.side, from: oldPx, to: px, phase: l.stopPhase, reason, bestR: r2((l.bestPct || 0) / l.slPct) });
-    return { ok: true, stopPx: px, phase: l.stopPhase,algoId:ns.algoId,previousAlgoId:oldAlgo,acknowledged:ns.ok===true };
+    return { ok: true, applied: true, exchangeConfirmed: ns.ok === true, stopPx: px, previousStopPx: oldPx, requestedRawPx: reqRaw, calculatedStopPx: px, phase: l.stopPhase, algoId: ns.algoId, previousAlgoId: oldAlgo, acknowledged: ns.ok === true };
   }
 
   // Kısmi kâr alma (kalan lot yeni miktarda stopla korunmaya devam eder)
@@ -6713,6 +6874,12 @@ function createSpartacus({
       ...(postFillDiscardedSignals ? { postFillDiscardedSignals } : {}),
       stageSnapshots: l.stageSnapshots ?? null,
       hybridRefereeSummary: { usedCalls: l.jevRefereeCalls || 0, lastState: l.lastJevRefereeState || null, lastSkip: l.lastHybridSkip || null, skipLog: Array.isArray(l.hybridSkipLog) ? l.hybridSkipLog : [] },
+      stopRequestLog: Array.isArray(l.stopRequestLog) ? l.stopRequestLog.slice(-12) : [],
+      jevModelDecisionCount: cleanManageLog.filter(x => x.isModelDecision !== false).length,
+      jevAppliedStopMoves: (Array.isArray(l.stopHistory) ? l.stopHistory : []).filter(s => s.reason === 'JEV_TIGHTEN').length,
+      failedOrNoopStopRequests: (Array.isArray(l.stopRequestLog) ? l.stopRequestLog : []).filter(s => !s.applied).length,
+      entryJevSummary: (l.entryJevTraceId || l.jevTraceId) ? recentJevEntrySummaries.find(s => s.requestId === (l.entryJevTraceId || l.jevTraceId)) || null : null,
+      manageJevSummaries: recentJevManageSummaries.filter(s => Array.isArray(s.positions) && s.positions.some(p => p.id === l.id)).slice(-6),
       stopHistory: Array.isArray(l.stopHistory) ? l.stopHistory.slice(-5) : [],
       jevManageLog: cleanManageLog,
       mfeR: r2((l.bestPct || 0) / (l.slPct || 0.01)), maeR: r2((l.worstPct || 0) / (l.slPct || 0.01)),
@@ -7155,44 +7322,75 @@ function createSpartacus({
   }
 
   async function applyJevManageAction(id, action, { now = clock(), reason = null, evidenceRef = null, managementTrace = null, decision = null } = {}) {
-    const l = lots.get(id); if (!l || l.status !== 'OPEN') return { ok: false, reason: 'LOT_NOT_OPEN' };
+    const l = lots.get(id); if (!l || l.status !== 'OPEN') return { ok: false, applied: false, reason: 'LOT_NOT_OPEN' };
     const act = String(action || '').toUpperCase();
-    if (!['HOLD', 'TIGHTEN', 'PARTIAL_TP', 'EXIT_NOW'].includes(act)) return { ok: false, reason: 'JEV_ACTION_INVALID' };
-    l.lastJev = { action: act, at: now, reason: reason || null, evidenceRef, decision, requestId:managementTrace?.requestId||null };
-    if (!Array.isArray(l.jevManageLog)) l.jevManageLog = [];
-    l.jevManageLog.push({ at: now, action: act, pnlR: currentPositionPrice(l,now)?r2(l.curPct/l.slPct):null, reason: reason || null, evidenceRef, decision, requestId:managementTrace?.requestId||null });
-    if (l.jevManageLog.length > 8) l.jevManageLog = l.jevManageLog.slice(-8);
-    saveOpen();
-    if (act === 'EXIT_NOW') return closeLot(l, 'JEV_CIK');
-    if (act === 'PARTIAL_TP' && !l.partialDone) return partialTakeProfit(l, 'JEV_PARTIAL');
-    if (act === 'TIGHTEN' || (act === 'PARTIAL_TP' && l.partialDone)) {
-      // R2544.225 FIX: Erken TIGHTEN (+0.25R/+0.32R'de PIEVERSE & USAR boğulması) engeli:
-      // Pozisyon henüz +0.55R kârı (veya +0.65R MFE) görmeden stopu giriş dibine çekip komisyona yem etme!
+    if (!['HOLD', 'TIGHTEN', 'PARTIAL_TP', 'EXIT_NOW'].includes(act)) return { ok: false, applied: false, reason: 'JEV_ACTION_INVALID' };
+    const isLocal = reason === 'HYBRID_REFEREE_CAP_TIGHTEN' || reason === 'PRE_FUNDING_TAX_PROFIT_LOCK' || (!decision && evidenceRef === 'FREE_COMMITTEE');
+    const actor = isLocal ? 'LOCAL_PROTECTION' : 'JEV_MODEL';
+    const isModelDecision = !isLocal;
+    const prevStopPx = numOrNull(l.stopPx);
+    let execRes = { ok: true, applied: false, exchangeConfirmed: false, reason: 'HOLD' };
+    let effectiveAction = act, reqStopPx = null, calcStopPx = null;
+    if (act === 'EXIT_NOW') {
+      execRes = await closeLot(l, 'JEV_CIK');
+      execRes = { ...execRes, applied: execRes?.ok === true, exchangeConfirmed: execRes?.ok === true };
+    } else if (act === 'PARTIAL_TP' && !l.partialDone) {
+      execRes = await partialTakeProfit(l, 'JEV_PARTIAL');
+      execRes = { ...execRes, applied: execRes?.ok === true, exchangeConfirmed: execRes?.ok === true };
+    } else if (act === 'TIGHTEN' || (act === 'PARTIAL_TP' && l.partialDone)) {
       const L = l.side === 'LONG', curPct = l.curPct || 0, slPct = l.slPct || 0.01;
       const curR = curPct / slPct, bestR = (l.bestPct || 0) / slPct;
       if (curR < TRAIL.jevTightMinR && bestR < 0.65) {
-        return { ok: false, reason: 'TIGHTEN_TOO_EARLY' };
-      }
-      if (act === 'TIGHTEN' && reason !== 'TOP3_RUNNER_TRAIL_CARRY' && !l.partialDone) {
+        execRes = { ok: false, applied: false, exchangeConfirmed: false, reason: 'TIGHTEN_TOO_EARLY' };
+        recordStopReq(l, { actor, reason, phase: l.stopPhase, previousStopPx: prevStopPx, requestedRawPx: null, calculatedStopPx: null, applied: false, exchangeConfirmed: false, outcomeReason: 'TIGHTEN_TOO_EARLY' });
+      } else {
         const autoPartR = l.top3Arena ? TOP3_TRAIL.autoPartialAtR : TRAIL.autoPartialAtR;
         const probs = decision?.probabilities && typeof decision.probabilities === 'object' ? decision.probabilities : null;
         const holdProbSum = probs ? (finite(probs.HOLD_THESIS) || 0) + (finite(probs.HOLD_UNCERTAIN) || 0) : null;
         const tightProb = probs ? (finite(probs.TIGHTEN_PROFIT) || 0) : null;
         const decConf = finite(decision?.confidence);
-        if (bestR < autoPartR && ((decConf !== null && decConf < 0.45) || (holdProbSum !== null && tightProb !== null && holdProbSum > tightProb + 0.03))) {
+        if (act === 'TIGHTEN' && reason !== 'TOP3_RUNNER_TRAIL_CARRY' && !l.partialDone && bestR < autoPartR && ((decConf !== null && decConf < 0.45) || (holdProbSum !== null && tightProb !== null && holdProbSum > tightProb + 0.03))) {
           telemetry.weakTightenSkips = (telemetry.weakTightenSkips || 0) + 1;
-          return { ok: true, action: 'HOLD', skippedWeakTighten: true, reason: 'WEAK_JEV_TIGHTEN_HELD_FOR_PARTIAL' };
+          effectiveAction = 'HOLD';
+          execRes = { ok: true, applied: false, exchangeConfirmed: false, action: 'HOLD', skippedWeakTighten: true, reason: 'WEAK_JEV_TIGHTEN_HELD_FOR_PARTIAL' };
+          recordStopReq(l, { actor, reason, phase: l.stopPhase, previousStopPx: prevStopPx, requestedRawPx: null, calculatedStopPx: null, applied: false, exchangeConfirmed: false, outcomeReason: 'WEAK_JEV_TIGHTEN_HELD_FOR_PARTIAL' });
+        } else {
+          const runnerMinGap = (l.partialDone && bestR < (l.top3Arena ? 3.00 : 2.20))
+            ? (l.top3Arena ? Math.max(0.48 * slPct, 0.0090) : Math.max(0.42 * slPct, 0.0050))
+            : 0;
+          const gap = Math.max(TRAIL.jevTightMinPct, TRAIL.jevTightGapR * slPct, runnerMinGap);
+          const beBuf = Math.max(TRAIL.beFeeBuf, slPct * TRAIL.beSlFrac);
+          const lvlPct = curPct > beBuf ? Math.max(beBuf, curPct - gap) : (curPct - gap);
+          reqStopPx = L ? l.entryPrice * (1 + lvlPct) : l.entryPrice * (1 - lvlPct);
+          execRes = await moveStop(l, reqStopPx, lvlPct >= beBuf ? 'IZ_SUREN' : 'JEV_SIKI', isLocal ? (reason || 'LOCAL_TIGHTEN') : 'JEV_TIGHTEN');
+          calcStopPx = numOrNull(execRes?.calculatedStopPx) ?? numOrNull(execRes?.stopPx);
         }
       }
-      const runnerMinGap = (l.partialDone && bestR < (l.top3Arena ? 3.00 : 2.20))
-        ? (l.top3Arena ? Math.max(0.48 * slPct, 0.0090) : Math.max(0.42 * slPct, 0.0050))
-        : 0;
-      const gap = Math.max(TRAIL.jevTightMinPct, TRAIL.jevTightGapR * slPct, runnerMinGap);
-      const beBuf = Math.max(TRAIL.beFeeBuf, slPct * TRAIL.beSlFrac);
-      const lvlPct = curPct > beBuf ? Math.max(beBuf, curPct - gap) : (curPct - gap);
-      return moveStop(l, L ? l.entryPrice * (1 + lvlPct) : l.entryPrice * (1 - lvlPct), lvlPct >= beBuf ? 'IZ_SUREN' : 'JEV_SIKI', 'JEV_TIGHTEN');
     }
-    return { ok: true, action: 'HOLD' };
+    const outcomeReason = execRes?.reason ?? (execRes?.applied ? 'APPLIED' : (act === 'HOLD' ? 'HOLD' : 'NOT_APPLIED'));
+    const logRow = {
+      at: now, actor, isModelDecision, action: act, effectiveAction,
+      applied: Boolean(execRes?.applied), exchangeConfirmed: Boolean(execRes?.exchangeConfirmed),
+      outcomeReason, previousStopPx: prevStopPx, requestedStopPx: numOrNull(reqStopPx),
+      calculatedStopPx: calcStopPx, finalStopPx: numOrNull(l.stopPx),
+      pnlR: currentPositionPrice(l, now) ? r2(l.curPct / l.slPct) : null,
+      reason: reason || null, evidenceRef, decision, requestId: managementTrace?.requestId || null
+    };
+    if (isModelDecision) {
+      l.lastJev = { action: act, at: now, reason: reason || null, evidenceRef, decision, requestId: managementTrace?.requestId || null, applied: logRow.applied, outcomeReason, calculatedStopPx: calcStopPx };
+    } else {
+      l.lastLocalProtection = { action: act, at: now, reason: reason || null, applied: logRow.applied, outcomeReason, calculatedStopPx: calcStopPx };
+    }
+    if (!Array.isArray(l.jevManageLog)) l.jevManageLog = [];
+    l.jevManageLog.push(logRow);
+    if (l.jevManageLog.length > 8) l.jevManageLog = l.jevManageLog.slice(-8);
+    if (managementTrace?.requestId) {
+      const mSum = recentJevManageSummaries.find(s => s.requestId === managementTrace.requestId);
+      const mp = mSum?.positions?.find(p => p.id === l.id);
+      if (mp) mp.executionOutcome = { applied: logRow.applied, reason: outcomeReason, calculatedStopPx: calcStopPx, finalStopPx: logRow.finalStopPx, exchangeConfirmed: logRow.exchangeConfirmed };
+    }
+    saveOpen();
+    return execRes;
   }
 
   // Display reconciliation runs outside the order-management lock. One worker bounds API pressure.
@@ -7558,9 +7756,30 @@ function createSpartacus({
             const current=lots.get(position.id);
             if(!current||!stillOpen(current))continue;
             Object.assign(position,positionPriceFields(current,packedAt));
-            if (!position.chartPulse) continue;
-            position.chartPulse.packedAt = packedAt;
-            position.chartPulse.frames = spartacusFrameContext(framesByLot.get(position.id), packedAt);
+            const frCur = framesByLot.get(position.id);
+            if (position.chartPulse && frCur) {
+              position.chartPulse.packedAt = packedAt;
+              position.chartPulse.frames = spartacusFrameContext(frCur, packedAt);
+            }
+            let barsCur = null;
+            try { barsCur = normCandles(frCur?.['1m']); } catch {}
+            position.exitContext = current.lastExitContext = mmState.exitContext({ row: position, bars: barsCur, now: packedAt });
+            position.multiHorizonFlow = current.lastMultiHorizonFlow = buildManageMultiHorizonFlow({
+              side: position.side, exitContext: position.exitContext, executionContext: position.executionContext,
+              kartalGoz: position.kartalGoz, mm: position.mm, microContext: position.microContext,
+              quoteEvidence: current.quoteEvidence, now: packedAt
+            });
+            const zfPre = computeManagementZoneAndFeasibility({
+              lot: current, quoteEvidence: current.quoteEvidence, multiHorizonFlow: position.multiHorizonFlow,
+              exitContext: position.exitContext, executionContext: position.executionContext,
+              kartalGoz: position.kartalGoz, thesisGuard: position.thesisGuard, profitGuard: position.profitGuard, now: packedAt
+            });
+            position.midZoneManagement = zfPre.midZoneManagement;
+            position.actionFeasibility = zfPre.actionFeasibility;
+            position.sourceProvenance = buildSourceProvenanceManifest({
+              stage: 'MANAGEMENT', at: packedAt, book: current.quoteEvidence?.last,
+              kartalGoz: position.kartalGoz, mm: position.mm, deriv: recentDeriv(position.sym, packedAt)
+            });
           }
           for(let i=openList.length-1;i>=0;i--)if(!stillOpen(due[i]))openList.splice(i,1);
           if(!openList.length)return;
@@ -7625,22 +7844,26 @@ function createSpartacus({
                 if (canCapTighten) {
                   lot.lastHybridCapTightenAt = clock();
                   lot.lastHybridCapTightenBestR = danger.bestR;
-                  telemetry.hybridLocalTightens = (telemetry.hybridLocalTightens || 0) + 1;
-                  await applyJevManage(lot.id, 'TIGHTEN', {
+                  const capRes = await applyJevManage(lot.id, 'TIGHTEN', {
                     now: clock(), reason: 'HYBRID_REFEREE_CAP_TIGHTEN', evidenceRef: 'FREE_COMMITTEE'
                   }).catch(() => null);
+                  if (capRes?.applied) telemetry.hybridLocalTightens = (telemetry.hybridLocalTightens || 0) + 1;
+                  else telemetry.hybridLocalTightenNoops = (telemetry.hybridLocalTightenNoops || 0) + 1;
                 }
                 continue;
               }
+              lot.prevJevRefereeAt = lot.lastJevRefereeAt ?? 0;
+              lot.prevJevRefereeR = lot.lastJevRefereeR ?? null;
               lot.jevRefereeCalls = usedCalls + 1;
               lot.lastJevRefereeAt = clock();
               lot.lastJevRefereeR = danger.curR;
               lot.lastJevRefereePendingSignalsKey = qDec.signalsKey;
               telemetry.hybridRefereeEscalations = (telemetry.hybridRefereeEscalations || 0) + 1;
               posRow.freeCommitteeAlarm = commRes
-                ? { ...commRes, localDangerSignals: danger.signals, postUncertainAcceleration: qDec.postUncertainAcceleration }
-                : { voters: 0, majority: null, fallbackReason: 'FREE_COMMITTEE_UNAVAILABLE_SEVERE_LOCAL_DANGER', localDangerSignals: danger.signals, postUncertainAcceleration: qDec.postUncertainAcceleration };
-              lot.lastHybridManage = { at: clock(), stage: 'JEV_REFEREE', callIndex: lot.jevRefereeCalls, maxCalls, signals: danger.signals, postUncertainAcceleration: qDec.postUncertainAcceleration };
+                ? { ...commRes, localDangerSignals: danger.signals, postUncertainAcceleration: qDec.postUncertainAcceleration, postHoldConfirmedBreakdown: qDec.postHoldConfirmedBreakdown, cooldownRule: qDec.cooldownRule }
+                : { voters: 0, majority: null, fallbackReason: 'FREE_COMMITTEE_UNAVAILABLE_SEVERE_LOCAL_DANGER', localDangerSignals: danger.signals, postUncertainAcceleration: qDec.postUncertainAcceleration, postHoldConfirmedBreakdown: qDec.postHoldConfirmedBreakdown, cooldownRule: qDec.cooldownRule };
+              Object.defineProperty(posRow, '_quotaDecision', { value: qDec, enumerable: false, configurable: true });
+              lot.lastHybridManage = { at: clock(), stage: 'JEV_REFEREE', callIndex: lot.jevRefereeCalls, maxCalls, signals: danger.signals, postUncertainAcceleration: qDec.postUncertainAcceleration, postHoldConfirmedBreakdown: qDec.postHoldConfirmedBreakdown, cooldownRule: qDec.cooldownRule };
               escalated.push(posRow);
             }
             openList = escalated;
@@ -7653,11 +7876,8 @@ function createSpartacus({
           }));
           openList=openList.filter(row=>{const l=lots.get(row.id);return l&&stillOpen(l)});
           if(!openList.length)return;
-          telemetry.jevCalls++;
-          telemetry.jevManageCalls++;
           try {
             const manageBrain = { ...brain.digest(modeNow()).total, exitAlternatives: brain.exitSummary(modeNow()) };
-            for(const l of due)l.lastJevAttemptAt=clock();
             for(const row of openList){
               const l=lots.get(row.id);
               const sendAt=clock(),fr=framesByLot.get(row.id);
@@ -7670,8 +7890,25 @@ function createSpartacus({
               let bars=null;
               try{bars=normCandles(fr?.['1m']);}catch{}
               row.exitContext=l.lastExitContext=mmState.exitContext({row,bars,now:sendAt});
+              const snapNow = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(l.sym) : null;
+              row.kartalGoz = kartalGoz({ symbol: l.sym, now: sendAt, stream: snapNow, verifiedBook: currentPositionPrice(l, sendAt) ? { symbol: l.sym, ...l.quoteEvidence?.last } : null, frames: fr, deriv: recentDeriv(l.sym, sendAt), tickSize: numOrNull(l.tickSize) });
+              const higherFormsSend = row.chartPulse ? [
+                ...(row.chartPulse.m5Patterns || []),
+                ...(row.chartPulse.m15Patterns || []),
+                ...Object.entries(row.chartPulse.higherPulse || {}).flatMap(([tf, v]) => (v?.patterns || []).map(p => ({ tf, ...p })))
+              ] : null;
+              row.executionContext = executionContextEvidence(l, fr, row.microContext, sendAt, {
+                kartalGoz: row.kartalGoz,
+                higherTrends: row.chartPulse ? {
+                  '5m': row.chartPulse.m5Trend, '15m': row.chartPulse.m15Trend,
+                  '30m': row.chartPulse.higherPulse?.['30m']?.trend ?? null,
+                  '1h': row.chartPulse.higherPulse?.['1h']?.trend ?? null,
+                  '4h': row.chartPulse.higherPulse?.['4h']?.trend ?? null
+                } : null,
+                formations: higherFormsSend
+              });
               if(mmObserver){
-                const snap=observeMM(l.sym,recentDeriv(l.sym,clock()));
+                const snap=observeMM(l.sym,recentDeriv(l.sym,sendAt));
                 row.mm=l.mmLastManage=mmState.brief(snap);
                 auditMM('MANAGE_SEND',l.sym,snap,{id:l.id,side:l.side,exitContext:row.exitContext});
               }
@@ -7685,7 +7922,53 @@ function createSpartacus({
                 if(lastH&&sendAt>=lastH.at){lastH.exitContext=row.exitContext;lastH.mmLastManage=row.mm??lastH.mmLastManage;}
               }
             }
+            if (hybridMode) {
+              for (let i = openList.length - 1; i >= 0; i--) {
+                const row = openList[i];
+                const l = lots.get(row.id);
+                const qPre = row._quotaDecision;
+                if (qPre?.bypassedStandardOrEmergencyCooldown && l && stillOpen(l)) {
+                  const reTrig = triggerByLot.get(l.id) || null;
+                  const reDanger = evaluateHybridRefereeDanger(l, row, reTrig);
+                  const reCheck = evaluateRefereeQuotaDecision({
+                    lot: { ...l, jevRefereeCalls: Math.max(0, (l.jevRefereeCalls || 1) - 1), lastJevRefereeAt: l.prevJevRefereeAt ?? 0, lastJevRefereeR: l.prevJevRefereeR ?? null },
+                    danger: reDanger, posRow: row, revTrig: reTrig, maxCalls: qPre.maxCalls, baseCoolMs: cfg.jevManageCooldownSec * 1000, now: clock()
+                  });
+                  if (!reCheck.allow) {
+                    l.jevRefereeCalls = Math.max(0, (l.jevRefereeCalls || 1) - 1);
+                    l.lastJevRefereeAt = l.prevJevRefereeAt ?? 0;
+                    l.lastJevRefereeR = l.prevJevRefereeR ?? null;
+                    delete l.lastJevRefereePendingSignalsKey;
+                    recordHybridSkip('STALE_FLOW_AT_SEND_COOLDOWN_RESTORED', l, reDanger);
+                    openList.splice(i, 1);
+                  }
+                }
+              }
+              if (!openList.length) return;
+            }
+            telemetry.jevCalls++;
+            telemetry.jevManageCalls++;
+            for(const l of due)l.lastJevAttemptAt=clock();
             const res = await jevManage({ openPositions: openList, brain: manageBrain });
+            const mgReqId = res?.managementTrace?.requestId ?? res?.posActions?.[0]?.managementTrace?.requestId ?? null;
+            if (mgReqId) {
+              recordJevDigest('MANAGE', {
+                requestId: mgReqId, at: clock(),
+                preSerializeBytes: res?.preSerializeBytes ?? null,
+                wireBytes: res?.requestBytes ?? null,
+                positions: openList.map(r => {
+                  const a = res?.posActions?.find(x => x.id === r.id);
+                  return {
+                    id: r.id, sym: r.sym, side: r.side, pnlR: r.pnlR ?? null, mfeR: r.mfeR ?? null,
+                    multiHorizonDivergence: r.multiHorizonFlow?.divergence?.summary ?? null,
+                    midZone: r.midZoneManagement?.zone ?? null,
+                    actionFeasibility: r.actionFeasibility ? { TIGHTEN: r.actionFeasibility.TIGHTEN?.executable ?? null, PARTIAL_TP: r.actionFeasibility.PARTIAL_TP?.executable ?? null } : null,
+                    sourceProvenance: cloneSafe(r.sourceProvenance ?? null),
+                    choice: a?.decision?.choice ?? null, requestedAction: a?.action ?? null, executionOutcome: null
+                  };
+                })
+              });
+            }
             for(const row of openList){
               const a=res?.posActions?.find(x=>x.id===row.id);
               auditMM('MANAGE_ANSWER',row.sym,null,{id:row.id,observedAt:row.mm?.at,action:a?.action??null,choice:a?.decision?.choice??null,ok:res?.ok===true});
@@ -8325,8 +8608,13 @@ function createSpartacus({
       secondLevelTest: preSecondLevel,
       distantPoolFallbackR: cand.nextLiqR ?? null
     });
+    const preAt = clock();
+    const preSnapNow = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(sym) : null;
+    const preKg = kartalGoz({ symbol: sym, now: preAt, stream: preSnapNow, verifiedBook: { symbol: sym, ...bNow }, tickSize: cand.tickSize ?? null });
     cand.preOrderProvenance = buildSourceProvenanceManifest({
-      stage: 'PRE_ORDER', at: clock(), book: bNow, mm: mmObserver ? mmState.brief(observeMM(sym, deriv)) : null, deriv
+      stage: 'PRE_ORDER', at: preAt, book: bNow, kartalGoz: preKg,
+      mm: mmObserver ? mmState.brief(observeMM(sym, deriv)) : null, deriv,
+      missingReasons: { takerFlow30s: 'NOT_REFETCHED_AT_PRE_ORDER_USE_KARTAL_WS' }
     });
     let driftBps = null;
     if (bookFresh && cand.px > 0) {
@@ -9086,13 +9374,24 @@ function createSpartacus({
       roiAvciLib.tetikMuhurle(roiAvciState.get(sym), 'JEV_' + (jev.decision || 'KARAR'), clock());
     }
     lastJevVerdict = { at:clock(), sym, decision:jev?.ok?jev.decision:'UNAVAILABLE',
-      side:jev?.side??null, reason:jev?.reason??null, requestBytes:jev?.requestBytes??null,
+      side:jev?.side??null, reason:jev?.reason??null, preSerializeBytes:jev?.preSerializeBytes??null, requestBytes:jev?.requestBytes??null,
       snapshotId:evidence.snapshotId, traceId:jev?.entryTrace?.requestId??null, preflightBlocked,
       offeredSides:plans.map(p=>p.side), unavailableSides,
       sources:{spot:spotState?.state==='ALIGNED'?'ALIGNED':spotState?.reason||'UNAVAILABLE',spotAgeMs:spotState?.ageMs??null,spotSkewMs:spotState?.skewMs??null,spotFeed:spotState?.feed??spotState?.source??null,firstVoteAtSendMs:telemetry.lastReviewTimingMs?.firstVoteMs??null,
         fullChart:!!coreMarketPacket,research:evidence.verifiedResearch.length,github:evidence.githubReferences.length,
         goxel:!!gx,committee:!!committeeSent,committeeStatus,derivatives:deriv?.available===true,takerFlow:takerFlow.available,
         takerFlowSource:takerFlow.source} };
+    if (jev?.entryTrace?.requestId) {
+      recordJevDigest('ENTRY', {
+        requestId: jev.entryTrace.requestId, at: clock(), sym,
+        preSerializeBytes: jev?.preSerializeBytes ?? null, wireBytes: jev?.requestBytes ?? null,
+        offeredSides: plans.map(p => p.side), decision: jev?.ok ? jev.decision : 'UNAVAILABLE', side: jev?.side ?? null,
+        p1R: jev?.p1R ?? null, confidence: jev?.confidence ?? null,
+        sourceProvenance: cloneSafe(evidence.sourceProvenance ?? null),
+        immediateBarrier: Object.fromEntries(plans.map(p => [p.side, evidence.reviewSeven?.[p.side]?.immediateBarrier ?? null])),
+        secondLevelState: Object.fromEntries((builtExecutionContexts || []).map(x => [x.side, x.localTest?.secondLevelTest?.state ?? null]))
+      });
+    }
     if (jev?.ok) telemetry.jevOk++;
     if (jev?.ok && jev.decision === 'WAIT') {
       uRow.skipReason = 'JEV_BEKLE';
@@ -9548,7 +9847,8 @@ function createSpartacus({
     };
     cand.appliedGate = appliedGate;
     cand.decisionBook = { bid: liveBook.bid, ask: liveBook.ask };
-    cand.decisionProvenance = evidence.sourceProvenance ?? null;
+    cand.decisionProvenance = cloneSafe(evidence.sourceProvenance ?? null);
+    cand.entryJevTraceId = jev?.entryTrace?.requestId ?? null;
     cand.tickSize = tickSizePre ?? null;
     if (recentTradesForTest) Object.defineProperty(cand, '_recentTrades30s', { value: recentTradesForTest, enumerable: false });
     if (lastJevVerdict && lastJevVerdict.sym === sym) {
@@ -10631,7 +10931,8 @@ function createSpartacus({
       komutanHiz: { kurulBeklemeMs: KURUL_BEKLEME_MS, postaMs: KOMUTAN_POSTA_MS, postaSayisi:commanderMailbox.size, postaBekleyen: commanderMailbox.size ? { sym: commanderMailbox.peek().args.sym, at: commanderMailbox.peek().at } : null }, // R2544.308 H
       geriCekilme: geriCekilmeStatus(), // R2544.273
       license: licenseGuard && typeof licenseGuard.status === 'function' ? licenseGuard.status() : null,
-      lastError: lastError || telemetry.lastAuditError || null
+      lastError: lastError || telemetry.lastAuditError || null,
+      recentJevSummaries: { entries: recentJevEntrySummaries.slice(-10), management: recentJevManageSummaries.slice(-10) }
     };
   }
 
