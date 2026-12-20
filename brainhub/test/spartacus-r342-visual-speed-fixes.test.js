@@ -59,7 +59,7 @@ test('R342 T1: encodeVisualChart 7 dilimde doğru yapı, curve(24), POC/VAH/VAL 
     { side: 'SHORT', px: upWave.at(-1), stopPx: upWave.at(-1) + 5, targetPx: upWave.at(-1) - 8 }
   ];
   const vc = evLib.encodeVisualChart(frames, NOW, upWave.at(-1), plans);
-  assert.equal(vc.version, 'R342_VISUAL_CHART_V1');
+  assert.match(vc.version, /^R34[23]_VISUAL_CHART_V[12]$/);
   assert.equal(vc.authority, 'JEV_ONLY');
   assert.equal(vc.advisoryOnly, true);
   assert.deepEqual(vc.lookbacks, { '1m': 120, '3m': 150, '5m': 120, '15m': 120, '30m': 96, '1h': 96, '4h': 84 });
@@ -100,7 +100,7 @@ test('R342 T2: visualChart gerçek arşiv paketine eklendiğinde 192 KB altında
     '4h': mkBars('4h', upWave.slice(-84))
   }, NOW, upWave.at(-1), [{ side: 'LONG', px: 115, stopPx: 112, targetPx: 121 }]);
   const rawBytes = Buffer.byteLength(JSON.stringify(vc), 'utf8');
-  assert.ok(rawBytes <= 9000, 'visualChart ham boyutu <= 9 KB: ' + rawBytes);
+  assert.ok(rawBytes <= 11000, 'visualChart ham boyutu <= 11 KB (R343 narrative+schema): ' + rawBytes);
   const nextState = structuredClone(expanded);
   nextState.record.evidence.visualChart = vc;
   const encoded = jcc.encodeDecisionState(nextState);
@@ -112,7 +112,7 @@ test('R342 T2: visualChart gerçek arşiv paketine eklendiğinde 192 KB altında
 
 test('R342 T3: server.js readSpartacusFrames fresh=true iken spHtfCache atlar ve derin mum limitleri kullanır', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  assert.match(src, /SPARTACUS_KLINE_LIMITS=Object\.freeze\(\{'1m':120,'3m':150,'5m':120,'15m':120,'30m':96,'1h':96,'4h':84\}\)/);
+  assert.match(src, /SPARTACUS_KLINE_LIMITS=Object\.freeze\(\{'1m':121,'3m':151,'5m':121,'15m':121,'30m':97,'1h':97,'4h':85\}\)/);
   assert.match(src, /if\(!fresh&&htf&&now-htf\.at<180000&&current\(htf,tf\)\)/);
   assert.match(src, /limit=\$\{lim\}/);
 });

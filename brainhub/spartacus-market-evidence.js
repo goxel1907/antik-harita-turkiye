@@ -115,12 +115,19 @@ function selectCoinResearch({references=[],localEntries=[],githubRepos=[],chart=
   return {verifiedResearch:rankedRefs,localResearch,githubReferences};
 }
 
-// R2544.342: 7-timeframe visual chart encoder for JEV (text-only model).
-// Encodes closed-candle geometry into a compact ~5.5 KB raw structure so JEV can
-// "see" TradingView silhouettes, ZigZag structure, regression curvature, volume
-// profile (POC/VAH/VAL), wick rejections and recent candle anatomy. Advisory only.
+// R2544.343: 7-timeframe visual chart encoder v2 for JEV (text-only model).
+// Encodes closed-candle geometry, explicit tuple schema, deterministic per-TF
+// and cross-TF trader narratives, base-breakout vs exhaustion separation, and
+// ownerTF-aware stop/POC geometry so JEV sees TradingView charts clearly. Advisory only.
 const VISUAL_LOOKBACKS=Object.freeze({'1m':120,'3m':150,'5m':120,'15m':120,'30m':96,'1h':96,'4h':84});
 const VISUAL_TF_MS=Object.freeze({'1m':60000,'3m':180000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'4h':14400000});
+const VISUAL_SCHEMA=Object.freeze({
+  curve:'24 closed-bar samples left->right, base36 0=window low, Z=window high',
+  qPos:'[Q1,Q2,Q3,Q4] ending close height % inside window (0..100)',
+  swings:'[[type(H|L), barsAgo, price, heightPct]] (causal ZigZag, last 6)',
+  last5:'[[dir(+|-|0), bodyPct, upperWickPct, lowerWickPct, relVolVs20]] (oldest->newest)',
+  volumeProfile:'12-bin POC/70% value area; zone=BELOW_VAL|IN_VALUE|ABOVE_VAH; upVolShare15=last15 bull vol share'
+});
 const B36='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const vr=(v,d=4)=>(v!==null&&v!==undefined&&Number.isFinite(Number(v)))?Number(Number(v).toFixed(d)):null;
 const vpx=v=>{const n=Number(v);if(!Number.isFinite(n)||n<=0)return null;return n>=100?vr(n,2):n>=1?vr(n,4):n>=0.01?vr(n,6):vr(n,8);};
@@ -276,6 +283,10 @@ function encodeFrameVisual(tf,raw,now,livePx){
   const hasEqL=loPiv.some((a,i)=>loPiv.slice(i+1).some(b=>Math.abs(a.px-b.px)<=eqTol));
   const untouchedEqHighAtr=hasEqH&&atr>0?vr((Math.min(...hiPiv.map(p=>p.px))-last.c)/atr,2):null;
   const untouchedEqLowAtr=hasEqL&&atr>0?vr((last.c-Math.max(...loPiv.map(p=>p.px)))/atr,2):null;
+  // Last 12 closed-bar structural extreme for ownerTF stop verification
+  const tail12=bars.slice(-12);
+  const local12Low=vpx(Math.min(...tail12.map(b=>b.l)));
+  const local12High=vpx(Math.max(...tail12.map(b=>b.h)));
   // Last 5 closed candle anatomy: [dir, bodyPct, uWickPct, lWickPct, relVol]
   const avgVol20=bars.slice(-20).reduce((s,b)=>s+(b.qv>0?b.qv:b.v),0)/Math.min(20,n);
   const last5=bars.slice(-5).map(b=>{
@@ -287,15 +298,22 @@ function encodeFrameVisual(tf,raw,now,livePx){
     const rv=avgVol20>0?vr((b.qv>0?b.qv:b.v)/avgVol20,2):null;
     return [dir,body,uw,lw,rv];
   });
+  const lb=last5.at(-1),r2v=reg?vr(reg.r2,2):null,upVSh=allV15>0?vr(upV15/allV15,2):null;
+  const curvTxt=curvature===null?'':curvature>=0.25?' accel':curvature<=-0.25?' roll/dome':' flat';
+  const legTxt=activeLeg?`leg:${activeLeg.dir} ${activeLeg.bars}b ${activeLeg.atrMult??0}ATR${activeLeg.retraceRatio!==null?` ret:${activeLeg.retraceRatio}`:''}`:'leg:none';
+  const barTxt=lb?`last:${lb[0]} body:${lb[1]}% uw:${lb[2]}% lw:${lb[3]}% v:${lb[4]??'?'}x`:'';
+  const eqTxt=`${untouchedEqHighAtr!==null?` eqH:+${untouchedEqHighAtr}ATR`:''}${untouchedEqLowAtr!==null?` eqL:-${untouchedEqLowAtr}ATR`:''}`;
+  const narrative=`${n}b ${structure} pos:${posPct}%${livePosPct!==null?`(live:${livePosPct}%)`:''} rng:${vr(span/low*100,2)}% ${legTxt} ch:slp${slopeAtrPer10??'?'} r2:${r2v??'?'} z:${zScore??'?'}${curvTxt} vp:${zone} poc:${pocPx} upV15:${upVSh!==null?Math.round(upVSh*100)+'%':'?'} wicks:T${topSupplyReject}/B${bottomDemandAbsorb}${eqTxt} ${barTxt}`;
   return {
     available:true,bars:n,lookbackMin:Math.round(n*(VISUAL_TF_MS[tf]||60000)/60000),
-    low:vpx(low),high:vpx(high),rangePct:vr(span/low*100,2),posPct,livePosPct,
+    low:vpx(low),high:vpx(high),local12Low,local12High,rangePct:vr(span/low*100,2),posPct,livePosPct,
     drawdownFromHighAtr:ddAtr,rallyFromLowAtr:rlAtr,
     curve,qPos,structure,swings,activeLeg,
-    channel:{slopeAtrPer10,r2:reg?vr(reg.r2,2):null,zScore,curvature},
-    volumeProfile:{pocPx,valPx,vahPx,zone,pocDistAtr:atr>0?vr((last.c-pocPx)/atr,2):null,upVolShare15:allV15>0?vr(upV15/allV15,2):null},
+    channel:{slopeAtrPer10,r2:r2v,zScore,curvature},
+    volumeProfile:{pocPx,valPx,vahPx,zone,pocDistAtr:atr>0?vr((last.c-pocPx)/atr,2):null,upVolShare15:upVSh},
     wicks:{topSupplyReject,bottomDemandAbsorb,untouchedEqHighAtr,untouchedEqLowAtr},
-    last5
+    last5,
+    narrative
   };
 }
 function encodeVisualChart(frames,now=Date.now(),livePx=null,plans=[]){
@@ -306,35 +324,70 @@ function encodeVisualChart(frames,now=Date.now(),livePx=null,plans=[]){
   const bullS=new Set(['HH_HL','HIGHER_LOW_BASE','DOUBLE_BOTTOM']);
   const bearS=new Set(['LH_LL','LOWER_HIGH_DOME','DOUBLE_TOP']);
   const sideSummary=side=>{
-    const long=side==='LONG',aligned=[],opposing=[],overext=[],rejectAgainst=[],valueAlign=[];
+    const long=side==='LONG',aligned=[],opposing=[],overext=[],breakoutExp=[],rejectAgainst=[],valueAlign=[];
     for(const [tf,v] of Object.entries(tfs)){
       if(!v.available)continue;
       if((long&&bullS.has(v.structure))||(!long&&bearS.has(v.structure)))aligned.push(tf);
       else if((long&&bearS.has(v.structure))||(!long&&bullS.has(v.structure)))opposing.push(tf);
-      if((long&&((v.channel.zScore??0)>=1.85||v.posPct>=92))||(!long&&((v.channel.zScore??0)<=-1.85||v.posPct<=8)))overext.push(tf);
+      const r2=v.channel.r2??0,z=v.channel.zScore??0,curv=v.channel.curvature??0;
+      const rally=v.rallyFromLowAtr??0,dd=v.drawdownFromHighAtr??0;
+      const isOverext=long
+        ? ((r2>=0.38&&z>=2.05&&rally>=3.2)||(v.posPct>=95&&rally>=3.5&&curv<=0))
+        : ((r2>=0.38&&z<=-2.05&&dd>=3.2)||(v.posPct<=5&&dd>=3.5&&curv>=0));
+      if(isOverext)overext.push(tf);
       const lastBar=v.last5.at(-1);
+      const rv=lastBar?.[4]??0,upV=v.volumeProfile.upVolShare15;
+      const isBreakoutExp=!isOverext&&r2<0.38&&(long
+        ? (v.posPct>=75&&(rv>=1.2||(upV??0)>=0.60))
+        : (v.posPct<=25&&(rv>=1.2||(upV??1)<=0.40)));
+      if(isBreakoutExp)breakoutExp.push(tf);
       if(lastBar&&((long&&lastBar[2]>=55&&v.posPct>=75)||(!long&&lastBar[3]>=55&&v.posPct<=25)))rejectAgainst.push(tf);
       if((long&&v.volumeProfile.zone==='ABOVE_VAH')||(!long&&v.volumeProfile.zone==='BELOW_VAL'))valueAlign.push(tf);
     }
     const plan=(Array.isArray(plans)?plans:[]).find(p=>p?.side===side);
-    const ref15=tfs['15m']?.available?tfs['15m']:tfs['5m']?.available?tfs['5m']:null;
+    const rawTf=plan?.ownerTF||(/1M_|ROI_|ATESLEME/i.test(String(plan?.stopBasis||''))?'1m':/5M_/i.test(String(plan?.stopBasis||''))?'5m':'15m');
+    const refTf=tfs[rawTf]?.available?rawTf:(tfs['15m']?.available?'15m':tfs['5m']?.available?'5m':null);
+    const refF=refTf?tfs[refTf]:null;
     let planGeometry=null;
-    if(plan&&ref15){
-      const sameSwings=ref15.swings.filter(s=>s[0]===(long?'L':'H')).map(s=>s[2]).filter(Number.isFinite);
+    if(plan&&refF){
+      const sameSwings=refF.swings.filter(s=>s[0]===(long?'L':'H')).map(s=>s[2]).filter(Number.isFinite);
       const lastSw=sameSwings.length?sameSwings.at(-1):null;
-      const stop=Number(plan.stopPx),tgt=Number(plan.targetPx);
+      const localExt=long?refF.local12Low:refF.local12High;
+      const entry=Number(plan.px),stop=Number(plan.stopPx),tgt=Number(plan.targetPx);
+      const hasSw=Number.isFinite(lastSw),hasLoc=Number.isFinite(localExt);
+      const stopBehindZigZag=hasSw&&Number.isFinite(stop)?(long?stop<=lastSw:stop>=lastSw):null;
+      const stopBehindLocal12=hasLoc&&Number.isFinite(stop)?(long?stop<=localExt:stop>=localExt):null;
+      const stopBehindSwing=(hasSw||hasLoc)&&Number.isFinite(stop)
+        ? (long?stop<=Math.max(hasSw?lastSw:-Infinity,hasLoc?localExt:-Infinity):stop>=Math.min(hasSw?lastSw:Infinity,hasLoc?localExt:Infinity))
+        : null;
+      const riskPx=Number.isFinite(entry)&&Number.isFinite(stop)?Math.abs(entry-stop):0;
+      const pocPx=refF.volumeProfile.pocPx;
+      const pocDistR=riskPx>0&&Number.isFinite(pocPx)?vr((long?pocPx-entry:entry-pocPx)/riskPx,2):null;
+      const tp1R=Number.isFinite(entry)&&riskPx>0?(long?entry+riskPx:entry-riskPx):tgt;
+      const pocBetweenEntryAndTarget=Number.isFinite(pocPx)&&Number.isFinite(entry)&&Number.isFinite(tp1R)
+        ? (long?(pocPx>entry&&pocPx<tp1R):(pocPx<entry&&pocPx>tp1R))
+        : null;
       planGeometry={
-        refTf:tfs['15m']?.available?'15m':'5m',
-        stopBehindSwing:lastSw&&Number.isFinite(stop)?(long?stop<=lastSw:stop>=lastSw):null,
-        targetBeforeOppositePoc:Number.isFinite(tgt)&&Number.isFinite(ref15.volumeProfile.pocPx)
-          ?(long?(tgt<=ref15.volumeProfile.pocPx||plan.px>=ref15.volumeProfile.pocPx):(tgt>=ref15.volumeProfile.pocPx||plan.px<=ref15.volumeProfile.pocPx)):null
+        refTf,
+        stopBehindSwing,
+        stopBehindZigZag,
+        stopBehindLocal12,
+        lastSwingPx:hasSw?lastSw:null,
+        local12ExtremePx:hasLoc?localExt:null,
+        pocDistR,
+        pocBetweenEntryAndTarget,
+        targetBeforeOppositePoc:Number.isFinite(tgt)&&Number.isFinite(pocPx)
+          ?(long?(tgt<=pocPx||entry>=pocPx):(tgt>=pocPx||entry<=pocPx)):null
       };
     }
-    return {alignedStructures:aligned,opposingStructures:opposing,overextendedTfs:overext,rejectionAgainstTfs:rejectAgainst,valueZoneAlignment:valueAlign,planGeometry};
+    const narrative=`aligned:[${aligned.join(',')}] opposing:[${opposing.join(',')}] expansion:[${breakoutExp.join(',')}] overext:[${overext.join(',')}] wickReject:[${rejectAgainst.join(',')}] valAlign:[${valueAlign.join(',')}]${planGeometry?` stop(${planGeometry.refTf}):${planGeometry.stopBehindSwing===true?'BEHIND_STRUCTURE':planGeometry.stopBehindSwing===false?'INSIDE_STRUCTURE':'?'}`:''}${planGeometry?.pocDistR!==null&&planGeometry?.pocDistR!==undefined?` poc:${planGeometry.pocDistR}R`:''}`;
+    return {alignedStructures:aligned,opposingStructures:opposing,breakoutExpansionTfs:breakoutExp,overextendedTfs:overext,rejectionAgainstTfs:rejectAgainst,valueZoneAlignment:valueAlign,planGeometry,narrative};
   };
   return {
-    version:'R342_VISUAL_CHART_V1',authority:'JEV_ONLY',advisoryOnly:true,
-    lookbacks:VISUAL_LOOKBACKS,curveLegend:'24 samples left->right, 0=window low, Z=window high (base36)',
+    version:'R343_VISUAL_CHART_V2',authority:'JEV_ONLY',advisoryOnly:true,
+    lookbacks:VISUAL_LOOKBACKS,
+    schema:VISUAL_SCHEMA,
+    curveLegend:'24 samples left->right, 0=window low, Z=window high (base36)',
     frames:tfs,
     summary:{LONG:sideSummary('LONG'),SHORT:sideSummary('SHORT')}
   };

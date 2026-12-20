@@ -24,7 +24,7 @@ const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL aj
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.342-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.343-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -400,13 +400,34 @@ function reviewSeven(context,evidence,now,raw={}){
     frames[tf]={status,at,close,precise,trend:f.trend??null};
   }
   const out={frames,conflicts:[...conflicts],authority:'JEV_ONLY'};
+  const lm=context?.levelMap;
+  const book=evidence?.binance?.book;
+  const refPx=finite(lm?.price)??(finite(book?.bid)>0&&finite(book?.ask)>0?(finite(book.bid)+finite(book.ask))/2:null);
+  const wallRe={
+    LONG:/(?:^|\+)(?:5m|15m|30m|1h|4h|1d):(?:OB_BEAR|FVG_BEAR|BREAKER_RES)(?:x[0-9.]+|_INTERNAL)?\b|(?:^|\+)(?:15m|30m|1h|4h|1d):RANGE_H\b/i,
+    SHORT:/(?:^|\+)(?:5m|15m|30m|1h|4h|1d):(?:OB_BULL|FVG_BULL|BREAKER_SUP)(?:x[0-9.]+|_INTERNAL)?\b|(?:^|\+)(?:15m|30m|1h|4h|1d):RANGE_L\b/i
+  };
+  const magnetRe={LONG:/(?:EQH|LIQ_SHORTS)/i,SHORT:/(?:EQL|LIQ_LONGS)/i};
   for(const side of ['LONG','SHORT']){
     const local=evidence.executionContexts?.find(x=>x.side===side)?.localTest;
     const thesis=evidence.kartalGoz?.theses?.[side];
+    const sideLevels=Array.isArray(side==='LONG'?lm?.above:lm?.below)?(side==='LONG'?lm.above:lm.below).filter(l=>Number.isFinite(l?.p)&&l.p>0):[];
+    const nearestKind=sideLevels[0]?.k??evidence?.chartNow?.[side==='LONG'?'above':'below']?.kind??null;
+    const nearBps=finite(evidence?.chartNow?.[side==='LONG'?'above':'below']?.bps);
+    const stopPct=finite(evidence?.sideComparison?.[side]?.stopPct)
+      ??(finite(local?.roomR)&&Math.abs(local.roomR)>1e-6&&nearBps!==null?Math.abs(nearBps)/10000/Math.abs(local.roomR):null);
+    const distR=lvl=>(refPx>0&&stopPct>0&&lvl&&Number.isFinite(lvl.p))?r4(Math.abs(lvl.p-refPx)/(refPx*stopPct)):null;
+    const oppWall=sideLevels.find(l=>wallRe[side].test(String(l.k||'')))||null;
+    const magLvl=sideLevels.find(l=>magnetRe[side].test(String(l.k||'')))||null;
     out[side]={opposingTF:Object.keys(frames).filter(tf=>frames[tf].trend===(side==='LONG'?'DOWN':'UP')),
       against:thesis?.oppose??null,support:thesis?.support??null,
       rejection:local?.closedTest!=null&&local.closedTest!=='UNKNOWN'?local.closedTest==='REJECTED':null,
-      roomR:local?.roomR??null};
+      roomR:local?.roomR??null,
+      nearestKind,
+      opposingWallR:distR(oppWall),
+      opposingWallKind:oppWall?.k??null,
+      liquidityMagnetR:distR(magLvl),
+      pool15mR:evidence?.sideComparison?.[side]?.pool15mR??local?.pool15mR??null};
   }
   return out;
 }
@@ -7024,7 +7045,7 @@ function createSpartacus({
                 row.chartPulse.packedAt=sendAt;
                 row.chartPulse.frames=spartacusFrameContext(fr,sendAt);
               }
-              if(fr)row.visualChart=encodeVisualChart(fr,sendAt,row.curPx??l.curPx,[{side:l.side,px:l.entryPrice,stopPx:l.stopPx,targetPx:l.targetPx}]);
+              if(fr)row.visualChart=encodeVisualChart(fr,sendAt,row.curPx??l.curPx,[{side:l.side,px:l.entryPrice,stopPx:l.stopPx,targetPx:l.targetPx,ownerTF:executionIdentity(l).ownerTF,stopBasis:l.stopBasis}]);
               let bars=null;
               try{bars=normCandles(fr?.['1m']);}catch{}
               row.exitContext=l.lastExitContext=mmState.exitContext({row,bars,now:sendAt});
@@ -7990,6 +8011,12 @@ function createSpartacus({
     const plans = top3Arena
       ? buildTop3ArenaPlans({ sym, frames, timing1m: context?.timingFrames?.['1m']?.candles || frames?.['1m'] || null, book: liveBook, cfg: policy, uRow, now: packedAt, blocked: unavailableSides, humanChart: ev?.humanChart, arenaSignal })
       : buildCommanderPlans({ sym, frames, book:liveBook, cfg:policy, uRow, now:packedAt, blocked:unavailableSides, humanChart: ev?.humanChart });
+    if (top3Arena && arenaSignal?.agent === 'ROI_AVCI' && plans.length === 1 && canUsePositionSlot(false).ok) {
+      const oppSide = plans[0].side === 'LONG' ? 'SHORT' : 'LONG';
+      const stdOpp = buildCommanderPlans({ sym, frames, book: liveBook, cfg: policy, uRow, now: packedAt, blocked: unavailableSides, humanChart: ev?.humanChart })
+        .find(p => p?.side === oppSide);
+      if (stdOpp) { plans.push(stdOpp); delete unavailableSides[oppSide]; }
+    }
     if (top3Arena && plans.length === 0) {
       uRow.skipReason = unavailableSides[arenaSignal?.side] || Object.values(unavailableSides)[0] || 'STOP_OUT_OF_LIMITS';
       top3ArenaState.dryPlanSkips = (top3ArenaState.dryPlanSkips || 0) + 1;
@@ -8169,8 +8196,10 @@ function createSpartacus({
       binance:{book:liveBook, takerFlow, spreadBps:marketGate.spreadBps, derivatives:deriv,
         orderFlow:{LONG:longFlow,SHORT:shortFlow}, liquidations:latestLiq},
       agents:{goxel:{LONG:goxelLong,SHORT:goxelShort},committee:committeeSent||(committeePending?{pending:true,note:'No vote yet; neutral'}:null),committeeStatus,
-        ...(!committeeSent?{liveChecks:{at:packedAt,authority:'OBSERVATIONS_ONLY_JEV_DECIDES',modelVotes:0,
+        ...(!committeeSent?{liveChecks:{at:packedAt,authority:'OBSERVATIONS_ONLY_JEV_DECIDES',modelVotes:0,committeeOptional:true,
           spot:mmBefore?.spot?.state==='ALIGNED'?'ALIGNED':mmBefore?.spot?.reason||'UNAVAILABLE',
+          spotOptionalForPerpOnly:mmBefore?.spot?.reason==='NO_SPOT_PAIR',
+          tapeState:mmBefore?.tapeReliable===true?'ACTIVE_3S':(takerFlow?.available===true?'QUIET_3S_USE_30S_120S':'UNAVAILABLE'),
           takerAvailable:takerFlow?.available===true,derivativesAvailable:deriv?.available===true,
           longPlan:plans.some(x=>x.side==='LONG'),shortPlan:plans.some(x=>x.side==='SHORT')}}:{}),
         ...(sepetAjan?{sepet:sepetAjan}:{}),lider:liderEvidence, // R2544.308 H
@@ -8712,7 +8741,7 @@ function createSpartacus({
     const effectiveEvMinR = strictShortGate ? Math.max(policy.evMinR, 0.12) : policy.evMinR;
     const alignedTfs = cand.side === 'LONG' ? upTfs : downTfs;
     const oppTfs = cand.side === 'LONG' ? downTfs : upTfs;
-    const live30OpposesCand = meaningful30 && (cand.side === 'LONG' ? flow30BuyPct < 50 : flow30BuyPct > 50);
+    const live30OpposesCand = meaningful30 && (cand.side === 'LONG' ? flow30BuyPct <= 45 : flow30BuyPct >= 55);
     const commSupportsAPlus = commVoters === 0 || (commVoters === 1 ? commApprove > 0 : commApprove * 2 >= commVoters);
     const aPlusEdgeVerified = !strictShortGate
       && !waterfallAgainstCand
@@ -9827,7 +9856,7 @@ function createSpartacus({
 }
 
 module.exports = {
-  encodeVisualChart, // R2544.342
+  encodeVisualChart, // R2544.343
   reviewSeven,entryChange,entryShift,recoverUpper,shiftSummary,commanderQueue,nextArenaTick,committeeSnapshot,confirmRadar,fairRadar,
   buildAteslemePlan, // R2544.325
   R327, ilk20EsikPct, ilk20Muaf, erkenKismiGerekli, likiditeKaldiraci, hareketYorgunlugu, // R2544.327
