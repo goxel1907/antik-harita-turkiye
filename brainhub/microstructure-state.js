@@ -207,7 +207,10 @@ function guard(p,side){
 function brief(p){
   if(p?.state!=='OBSERVED')return p||{state:'UNAVAILABLE'};
   const {prior,short,trend,...rest}=p;
-  return {...rest,flow3s:trend.flow,ofi3s:trend.ofi,ofi1s:short.ofi,
+  const tapeReliable=trend.n>=3&&trend.usd>=250&&trend.depth===true&&Number.isFinite(trend.flow)
+    &&Number.isFinite(trend.response)&&Number.isFinite(p.tradeAgeMs)&&p.tradeAgeMs>=0&&p.tradeAgeMs<=1000;
+  return {...rest,trades3s:trend.n??null,usd3s:trend.usd??null,depth3s:trend.depth??null,
+    response3s:trend.response??null,tapeReliable,flow3s:trend.flow,ofi3s:trend.ofi,ofi1s:short.ofi,
     agg50k3s:trend.agg50k3s??null,
     depthValid:short.depth,trades1s:short.n,usd1s:short.usd,askDepth:short.ask,bidDepth:short.bid};
 }

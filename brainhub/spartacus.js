@@ -338,6 +338,99 @@ function buildSideComparisonEvidence({ plans = [], unavailableSides = {}, goxelL
     semantics: 'SYMMETRIC_SIDE_BY_SIDE_EVIDENCE_JEV_DECIDES'
   };
 }
+// Same snapshot for the JEV request, fill archive and later lessons. Forecasts stay with JEV.
+function recoverUpper(context,raw,now){
+  const higherContext={...context.higherContext};
+  for(const tf of ['30m','1h','4h']){
+    const f=higherContext[tf],end=expectedFrameClose(tf,now),obs=raw?.observations?.[tf];
+    if(f?.available&&!f.synthetic&&f.asOf===end&&f.closedCandle?.closeTime===end)continue;
+    const bars=normCandles(raw?.[tf]),step=tf==='30m'?1800000:FRAME_MS[tf];
+    if(!Number.isSafeInteger(obs?.requestAt)||!Number.isSafeInteger(obs?.observedAt)||
+       obs.requestAt<=end||obs.observedAt<obs.requestAt||obs.observedAt>now||
+       !Array.isArray(bars)||bars.length<52||bars.some((b,i)=>b?.closeTime!==end-(bars.length-1-i)*step||
+       b.openTime!==b.closeTime-step+1||![b.open,b.low,b.high,b.close].every(v=>Number.isFinite(v)&&v>0)||
+       b.high<Math.max(b.open,b.close)||b.low>Math.min(b.open,b.close))){
+      higherContext[tf]={available:false,fresh:false,reason:'NO_CURRENT_UPPER_CLOSE',asOf:f?.asOf??null};continue;
+    }
+    const built=engine.structure(bars,tf);
+    higherContext[tf]=require('./jev-market-packet').framePacket({...built,source:'BINANCE',fresh:true,ageMs:now-obs.observedAt});
+  }
+  return {...context,higherContext};
+}
+function shiftSummary(rows){
+  const group=()=>({samples:0,known:0,opposite:0,confirmed:0,new1m:0,counter:0,netUsd:0});
+  const wins=group(),losses=group();
+  for(const row of rows){
+    if(!Number.isFinite(row.netUsd)||row.netUsd===0||row.fillsVerified===false)continue;
+    const shift=entryShift(row);if(!shift)continue;
+    const g=row.netUsd>0?wins:losses;
+    g.samples++;g.netUsd+=row.netUsd;
+    if(shift.opposite!==null)g.known++;
+    if(shift.opposite)g.opposite++;
+    if(shift.confirmed)g.confirmed++;
+    if(shift.crossed1m)g.new1m++;
+    if(shift.warnings>0)g.counter++;
+  }
+  wins.netUsd=r4(wins.netUsd);losses.netUsd=r4(losses.netUsd);
+  return {scope:'SAME_SETUP_SIDE_ENTRY_ONLY',wins,losses};
+}
+function reviewSeven(context,evidence,now,raw={}){
+  const frames={},conflicts=new Set(),byClose=new Map();
+  for(const tf of ['1m','3m','5m','15m','30m','1h','4h']){
+    const f=context?.timingFrames?.[tf]??context?.coreFrames?.[tf]??context?.higherContext?.[tf];
+    const expected=expectedFrameClose(tf,now), at=f?.asOf??null, c=f?.closedCandle;
+    const bars=normCandles(raw[tf]), bar=bars?.at(-1);
+    const status=!f?.available?'MISSING':f.synthetic?'SYNTHETIC':
+      at!==expected||c?.closeTime!==expected?'STALE':!(c?.close>0&&Number.isFinite(c.close))?'INVALID':'CURRENT';
+    if(status!=='CURRENT'){frames[tf]={status,at,close:null,trend:null};continue}
+    const exact=bar?.closeTime===at?bar.close:f.exchangeClose;
+    // Compare with the minute that actually ended each higher interval, not today's latest minute.
+    if(raw.requireShortFrames===true&&tf!=='1m'){
+      const ref=normCandles(raw['1m'])?.find(b=>b.closeTime===at);
+      if(ref&&Number.isFinite(exact)&&ref.close!==exact)conflicts.add(tf);
+    }
+    const precise=Number.isFinite(exact)&&exact>0;
+    const close=precise?exact:c.close;
+    if(precise){
+      if(Number(close.toFixed(6))!==c.close&&close!==c.close)conflicts.add(tf);
+      const other=byClose.get(at);
+      if(other&&other.close!==close){conflicts.add(other.tf);conflicts.add(tf)}
+      byClose.set(at,{tf,close});
+    }
+    frames[tf]={status,at,close,precise,trend:f.trend??null};
+  }
+  const out={frames,conflicts:[...conflicts],authority:'JEV_ONLY'};
+  for(const side of ['LONG','SHORT']){
+    const local=evidence.executionContexts?.find(x=>x.side===side)?.localTest;
+    const thesis=evidence.kartalGoz?.theses?.[side];
+    out[side]={opposingTF:Object.keys(frames).filter(tf=>frames[tf].trend===(side==='LONG'?'DOWN':'UP')),
+      against:thesis?.oppose??null,support:thesis?.support??null,
+      rejection:local?.closedTest!=null&&local.closedTest!=='UNKNOWN'?local.closedTest==='REJECTED':null,
+      roomR:local?.roomR??null};
+  }
+  return out;
+}
+function entryChange(cand,last,now){
+  const e=cand?.entryContext,first=cand?.mmDecision,d=cand?.side==='LONG'?1:-1;
+  if(e?.reviewSeven?.frames?.['1m']?.status==='CURRENT' &&
+      e.reviewSeven.frames['1m'].at!==expectedFrameClose('1m',now))return 'NEW_CANDLE';
+  // Require two trustworthy samples and actual adverse price displacement, not a lone print.
+  if(first?.tapeReliable&&last?.tapeReliable&&last.at>=first.at&&last.at<=now&&
+     d*first.flow3s>=.35&&d*last.flow3s<=-.35&&Number.isFinite(last.response3s)&&d*last.response3s<=-.5)
+    return 'FLOW_REVERSAL';
+  return null;
+}
+function entryShift(row){
+  const e=row?.entryContext,first=row?.mmDecision,last=row?.mmDispatch;
+  if(!Number.isSafeInteger(e?.at)||!Number.isSafeInteger(last?.at)||last.at<e.at)return null;
+  const a=first?.flow3s??null,b=last.flow3s??null,d=row.side==='LONG'?1:-1;
+  const warns=e.kartalGoz?.theses?.[row.side]?.oppose;
+  return {elapsedMs:last.at-e.at,from:a,to:b,opposite:Number.isFinite(a)&&Number.isFinite(b)?d*a>0&&d*b<0:null,
+    confirmed:entryChange(row,last,last.at)==='FLOW_REVERSAL',
+    crossed1m:expectedFrameClose('1m',last.at)!==expectedFrameClose('1m',e.at),
+    warnings:Array.isArray(warns)?warns.length:null,depth:last.depthValid??null,
+    phase:last[row.side]?.phase??null,roomR:e.localTest?.roomR??null};
+}
 function commanderEntryContext({cand,jev,evidence}){
   const c=evidence?.chartNow||{};
   return {version:'SP_ENTRY_CONTEXT_V1',source:'SUPPLIED_ENTRY_EVIDENCE',snapshotId:evidence?.snapshotId??null,
@@ -346,6 +439,7 @@ function commanderEntryContext({cand,jev,evidence}){
     invalidation:{price:cand.stopPx,basis:'OFFERED_PLAN_RISK_STOP',structuralThesisVerified:false},
     modelForecast:{p1R:jev?.p1R??null,confidence:jev?.confidence??null},
     independentReasonFamily:jev?.reason??null,reasonIsConditionalExplanation:false,
+    reviewSeven:evidence?.reviewSeven??null,
     trends:c.trends??null,trendAgainst:c.trendAgainst?.[cand.side]??[],closed15m:c.closed15m??null,
     nearestBelow:c.below??null,nearestAbove:c.above??null,
     localTest:evidence?.executionContexts?.find(x=>x.side===cand.side)?.localTest??null,
@@ -3653,6 +3747,7 @@ function commanderCaseDigest(memory) {
   return {
     mode:memory.mode, overall:metrics(memory.overall), thisSetupSide:metrics(memory.thisSetupSide),
     thisCoin:metrics(memory.thisCoin),exitLearning:memory.exitLearning,
+    decisionToOrder:memory.decisionToOrder,
     entryOnly:cases.filter(c=>c.exitAttribution?.exitLearningEligible!==true).slice(0,2).map(({sym,side,entryQuality,exitAttribution})=>({sym,side,entryQuality,exitAttribution})),
     cases:examples.map(({sym,side,setup,stopBasis,top3Agent,at,why,netR,mfeR,maeR,feeUsd,entryReason,hypothesis,exitAttribution,entryQuality,managementFlow})=>({
       sym,side,setup,at,why,netR,mfeR,maeR,feeUsd,exitAttribution,entryReason:entryReason?.slice(0,140)??null,
@@ -3822,6 +3917,7 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
   }
   function caseEvidence(x) {
     const exitAttribution = spartacusExitAttribution(x);
+    const shift=entryShift(x);
     const observed = {
       sym: x.sym, side: x.side, setup: x.setup, mode: x.mode, at: x.exitAt, why: x.why, exitAttribution,
       netR: x.rMultiple ?? null, netUsd: x.netUsd ?? null, feeUsd: x.feeUsd ?? null,
@@ -3831,6 +3927,7 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
       stopMoves: x.stopMoves ?? null, partialDone: x.partialDone ?? null,
       entryQuality: {
         setup: x.setup ?? null, stopBasis: x.stopBasis ?? null, top3Agent: x.top3Agent ?? null,
+        ...(shift?{decisionToOrder:shift}:{}),
         p1R: x.p1R ?? null, goxelAgainst: x.goxelAgainst ?? null
       },
       managementFlow: {
@@ -3969,6 +4066,7 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
     const coinLessons = arch.rows.filter(x => x.sym === sym && x.side === side && x.mode === mode && x.lessonTr)
       .slice(-2).map(x => ({ source: x.src, mode: x.mode, note: x.lessonTr.slice(0, 160) }));
     return {
+      decisionToOrder:shiftSummary(setupRows),
       mode, overall: statsOf(rows), thisSetupSide: statsOf(setupRows), thisCoin: statsOf(coinRows.slice(-10)),
       exitLearning:{alternatives:studies.summary(eligibleRows,mode,side,sym),eligible:statsOf(rows.filter(x=>spartacusExitAttribution(x).exitLearningEligible)),
         excluded:statsOf(rows.filter(x=>!spartacusExitAttribution(x).exitLearningEligible)),
@@ -5259,14 +5357,21 @@ function createSpartacus({
       if(mmVeto)return mmVeto;
       if(commanderPermit && mmObserver){
         const p=observeMM(cand.sym,derivatives), reason=mmState.guard(p,cand.side);
+        const sample=mmState.brief(p);
+        cand.mmDispatch=sample;
+        const changed=!reason&&entryChange(cand,sample,clock());
+        if(changed){
+          auditMM('RECHECK',cand.sym,p,{reason:changed,side:cand.side,request:cand.entryContext?.entryRequestId});
+          return mmVeto='SPARTACUS_REVIEW_'+changed;
+        }
         const key=[p?.bookAt,p?.LONG?.phase,p?.SHORT?.phase,reason].join('/');
         if(key!==lastMMCheck){
           lastMMCheck=key;
-          cand.mmDispatch=mmState.brief(p);
           auditMM(reason?'VETO':'DISPATCH',cand.sym,p,{reason,side:cand.side,request:cand.entryContext?.entryRequestId});
         }
         if(reason)return mmVeto=reason;
       }
+      if(commanderPermit&&!mmObserver&&entryChange(cand,null,clock()))return mmVeto='SPARTACUS_REVIEW_NEW_CANDLE';
       if (!hasCommanderPermission(commanderPermit) || !armed()) return 'SPARTACUS_COMMANDER_POLICY_CHANGED';
       if (signalExpired()) return 'SPARTACUS_CLOSED_15M_STALE';
       return commanderQuoteCurrent(book, clock()) ? null : 'SPARTACUS_FRESH_BOOK_MISSING';
@@ -7482,6 +7587,10 @@ function createSpartacus({
       ? await Promise.resolve().then(() => microstructureOf(sym, cand.side, deriv)).catch(() => null)
       : null;
     const order = await openLot({ cand, book: bNow, l2DepthUsd: orderMicro?.l2DepthUsd, goxel: gx, micro, liq, derivatives: deriv, committee: comm, jev, evInfo, driftBps, entryStyle, leverageWant: levWant, signalClosedAt, commanderPermit });
+    if(!order.ok&&['SPARTACUS_REVIEW_NEW_CANDLE','SPARTACUS_REVIEW_FLOW_REVERSAL'].includes(order.reason)){
+      if(uRow)uRow.skipReason=order.reason;
+      return order.reason;
+    }
     if(order.reason==='SPARTACUS_ARENA_APPROVAL_EXPIRED'||order.reason?.startsWith('MM_')||cand.top6Pick&&order.reason)uRow.skipReason=order.reason;
     if (order.reason === 'SPARTACUS_LIMIT_UNFILLED' && order.fren) { frenKaydet({ sym, uRow, cand, signalClosedAt, jev, evInfo, gx, micro, liq, deriv, comm, entryStyle, levWant, commanderPermit, p0: order.fren.p0, kovalaPx: order.fren.kovalaPx }); return; } // R2544.313
     if (order.reason === 'SPARTACUS_CLOSED_15M_STALE') uRow.skipReason = '15M_MUM_YENILENDI';
@@ -7584,7 +7693,12 @@ function createSpartacus({
       && isVerifiedFreshArenaTrigger(sym, arenaSignal, reviewStartedAt)
       && !isDuplicateArenaTrigger(sym, arenaSignal, bookMid0, reviewStartedAt)
     );
-    if (!realTimeTop3Override && reviewedCandles.get(sym) === closedAt) {
+    // One bounded re-evaluation of THIS unfilled approval. No reuse of a direction or permit.
+    const recheck=reviewArgs._drain&&reviewArgs._retry==='ENTRY_CHANGED'&&
+      reviewArgs._approval?.sym===sym&&reviewArgs._approval.closedAt===closedAt&&
+      reviewedCandles.get(sym)===closedAt&&(!top3Arena||
+        top3ArenaState.lastTriggerBySym.get(sym)?.at===reviewArgs._approval.packedAt);
+    if (!recheck && !realTimeTop3Override && reviewedCandles.get(sym) === closedAt) {
       uRow.skipReason = 'JEV_INCELENDI';
       return false;
     }
@@ -7600,10 +7714,10 @@ function createSpartacus({
     try {
     const refresh=reviewArgs._drain||spartacusFrameContext(frames,clock())['15m'].closedStatus!=='CURRENT';
     // Rebuild only before a JEV dispatch. No recycled decision or stale plan on rollover.
-    const restart=reason=>{
+    const restart=(reason,approval=null)=>{
       if(reviewArgs._retry||expired()||mode!==modeNow()||!armed())return false;
       expireMailbox();
-      const result=commanderMailbox.put({...reviewArgs,_drain:false,_mode:mode,_retry:reason},
+      const result=commanderMailbox.put({...reviewArgs,_drain:false,_mode:mode,_retry:reason,_approval:approval},
         reviewArgs._postaAt??reviewStartedAt,clock());
       if(['added','merged'].includes(result))reviewArgs._retryScheduled=true;
       bump('yenile_'+reason+'_'+result);return false;
@@ -7785,7 +7899,7 @@ function createSpartacus({
         block(uRow.skipReason,sym,{one:short['1m'].reason,three:short['3m'].reason});
         return false;
       }
-      context={...context,timingFrames:{...context.timingFrames,...short}};
+      context=recoverUpper({...context,timingFrames:{...context.timingFrames,...short}},frames,packedAt);
     }
     const marketGate = liquidityCheck({
       ...liveBook, l2DepthUsd:longFlow?.l2DepthUsd ?? shortFlow?.l2DepthUsd ?? null,
@@ -7848,7 +7962,7 @@ function createSpartacus({
         }
       }
       arenaSignal=arenaReviewSignal(originalTrigger,next,verifiedAt);
-      const duplicate = Boolean(arenaSignal) && isDuplicateArenaTrigger(sym,arenaSignal,(liveBook.bid+liveBook.ask)/2,packedAt);
+      const duplicate = !recheck && Boolean(arenaSignal) && isDuplicateArenaTrigger(sym,arenaSignal,(liveBook.bid+liveBook.ask)/2,packedAt);
       if (!arenaSignal || (extra && !(arenaSignal.score>=76)) || duplicate) {
         const neden = tetikDegisimNedeni({ yas, original:originalTrigger, next, extra, arenaSignal, duplicate });
         if (!telemetry.tetikDegisimNeden) telemetry.tetikDegisimNeden = {};
@@ -8065,11 +8179,18 @@ function createSpartacus({
       sameModeCases, office,
       evCalibration:{ winR:EV_WIN_R, minEvR:policy.evMinR, minConfidence:policy.jevConfMin, ...(shadowCalibration?{shadowCalibration}:{}) }
     };
+    evidence.reviewSeven=reviewSeven(context,evidence,packedAt,frames);
+    if(evidence.reviewSeven.conflicts.length){
+      if(!reviewArgs._retry)return restart('CLOSE_CONFLICT');
+      uRow.skipReason='SPARTACUS_CLOSE_CONFLICT';
+      block(uRow.skipReason,sym,{frames:evidence.reviewSeven.conflicts});return false;
+    }
     const sendAt=clock();
     if(expired()){bump('komutanMesgulDusen');return false}
     if(!commanderQuoteCurrent(liveBook,sendAt))return restart('BOOK');
     if(top3Arena&&originalTrigger?.triggered&&!isVerifiedFreshArenaTrigger(sym,originalTrigger,sendAt)){bump('postaTetikBayat');return false}
-    if(closedAt!==expectedFrameClose('15m',sendAt))return restart('MUM');
+    if(closedAt!==expectedFrameClose('15m',sendAt)||entryChange({entryContext:{reviewSeven:evidence.reviewSeven}},null,sendAt))return restart('MUM');
+    if(recheck)evidence.reviewSeven.refreshAfter=reviewArgs._approval.reason;
     if ((requireTiming && ['1m','3m','5m','15m'].some(tf=>expectedFrameClose(tf,packedAt)!==expectedFrameClose(tf,sendAt)))
         || (top3Arena && arenaSignal?.triggered && !isVerifiedFreshArenaTrigger(sym,arenaSignal,sendAt))) {
       uRow.skipReason='SPARTACUS_EVIDENCE_ROLLOVER';block(uRow.skipReason,sym,{});return false;
@@ -8644,9 +8765,12 @@ function createSpartacus({
     if(reviewArgs.top6Pick)cand.top6Pick=reviewArgs.top6Pick;
     if(mmBefore)cand.mmDecision=mmState.brief(mmBefore);
     alphaStore.setGate(sym, cand.side, closedAt, 'GIRILDI', packedAt); // R2544.308 D: kalkanlardan geçti, yürütücüye verildi
-    await executeApprovedEntry({sym,uRow,cand,signalClosedAt:closedAt,jev,evInfo,
+    const revisit=await executeApprovedEntry({sym,uRow,cand,signalClosedAt:closedAt,jev,evInfo,
       gx:sideGx,micro:cand.side==='LONG'?longFlow:shortFlow,
       liq:latestLiq,deriv,comm:committee,entryStyle,levWant:top3Arena?(cand.safeLev??policy.leverage):policy.leverage,commanderPermit});
+    if(revisit&&!hasOpen(sym)&&!symbolBusy(sym)&&!hasCommanderPending()&&hasCommanderPermission(commanderPermit)){
+      return restart('ENTRY_CHANGED',{sym,packedAt,closedAt,reason:revisit});
+    }
     return true;
     } finally { seatWindow.abort();handoff();commanderBusy = false; komutanPostasiniIsle(); }
   }
@@ -9670,7 +9794,7 @@ function createSpartacus({
 }
 
 module.exports = {
-  commanderQueue,nextArenaTick,committeeSnapshot,confirmRadar,fairRadar,
+  reviewSeven,entryChange,entryShift,recoverUpper,shiftSummary,commanderQueue,nextArenaTick,committeeSnapshot,confirmRadar,fairRadar,
   buildAteslemePlan, // R2544.325
   R327, ilk20EsikPct, ilk20Muaf, erkenKismiGerekli, likiditeKaldiraci, hareketYorgunlugu, // R2544.327
   R328_VPIN, normCdf, zehirliAkisAjani, // R2544.328

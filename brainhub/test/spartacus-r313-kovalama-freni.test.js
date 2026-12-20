@@ -80,7 +80,7 @@ function fixture({ maker = 'none', side = 'LONG', cfg = {}, onGtx = null, klines
   const giris = (sp,extra={}) => sp._test.executeApprovedEntry({ sym: cand.sym, uRow, cand: { ...cand }, signalClosedAt: cand.closedAt, jev: null, evInfo: null, gx: null, micro: null, liq: null, deriv: null, comm: null, entryStyle: 'MARKET_NOW', levWant: 10, commanderPermit: { ...permit,...extra } });
   const open = sp => sp.openLot({ cand: { ...cand }, book: book(), signalClosedAt: cand.closedAt, entryStyle: 'MARKET_NOW', leverageWant: 10, commanderPermit: permit });
   const lotRows = () => { const f = path.join(dataDir, 'spartacus', 'spartacus-open.json'); if (!fs.existsSync(f)) return []; const j = JSON.parse(fs.readFileSync(f, 'utf8')); return (Array.isArray(j) ? j : (j.lots || Object.values(j))).filter(r => r && r.sym === cand.sym); };
-  return { opts, giris, open, calls, stops, cur, uRow, root, lotRows, advance: ms => { offset += ms; }, elapsed: () => offset, pos: () => pos, at };
+  return { cand, opts, giris, open, calls, stops, cur, uRow, root, lotRows, advance: ms => { offset += ms; }, elapsed: () => offset, pos: () => pos, at };
 }
 const posts = f => f.calls.filter(c => c.method === 'POST' && c.endpoint === '/fapi/v1/order');
 const takers = f => posts(f).filter(c => c.params.timeInForce !== 'GTX');
@@ -353,5 +353,22 @@ test('R341 stale and future live commander permission cannot place orders even w
  for(const delta of [-15001,1,NaN]){
    const f=fixture(),sp=createSpartacus(f.opts);
    try{await f.giris(sp,{arenaAt:f.at+delta});assert.equal(posts(f).length,0);assert.equal(f.pos(),0)}finally{sp.stop()}
+ }
+});
+
+test('R341 rollover after approval cancels before order, original clock cannot be extended',async()=>{
+ const f=fixture();f.cand.entryContext={at:f.at,reviewSeven:{frames:{'1m':{at:f.at-1,status:'CURRENT'}}}};
+ const sp=createSpartacus(f.opts);f.advance(60001);
+ assert.equal(await f.giris(sp),'SPARTACUS_REVIEW_NEW_CANDLE');
+ assert.equal(posts(f).length,0);assert.equal(f.pos(),0);
+});
+test('R341 reliable reversal blocks stale approval before POST but not on one print',async()=>{
+ for(const n of [1,8]){
+ const f=fixture();f.cand.mmDecision={at:f.at-10,tapeReliable:true,flow3s:.8};
+ const w={n,usd:1500,depth:true,response:-1,flow:-.9};
+ f.opts.mmObserver={read:()=>({at:f.at,state:'OBSERVED',tradeAgeMs:10,bookAt:f.at,short:w,trend:w,LONG:{phase:'WATCH'},SHORT:{phase:'WATCH'}}),record(){}};
+ const sp=createSpartacus(f.opts);const result=await f.open(sp);
+ if(n===1){assert.equal(result.ok,true);assert.ok(f.pos()>0)}
+ else {assert.equal(result.reason,'SPARTACUS_REVIEW_FLOW_REVERSAL');assert.equal(posts(f).length,0)}
  }
 });
