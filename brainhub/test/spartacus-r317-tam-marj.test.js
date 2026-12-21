@@ -219,3 +219,20 @@ test('R317 stop az önce çalıştı (borsada pozisyon lottan farklı): tamamlam
   assert.equal(f.pos(), 0);
   assert.equal(sp._test.tamMarjGerekli(lot), false);
 });
+test('R349 SHORT: missing SPT execution price reads trades only after the full stop exists',async()=>{
+ const f=fixture({side:'SHORT'}),tr=f.opts.transport,orig=tr._fetchJson.bind(tr);
+ let fill=null,nStops=0;
+ tr._fetchJson=async(method,path,opt)=>{
+   if(path==='/fapi/v1/userTrades'&&fill&&String(opt.params.orderId)===String(fill.orderId)){nStops=f.stops.length;return [fill]}
+   const x=await orig(method,path,opt);
+   if(path==='/fapi/v1/order'&&method==='POST'&&/^SPT/.test(opt.params.newClientOrderId)){
+     fill={orderId:x.orderId,symbol:x.symbol,id:99,side:'SELL',qty:x.executedQty,price:'99.98'};
+     return {...x,avgPrice:'0'};
+   }
+   return x;
+ };
+ const sp=createSpartacus(f.opts);assert.ok((await f.open(sp)).ok);
+ const l=lotOf(sp);assert.ok(nStops>=2,'trade query after protection');
+ assert.equal(l.entryBasisVerified,true);assert.equal(l.basis349.source,'ORDER_TRADES');
+ assert.ok(Math.abs(l.entryPrice-(99.99*(l.qty-fill.qty)+fill.qty*99.98)/l.qty)<1e-9);
+});

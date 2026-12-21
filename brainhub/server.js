@@ -351,7 +351,7 @@ async function callModel(model,messages,timeoutMs=12000,requestOptions={}){
   if(Number.isInteger(Number(requestOptions.maxTokens))&&Number(requestOptions.maxTokens)>0){
     request.max_tokens=Math.max(64,Math.min(8192,Number(requestOptions.maxTokens)));
   }
-  const r=await fetch(url,{method:'POST',headers,body:JSON.stringify(request),signal:AbortSignal.timeout(timeoutMs)});
+  const r=await fetch(url,{method:'POST',headers,body:JSON.stringify(request),signal:requestOptions.reviewSignal?AbortSignal.any([requestOptions.reviewSignal,AbortSignal.timeout(timeoutMs)]):AbortSignal.timeout(timeoutMs)});
   const raw=await r.text();
   if(!r.ok){
     if(r.status===429||r.status===401||r.status===403){
@@ -1598,11 +1598,11 @@ function traderRouterMembers(){
 // committee call goes through here (routerCall too - the real members). A model that reads an image (9Router catalog "vision") also gets the
 // entry screen's candles as 5m / 15m / 1h charts (same scale, entry / stop / target lines); an image error retries text-only. Groq gets the
 // compact screen with a 1500-token answer budget (its 8K/min counts both); any 413 retries compact.
-async function routerAsk(m,{system,prompt,validate,fastReview=false,reviewTimeoutMs=6900}={}){
+async function routerAsk(m,{system,prompt,validate,fastReview=false,reviewTimeoutMs=6900,reviewSignal=null}={}){
   if(fastReview){
     try{
       const ms=Math.max(1,Math.min(6900,Math.trunc(Number(reviewTimeoutMs)||6900)));
-      const r=await callModel(m,[{role:'system',content:String(system||'')},{role:'user',content:String(prompt||'')}],ms,{maxTokens:512,validate});
+      const r=await callModel(m,[{role:'system',content:String(system||'')},{role:'user',content:String(prompt||'')}],ms,{maxTokens:512,validate,...(reviewSignal?{reviewSignal}:{})});
       return {ok:true,text:r.text,model:m};
     }catch(e){return {ok:false,reason:e?.name==='TimeoutError'?'TIMEOUT':String(e?.message||e).slice(0,160),model:m}}
   }
@@ -1719,10 +1719,10 @@ const DIRECT_FREE=[
 // super-vl, dots-3-note - 10.11'de 0/49 toplantıda grafik aldı, çünkü bu yol yalnız yazı gönderiyordu): a keyless seat marked vision gets the
 // same charts as the 9Router / OpenRouter image seats (5m / 15m / 1h, entry / stop / target lines). An image error retries text-only once
 // (a timeout or rate limit does not). Verified 11.11: all three read a test image through the Kilo gateway.
-async function directAsk(d,{system,prompt,fastReview=false,reviewTimeoutMs=6900}={},fetchImpl=fetch){
+async function directAsk(d,{system,prompt,fastReview=false,reviewTimeoutMs=6900,reviewSignal=null}={},fetchImpl=fetch){
   const budget=fastReview?Math.max(1,Math.min(6900,Math.trunc(Number(reviewTimeoutMs)||6900))):null;
   const user=String(prompt||'');let parts=null;if(!fastReview){if(d.vision){try{parts=committeeChartContent(user);}catch{parts=null;}}}
-  const once=async content=>{const r=await fetchImpl(d.base+'/chat/completions',{method:'POST',headers:{'Content-Type':'application/json'},signal:fastReview?AbortSignal.timeout(budget):AbortSignal.timeout((d.timeoutMs||100000)+10000),
+  const once=async content=>{const r=await fetchImpl(d.base+'/chat/completions',{method:'POST',headers:{'Content-Type':'application/json'},signal:fastReview?(reviewSignal?AbortSignal.any([reviewSignal,AbortSignal.timeout(budget)]):AbortSignal.timeout(budget)):AbortSignal.timeout((d.timeoutMs||100000)+10000),
       body:JSON.stringify({...(d.extra||{}),model:d.model,max_tokens:fastReview?512:d.maxTokens,temperature:0.2,messages:[{role:'system',content:String(system||'')},{role:'user',content}]})});
     const t=await r.text();if(!r.ok)throw new Error(('HTTP '+r.status+' '+t).slice(0,160));
     let j=null;try{j=JSON.parse(t);}catch{}const text=String(j?.choices?.[0]?.message?.content||'').trim();
@@ -1795,7 +1795,7 @@ async function anlikCommitteePreauth({coins=[],permitSec=150,karne=null}={}){
 }
 const anlik=createAnlikLane({root:ROOT,jevPreauth:jev.sovereignAnlikPreauth,goxelCheck:s=>live.anlikGoxel(s),committeePreauth:anlikCommitteePreauth,executor:live.anlikExec,jevDuayen:jev.sovereignAnlikDuayen,journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data')});
 // R2544.221 SPARTACUS V2 — Top 6 + Aday + Volatil (16 coin) + Kanıtlı Kırılım-GeriTest & Gerçek Fraktal SFP + pa-core Likidite Duvarı (>=1.5R) + buildMarketMakerEvidence L2 Tuzak + Binance OI/Funding + JEV TypeSafe p(+1R) EV Kapısı + Taze Fiyat Kayma Kalkanı
-async function spartacusCommitteeVote({sym,cand,gx,micro,liq,derivatives=null,reviewPlans=null,onPartial,onUnavailable,waitSignal}={}){
+async function spartacusCommitteeVote({sym,cand,gx,micro,liq,derivatives=null,reviewPlans=null,onPartial,onUnavailable,waitSignal,reviewSignal}={}){
   const review=Array.isArray(reviewPlans);
   const allowedVotes=review?['WAIT',...reviewPlans.map(p=>p.side)]:['APPROVE','REJECT'];
   const system=review
@@ -1843,7 +1843,7 @@ async function spartacusCommitteeVote({sym,cand,gx,micro,liq,derivatives=null,re
   const tableSize=Math.max(3,Math.min(7,healthyCnt||5));
   const snapshot=r=>require('./spartacus').committeeSnapshot(r,allowedVotes,tableSize,true);
   const onProgress=review&&typeof onPartial==='function'?r=>{const v=snapshot(r);if(v)onPartial(v)}:null;
-  const r=await deskCommittee.poll({system,prompt,validate:t=>parse(t).ok,parse,size:tableSize,callTimeoutMs:review?(onProgress?7000:4500):15000,fastReview:!!review,onProgress,waitSignal});
+  const r=await deskCommittee.poll({system,prompt,validate:t=>parse(t).ok,parse,size:tableSize,callTimeoutMs:review?(onProgress?7000:4500):15000,fastReview:!!review,onProgress,waitSignal,reviewSignal});
   if(review){
     const v=r?.votes?.length?require('./spartacus').committeeSnapshot(r,allowedVotes,tableSize,false):null;
     if(!v&&typeof onUnavailable==='function')onUnavailable(r?.reason||(r?.votes?.some(x=>x?.error==='QUICK_TIMEOUT')?'TIMEOUT':'NO_VALID_VOTE'));
@@ -2500,8 +2500,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.348',
-  currentOfficeVersion:'2.5.298-R2544.348-JEV-Brain',
+  currentRelease:'R2544.349',
+  currentOfficeVersion:'2.5.299-R2544.349-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -3663,7 +3663,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.348';
+const RUNTIME_RELEASE='R2544.349';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

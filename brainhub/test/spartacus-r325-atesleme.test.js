@@ -13,7 +13,7 @@ const { createSpartacus, writeConfig, SPARTACUS_VERSION, buildAteslemePlan, isEl
 const root = path.join(__dirname, '..');
 
 test('R2544.325 sürüm ve sabit eşikler (önceden yazıldı, kanıt değil)', () => {
-  assert.match(SPARTACUS_VERSION, /^R2544\.348-SPARTACUS$/); // R2544.326+ ATEŞLEME'yi korur
+  assert.match(SPARTACUS_VERSION, /^R2544\.349-SPARTACUS$/); // R2544.326+ ATEŞLEME'yi korur
   assert.match(A.ATESLEME.surum, /^R2544\.32[5-9]$/);
   assert.deepEqual(A.ATESLEME.ates, { pencereMs: 600000, fiyat: 0.08, minHacim: 1.5e6 });
   assert.deepEqual(A.ATESLEME.kivilcim, { pencereMs: 300000, hacimKat: 6, fiyat: 0.02, minHacim: 0.3e6 });
@@ -273,6 +273,7 @@ test('R2544.325 uçtan uca: AAA açıkken (lot sınırı 1) CLO ATEŞ tespiti JE
   assert.equal(lot.top3Agent, 'ATESLEME'); assert.equal(lot.side, 'LONG'); assert.equal(lot.marginQuote, 33);
   assert.equal(lot.atesleme.ajan, 'ATES');
   assert.equal(r.dispatched, 'CLOUSDT');
+  assert.equal(st.jevGiden,1);
   assert.equal(st.kart[0].jevDurum, 'GIRILDI');
   assert.equal(st.tespitVar, true); assert.equal(st.acikLot.length, 1);
   const snap = h.sp.status();
@@ -360,6 +361,7 @@ test('R348 SHORT signed plan reaches JEV and only SELL is executed with upper pr
  const l=[...h.sp._test.lots.values()][0];
  assert.equal(h.box.jev,1);assert.equal(l?.side,'SHORT',JSON.stringify(h.sp._test.ateslemeStatus().kart).slice(0,380));
  assert.ok(l.stopPx>l.entryPrice);
+ assert.equal(h.sp._test.ateslemeStatus().jevGiden,1);
  assert.equal(h.box.emirler[0].side,'SELL');
  assert.match(JSON.stringify(h.box.paket),/review348/);
 });
