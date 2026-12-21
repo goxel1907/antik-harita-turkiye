@@ -274,6 +274,8 @@ function karneOzet(rows) {
 // JEV öncesi yeniden doğrulama: tetik ömrü içinde ve fiyat tetik fiyatından ters yönde stop mesafesinin %35'inden fazla kaçmadıysa taze.
 function tetikTaze(sig, now, mid) {
   const t = sig?.atesleme;
+  if(!['LONG','SHORT'].includes(sig?.side)||!Number.isFinite(mid)||!Number.isFinite(now)||
+    !Number.isFinite(t?.px)||(t.side!=null&&t.side!==sig.side)||(t.sym!=null&&t.sym!==sig.sym)||t.ajan==='KIVILCIM')return null;
   if (!t || !(mid > 0) || !(t.px > 0) || !Number.isFinite(t.at) || now - t.at > ATESLEME.tetikOmurMs || now < t.at) return null;
   const d = sig.side === 'LONG' ? 1 : -1, ters = -d * (mid / t.px - 1);
   if (ters > ATESLEME.stopMax * ATESLEME.bozulmaPay) return null;

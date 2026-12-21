@@ -71,8 +71,9 @@ function createKartalGoz() {
         if (buyRatio >= .6) state = moveBps > spread ? 'BUY_PRICE_PROGRESS' : moveBps < -spread ? 'BUY_PRESSURE_PRICE_DOWN' : 'BUY_PRESSURE_WITHOUT_PROGRESS';
         else if (buyRatio <= .4) state = moveBps < -spread ? 'SELL_PRICE_PROGRESS' : moveBps > spread ? 'SELL_PRESSURE_PRICE_UP' : 'SELL_PRESSURE_WITHOUT_PROGRESS';
         else state = 'BALANCED_PRESSURE';
-        if (['BUY_PRICE_PROGRESS', 'SELL_PRESSURE_PRICE_UP', 'SELL_PRESSURE_WITHOUT_PROGRESS'].includes(state)) add('LONG', key + ':' + state);
-        if (['SELL_PRICE_PROGRESS', 'BUY_PRESSURE_PRICE_DOWN', 'BUY_PRESSURE_WITHOUT_PROGRESS'].includes(state)) add('SHORT', key + ':' + state);
+        if(state==='BUY_PRICE_PROGRESS')add('LONG',key+':'+state);
+        if(state==='SELL_PRICE_PROGRESS')add('SHORT',key+':'+state);
+        // Pressure without progress stays in windows. A price divergence alone is not executed absorption.
       }
       windows[key] = { valid, state, reason: valid ? null : 'MISSING_STALE_OR_PARTIAL_FLOW', tradeAt, sourceAt: tradeAt, ageMs: age(tradeAt, now), quoteAt, quoteAgeMs: age(quoteAt, now), quoteSource,
         buyRatio, moveBps, trades, coverageMs, spreadBps: spread, buyQuote: num(w?.buyQuote), sellQuote: num(w?.sellQuote) };
@@ -166,6 +167,15 @@ function createKartalGoz() {
     }
     const l2 = stream?.localL2, l2Age = num(l2?.ageMs);
     const l2Valid = quoteFresh && l2?.available === true && l2?.sequenceHealthy === true && l2Age !== null && l2Age >= 0 && l2Age <= 5000;
+    if(l2Valid&&l2Age<=1000){
+      const refill=l2?.replenishment?.side;
+      for(const key of ['30s','120s']){
+        const w=windows[key];
+        if(!w?.valid)continue;
+        if(w.state==='SELL_PRESSURE_PRICE_UP'&&refill==='BID')add('LONG',key+':'+w.state+':BID_REFILL');
+        if(w.state==='BUY_PRESSURE_PRICE_DOWN'&&refill==='ASK')add('SHORT',key+':'+w.state+':ASK_REFILL');
+      }
+    }
     const liq = stream?.observedLiquidations;
     // Sub-minute (second-level) flow + Cont-Kukanov-Stoikov (2014) Level-1 OFI
     const readSubFlow = (k, ms) => {

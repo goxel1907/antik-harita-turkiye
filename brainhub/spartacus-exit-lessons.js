@@ -229,6 +229,18 @@ function create(dir,clock,eligible){
    const all=rows.filter(x=>x.mode===mode&&(!side||x.side===side)&&x.exitStudy);
    const out={canExecute:false,n:all.length,wins:0,losses:0,better:0,worse:0,tied:0,unknown:0,examples:[]};
    if(!all.length)return out;
+   // Never pool forced exits with a direct JEV exit. Counterfactuals are not rewards.
+   const byMechanism={};
+   for(const x of all){
+     const m=x.managementAttribution?.finalExitMechanism??x.why;
+     if(!['ERKEN_IPTAL','LEGACY_GROUP_EXIT','JEV_CIK','JEV_EXIT_NOW'].includes(m))continue;
+     const k=m==='JEV_EXIT_NOW'?'JEV_CIK':m;
+     const t=byMechanism[k]??={waitBetter:0,waitWorse:0,tie:0,unknown:0,holdDeltaUsd:0};
+     const d=x.exitStudy.hold?.deltaUsd;
+     if(!Number.isFinite(d)){t.unknown++;continue;}
+     t[d>0?'waitBetter':d<0?'waitWorse':'tie']++;t.holdDeltaUsd=round(t.holdDeltaUsd+d);
+   }
+   if(Object.keys(byMechanism).length)out.simulatedByExit=byMechanism;
    out.assumption='Hypothetical last qty, same costs, original stop or target at level, else close after 60 full min. [status,USD vs actual], positive favors waiting. hold=no target. stopGapUsd>0 adverse. JEV decides.';
    for(const x of all){
      if(x.netUsd>0)out.wins++;if(x.netUsd<0)out.losses++;
@@ -254,7 +266,7 @@ function create(dir,clock,eligible){
      out.examples.push({sym:x.sym,side:x.side,why:x.why,at:r.from,actualUsd:x.netUsd,stopGapUsd:r.gapUsd,
        hypothetical:true,originRequestId:x.entryJevSummary?.requestId??x.entryContext?.entryRequestId??null,
        finalQty:r.finalQty,partialFlow:x.earlyEvidence347?.valid?x.earlyEvidence347.aligned:null,
-       exitActor:x.managementAttribution?.finalExitActor??null,uncertainOnly:x.managementAttribution?.uncertainHoldOnly??null,
+       mechanism:x.managementAttribution?.finalExitMechanism??x.why,exitActor:x.managementAttribution?.finalExitActor??null,uncertainOnly:x.managementAttribution?.uncertainHoldOnly??null,
        afterFillDecisions:r.afterFill,deltaByTargetR:Object.fromEntries([[0.5,r.half],[1,r.one],[1.5,r.stretch],['hold',r.hold]].map(([k,v])=>[k,[v.status,v.deltaUsd]]))});
    }
    return out;

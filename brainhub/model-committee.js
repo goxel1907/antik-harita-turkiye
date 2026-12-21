@@ -263,6 +263,7 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
     if(!x||clock()<x.at||clock()-x.at>10*60000)return 1;
     return x.ok&&x.ms<=3000?0:x.ok?1:2;
   }
+  const lastFastSeat=new Map();
   async function poll({ system, prompt, validate, parse, size:n = 99, filter = null, callTimeoutMs = null, onProgress = null, fastReview = false, waitSignal = null }) {
     const fastBounded = Number(callTimeoutMs) > 0;
     const shortFastPoll = fastBounded && Number(callTimeoutMs) <= 8000;
@@ -277,7 +278,8 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
     const vacant=fastReview&&eligible.length===1&&Number(n)>1;
     const cooling=ready.filter(x=>!eligible.includes(x)&&!chronicallySlow(x));
     if(progressive&&(!eligible.length||vacant)&&cooling.length&&clock()-recoveryAt>=(fastReview?5000:recoveryMs)){
-      const m=cooling.sort((a,b)=>health[a.id].lastQuickTimeoutAt-health[b.id].lastQuickTimeoutAt)[0];
+      const dueAt=m=>health[m.id].lastQuickTimeoutAt+memberRecoveryMs(m);
+      const m=cooling.sort((a,b)=>dueAt(a)-dueAt(b))[0];
       if(clock()-health[m.id].lastQuickTimeoutAt>=memberRecoveryMs(m)){eligible.push(m);recoveryAt=clock();}
     }
     if(progressive&&!eligible.length&&fastReview&&waitSignal&&!waitSignal.aborted){
@@ -307,7 +309,10 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
         ranks.set(m,{rank,ms:rank===0?reviewHistory.get(m.id).ms:lat(m)});
       }
       eligible.sort((a,b)=>ranks.size?
-        ranks.get(a).rank-ranks.get(b).rank||ranks.get(a).ms-ranks.get(b).ms||lat(a)-lat(b):lat(a)-lat(b));
+        ranks.get(a).rank-ranks.get(b).rank||
+        Math.floor(ranks.get(a).ms/100)-Math.floor(ranks.get(b).ms/100)||
+        (lastFastSeat.get(a.id)||0)-(lastFastSeat.get(b.id)||0)||
+        ranks.get(a).ms-ranks.get(b).ms||lat(a)-lat(b):lat(a)-lat(b));
       const target = Math.max(1, Number(n) || 99);
       // R303: preserve fastest-first order while preventing one rate-limited provider from taking every seat.
       team = [];
@@ -336,7 +341,7 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
     // R303: in fastBounded advisory polls, timeouts stay soft (QUICK_TIMEOUT) while 429/404/503 bench immediately; KEŞİF keeps noHealth=true.
     const tasks = team.map(async m => {
       const quick=fastReview&&progressive;
-      if(quick)quickBusy.add(m.id);
+      if(quick){quickBusy.add(m.id);if(fastReview)lastFastSeat.set(m.id,clock());}
       try{
         const result=await ask(m, system, promptOf(m), validate, parse, tmo || Math.max(timeoutMs, Number(m?.timeoutMs) || 0), true, !fastBounded,quick);
         if(quick)reviewHistory.set(m.id,{at:clock(),ok:result.ok,ms:result.ms});

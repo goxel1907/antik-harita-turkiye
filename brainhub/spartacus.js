@@ -24,7 +24,7 @@ const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL aj
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.347-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.348-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -172,11 +172,10 @@ function computeMmTrapAndConsensus({ side, form1m, micro, kartalGoz, higherTrend
     canVeto: false
   };
   const supportingAgents = [], opposingAgents = [];
-  const dedupedObservationRefs = [];
+  const dedupedObservationRefs = kgAbsorbAgainst&&kg30State?['kartalGoz.windows.30s']:[];
   if (kartalGoz?.theses?.[s]) {
     const filterKg = arr => arr.filter(lbl => {
       if (kgAbsorbAgainst && kg30State && lbl === '30s:' + kg30State) {
-        dedupedObservationRefs.push('kartalGoz.windows.30s');
         return false;
       }
       return true;
@@ -401,7 +400,7 @@ function computeStageBarrierGeometry({ stage = 'PLAN', side, refPx, planPx = nul
   const immPx = finite(immediateLevel), immKnown = immPx !== null && immPx > 0;
   const grossImmR = immKnown ? r4(sign * (immPx - rpx) / riskPx) : null;
   const barrierCleared = immKnown
-    ? (closedTest === 'CLOSED_BEYOND' || secondLevelTest?.state === 'SUSTAINED_BREAK_BEYOND' || (grossImmR < -0.02 && !['SWEPT_AND_RECLAIMED', 'MULTI_SWEEP_RECLAIMED', 'TENTATIVE_RECLAIM_UNCONFIRMED', 'MULTI_CROSS_UNCONFIRMED'].includes(secondLevelTest?.state)))
+    ? !['SWEPT_AND_RECLAIMED','MULTI_SWEEP_RECLAIMED','TENTATIVE_RECLAIM_UNCONFIRMED','MULTI_CROSS_UNCONFIRMED'].includes(secondLevelTest?.state) && (closedTest === 'CLOSED_BEYOND' || secondLevelTest?.state === 'SUSTAINED_BREAK_BEYOND' || (grossImmR < -0.02 && !['SWEPT_AND_RECLAIMED', 'MULTI_SWEEP_RECLAIMED', 'TENTATIVE_RECLAIM_UNCONFIRMED', 'MULTI_CROSS_UNCONFIRMED'].includes(secondLevelTest?.state)))
     : null;
   const distPx = finite(distantPoolPx), distKnown = distPx !== null && distPx > 0;
   const grossDistR = distKnown ? r4(sign * (distPx - rpx) / riskPx) : (finite(distantPoolFallbackR) !== null ? r4(distantPoolFallbackR) : null);
@@ -514,8 +513,8 @@ function buildSourceProvenanceManifest({ stage = 'DECISION', at = null, book = n
       coverageMs: numOrNull(kw.coverageMs),
       trades: numOrNull(kw.trades),
       buyRatio: numOrNull(kw.buyRatio),
-      reliable: kw.valid === true,
-      missingReason: kw.valid === true ? null : (kw.reason || 'WINDOW_INVALID')
+      reliable: kw.valid === true&&tAge!==null&&tAge>=0&&tAge<=3000,
+      missingReason: kw.valid===true&&!(tAge!==null&&tAge>=0&&tAge<=3000)?'STALE_OR_CLOCK_INVALID':kw.valid === true ? null : (kw.reason || 'WINDOW_INVALID')
     } : {
       windowMs: ms, sourceAt: null, quoteSourceAt: null, sourceAgeMs: null, ageMs: null,
       coverageMs: null, trades: null, buyRatio: null, reliable: false,
@@ -525,6 +524,8 @@ function buildSourceProvenanceManifest({ stage = 'DECISION', at = null, book = n
   const oiSampleAt = numOrNull(oi?.sampleAt) ?? numOrNull(oi?.lastBucketAt) ?? numOrNull(deriv?.bucketTimes?.oiDelta5m);
   const oiFetchAt = numOrNull(oi?.fetchedAt) ?? numOrNull(deriv?.fetchedAt) ?? numOrNull(deriv?.asOf);
   const oiDelta = numOrNull(oi?.delta5mPct);
+  const oiCurrent=oiSampleAt!==null&&oiDelta!==null&&oiSampleAt>0&&oiSampleAt<=now&&now-oiSampleAt<=600000&&
+    (oiFetchAt===null||(oiSampleAt<=oiFetchAt&&oiFetchAt<=now&&now-oiFetchAt<=60000));
   const fundRatePct = numOrNull(deriv?.funding?.ratePct);
   const fundAt = numOrNull(deriv?.funding?.time) ?? numOrNull(deriv?.asOf);
   const spotAligned = mm?.spot?.state === 'ALIGNED';
@@ -618,8 +619,8 @@ function buildSourceProvenanceManifest({ stage = 'DECISION', at = null, book = n
       sampleAgeMs: now !== null ? ageOf(oiSampleAt) : numOrNull(oi.sampleAgeMs),
       fetchAgeMs: now !== null ? ageOf(oiFetchAt) : numOrNull(deriv?.fetchAgeMs),
       delta5mPct: oiDelta,
-      reliable: Boolean(oiSampleAt !== null && oiDelta !== null),
-      missingReason: (oiSampleAt !== null && oiDelta !== null) ? null : (deriv?.reason || 'OI_SAMPLE_OR_DELTA_MISSING')
+      reliable: oiCurrent,
+      missingReason: oiCurrent ? null : oiSampleAt!==null&&oiDelta!==null?'OI_STALE_OR_CLOCK_INVALID': (deriv?.reason || 'OI_SAMPLE_OR_DELTA_MISSING')
     } : { sampleAt: null, fetchedAt: null, sampleAgeMs: null, fetchAgeMs: null, delta5mPct: null, reliable: false, missingReason: missingReasons?.openInterest || 'OI_UNAVAILABLE' },
     l2Depth: {
       sourceAt: numOrNull(kartalGoz?.bookAsOf) ?? numOrNull(mm?.bookAt),
@@ -2315,6 +2316,89 @@ function freshWindow347(w,now,ms=30000) {
     Number.isFinite(w.buyRatio) && w.buyRatio>=0 && w.buyRatio<=1 &&
     w.trades>=5 && w.coverageMs>=ms*.8 && w.coverageMs<=ms;
 }
+// R348: observations only. No authority to open, close, resize or extend a trigger.
+const r348={
+  ready(triggers,seen,now){
+    const ids=new Set();
+    return triggers.filter(t=>{
+      if(!t?.id||!t.sym||ids.has(t.id)||!['ATES','IKINCI_DALGA'].includes(t.ajan)||
+         !ateslemeLib.tetikTaze({sym:t.sym,side:t.side,atesleme:t},now,t.px))return false;
+      ids.add(t.id);
+      const h=seen.get(t.id);
+      return !h||(!['JEV_ONAY','JEV_BEKLE','JEV_GONDERILDI','GIRILDI'].includes(h.durum)&&
+        (['KOMUTAN_SIRADA','KOMUTAN_MESGUL'].includes(h.neden)||now-h.at>=10000));
+    }).slice(0,2);
+  },
+  validIgnition(cand,now,book){
+    const t=cand.atesleme;
+    if(!t)return cand.top3Agent!=='ATESLEME';
+    if(!book||!(book.bid>0&&book.ask>=book.bid)||!t.id||t.side!==cand.side||t.sym!==cand.sym)return false;
+    return !!ateslemeLib.tetikTaze({side:cand.side,sym:cand.sym,
+      atesleme:{...t,px:t.tespitPx,at:t.tespitAt}},now,(book.bid+book.ask)/2);
+  },
+  bias(side,p,now){
+    const ratio=(w,ms)=>w?.reliable===true&&freshWindow347({...w,valid:true},now,ms)
+      ?r4(side==='LONG'?w.buyRatio:1-w.buyRatio):null;
+    const a=ratio(p?.kartalFlow30s,30000),b=ratio(p?.kartalFlow120s,120000);
+    return {aligned30:a,aligned120:b,dualAgainst:a==null||b==null?null:a<=.18&&b<=.38};
+  },
+  shift(side,was,current,plan,pre,now){
+    if(plan?.price>0&&plan.price===pre?.price&&pre.cleared===false&&
+       plan.netAfterFeeR>0&&Number.isFinite(pre.netAfterFeeR)&&pre.netAfterFeeR<=0)return 'NET_ROOM_LOST';
+    if(this.bias(side,current,now).dualAgainst&&
+       !this.bias(side,was,was?.at??now).dualAgainst)return 'DUAL_AGAINST';
+    return null;
+  },
+  early(l,now){
+    if(!(l?.slPct>0)||l.partialDone||l.roiAvci||!(l.priceAt>0)||l.priceAt>now||now-l.priceAt>ERKEN_IPTAL.maxQuoteAgeMs)return null;
+    return {cutR:r4(Math.min(ERKEN_IPTAL.maxCutR,Math.max(ERKEN_IPTAL.cutR,ERKEN_IPTAL.minCutPct/l.slPct))),
+      onlyIfMfeBelowR:ERKEN_IPTAL.favR,mfeR:r4((finite(l.bestPct)||0)/l.slPct),at:l.priceAt};
+  },
+  advice(act,lot,group,at){
+    if(lot&&group)lot.groupReview348={...group,at,choice:act.decision?.choice??null,effective:act.action,applied:false};
+    return act;
+  },
+  clean(l,cut,why,verified){
+    const exit=l.exitDecision348;
+    return (Array.isArray(l.jevManageLog)?l.jevManageLog:[]).filter(x=>x&&(
+      x.at<=cut||!!(verified&&why==='JEV_CIK'&&exit?.requestId&&x.requestId===exit.requestId&&
+        x.at===exit.at&&x.isModelDecision===true&&x.action==='EXIT_NOW'))).slice(-5);
+  },
+  enrich(pair,sym,fallback,sample,now){
+    const read=d=>d?.symbol&&d.symbol!==sym?null:this.oi(sym,{symbol:sym,
+      sampleAt:d?.oi?.sampleAt??d?.bucketTimes?.oiDelta5m,fetchedAt:d?.oi?.fetchedAt??d?.asOf,
+      delta5mPct:d?.oi?.delta5mPct,source:d?.oi?.source??d?.source??'ARCHIVE'},now);
+    const a=read(pair.evidence),b=fallback?.symbol===sym?read(fallback):null;
+    const best=[a,b,this.oi(sym,sample,now)].filter(Boolean).sort((x,y)=>y.sampleAt-x.sampleAt)[0];
+    if(!best||best===a)return;
+    const {sampleAt,fetchedAt,sampleAgeMs,delta5mPct,source}=best;
+    const change={sampleAt,fetchedAt,sampleAgeMs,delta5mPct,source,valueLast:null,valueUsd:null};
+    pair.evidence={...pair.evidence,oi:{...pair.evidence.oi,...change},bucketTimes:{...pair.evidence.bucketTimes,oiDelta5m:sampleAt}};
+    pair.core={...pair.core,openInterest:{...pair.core.openInterest,...change},oiDelta5mPct:delta5mPct,bucketTimes:pair.evidence.bucketTimes};
+  },
+  depth(sym,book,live,at){
+    return book?.symbol===sym&&book.at<=book.fetchedAt&&book.fetchedAt<=at&&at-book.at<=1000&&
+      live?.bid===book.bid&&live.ask===book.ask?{...book,ageMs:at-book.at,scope:'SNAPSHOT_ONLY_NO_REFILL_PROOF'}:null;
+  },
+  view(evidence,kg,sym,book,live,at,plans){
+    const p=evidence.sourceProvenance;
+    const state=kg?.displayedLiquidity;
+    const refill=state?.valid&&state.sequenceHealthy&&state.ageMs>=0&&state.ageMs<=1000?state.replenishment:null;
+    const result={at,plans:plans.map(x=>x.side),depth5:this.depth(sym,book,live,at),
+      oi:p.openInterest?.reliable===true,committee:p.committee?.status??null};
+    for(const side of ['LONG','SHORT']){
+      const bias=this.bias(side,p,at),b=evidence.reviewSeven?.[side]?.immediateBarrier;
+      const matches=refill===(side==='LONG'?'BID':'ASK');
+      result[side]={...bias,refillObserved:matches,netBlocked:b?.cleared===false&&Number.isFinite(b.netAfterFeeR)?b.netAfterFeeR<=0:null};
+    }
+    return result;
+  },
+  oi(sym,o,now){
+    if(o?.symbol!==sym||![o.sampleAt,o.fetchedAt,o.delta5mPct].every(Number.isFinite)||
+       o.sampleAt<=0||o.sampleAt>o.fetchedAt||o.fetchedAt>now||now-o.fetchedAt>60000||now-o.sampleAt>600000)return null;
+    return {...o,sampleAgeMs:now-o.sampleAt};
+  }
+};
 const r347={
   exchangeTime(row){
     return [row?.updateTime,row?.transactTime].map(Number).find(n=>Number.isSafeInteger(n)&&n>0)??null;
@@ -3068,6 +3152,7 @@ function isVerifiedFreshArenaTrigger(sym, arenaSignal, now = Date.now()) {
   if (typeof arenaSignal.trigger !== 'string' || !arenaSignal.trigger) return false;
   const s = typeof sym === 'string' ? sym.trim().toUpperCase() : '';
   if (!s || arenaSignal.sym !== s) return false;
+  if(arenaSignal.agent==='ATESLEME'&&!ateslemeLib.tetikTaze(arenaSignal,now,arenaSignal.atesleme?.px))return false;
   if (!Number.isFinite(arenaSignal.at) || !Number.isFinite(now)) return false;
   return arenaSignal.at <= now && (now - arenaSignal.at) <= MAX_ARENA_TRIGGER_AGE_MS;
 }
@@ -3272,7 +3357,8 @@ function buildRoiAvciPlan({ sym, book, cfg, arenaSignal, closedAt, blocked = {} 
 // kaldıraç Top-3 ile aynı (10x taban + R2544.324 kayma payı openLot'ta). Gerekçe JEV paketine plan içinde gider (executablePlans).
 function buildAteslemePlan({ sym, frames, timing1m = null, book, cfg, arenaSignal, closedAt, now, blocked = {} } = {}) {
   const side = arenaSignal?.side, long = side === 'LONG', t = arenaSignal?.atesleme;
-  if (!t || (side !== 'LONG' && side !== 'SHORT')) return [];
+  if (!t || (side !== 'LONG' && side !== 'SHORT')||arenaSignal.sym!==sym||
+      !ateslemeLib.tetikTaze(arenaSignal,now,(book?.ask+book?.bid)/2)) return [];
   if (long ? !cfg?.longEnabled : !cfg?.shortEnabled) { blocked[side] = 'OFFICE_DIRECTION_DISABLED'; return []; }
   const px = long ? finite(book?.ask) : finite(book?.bid);
   if (!(px > 0)) { blocked[side] = 'SPARTACUS_BOOK_MISSING'; return []; }
@@ -3287,7 +3373,7 @@ function buildAteslemePlan({ sym, frames, timing1m = null, book, cfg, arenaSigna
     ownerTF: '1m', stopBasis: p.stopBasis, closedAt, safeLev,
     px, stopPct: p.stopPct, stopPx: p.stopPx, targetPct: p.targetPct, targetPx: p.targetPx,
     feeR: r4(0.0012 / p.stopPct), nextLiqPx: null, nextLiqR: null,
-    atesleme: { surum: ateslemeLib.ATESLEME.surum, id: t.id, ajan: t.ajan, tespitAt: t.at, tespitPx: t.px, chg5: t.chg5, chg10: t.chg10, v5: t.v5, v10: t.v10,
+    atesleme: { surum: ateslemeLib.ATESLEME.surum, id: t.id, sym, side, ajan: t.ajan, tespitAt: t.at, tespitPx: t.px, chg5: t.chg5, chg10: t.chg10, v5: t.v5, v10: t.v10,
       hacimKat: t.hacimKat, qv24: t.qv24, geriCekilme: t.geriCekilme ?? null, stopTavan: p.tavan, yapiPct: p.yapiPct, gerekceTr: t.gerekceTr },
     entryReasonTr: 'ATEŞLEME • ' + ad + ' • ' + t.gerekceTr + (p.tavan ? ' • stop tavanda %' + (p.stopPct * 100).toFixed(1) + ' (yapı daha uzak)' : '')
   }];
@@ -4578,15 +4664,20 @@ function correctLessonRisk(rec) {
     riskAudit:{previousR:rec.rMultiple??null,previousRiskUsd:rec.riskUsd??null,source:'VERIFIED_CLOSED_ORIGINAL_QUANTITY',historicalReadCorrection:true}};
 }
 
+function historicalGroup348(x){
+  const last=x?.hybridRefereeSummary?.lastState;
+  return x?.why==='JEV_CIK'&&(x.jevManageLog?.some?.(m=>m.reason==='EXIT_GROUP_MAJORITY'&&m.action==='EXIT_NOW')||
+    (last?.action==='EXIT_NOW'&&/^HOLD_/.test(last.choice)));
+}
 function spartacusExitAttribution(rec) {
   const why=String(rec?.why??rec?.exitType??'').toUpperCase();
-  const authority=['USER_MANUAL','MANUAL','MANUAL_CLOSE'].includes(why)?'USER':
+  const authority=historicalGroup348(rec)?'SYSTEM':['USER_MANUAL','MANUAL','MANUAL_CLOSE'].includes(why)?'USER':
     why==='JEV_PARTIAL_THEN_EXTERNAL_CLOSE'?'PARTIAL_JEV_FINAL_UNKNOWN':
     why==='EXTERNAL_ACTOR_CLOSE'?'EXTERNAL':
     !why||why.includes('EXTERNAL')||['BORSA','OTHER_CLOSE','UNKNOWN_CLOSE'].includes(why)?'UNKNOWN':
     ['JEV_CIK','JEV_EXIT_NOW'].includes(why)?'JEV':
     ['STOP','KAR_STOPU','BASABAS','IZ_SUREN','JEV_SIKI','NO_STOP_CLOSE','ERKEN_IPTAL','ILK20_ARTI_YOK','TOP6_HEDEF','TOP6_SURE','STOP_LOSS','TAKE_PROFIT','TRAILING_STOP','GUARD_CLOSE','ZARAR_SINIRI'].includes(why)?'SYSTEM':'UNKNOWN';
-  const category=authority==='JEV'?'JEV_EXIT':
+  const category=historicalGroup348(rec)?'LEGACY_GROUP_EXIT':authority==='JEV'?'JEV_EXIT':
     authority==='USER'?'MANUAL':
     authority==='SYSTEM'?((rec.netUsd==null||rec.netUsd>0)&&['KAR_STOPU','TOP6_HEDEF','TAKE_PROFIT','IZ_SUREN','BASABAS','JEV_SIKI','TRAILING_STOP'].includes(why)?'BOT_TP':'BOT_SL'):
     'EXTERNAL_UNKNOWN';
@@ -4733,6 +4824,8 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
     const verdict = rec.fillsVerified === false ? 'UNVERIFIED' : rec.netUsd > 0 ? 'WIN' : rec.netUsd < 0 ? 'LOSS' : 'FLAT';
     let diagnosis = 'Normal sonuç';
     if (verdict === 'UNVERIFIED') diagnosis = rec.fillHistoryComplete===false?'İşlem geçmişi eksik; net sonuç doğrulanamadı':'Borsa dolumu doğrulanamadı';
+    else if (historicalGroup348(rec)&&spartacusExitAttribution(rec).exitLearningEligible) diagnosis =
+      'Eski sistem toplam oyla kapattı. JEV doğrudan çıkış seçmedi.';
     else if (!spartacusExitAttribution(rec).exitLearningEligible) diagnosis =
       spartacusExitAttribution(rec).authority==='USER'?'Kullanıcı kapanışı; net sonuç kaydedildi, bot çıkış dersi değildir':
       'Son kapanış yetkisi doğrulanmadı; net sonuç kaydedildi, bot çıkış dersi değildir';
@@ -4836,7 +4929,9 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
     const arch = loadArchive();
     return { counts: arch.counts, liveOverall: archiveStats(arch.rows.filter(x => x.mode === 'LIVE')) };
   }
-  function lessonViews(){return lessons.map(raw=>{const x=studies.view(correctLessonRisk(raw));
+  function lessonViews(){return lessons.map(raw=>{const row=historicalGroup348(raw)?{...raw,managementAttribution:{...raw.managementAttribution,finalExitActor:'SYSTEM',
+      finalExitMechanism:'LEGACY_GROUP_EXIT'},exitAttribution:spartacusExitAttribution(raw)}:raw;
+    const x=studies.view(correctLessonRisk(row));
     const auto=buildAutopsy(x);return {...x,exitAttribution:spartacusExitAttribution(x),verdict:auto.verdict,diagnosis:auto.diagnosis,autopsyTr:auto.lineTr};});}
   function goxelKarne(mode = 'LIVE') { // R2544.327 D: girişte Goxel karşı ekran sayısına göre geçmiş doğrulanmış sonuç (kısa)
     const rows = learningRows(mode).filter(x => isNum(x.goxelAgainst));
@@ -4903,7 +4998,7 @@ function createSpartacus({
   root, dataDir = null, transport = null, credentials = () => null, credentialsReady = c => !!c,
   armed = () => false, testMode = () => true, topUp = async () => {}, symbolBusy = () => false,
   fetchFrames = null, fetchBook = null, radarStreamHealth = null, fetchServerTime = null, fetchUniverse = null, liveTop3Of = null, goxelCheck = null,
-  microstructureOf = null, liquidationsOf = null, derivativesOf = null, warmSymbol = null, streamSnapshotOf = null, committeeVote = null, committeeManageVote = null, committeeStatus = null,
+  microstructureOf = null, liquidationsOf = null, derivativesOf = null, recoverEvidence348 = null, warmSymbol = null, streamSnapshotOf = null, committeeVote = null, committeeManageVote = null, committeeStatus = null,
   jevEntry = null, jevCommander = null, commanderMarket = null, commanderResearch = null, commanderTradeFlow = null,
   commanderEntryAllowed = () => true, mmObserver = null, exitHistory = null,
   jevManage = null, jevStatus = null, balance = () => null,
@@ -6263,6 +6358,7 @@ function createSpartacus({
     const dispatchBlock = () => {
       if(arenaExpired(commanderPermit))return 'SPARTACUS_ARENA_APPROVAL_EXPIRED';
       if(mmVeto)return mmVeto;
+      if(commanderPermit&&!r348.validIgnition(cand,clock(),book))return mmVeto='SPARTACUS_TRIGGER_CHANGED';
       if(commanderPermit && cand.preOrderProvenance && typeof streamSnapshotOf==='function'){
         const at=clock(), snap=streamSnapshotOf(cand.sym);
         const kg=kartalGoz({symbol:cand.sym,now:at,stream:snap,verifiedBook:{symbol:cand.sym,...book},tickSize:cand.tickSize??null});
@@ -6272,6 +6368,14 @@ function createSpartacus({
           clock:r347.clockBounds(timeSample,at,performance.now()),trades:w?.trades??null,coverageMs:w?.coverageMs??null,
           deltaBuyRatio:pre?.reliable&&Number.isFinite(pre.buyRatio)&&freshWindow347(w,at)?w.buyRatio-pre.buyRatio:null,
           moveBps:w?.moveBps??null,valid:freshWindow347(w,at),shift};
+        const latest={kartalFlow30s:{...w,reliable:w?.valid},kartalFlow120s:{...kg?.windows?.['120s'],reliable:kg?.windows?.['120s']?.valid}};
+        const dual=r348.shift(cand.side,cand.decisionProvenance,latest,null,null,at);
+        if(!shift&&dual){
+          cand.recheck348={reason:dual,at,side:cand.side,...r348.bias(cand.side,latest,at),dispatch:true};
+          bump('recheck348_'+dual);
+          auditMM('RECHECK',cand.sym,null,cand.recheck348);
+          return mmVeto='SPARTACUS_REVIEW_EVIDENCE_SHIFT';
+        }
         if(shift){
           telemetry.flowRefresh347=(telemetry.flowRefresh347||0)+1;
           auditMM('RECHECK',cand.sym,null,{reason:'FLOW_REVERSAL',side:cand.side,request:cand.entryContext?.entryRequestId,...cand.preOrderProvenance.dispatch347});
@@ -7044,7 +7148,7 @@ function createSpartacus({
     const cleanExitCtx = preCutoffSig?.exitContext !== undefined
       ? preCutoffSig.exitContext
       : (Number.isFinite(l.lastExitContext?.asOf) && l.lastExitContext.asOf > cutoffAt ? null : (l.lastExitContext ?? null));
-    const cleanManageLog = (Array.isArray(l.jevManageLog) ? l.jevManageLog : []).filter(x => !Number.isFinite(x?.at) || x.at <= cutoffAt).slice(-5);
+    const cleanManageLog = r348.clean(l,cutoffAt,why,fillsVerified);
     const rec = {
       id: l.id, mode: l.mode, sym: l.sym, side: l.side, setup: l.setup, lane: l.lane || 'STANDARD', top3Arena: l.top3Arena === true, fillType: l.fillType,
       stopBasis: l.stopBasis || null, top3Agent: l.top3Agent || null, top3Trigger: l.top3Trigger || null, eskiKilit: l.eskiKilit || null, geriCekilme: l.geriCekilme || null, sepetAjan: l.sepetAjan || null, lider: l.lider || null, gelecek: l.gelecek || null, makerGiris: l.makerGiris || null, kovalamaFreni: l.kovalamaFreni || null,
@@ -7126,6 +7230,8 @@ function createSpartacus({
       jevManageLog: cleanManageLog,
       mfeR: r2((l.bestPct || 0) / (l.slPct || 0.01)), maeR: r2((l.worstPct || 0) / (l.slPct || 0.01)),
       earlyEvidence347:l.earlyEvidence347??null,
+      groupReview348:l.groupReview348??null,
+      exitDecision348:why==='JEV_CIK'&&fillsVerified?l.exitDecision348??null:null,
       quoteEvidence: l.quoteEvidence || null, quoteRejects:l.quoteRejects??null, quoteDiagnostics: l.quoteDiagnostics || null, closeOrder: l.closeOrder || null, exitEvidence, exitFills,
       why, fillsVerified,fillHistoryComplete,exitQuantityComplete,grossUsd:fillsVerified?r4(gross):null,feeUsd:fillsVerified?r4(fee):null,netUsd:fillsVerified?r4(net):null,rMultiple:fillsVerified?rMult:null,
       observedPartialResult:fillsVerified?null:{grossUsd:r4(gross),feeUsd:r4(fee),netUsd:r4(net),exitQty,exitPx:rPx(exit)}
@@ -7641,7 +7747,9 @@ function createSpartacus({
     let execRes = { ok: true, applied: false, exchangeConfirmed: false, reason: 'HOLD' };
     let effectiveAction = act, reqStopPx = null, calcStopPx = null;
     if (act === 'EXIT_NOW') {
-      execRes = await closeLot(l, 'JEV_CIK');
+      l.exitDecision348={at:now,requestId:logRow.requestId,actor,choice:decision?.choice??null,reason};
+      try{execRes = await closeLot(l, 'JEV_CIK');}
+      finally{if(!execRes?.ok||l.status==='OPEN')delete l.exitDecision348;}
       execRes = { ...execRes, applied: execRes?.ok === true, exchangeConfirmed: execRes?.ok === true };
     } else if (act === 'PARTIAL_TP' && !l.partialDone) {
       execRes = await partialTakeProfit(l, 'JEV_PARTIAL');
@@ -8263,6 +8371,8 @@ function createSpartacus({
               row.sourceProvenance=buildSourceProvenanceManifest({stage:'MANAGEMENT',at:sendAt,book:l.quoteEvidence?.last,kartalGoz:row.kartalGoz,mm:row.mm,deriv:recentDeriv(l.sym,sendAt)});
               row.sourceProvenance.sentAt=sendAt;
               row.continuation347=r347.continuation(l.side,row.kartalGoz,sendAt);
+              row.continuation347.earlyProtection=r348.early(l,sendAt);
+              if(l.groupReview348)row.continuation347.priorAdvisory=l.groupReview348;
               if(l.earlyEvidence347)row.continuation347.atEarlyPartial=l.earlyEvidence347;
               if(row._quotaDecision?.recovery)row.continuation347.review='TWO_UNCERTAIN_THEN_CONFIRMED_BREAK';
               if(Array.isArray(l.manageSignalHistory)&&l.manageSignalHistory.length){
@@ -8355,14 +8465,9 @@ function createSpartacus({
                   telemetry.concurrentManageAfterCloseIgnored = (telemetry.concurrentManageAfterCloseIgnored || 0) + 1;
                   continue;
                 }
-                // R2544.308 F BÖLÜNMÜŞ ÇIK: HOLD_* etiketi kazandı ama ÇIK etiketleri toplamı TUT toplamından büyük ve lot ≤ −0,20R
-                // (taze fiyatla). JEV'in kendisi ÇIK seçmiş gibi işlenir; aşağıdaki bütün kardeş kalkanlardan (kilit, gün kapanışı...) geçer.
+                // R348: grouped probability is diagnostic only. Keep the actual JEV action.
                 const cogunluk = lot && currentPositionPrice(lot, clock()) ? cikisCogunlugu(actJev, lot) : null;
-                const act = cogunluk
-                  ? { ...actJev, action: 'EXIT_NOW', reason: 'EXIT_GROUP_MAJORITY',
-                      decision: { ...(actJev.decision || {}), exitSource: 'EXIT_GROUP_MAJORITY', exitSum: cogunluk.exitSum, holdSum: cogunluk.holdSum,
-                        labelArgmax: cogunluk.labelArgmax, originalAction: actJev.action, curR: cogunluk.curR } }
-                  : actJev;
+                const act = r348.advice(actJev,lot,cogunluk,clock());
                 if (lot && hybridMode) {
                   const sPct = finite(lot.slPct) || 0.01;
                   lot.lastJevRefereeState = {
@@ -8374,7 +8479,7 @@ function createSpartacus({
                 }
                 if (cogunluk) {
                   telemetry.cikisCogunlugu = (telemetry.cikisCogunlugu || 0) + 1;
-                  journal('SPARTACUS_CIKIS_COGUNLUGU', lot.sym, { id: lot.id, side: lot.side, choice: actJev.decision?.choice ?? null, ...cogunluk });
+                  journal('SPARTACUS_CIKIS_COGUNLUGU', lot.sym, { applied:false, id: lot.id, side: lot.side, choice: actJev.decision?.choice ?? null, ...cogunluk });
                 }
                 const slPctLot = finite(lot?.slPct) || 0.01;
                 const curRLot = (finite(lot?.curPct) || 0) / slPctLot;
@@ -8396,13 +8501,10 @@ function createSpartacus({
                 const allowExecExitBypass = act.decision?.choice === 'EXIT_EXECUTION'
                   && (realExecutionEmergency || curRLot <= -0.32);
                 const ownerTF = lot ? executionIdentity(lot).ownerTF : null;
-                // R2544.308 F: bölünmüş ÇIK zararda (≤ −0,20R) verilmiş bir çıkış emridir; '15 dk kapanışını bekle' kilidi onu tutmaz
-                // (kullanıcı kuralı 10: açık işlemde bekleme kapısı yok). Diğer kalkanlar (sahte silkeleme, gün kapanışı) aynen geçerli.
                 const lockHold = act.action === 'EXIT_NOW'
                   && ownerTF === '15m'
                   && lot?.setup === 'JEV_COMMANDER_15M'
                   && posRow?.thesisGuard?.barrierHoldRecommended === true
-                  && act.reason !== 'EXIT_GROUP_MAJORITY'
                   && !allowExecExitBypass;
                 const fakeShakeoutShield = ownerTF === '15m' && act.action === 'EXIT_NOW'
                   && lot
@@ -8974,6 +9076,17 @@ function createSpartacus({
       mm: mmObserver ? mmState.brief(observeMM(sym, deriv)) : null, deriv,
       missingReasons: { takerFlow30s: 'NOT_REFETCHED_AT_PRE_ORDER_USE_KARTAL_WS' }
     });
+    const shift348=r348.shift(cand.side,cand.decisionProvenance,cand.preOrderProvenance,
+      cand.barrier348,cand.preOrderGeometry?.immediateBarrier,preAt);
+    if(shift348){
+      cand.recheck348={reason:shift348,at:preAt,side:cand.side,
+        ...r348.bias(cand.side,cand.preOrderProvenance,preAt),
+        netR:cand.preOrderGeometry?.immediateBarrier?.netAfterFeeR??null};
+      bump('recheck348_'+shift348);
+      auditMM('RECHECK',sym,null,cand.recheck348);
+      if(uRow)uRow.skipReason='SPARTACUS_REVIEW_EVIDENCE_SHIFT';
+      return 'SPARTACUS_REVIEW_EVIDENCE_SHIFT';
+    }
     let driftBps = null;
     if (bookFresh && cand.px > 0) {
       const L = cand.side === 'LONG';
@@ -9256,14 +9369,18 @@ function createSpartacus({
       && lastFrameAt !== null && freshEvidenceStartedAt >= lastFrameAt
       && lastFrameAt > expectedFrameClose('1m', freshEvidenceStartedAt)
       && ['1m','3m','5m','15m','30m','1h','4h'].every(tf => frames?.[tf]?.at(-1)?.closeTime === expectedFrameClose(tf, freshEvidenceStartedAt));
-    const [liveBook0, longFlow, shortFlow, latestLiq, tradeFlow, refreshedTimingFrames] = await Promise.all([
+    const snap348=typeof streamSnapshotOf==='function'?streamSnapshotOf(sym):null;
+    const need348={depth:!(snap348?.localL2?.available&&snap348.localL2.sequenceHealthy&&Number.isFinite(snap348.localL2.ageMs)&&snap348.localL2.ageMs>=0&&snap348.localL2.ageMs<=1000),
+      oi:!r348.oi(sym,{...deriv?.oi,symbol:sym,sampleAt:deriv?.oi?.sampleAt??deriv?.bucketTimes?.oiDelta5m,fetchedAt:deriv?.oi?.fetchedAt??deriv?.asOf},clock())};
+    const [liveBook0, longFlow, shortFlow, latestLiq, tradeFlow, refreshedTimingFrames,,recovery348] = await Promise.all([
       available(fetchBook, sym, { fresh:true }),
       available(microstructureOf, sym, 'LONG', deriv),
       available(microstructureOf, sym, 'SHORT', deriv),
       available(liquidationsOf, sym, fallbackLiqPx),
       available(commanderTradeFlow, sym, clock()),
       canSkipSecondFrames ? Promise.resolve(null) : timed('timingFrames',available(fetchFrames, sym, { fresh:true })),
-      !finished&&!partial&&elapsed<KURUL_BEKLEME_MS&&grace>0 ? settleWithin(Promise.race([committeePromise,firstVote]),grace) : null
+      !finished&&!partial&&elapsed<KURUL_BEKLEME_MS&&grace>0 ? settleWithin(Promise.race([committeePromise,firstVote]),grace) : null,
+      recoverEvidence348&&(need348.depth||need348.oi)?settleWithin(available(recoverEvidence348,sym,need348),200):null
     ]);
     if(canSkipSecondFrames){stages.timingFrames=0;bump('ciftMumAtlandi');}
     let liveBook = liveBook0;
@@ -9450,6 +9567,7 @@ function createSpartacus({
     };
     if(mode==='LIVE')syncPositionClock(); // nonblocking, bounded public exchange-time sample
     const derivativePair=commanderDerivativePair(context,derivativeFallback,packedAt);
+    r348.enrich(derivativePair,sym,derivativeFallback,recovery348?.oi,packedAt);
     deriv=derivativePair.evidence;
     const coreMarketPacket = {...context,derivatives:derivativePair.core,global:null}; // R2544.284: BTC/ETH/hakimiyet bağlamı JEV'e gitmez
     const timing={packedAt,candidateAt,frames:spartacusFrameContext(frames,packedAt)};
@@ -9633,6 +9751,8 @@ function createSpartacus({
       evCalibration:{ winR:EV_WIN_R, minEvR:policy.evMinR, minConfidence:policy.jevConfMin, ...(shadowCalibration?{shadowCalibration}:{}) }
     };
     evidence.reviewSeven=reviewSeven(context,evidence,packedAt,frames);
+    evidence.review348=r348.view(evidence,evidenceKartalGoz,sym,recovery348?.book,liveBook,packedAt,plans);
+    if(recheck&&reviewArgs._approval.review348)evidence.review348.previousOnly=reviewArgs._approval.review348;
     if(evidence.reviewSeven.conflicts.length){
       if(!reviewArgs._retry)return restart('CLOSE_CONFLICT');
       uRow.skipReason='SPARTACUS_CLOSE_CONFLICT';
@@ -9763,6 +9883,7 @@ function createSpartacus({
         offeredSides: plans.map(p => p.side), decision: jev?.ok ? jev.decision : 'UNAVAILABLE', side: jev?.side ?? null,
         p1R: jev?.p1R ?? null, confidence: jev?.confidence ?? null,
         sourceProvenance: cloneSafe(evidence.sourceProvenance ?? null),
+        review348:evidence.review348,
         lessonRefs347:Object.fromEntries(['LONG','SHORT'].map(side=>[side,(sameModeCases[side]?.exitLearning?.alternatives?.examples||[]).map(v=>v.originRequestId).filter(Boolean)])),
         immediateBarrier: Object.fromEntries(plans.map(p => [p.side, evidence.reviewSeven?.[p.side]?.immediateBarrier ?? null])),
         secondLevelState: Object.fromEntries((builtExecutionContexts || []).map(x => [x.side, x.localTest?.secondLevelTest?.state ?? null]))
@@ -10227,6 +10348,7 @@ function createSpartacus({
     };
     cand.appliedGate = appliedGate;
     cand.decisionBook = { bid: liveBook.bid, ask: liveBook.ask };
+    cand.barrier348=evidence.reviewSeven?.[cand.side]?.immediateBarrier;
     cand.decisionProvenance = cloneSafe(evidence.sourceProvenance ?? null);
     cand.selectionProvenance = {
       executionLane: cand.lane || (top3Arena ? 'TOP3_ARENA' : 'STANDARD'),
@@ -10296,7 +10418,7 @@ function createSpartacus({
       gx:sideGx,micro:cand.side==='LONG'?longFlow:shortFlow,
       liq:latestLiq,deriv,comm:committee,entryStyle,levWant:top3Arena?(cand.safeLev??policy.leverage):policy.leverage,commanderPermit});
     if(revisit&&!hasOpen(sym)&&!symbolBusy(sym)&&!hasCommanderPending()&&hasCommanderPermission(commanderPermit)){
-      return restart('ENTRY_CHANGED',{sym,packedAt,closedAt,reason:revisit});
+      return restart('ENTRY_CHANGED',{sym,packedAt,closedAt,reason:revisit,review348:cand.recheck348});
     }
     return true;
     } finally { seatWindow.abort();handoff();commanderBusy = false; komutanPostasiniIsle(); }
@@ -11062,14 +11184,11 @@ function createSpartacus({
       const atesDurum = liveSnap?.atesleme || null;
       top3ArenaState.atesleme = atesDurum;
       if (cfg.atesleme !== false && atesDurum && Array.isArray(atesDurum.aktif) && typeof streamSnapshotOf === 'function' && typeof fetchFrames === 'function') {
-        const AT = ateslemeLib.ATESLEME;
         if (typeof warmSymbol === 'function') {
           for (const t of atesDurum.aktif.slice(0, 4)) { try { warmSymbol(t.sym, { localL2: true, activeCandidate: true, top3Arena: true }); } catch {} }
         }
         const atesCanDispatch = cfg.commanderScan && cfg.jevEnabled && enabledNow(cfg) && armed() && !commanderBusy && !scanning && !hasCommanderPending();
-        for (const t of atesDurum.aktif.filter(x => x.ajan !== 'KIVILCIM' && now - x.at <= AT.tetikOmurMs).slice(0, 2)) {
-          const isl = ateslemeIslenen.get(t.id);
-          if (isl && (['JEV_ONAY', 'JEV_BEKLE', 'JEV_GONDERILDI', 'GIRILDI'].includes(isl.durum) || now - isl.at < 10000)) continue; // tespit başına tek JEV kararı; yeniden deneme 10 sn'de bir
+        for (const t of r348.ready(atesDurum.aktif,ateslemeIslenen,now)) {
           const kaydet = (durum, neden = null) => {
             ateslemeIslenen.set(t.id, { durum, neden, at: now, sym: t.sym, ajan: t.ajan });
             while (ateslemeIslenen.size > 60) ateslemeIslenen.delete(ateslemeIslenen.keys().next().value);
@@ -11096,6 +11215,7 @@ function createSpartacus({
           const sigA = { sym: t.sym, at: now, triggered: true, score: 80, side: t.side, agent: 'ATESLEME', trigger: 'ATESLEME_' + t.ajan, atesleme: t, summaryTr: t.gerekceTr };
           const derivA = derivCache.get(t.sym)?.val || (typeof derivativesOf === 'function' ? await derivativesOf(t.sym).catch(() => null) : null);
           const liqA = typeof liquidationsOf === 'function' ? await liquidationsOf(t.sym, livePxA).catch(() => null) : null;
+          if(!ateslemeLib.tetikTaze(sigA,clock(),livePxA)){kaydet('ATLANDI','ATESLEME_EXPIRED_OR_INVALID');continue;}
           telemetry.ateslemeJev = (telemetry.ateslemeJev || 0) + 1;
           top3ArenaState.triggersFired++;
           journal('SPARTACUS_ATESLEME_TETIK', t.sym, { ajan: t.ajan, side: t.side, id: t.id, chg10: t.chg10, v10: t.v10, mode: modeNow() });
@@ -11359,7 +11479,7 @@ function createSpartacus({
 }
 
 module.exports = {
-  r347,
+  r348, r347,
   encodeVisualChart, encodeHtfCandleMatrices, // R2544.342 / R2544.345
   evaluateSecondLevelTest, computeStageBarrierGeometry, dedupeFormationsByCandle, detectPreOrderAmbiguousShift, evaluateRefereeQuotaDecision, // R2544.345 CYS
   buildSourceProvenanceManifest, buildManageMultiHorizonFlow, computeManagementZoneAndFeasibility, // R2544.345 ALGO

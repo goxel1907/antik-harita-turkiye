@@ -13,7 +13,7 @@ const { createSpartacus, writeConfig, SPARTACUS_VERSION, buildAteslemePlan, isEl
 const root = path.join(__dirname, '..');
 
 test('R2544.325 sürüm ve sabit eşikler (önceden yazıldı, kanıt değil)', () => {
-  assert.match(SPARTACUS_VERSION, /^R2544\.347-SPARTACUS$/); // R2544.326+ ATEŞLEME'yi korur
+  assert.match(SPARTACUS_VERSION, /^R2544\.348-SPARTACUS$/); // R2544.326+ ATEŞLEME'yi korur
   assert.match(A.ATESLEME.surum, /^R2544\.32[5-9]$/);
   assert.deepEqual(A.ATESLEME.ates, { pencereMs: 600000, fiyat: 0.08, minHacim: 1.5e6 });
   assert.deepEqual(A.ATESLEME.kivilcim, { pencereMs: 300000, hacimKat: 6, fiyat: 0.02, minHacim: 0.3e6 });
@@ -202,7 +202,7 @@ function uctanUca({ r329=false, jevCevap = 'LONG', live = true, bakiye = { ok: t
   const { marketPacket } = require('../jev-market-packet');
   const engine = require('../engine');
   const box = { now: Date.parse('2026-12-16T11:50:05Z'), jev: 0, paket: null, emirler: [] };
-  const duz = (ms, n, base) => Array.from({ length: n }, (_, i) => { const ot = Math.floor(box.now / ms) * ms - (n - i) * ms;
+  const duz = (ms, n, reference) => Array.from({ length: n }, (_, i) => { const base=t.side==='SHORT'?.084-reference:reference; const ot = Math.floor(box.now / ms) * ms - (n - i) * ms;
     return { openTime: ot, closeTime: ot + ms - 1, open: base, high: base * 1.004, low: base * 0.996, close: base, volume: 2000, quoteVolume: 200000, takerBuyQuote: 100000 }; });
   const tfs = ['1m', '3m', '5m', '15m', '30m', '1h', '4h'];
   const frames = () => ({ '1m': duz(60000, 64, 0.0418), '3m': duz(180000, 64, 0.041), '5m': duz(300000, 64, r329?.0416:0.04), '15m': duz(900000, 64, r329?.0416:0.038), '30m': duz(1800000, 64, 0.036),
@@ -216,7 +216,7 @@ function uctanUca({ r329=false, jevCevap = 'LONG', live = true, bakiye = { ok: t
   const client = createJevClient({ root: dir, clock: () => box.now, apiKey: 'sk-or-v1-' + 'x'.repeat(40),
     fetchImpl: async (_u, init) => { box.jev++; box.paket = JSON.parse(init.body);
       const a = jevCevap === 'WAIT' ? { decision: { choice: 'WAIT', confidence: 0.6 }, reason: { choice: 'EVIDENCE' } }
-        : { decision: { choice: jevCevap, confidence: 0.7 }, p_1r_long: { noul: 0.62 }, p_1r_short: { noul: 0.38 }, reason: { choice: 'FLOW' } };
+        : { decision: { choice: jevCevap, confidence: 0.7 }, p_1r_long: { noul: jevCevap==='SHORT'?0.38:0.62 }, p_1r_short: { noul: jevCevap==='SHORT'?0.62:0.38 }, reason: { choice: 'FLOW' } };
       return new Response(JSON.stringify({ answers: a })); } });
   const mid = () => 0.0420;
   const q = () => ({ bid: mid() - 0.00001, ask: mid() + 0.00001, bq: 500000, aq: 500000, receivedAt: box.now, exchangeAt: box.now - 100 });
@@ -232,8 +232,8 @@ function uctanUca({ r329=false, jevCevap = 'LONG', live = true, bakiye = { ok: t
     fetchUniverse: async () => [], liveTop3Of: () => ({ ok: true, top3: [], atesleme: { surum: 'R2544.325', izlenen: 512, aktif: [t], son: [t], karne: {} } }),
     fetchFrames: async () => frames(), fetchBook: async () => q(),
     streamSnapshotOf: sym => ({ available: true, symbol: sym, ageMs: 100, ...q(), asOf: box.now - 100, bookAsOf: box.now - 150, cvdAgeMs: 300,
-      orderFlow: { windows: { '30s': { buyRatio: 0.7, trades: 60, coverageMs: 29000 }, '60s': { buyRatio: 0.7, trades: 90 } }, tradeClock: { fast: { buyRatio: 0.7, priceMoveBps: 5 }, noiseBps20: 5, intensityRatio: 1.5 } } }),
-    derivativesOf: async () => ({ available: true, asOf: box.now, oi: { delta5mPct: 0.4 }, funding: { ratePct: 0.01 } }),
+      orderFlow: { windows: { '30s': { buyRatio: t.side==='SHORT'?0.3:0.7, trades: 60, coverageMs: 29000 }, '60s': { buyRatio: t.side==='SHORT'?0.3:0.7, trades: 90 } }, tradeClock: { fast: { buyRatio: t.side==='SHORT'?0.3:0.7, priceMoveBps: t.side==='SHORT'?-5:5 }, noiseBps20: 5, intensityRatio: 1.5 } } }),
+    derivativesOf: async () => ({ available: true, asOf: box.now, oi: { delta5mPct: box.oi??0.4 }, funding: { ratePct: 0.01 } }),
     microstructureOf: async () => ({ available: true, l2DepthUsd: 80000, depth20Imbalance: 0.1 }),
     liquidationsOf: async () => ({ ws15m: { count: 0, longQuote: 0, shortQuote: 0 } }),
     commanderMarket: async sym => marketPacket({ symbol: sym, frames: Object.fromEntries(tfs.map(tf => [tf, engine.structure(frames()[tf], tf)])),
@@ -245,7 +245,7 @@ function uctanUca({ r329=false, jevCevap = 'LONG', live = true, bakiye = { ok: t
         if (ep === '/fapi/v1/leverageBracket') return [{ symbol: params.symbol, brackets: [{ notionalCap: 50000, initialLeverage: 25,maintMarginRatio:.005 }] }];
         if (ep === '/fapi/v3/positionRisk') return [];
         if (ep === '/fapi/v1/leverage') return { symbol: params.symbol, leverage: Number(params.leverage) };
-        if (ep === '/fapi/v1/order' && m === 'POST') { box.emirler.push(params); return { symbol: params.symbol, clientOrderId: params.newClientOrderId, orderId: box.emirler.length, status: 'FILLED', executedQty: params.quantity, avgPrice: params.symbol === 'CLOUSDT' ? String(mid() + 0.00001) : '1.0001' }; }
+        if (ep === '/fapi/v1/order' && m === 'POST') { box.emirler.push(params); return { symbol: params.symbol, clientOrderId: params.newClientOrderId, orderId: box.emirler.length, status: 'FILLED', executedQty: params.quantity, avgPrice: params.symbol === 'CLOUSDT' ? String(mid() + (params.side==='SELL'?-0.00001:0.00001)) : '1.0001' }; }
         return {};
       },
       async placeRunnerStop() { return { ok: true, algoId: 801 }; }, async cancelAlgoOrder() { return { ok: true }; }
@@ -350,4 +350,28 @@ test('R329 TOP6 cannot force SHORT when JEV chooses LONG',async()=>{
  assert.equal(box.jev,1,JSON.stringify(r));
  assert.ok(r.ok,JSON.stringify(r));
  assert.equal(r.side,'LONG');assert.equal(box.emirler.length,1);assert.ok(Math.abs(Number(box.emirler[0].quantity)*.04201-190)<.1);assert.ok(box.events.includes('FILL'));
+});
+
+test('R348 SHORT signed plan reaches JEV and only SELL is executed with upper protective stop',async()=>{
+ const h=uctanUca({jevCevap:'SHORT'});
+ h.box.oi=0.1;
+ Object.assign(h.t,{side:'SHORT',chg5:-.1,chg10:-.238,chg24:-30,px:.04205,gerekceTr:'CLO SHORT -23.8%'});
+ await h.sp.top3ArenaTick();
+ const l=[...h.sp._test.lots.values()][0];
+ assert.equal(h.box.jev,1);assert.equal(l?.side,'SHORT',JSON.stringify(h.sp._test.ateslemeStatus().kart).slice(0,380));
+ assert.ok(l.stopPx>l.entryPrice);
+ assert.equal(h.box.emirler[0].side,'SELL');
+ assert.match(JSON.stringify(h.box.paket),/review348/);
+});
+test('R348 opposite JEV choice cannot trade other side of an ignition',async()=>{
+ const h=uctanUca({jevCevap:'SHORT'});await h.sp.top3ArenaTick();
+ assert.equal(h.box.jev,1);assert.equal(h.box.emirler.length,0);
+});
+
+test('R348 SHORT JEV approval does not override institutional risk on flat candles and rising OI',async()=>{
+ const h=uctanUca({jevCevap:'SHORT'});
+ Object.assign(h.t,{side:'SHORT',chg5:-.1,chg10:-.238,chg24:-30,px:.04205,gerekceTr:'CLO SHORT -23.8%'});
+ await h.sp.top3ArenaTick();
+ assert.equal(h.box.jev,1);assert.equal(h.box.emirler.length,0);
+ assert.equal(h.sp._test.ateslemeStatus().kart[0].neden,'BALINA_AKISINA_KARSI');
 });
