@@ -2095,7 +2095,25 @@ async function readSpartacusFrames(sym,fresh){
     try{const r=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=${tf}&limit=${lim}`,{signal:AbortSignal.timeout(8000)});
       if(r.ok){
         const raw=await r.json();
-        const frame=parseSpartacusFrame(raw,Date.now(),requestAt);
+        let sampleAt=requestAt,confirmation=null;
+        if(tf==='1m'||tf==='3m'){
+          const {r347}=require('./spartacus'),end=expectedFrameClose(tf,requestAt);
+          // Never promote a still-forming last row. Confirm boundary snapshots independently.
+          if(!r347.confirmed(raw,tf,requestAt))return;
+          confirmation='SUCCESSOR';
+          if(requestAt-end<4500){
+            const verifyAt=Date.now();
+            const verify=await fetch('https://fapi.binance.com/fapi/v1/klines?symbol='+encodeURIComponent(sym)+'&interval='+tf+'&limit=2',{signal:AbortSignal.timeout(1500)});
+            if(!verify.ok)return;
+            const pair=await verify.json();
+            if(!r347.confirmed(pair,tf,verifyAt)||Number(pair[0][6])!==end)return;
+            confirmation=Number(pair[0][4])===Number(raw.at(-2)[4])?'RECHECKED':'CORRECTED';
+            raw.splice(-2,2,...pair);
+            sampleAt=verifyAt;
+          }
+        }
+        const frame=parseSpartacusFrame(raw,Date.now(),sampleAt);
+        if(confirmation)frame.observation.confirmation347=confirmation;
         out[tf]=frame.candles;
         out.observations[tf]=frame.observation;
         if(typeof saveSpRawTf==='function')saveSpRawTf(sym,tf,raw,frame.candles,frame.observation);
@@ -2481,8 +2499,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.346',
-  currentOfficeVersion:'2.5.296-R2544.346-JEV-Brain',
+  currentRelease:'R2544.347',
+  currentOfficeVersion:'2.5.297-R2544.347-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -3644,7 +3662,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.346';
+const RUNTIME_RELEASE='R2544.347';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

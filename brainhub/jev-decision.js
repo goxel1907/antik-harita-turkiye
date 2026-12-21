@@ -2752,9 +2752,11 @@ function createJevClient({root,apiKey='',managementKey='',fetchImpl=globalThis.f
     const list=(Array.isArray(openPositions)?openPositions:[]).filter(p=>p&&p.id&&['LONG','SHORT'].includes(p.side)).slice(0,5);
     if(!list.length)return {ok:true,called:false,posActions:[]};
     for(let i=0;i<list.length;i++){
-      const p=list[i],q=p.quoteEvidence?.last,t=clock();
+      let p=list[i];const q=p.quoteEvidence?.last,t=clock();
+      if(p.continuation347?.valid&&![p.continuation347.at,p.continuation347.oldestAt].every(at=>Number.isSafeInteger(at)&&at<=t&&t-at<=3000))
+        list[i]=p={...p,continuation347:null};
       if(p.priceFresh===false||(p.priceFresh===true&&(!q||![q.freshnessAt??q.exchangeAt??q.observedAt,q.receivedAt??q.observedAt].every(v=>Number.isSafeInteger(v)&&v<=t&&t-v<=3000)))){
-        list[i]={...p,priceFresh:false,curPx:null,pnlR:null,pnlPct:null,exitContext:null,...(p.multiHorizonFlow!==undefined?{multiHorizonFlow:null}:{}),...(p.midZoneManagement!==undefined?{midZoneManagement:null}:{}),...(p.actionFeasibility!==undefined?{actionFeasibility:null}:{})};
+        list[i]={...p,priceFresh:false,curPx:null,pnlR:null,pnlPct:null,exitContext:null,...(p.continuation347!==undefined?{continuation347:null}:{}),...(p.multiHorizonFlow!==undefined?{multiHorizonFlow:null}:{}),...(p.midZoneManagement!==undefined?{midZoneManagement:null}:{}),...(p.actionFeasibility!==undefined?{actionFeasibility:null}:{})};
       }
     }
     const state={description:'JEV SPARTACUS position management. Position.mm is evidence only. Compare both sides, tape, price response, depth and paired spot. Null or stale is unknown, OI is slow. priceFresh=false means current price and PnL unknown. Last quote and extrema are historical only. Do not assume break-even or use a forming candle as an executable price. Read each position kartalGoz and entryContext.kartalGoz for current versus entry pressure/price response and both opposing theses. Its heuristics are evidence only, not a calibrated probability or mandatory wait; missing/stale evidence is unknown. executionContext and ownerTF identify the actual execution timeframe; 15m is the broader thesis, not a replacement for a 1m plan. Read closed1m, forming1m, noise and flow conflicts together with microContext preEntry, liquidity pulls and replenishment. These are observations, not proof of market-maker intent or a mandatory wait. Respect lessons.exitLearning and case exitAttribution: manual/external/unknown final exits remain financial results, not evidence of bot exit skill. Use the closed 15m structure and actual entry, stop, target, PnL, MFE/MAE, and comparable wins and losses in each position’s lessons. The 5m chart and L2 show timing and liquidity. '+
