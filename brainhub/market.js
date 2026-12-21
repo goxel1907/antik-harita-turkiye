@@ -489,6 +489,8 @@ class StreamingMarket {
     this.maxSymbols = Math.max(8, Math.floor(Number(maxSymbols) || 80));
     this.evictions = 0;
     this.protectedSymbols = new Set();
+    this.watchedPositions = new Set();
+    this.onPositionEvent = null;
     this.tradeWindowMs = 120000;
     this.liquidationWindowMs = 15 * 60 * 1000;
     this.staleMs = 15000;
@@ -806,7 +808,28 @@ class StreamingMarket {
       }
     } else return false;
     this.cleanup(state, this.alignedNow(now),true);
+    if (this.onPositionEvent && this.watchedPositions.size && this.watchedPositions.has(symbol) &&
+        ['bookTicker','depthUpdate','markPriceUpdate','aggTrade'].includes(eventType) &&
+        state.book && state.book.bid > 0 && state.book.ask > state.book.bid) {
+      try {
+        const lastTr = state.trades.length ? state.trades[state.trades.length - 1] : null;
+        this.onPositionEvent({
+          symbol, eventType, now,
+          bid: state.book.bid, ask: state.book.ask,
+          bidQty: state.book.bidQty ?? null, askQty: state.book.askQty ?? null,
+          exchangeAt: state.book.at, receivedAt: state.book.receivedAt ?? now,
+          updateId: state.book.updateId ?? null,
+          source: state.book.src === 'DEPTH20' ? 'WS_DEPTH20' : 'WS_BOOK',
+          markPrice: state.mark?.price ?? null, markAt: state.mark?.at ?? null,
+          lastTradePx: lastTr?.price ?? null, lastTradeAt: lastTr?.at ?? null
+        });
+      } catch {}
+    }
     return true;
+  }
+  setWatchedPositions(symbols = [], listener = undefined) {
+    this.watchedPositions = new Set((Array.isArray(symbols) ? symbols : []).map(s => String(s || '').toUpperCase()).filter(Boolean));
+    if (typeof listener === 'function' || listener === null) this.onPositionEvent = listener;
   }
   recentMinuteVolumes(symbol, at = this.now()) {
     const state=this.states.get(symbol), channel=this.tradeChannel(symbol), now=this.alignedNow(at);
@@ -918,6 +941,13 @@ class StreamingMarket {
       ]
     };
     Object.defineProperty(outSnap, '_recentTrades30s', { value: state.trades.filter(x => x.at > now - 30000 && x.at <= now), enumerable: false });
+    const l2DepthLevels = this.localL2.bookLevels(symbol, now, 60);
+    const depthLevelsOut = l2DepthLevels || (depthFresh && state.depth
+      ? { bids: parseDepthLevels(state.depth.bids, 20), asks: parseDepthLevels(state.depth.asks, 20), at: state.depthAt, source: 'WS_DEPTH20' }
+      : null);
+    Object.defineProperty(outSnap, '_orderBookLevels', { value: depthLevelsOut, enumerable: false });
+    Object.defineProperty(outSnap, '_markSample', { value: state.mark ? { price: state.mark.price, at: state.mark.at } : null, enumerable: false });
+    Object.defineProperty(outSnap, '_lastTradeSample', { value: state.trades.length ? state.trades[state.trades.length - 1] : null, enumerable: false });
     return outSnap;
   }
   health() {

@@ -2411,6 +2411,14 @@ const spartacus=createSpartacus({
       spRadarStream?.ensureSymbols?.(opts.batchSymbols);
       if(Array.isArray(opts.l2Symbols)&&opts.l2Symbols.length)spRadarStream?.ensureLocalL2Batch?.(opts.l2Symbols,{priority:'ANALYSIS',leaseMs:90000});
     }
+    if(opts?.position===true&&spRadarStream?.setWatchedPositions){
+      if(Array.isArray(opts?.batchSymbols)){
+        spRadarStream.setWatchedPositions(opts.batchSymbols,ev=>{try{spartacus?.onPositionStreamEvent?.(ev);}catch{}});
+      }else if(sym){
+        const nextSet=[...(spRadarStream.watchedPositions||[]),sym];
+        spRadarStream.setWatchedPositions(nextSet,ev=>{try{spartacus?.onPositionStreamEvent?.(ev);}catch{}});
+      }
+    }
     if(!sym)return;
     if(spRadarStream)spRadarStream.ensureSymbol?.(sym);
     else market.marketStream?.ensureSymbol?.(sym);
@@ -2429,6 +2437,7 @@ const spartacus=createSpartacus({
     return market.marketStream?.snapshot?.(sym,Date.now())||s;
   }catch{return null;}},
   microstructureOf:spartacusMicrostructure,
+  syncWatchedPositions:syms=>{try{spRadarStream?.setWatchedPositions?.(syms,ev=>{try{spartacus?.onPositionStreamEvent?.(ev);}catch{}});}catch{}},
   commanderTradeFlow:(sym,now)=>market.commanderTradeFlow(sym,now,spRadarStream||market.marketStream),
   liquidationsOf:spartacusLiquidations,
   derivativesOf:spartacusDerivatives,
@@ -2500,8 +2509,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.349',
-  currentOfficeVersion:'2.5.299-R2544.349-JEV-Brain',
+  currentRelease:'R2544.350',
+  currentOfficeVersion:'2.5.300-R2544.350-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -3663,7 +3672,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.349';
+const RUNTIME_RELEASE='R2544.350';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

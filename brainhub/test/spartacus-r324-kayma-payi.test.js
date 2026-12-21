@@ -10,7 +10,7 @@ const path = require('node:path');
 const { createSpartacus, writeConfig, SPARTACUS_VERSION, KAYMA_PAYI, top3GirisKaldiraci, top3FloorLeverage, TOP3_LEV_FLOOR } = require('../spartacus');
 
 test('R2544.324 formül: BASED %0,89 stop 23x → 17x; pay 0 eski formülle birebir; 10x taban ve tasfiye sınırı korunur', () => {
-  assert.match(SPARTACUS_VERSION, /^R2544\.349-SPARTACUS$/); // R2544.325+ sürümler kayma payını korur
+  assert.match(SPARTACUS_VERSION, /^R2544\.350-SPARTACUS$/); // R2544.325+ sürümler kayma payını korur
   assert.deepEqual(KAYMA_PAYI, { surum: 'R2544.324', pay: 0.003 });
   assert.equal(top3FloorLeverage(0.00894), 23, 'eski formül BASED girişinde 23x');
   assert.equal(top3GirisKaldiraci(0.00894), 17, 'kayma paylı 17x (aday anındaki kaldıraç)');

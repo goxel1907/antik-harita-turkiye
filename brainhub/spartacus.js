@@ -24,7 +24,7 @@ const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL aj
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.349-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.350-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -131,11 +131,15 @@ function computeMmTrapAndConsensus({ side, form1m, micro, kartalGoz, higherTrend
   const supportWallPulled = !!supportSide && (pulls.some(p => String(p?.side || '').toUpperCase() === supportSide) || String(kgPull || '').toUpperCase() === supportSide);
   if (supportWallPulled) { score += 0.30; signals.push(`SUPPORT_${supportSide}_WALL_PULLED`); }
   const kg30State = kartalGoz?.windows?.['30s']?.valid ? kartalGoz.windows['30s'].state : null;
+  const kg120State = kartalGoz?.windows?.['120s']?.valid ? kartalGoz.windows['120s'].state : null;
   const kgAbsorbAgainst = (isLong && (kg30State === 'BUY_PRESSURE_WITHOUT_PROGRESS' || kg30State === 'BUY_PRESSURE_PRICE_DOWN' || kg30State === 'SELL_PRICE_PROGRESS')) ||
     (isShort && (kg30State === 'SELL_PRESSURE_WITHOUT_PROGRESS' || kg30State === 'SELL_PRESSURE_PRICE_UP' || kg30State === 'BUY_PRICE_PROGRESS'));
+  const kg120TrapAgainst = (isLong && kg120State === 'BUY_PRESSURE_PRICE_DOWN') || (isShort && kg120State === 'SELL_PRESSURE_PRICE_UP');
+  const absTrapSide = kartalGoz?.passiveAbsorption?.advisoryTrap?.[s] || null;
   const flowReasons = [];
   if (windowConflict === true) flowReasons.push('WINDOW_30S_120S_CONFLICT');
   if (kgAbsorbAgainst) flowReasons.push('KARTAL_30S_' + kg30State);
+  if (kg120TrapAgainst) flowReasons.push('KARTAL_120S_' + kg120State);
   if (isLong && b30 !== null && b30 <= 0.42) flowReasons.push('WEAK_30S_BUY_RATIO');
   if (isShort && b30 !== null && b30 >= 0.58) flowReasons.push('STRONG_30S_BUY_RATIO_AGAINST_SHORT');
   const preTrap = finite(micro?.preEntry?.trapRiskIndex);
@@ -145,9 +149,15 @@ function computeMmTrapAndConsensus({ side, form1m, micro, kartalGoz, higherTrend
     reasons: flowReasons,
     buyRatio30s: b30, buyRatio120s: b120, windowConflict,
     absorptionState: kg30State,
+    absorptionState120s: kg120State,
+    adverseAbsorptionTrap: absTrapSide ? { ...absTrapSide } : null,
     cvdQuote120s: finite(micro?.flow?.cvd?.quote)
   };
   if (flowContradiction.active) { score += 0.25; signals.push('FLOW_CONTRADICTION'); }
+  if (absTrapSide?.active === true && (absTrapSide.priceReboundAgainstSell || absTrapSide.priceDropAgainstBuy || absTrapSide.l2BidReplenished || absTrapSide.l2AskReplenished)) {
+    score += 0.20;
+    signals.push('ADVERSE_PASSIVE_ABSORPTION_TRAP');
+  }
   // 3m closed structure MM defense
   const s3mObs = kartalGoz?.structure?.['3m']?.valid ? (kartalGoz.structure['3m'].observations || []) : [];
   const adverse3m = (isLong && s3mObs.some(o => o === 'HIGH_SWEEP_REJECT' || o === 'BREAK_DOWN')) ||
@@ -172,12 +182,14 @@ function computeMmTrapAndConsensus({ side, form1m, micro, kartalGoz, higherTrend
     canVeto: false
   };
   const supportingAgents = [], opposingAgents = [];
-  const dedupedObservationRefs = kgAbsorbAgainst&&kg30State?['kartalGoz.windows.30s']:[];
+  const dedupedObservationRefs = [
+    ...(kgAbsorbAgainst&&kg30State?['kartalGoz.windows.30s']:[]),
+    ...(kg120TrapAgainst&&kg120State?['kartalGoz.windows.120s']:[])
+  ];
   if (kartalGoz?.theses?.[s]) {
     const filterKg = arr => arr.filter(lbl => {
-      if (kgAbsorbAgainst && kg30State && lbl === '30s:' + kg30State) {
-        return false;
-      }
+      if (kgAbsorbAgainst && kg30State && lbl === '30s:' + kg30State) return false;
+      if (kg120TrapAgainst && kg120State && lbl === '120s:' + kg120State) return false;
       return true;
     }).slice(0, 3);
     const sup = filterKg(kartalGoz.theses[s].support || []);
@@ -241,7 +253,7 @@ function executionContextEvidence(lot,frames,micro,now,opts={}) {
     const window=micro?.flow?.[w],raw=window?.buyRatio;
     if(window?.valid===false)return null;
     const cvd=micro?.flow?.cvd,age=Number.isFinite(cvd?.asOf)?now-cvd.asOf:null;
-    if(cvd && (age===null||age<0||age>5000||!(window?.trades>0)||!(window.coverageMs>=(w==='window30s'?24000:96000))))return null;
+    if(cvd && (age===null||age<0||age>3000||!(window?.trades>=5)||!(window.coverageMs>=(w==='window30s'?24000:96000))))return null;
     const n=Number.isFinite(raw)&&micro?.available!==false?raw:null;return n!==null&&n>=0&&n<=1?n:null;
   },b30=ratio('window30s'),b120=ratio('window120s');
   const windowConflict=b30===null||b120===null?null:(b30-.5)*(b120-.5)<0;
@@ -499,25 +511,39 @@ function buildSourceProvenanceManifest({ stage = 'DECISION', at = null, book = n
   const bookDelivAge = ageOf(bookRecvAt);
   const tw30SrcAt = numOrNull(takerFlow?.lastTradeAt) ?? numOrNull(takerFlow?.asOf);
   const tw30RecvAt = numOrNull(takerFlow?.fetchedAt) ?? numOrNull(takerFlow?.asOf);
-  const tw30Rel = Boolean(takerFlow?.available === true && (numOrNull(tw30?.trades) ?? 0) >= 3 && (numOrNull(tw30?.coverageMs) ?? 0) >= 24000);
+  const tw30SrcAge = ageOf(tw30SrcAt);
+  const tw30RawRatio = numOrNull(tw30?.rawBuyPct ?? tw30?.buyPct) !== null ? r4(numOrNull(tw30?.rawBuyPct ?? tw30?.buyPct) / 100) : numOrNull(tw30?.rawBuyRatio ?? tw30?.buyRatio);
+  const tw30Cov = numOrNull(tw30?.coverageMs);
+  const tw30Tr = numOrNull(tw30?.trades);
+  const tw30Rel = Boolean(takerFlow?.available === true && tw30?.valid !== false && tw30Tr !== null && tw30Tr >= 5 && tw30Cov !== null && tw30Cov >= 24000 && tw30Cov <= 30000 && tw30SrcAge !== null && tw30SrcAge >= 0 && tw30SrcAge <= 3000 && tw30RawRatio !== null && tw30RawRatio >= 0 && tw30RawRatio <= 1);
   const kgWinProv = (ms, kw) => {
     const tAt = numOrNull(kw?.tradeAt) ?? numOrNull(kartalGoz?.flowAsOf);
     const qAt = numOrNull(kw?.quoteAt) ?? numOrNull(kartalGoz?.bookAsOf);
     const tAge = ageOf(tAt);
+    const rawBr = numOrNull(kw?.rawBuyRatio ?? kw?.buyRatio);
+    const tr = numOrNull(kw?.trades);
+    const cov = numOrNull(kw?.coverageMs);
+    const freshOk = tAge !== null && tAge >= 0 && tAge <= 3000;
+    const covOk = cov !== null && cov >= ms * 0.8 && cov <= ms;
+    const trOk = tr !== null && tr >= 5;
+    const brOk = rawBr !== null && rawBr >= 0 && rawBr <= 1;
+    const rel = Boolean(kw && kw.valid === true && freshOk && covOk && trOk && brOk);
     return kw ? {
       windowMs: ms,
       sourceAt: tAt,
       quoteSourceAt: qAt,
       sourceAgeMs: tAge,
       ageMs: tAge,
-      coverageMs: numOrNull(kw.coverageMs),
-      trades: numOrNull(kw.trades),
-      buyRatio: numOrNull(kw.buyRatio),
-      reliable: kw.valid === true&&tAge!==null&&tAge>=0&&tAge<=3000,
-      missingReason: kw.valid===true&&!(tAge!==null&&tAge>=0&&tAge<=3000)?'STALE_OR_CLOCK_INVALID':kw.valid === true ? null : (kw.reason || 'WINDOW_INVALID')
+      coverageMs: cov,
+      trades: tr,
+      buyRatio: rel ? rawBr : null,
+      rawBuyRatio: rawBr,
+      reliable: rel,
+      countsAsConfirmation: rel,
+      missingReason: rel ? null : (kw.valid !== true ? (kw.reason || 'WINDOW_INVALID') : (!freshOk ? 'STALE_OR_CLOCK_INVALID' : (!trOk ? 'INSUFFICIENT_TRADES_LT_5' : (!covOk ? 'INSUFFICIENT_COVERAGE' : 'INVALID_BUY_RATIO'))))
     } : {
       windowMs: ms, sourceAt: null, quoteSourceAt: null, sourceAgeMs: null, ageMs: null,
-      coverageMs: null, trades: null, buyRatio: null, reliable: false,
+      coverageMs: null, trades: null, buyRatio: null, rawBuyRatio: null, reliable: false, countsAsConfirmation: false,
       missingReason: missingReasons?.[ms === 30000 ? 'kartalFlow30s' : 'kartalFlow120s'] || 'KARTAL_NOT_OBSERVED_AT_STAGE'
     };
   };
@@ -571,16 +597,18 @@ function buildSourceProvenanceManifest({ stage = 'DECISION', at = null, book = n
       windowMs: 30000,
       sourceAt: tw30SrcAt,
       receivedAt: tw30RecvAt,
-      sourceAgeMs: ageOf(tw30SrcAt),
+      sourceAgeMs: tw30SrcAge,
       deliveryAgeMs: ageOf(tw30RecvAt),
-      ageMs: ageOf(tw30SrcAt),
-      coverageMs: numOrNull(tw30?.coverageMs),
-      trades: numOrNull(tw30?.trades),
-      buyRatio: numOrNull(tw30?.buyPct) !== null ? r4(numOrNull(tw30.buyPct) / 100) : numOrNull(tw30?.buyRatio),
+      ageMs: tw30SrcAge,
+      coverageMs: tw30Cov,
+      trades: tw30Tr,
+      buyRatio: tw30Rel ? tw30RawRatio : null,
+      rawBuyRatio: tw30RawRatio,
       reliable: tw30Rel,
+      countsAsConfirmation: tw30Rel,
       source: takerFlow.source ?? null,
-      missingReason: tw30Rel ? null : (takerFlow.available === true ? 'SPARSE_OR_PARTIAL_TAKER_WINDOW' : (takerFlow.reason || 'TAKER_FLOW_UNAVAILABLE'))
-    } : { windowMs: 30000, sourceAt: null, receivedAt: null, sourceAgeMs: null, deliveryAgeMs: null, ageMs: null, coverageMs: null, trades: null, buyRatio: null, reliable: false, source: null, missingReason: missingReasons?.takerFlow30s || 'NOT_FETCHED_AT_STAGE' },
+      missingReason: tw30Rel ? null : (takerFlow.available === true ? (tw30SrcAge === null || tw30SrcAge > 3000 ? 'STALE_OR_CLOCK_INVALID' : 'SPARSE_OR_PARTIAL_TAKER_WINDOW') : (takerFlow.reason || 'TAKER_FLOW_UNAVAILABLE'))
+    } : { windowMs: 30000, sourceAt: null, receivedAt: null, sourceAgeMs: null, deliveryAgeMs: null, ageMs: null, coverageMs: null, trades: null, buyRatio: null, rawBuyRatio: null, reliable: false, countsAsConfirmation: false, source: null, missingReason: missingReasons?.takerFlow30s || 'NOT_FETCHED_AT_STAGE' },
     kartalFlow30s: kgWinProv(30000, kg30),
     kartalFlow120s: kgWinProv(120000, kg120),
     spot: mm?.spot ? {
@@ -681,25 +709,26 @@ function buildManageMultiHorizonFlow({ side, exitContext = null, executionContex
   const l2SupportState = microContext?.state ?? null;
   const l2DepthUsd = numOrNull(microContext?.l2?.depthUsd ?? microContext?.l2DepthUsd);
   const packWin = (ms, w, pa) => {
-    const buyRatio = numOrNull(w?.buyRatio);
+    const rawBuyRatio = numOrNull(w?.rawBuyRatio ?? w?.buyRatio);
     const execMove = numOrNull(w?.moveBps ?? w?.priceMoveBps ?? pa?.executedPriceMoveBps);
     const trades = numOrNull(w?.trades);
     const coverageMs = numOrNull(w?.coverageMs);
     const tradeAt = numOrNull(w?.tradeAt) ?? numOrNull(kartalGoz?.flowAsOf);
     const quoteAt = numOrNull(w?.quoteAt) ?? numOrNull(kartalGoz?.bookAsOf);
     const hasFutureTs = refNow !== null && ((tradeAt !== null && tradeAt > refNow) || (quoteAt !== null && quoteAt > refNow));
-    const tradeFreshNow = refNow !== null ? (tradeAt !== null && tradeAt > 0 && tradeAt <= refNow && refNow - tradeAt <= 5000) : (tradeAt !== null && tradeAt > 0);
+    const tradeFreshNow = refNow !== null ? (tradeAt !== null && tradeAt > 0 && tradeAt <= refNow && refNow - tradeAt <= 3000) : (tradeAt !== null && tradeAt > 0);
     const quoteFreshNow = refNow === null || quoteAt === null || (quoteAt > 0 && quoteAt <= refNow && refNow - quoteAt <= 5000);
-    const covOk = trades !== null && trades >= 3 && coverageMs !== null && coverageMs >= ms * 0.8 && coverageMs <= ms;
+    const covOk = trades !== null && trades >= 5 && coverageMs !== null && coverageMs >= ms * 0.8 && coverageMs <= ms;
     const valid = w?.valid === true;
-    const reliable = Boolean(valid && !hasFutureTs && tradeFreshNow && quoteFreshNow && buyRatio !== null && buyRatio >= 0 && buyRatio <= 1 && execMove !== null && covOk);
+    const reliable = Boolean(valid && !hasFutureTs && tradeFreshNow && quoteFreshNow && rawBuyRatio !== null && rawBuyRatio >= 0 && rawBuyRatio <= 1 && execMove !== null && covOk);
+    const buyRatio = reliable ? rawBuyRatio : null;
     const invalidReason = reliable ? null
       : (w?.valid === false ? (w.reason || 'WINDOW_MARKED_INVALID')
         : (!valid ? 'WINDOW_NOT_VALIDATED'
           : (hasFutureTs ? 'FUTURE_TIMESTAMP'
             : (!tradeFreshNow ? 'MISSING_OR_STALE_TRADE_TIME'
               : (!quoteFreshNow ? 'STALE_QUOTE_TIME' : 'INSUFFICIENT_TRADES_OR_COVERAGE')))));
-    const favorableTapeAdversePrice = Boolean(reliable && (
+    const favorableTapeAdversePrice = Boolean(reliable && buyRatio !== null && (
       (isLong && buyRatio >= 0.53 && execMove <= -3) || (isShort && buyRatio <= 0.47 && execMove >= 3)
     ));
     return {
@@ -713,11 +742,13 @@ function buildManageMultiHorizonFlow({ side, exitContext = null, executionContex
       coverageMs,
       trades,
       buyRatio,
-      imbalanceF: numOrNull(pa?.imbalanceF),
-      executedMoveBps: execMove,
+      rawBuyRatio,
+      countsAsConfirmation: reliable,
+      imbalanceF: reliable ? numOrNull(pa?.imbalanceF) : null,
+      executedMoveBps: reliable ? execMove : null,
       deltaMidBps: numOrNull(pa?.deltaMidBps),
       responseE: side && pa?.responseE ? numOrNull(pa.responseE[side]) : null,
-      state: w?.state ?? null,
+      state: reliable ? (w?.state ?? null) : 'UNKNOWN',
       passiveState: pa?.state ?? null,
       l2SupportState,
       l2DepthUsd,
@@ -833,7 +864,7 @@ function computeManagementZoneAndFeasibility({ lot, quoteEvidence = null, multiH
   };
 }
 // R2544.345 Item 5: within-quota referee budget manager (never raises user's maxCalls).
-function evaluateRefereeQuotaDecision({ lot, danger, posRow = {}, revTrig = null, maxCalls = 2, baseCoolMs = 180000, now = Date.now(), confirmedAlarm = false } = {}) {
+function evaluateRefereeQuotaDecision({ lot, danger, posRow = {}, revTrig = null, maxCalls = 2, baseCoolMs = 180000, now = Date.now(), confirmedAlarm = false, severeLocalWithoutCommittee = false } = {}) {
   const usedCalls = finite(lot?.jevRefereeCalls) || 0;
   const sinceRef = now - (finite(lot?.lastJevRefereeAt) || 0);
   const prevState = lot?.lastJevRefereeState || null;
@@ -861,7 +892,7 @@ function evaluateRefereeQuotaDecision({ lot, danger, posRow = {}, revTrig = null
   const fallbackCoolMs = isEmergencyOrDrop ? Math.min(baseCoolMs, 45_000) : baseCoolMs;
   const bypassedStandardOrEmergencyCooldown = Boolean(isConfirmedLossAccel && sinceRef < fallbackCoolMs);
   const previous=(lot?.jevManageLog||[]).filter(x=>x.actor==='JEV_MODEL').slice(-2);
-  if(maxCalls===2 && usedCalls===2 && confirmedAlarm && sinceRef>=60000 &&
+  if(maxCalls===2 && usedCalls===2 && !lot?.postQuotaExtraUsed350 && confirmedAlarm && sinceRef>=60000 &&
      Number.isFinite(lot?.lastJevRefereeAt)&&lot.lastJevRefereeAt>0&&prevState?.at>0&&prevState.at<=now&&
      ['LONG','SHORT'].includes(lot.side)&&!(danger.severeLocalDanger && danger.bestR>=.65)&&
      prevState?.choice==='HOLD_UNCERTAIN' && previous.length===2 &&
@@ -870,6 +901,23 @@ function evaluateRefereeQuotaDecision({ lot, danger, posRow = {}, revTrig = null
      w30.state===(isLong?'SELL_PRICE_PROGRESS':'BUY_PRICE_PROGRESS')){
     return {allow:true,recovery:true,signalsKey,maxCalls,effCoolMs:60000,
       cooldownRule:'CONFIRMED_UNCERTAIN_RECOVERY',bypassedStandardOrEmergencyCooldown:true};
+  }
+  // R350 Item 5: single bounded post-quota emergency review on verified new danger (shares max=1 extra ceiling with R347).
+  const stressExtreme350 = posRow?.stopExecutionStress?.stressLevel === 'EXTREME';
+  const freshAdverse350 = Boolean(
+    (freshWindow347(w30, now) && (w30.state === (isLong ? 'SELL_PRICE_PROGRESS' : 'BUY_PRICE_PROGRESS') || w30.state === (isLong ? 'BUY_PRESSURE_PRICE_DOWN' : 'SELL_PRESSURE_PRICE_UP')))
+    || (posRow?.multiHorizonFlow?.live30s?.reliable === true && posRow?.multiHorizonFlow?.divergence?.live30sAdverse === true)
+  );
+  const newDangerSig350 = Boolean(danger?.execEmerg || stressExtreme350 || (signalsKey && prevState?.signalsKey && signalsKey !== prevState.signalsKey && levelLost));
+  const verifiedAlarm350 = Boolean(confirmedAlarm === true || (severeLocalWithoutCommittee === true && Array.isArray(danger?.signals) && danger.signals.length >= 3));
+  if (usedCalls === maxCalls && !lot?.postQuotaExtraUsed350 && sinceRef >= 45000 &&
+      Number.isFinite(lot?.lastJevRefereeAt) && lot.lastJevRefereeAt > 0 && prevState?.at > 0 && prevState.at <= now &&
+      ['LONG', 'SHORT'].includes(lot?.side) &&
+      !(danger?.severeLocalDanger && (danger?.bestR ?? 0) >= 0.65 && (danger?.curR ?? -1) >= TRAIL.jevTightMinR) &&
+      verifiedAlarm350 && rDelta !== null && rDelta <= -0.20 && (danger?.curR ?? 0) <= -0.25 &&
+      newDangerSig350 && freshAdverse350) {
+    return { allow: true, recovery: true, postQuotaDanger350: true, signalsKey, maxCalls, effCoolMs: 45000,
+      cooldownRule: 'VERIFIED_POST_QUOTA_NEW_DANGER', bypassedStandardOrEmergencyCooldown: true };
   }
   if (usedCalls >= maxCalls) return { allow: false, skipReason: 'QUOTA_EXHAUSTED', effCoolMs, cooldownRule, bypassedStandardOrEmergencyCooldown, maxCalls, postUncertainAcceleration, postHoldConfirmedBreakdown, signalsKey };
   if (usedCalls === 0 && maxCalls <= 2 && lotAgeMs !== null && lotAgeMs < 45_000 && danger?.curR > -0.12 && (danger?.bestR ?? 0) < 0.25 && !danger?.execEmerg && !levelLost && !posRow?.thesisGuard?.thesisBroken) {
@@ -1201,13 +1249,14 @@ function normalizeCommanderTakerFlow(tradeFlow,sym,packedAt,quoteOk=true,clockLe
       const ok=Boolean(quoteOk&&trades>0&&rawBuyPct!==null);
       return {...w,valid:ok,interpretation:ok?'VALID':'UNKNOWN',rawBuyPct,buyPct:ok?rawBuyPct:null};
     }
-    const ageOk=hasLastTrade?(lastTradeAgeMs!==null&&lastTradeAgeMs<=5000):true;
-    const covOk=hasCoverage?(cov!==null&&cov>=ms*0.8&&cov<=ms):(trades!==null&&trades>0);
-    const valid=Boolean(quoteOk&&trades!==null&&trades>0&&rawBuyPct!==null&&rawBuyPct>=0&&rawBuyPct<=100&&ageOk&&covOk);
-    const reason=valid?null:(!quoteOk?'QUOTE_STALE':!(trades>0)?'NO_TRADES':(hasCoverage&&!ageOk&&!covOk?'STALE_LAST_TRADE_AND_PARTIAL_COVERAGE':(!ageOk?'STALE_LAST_TRADE':'INSUFFICIENT_COVERAGE')));
+    const ageOk=hasLastTrade?(lastTradeAgeMs!==null&&lastTradeAgeMs<=3000):true;
+    const covOk=hasCoverage?(cov!==null&&cov>=ms*0.8&&cov<=ms):(trades!==null&&trades>=5);
+    const valid=Boolean(quoteOk&&trades!==null&&trades>=5&&rawBuyPct!==null&&rawBuyPct>=0&&rawBuyPct<=100&&ageOk&&covOk);
+    const reason=valid?null:(!quoteOk?'QUOTE_STALE':!(trades>=5)?'INSUFFICIENT_TRADES_LT_5':(hasCoverage&&!ageOk&&!covOk?'STALE_LAST_TRADE_AND_PARTIAL_COVERAGE':(!ageOk?'STALE_LAST_TRADE':'INSUFFICIENT_COVERAGE')));
     return {
       ...w,
       valid,
+      countsAsConfirmation:valid,
       interpretation:valid?'VALID':'UNKNOWN',
       reason,
       coverageMs:cov,
@@ -1215,6 +1264,7 @@ function normalizeCommanderTakerFlow(tradeFlow,sym,packedAt,quoteOk=true,clockLe
       lastTradeAgeMs,
       rawBuyPct,
       buyPct:valid?rawBuyPct:null,
+      rawBuyRatio:rawBuyPct!==null?r4(rawBuyPct/100):null,
       buyRatio:valid?(finite(w.rawBuyRatio??w.buyRatio)??r4(rawBuyPct/100)):null
     };
   };
@@ -1438,6 +1488,9 @@ function evaluateHybridRefereeDanger(lot, posRow = {}, revTrig = null) {
   const giveback = (bestR >= 0.45 && (bestR - curR) >= 0.25) || (bestR >= ERKEN_IPTAL.favR && (bestR - curR) >= 0.25 && flowBad);
   const deepDrawdown = curR <= JEV_POSITION_REVIEW.stopProximityR;
   const adverseMomentum = (finite(pg.adversePulse) ?? 0) >= JEV_POSITION_REVIEW.adversePulse;
+  const stressExtreme = posRow?.stopExecutionStress?.stressLevel === 'EXTREME';
+  const markLagBps = numOrNull(posRow?.markLagBps ?? lot?.stopTriggerAudit350?.latestMarkLagBps);
+  const stopSlipStress = Boolean(stressExtreme || (markLagBps !== null && Math.abs(markLagBps) >= 40 && deepDrawdown));
   const signals = [];
   if (flowBad) signals.push('FLOW_CONTRADICTION');
   if (trapHigh) signals.push('MM_TRAP_HIGH');
@@ -1446,6 +1499,7 @@ function evaluateHybridRefereeDanger(lot, posRow = {}, revTrig = null) {
   if (giveback) signals.push('PROFIT_GIVEBACK');
   if (deepDrawdown) signals.push('STOP_PROXIMITY');
   if (adverseMomentum) signals.push('ADVERSE_PULSE');
+  if (stopSlipStress) signals.push('STOP_SLIPPAGE_OR_MARK_LAG_STRESS');
   if (execEmerg) signals.push('EXECUTION_EMERGENCY');
   const dangerCount = signals.length;
   const shakeoutOnly = pg.regime === 'FAKE_SHAKEOUT' && !execEmerg && !tg.thesisBroken && curR >= 0.25 && !structBreak && dangerCount <= 1;
@@ -2312,11 +2366,226 @@ function extractHumanChart(analyzed, fibo, px) {
 
 // R347: pure evidence checks. Never create an order, extend a permit or loosen a stop.
 function freshWindow347(w,now,ms=30000) {
-  const at=w?.sourceAt??w?.tradeAt;
-  return w?.valid===true && Number.isFinite(at) && now>=at && now-at<=3000 &&
-    Number.isFinite(w.buyRatio) && w.buyRatio>=0 && w.buyRatio<=1 &&
-    w.trades>=5 && w.coverageMs>=ms*.8 && w.coverageMs<=ms;
+  return r350.flowContract(w,now,ms,true).valid;
 }
+// R350: unified freshness, fast two-sided severe backup stop, counter-book stop stress,
+// advisory two-way absorption summary, and timestamped stop/mark/depth audit trail.
+const r350={
+  MAX_FLOW_AGE_MS:3000,
+  MIN_FLOW_TRADES:5,
+  flowContract(w,now,ms=30000,quoteOk=true){
+    if(!w||!quoteOk)return {valid:false,reason:!quoteOk?'QUOTE_STALE':'WINDOW_MISSING',buyRatio:null,rawBuyRatio:null,ageMs:null};
+    const at=numOrNull(w.sourceAt??w.tradeAt);
+    const raw=numOrNull(w.rawBuyRatio??w.buyRatio);
+    const tr=numOrNull(w.trades),cov=numOrNull(w.coverageMs);
+    const ageMs=at!==null&&Number.isFinite(now)&&now>=at?now-at:null;
+    const valid=Boolean(w.valid===true&&at!==null&&at>0&&ageMs!==null&&ageMs<=3000&&
+      raw!==null&&raw>=0&&raw<=1&&tr!==null&&tr>=5&&cov!==null&&cov>=ms*0.8&&cov<=ms);
+    const reason=valid?null:(w.valid!==true?(w.reason||'WINDOW_INVALID'):(ageMs===null||ageMs>3000?'STALE_OR_CLOCK_INVALID':(!(tr>=5)?'INSUFFICIENT_TRADES_LT_5':(!(cov>=ms*0.8&&cov<=ms)?'INSUFFICIENT_COVERAGE':'INVALID_BUY_RATIO'))));
+    return {valid,reason,buyRatio:valid?raw:null,rawBuyRatio:raw,ageMs};
+  },
+  fastBreachCheck({lot,rt,bid,ask,exchangeAt,receivedAt,updateId,nowMs,clockLeadMs=0}){
+    if(!lot||!rt||lot.status!=='OPEN'||nowMs-(lot.openedAt||0)<4000)return {triggered:false,mode:null,count:0,spanMs:0,severePct:null,spreadBps:null};
+    const stopPx=finite(lot.stopPx);
+    if(!(stopPx>0&&Number.isFinite(bid)&&Number.isFinite(ask)&&bid>0&&ask>bid))return {triggered:false,mode:null,count:0,spanMs:0,severePct:null,spreadBps:null};
+    const exAt=numOrNull(exchangeAt),rcAt=numOrNull(receivedAt);
+    const fresh=Boolean(exAt!==null&&rcAt!==null&&exAt<=nowMs&&rcAt<=nowMs&&nowMs-rcAt<=1500&&nowMs-exAt-clockLeadMs<=1500);
+    const mid=(bid+ask)/2;
+    const spreadBps=((ask-bid)/mid)*10000;
+    const maxSpreadBps=Math.max(35,(finite(lot.spreadBps)||8)*3.5);
+    const severePct=Math.max(0.0050,(finite(lot.slPct)||0.01)*0.45);
+    const oppConfirmPct=Math.max(0.0005,severePct*0.50);
+    const L=lot.side==='LONG';
+    const twoSided=L
+      ?(bid<=stopPx*(1-severePct)&&ask<=stopPx*(1-oppConfirmPct))
+      :(ask>=stopPx*(1+severePct)&&bid>=stopPx*(1+oppConfirmPct));
+    const reset=()=>{rt.fastBreachCount=0;rt.fastBreachFirstAt=null;rt.fastBreachFirstExchangeAt=null;rt.fastBreachLastExchangeAt=null;rt.fastBreachLastUpdateId=null;};
+    if(!fresh||spreadBps>maxSpreadBps||!twoSided){
+      reset();
+      return {triggered:false,mode:null,count:0,spanMs:0,severePct:r4(severePct),spreadBps:r2(spreadBps),reason:!fresh?'STALE_QUOTE':(spreadBps>maxSpreadBps?'SPREAD_BLOWOUT':'NOT_TWO_SIDED_SEVERE')};
+    }
+    const uid=Number.isSafeInteger(updateId)?updateId:null;
+    const prevUid=Number.isSafeInteger(rt.fastBreachLastUpdateId)?rt.fastBreachLastUpdateId:null;
+    const prevEx=Number.isSafeInteger(rt.fastBreachLastExchangeAt)?rt.fastBreachLastExchangeAt:null;
+    const distinct=rt.fastBreachCount>0
+      ?((uid!==null&&prevUid!==null)?uid>prevUid:(prevEx!==null&&exAt>prevEx))
+      :true;
+    if(!distinct)return {triggered:false,mode:null,count:rt.fastBreachCount||0,spanMs:prevEx&&rt.fastBreachFirstExchangeAt?Math.max(0,prevEx-rt.fastBreachFirstExchangeAt):0,severePct:r4(severePct),spreadBps:r2(spreadBps),reason:'DUPLICATE_BOOK_EVENT'};
+    if(!rt.fastBreachCount||exAt-(rt.fastBreachFirstExchangeAt||exAt)>3000){
+      rt.fastBreachCount=1;rt.fastBreachFirstAt=nowMs;rt.fastBreachFirstExchangeAt=exAt;
+    }else{
+      rt.fastBreachCount=(rt.fastBreachCount||0)+1;
+    }
+    rt.fastBreachLastExchangeAt=exAt;
+    if(uid!==null)rt.fastBreachLastUpdateId=uid;
+    const spanMs=Math.max(0,exAt-(rt.fastBreachFirstExchangeAt||exAt));
+    const triggered=Boolean(rt.fastBreachCount>=3&&spanMs>=120&&spanMs<=3000);
+    return {triggered,mode:triggered?'FAST_SEVERE_TWO_SIDED_BREACH':null,count:rt.fastBreachCount,spanMs,severePct:r4(severePct),spreadBps:r2(spreadBps)};
+  },
+  stopStress({side,entryPx,stopPx,notionalUsd,qty,book=null,bookLevels=null,recentTrades30s=null,spreadBps=null,now=Date.now()}={}){
+    const L=side==='LONG',S=side==='SHORT';
+    const ep=finite(entryPx),st=finite(stopPx),notional=finite(notionalUsd)||(ep>0&&finite(qty)>0?ep*finite(qty):null);
+    const out={version:'R350_STOP_STRESS_V1',advisoryOnly:true,canVeto:false,canSize:false,marginImmutable:true,
+      side:L||S?side:null,notionalUsd:notional!==null?r2(notional):null,
+      depthSource:'UNAVAILABLE',counterTopUsd:null,counterVisibleDepthUsd:null,depthToNotionalRatio:null,
+      levelsConsumed:null,unfilledNotionalUsd:null,vwapSweepSlippageBps:null,
+      nearStopCounterDepthUsd:null,nearStopVisibility:'BOOK_LEVELS_UNAVAILABLE',
+      maxAdverseJump200msBps:null,maxAdverseJump1sBps:null,peakBurst1sUsd:null,
+      estimatedAdverseStopOverrunUsd:null,estimatedStopSlippageR:null,stressLevel:'UNKNOWN',missingReason:null};
+    if(!(L||S)||!(notional>0)){out.missingReason='MISSING_SIDE_OR_NOTIONAL';return out;}
+    const lvlFresh=Boolean(bookLevels&&Number.isSafeInteger(bookLevels.at)&&now>=bookLevels.at&&now-bookLevels.at<=3000);
+    const rawSide=lvlFresh?(L?bookLevels.bids:bookLevels.asks):null;
+    const levels=Array.isArray(rawSide)?rawSide.map(x=>[finite(x?.[0]),finite(x?.[1])]).filter(([p,q])=>p>0&&q>0):[];
+    if(levels.length){
+      levels.sort((a,b)=>L?b[0]-a[0]:a[0]-b[0]);
+      out.depthSource=bookLevels.source||'BOOK_LEVELS';
+      const topPx=levels[0][0];
+      let visUsd=0,rem=notional,fillVal=0,fillQty=0,consumed=0,nearStopUsd=0;
+      const stopBandHit=st>0&&levels.some(([p])=>L?p<=st:p>=st);
+      for(const [p,q] of levels){
+        const usd=p*q;visUsd+=usd;
+        if(st>0&&(L?(p>=st*0.998&&p<=st*1.002):(p<=st*1.002&&p>=st*0.998)))nearStopUsd+=usd;
+        if(rem>0){
+          const takeUsd=Math.min(rem,usd),takeQty=takeUsd/p;
+          fillVal+=takeUsd;fillQty+=takeQty;rem-=takeUsd;consumed++;
+        }
+      }
+      out.counterTopUsd=r2(levels[0][0]*levels[0][1]);
+      out.counterVisibleDepthUsd=r2(visUsd);
+      out.depthToNotionalRatio=notional>0?r2(visUsd/notional):null;
+      out.levelsConsumed=consumed;
+      out.unfilledNotionalUsd=r2(Math.max(0,rem));
+      if(fillQty>0){
+        const vwap=fillVal/fillQty;
+        out.vwapSweepSlippageBps=r2((L?(topPx-vwap)/topPx:(vwap-topPx)/topPx)*10000);
+      }
+      out.nearStopVisibility=st>0?(stopBandHit?'VISIBLE_AROUND_STOP':'OUTSIDE_VISIBLE_BOOK_WINDOW'):'NO_STOP_PRICE';
+      out.nearStopCounterDepthUsd=stopBandHit?r2(nearStopUsd):null;
+    }else if(book&&finite(book.bid)>0&&finite(book.ask)>=finite(book.bid)){
+      const topPx=L?finite(book.bid):finite(book.ask),topQ=L?finite(book.bq??book.bidQty):finite(book.aq??book.askQty);
+      if(topQ>0){
+        out.depthSource='L1_BOOK_ONLY';
+        out.counterTopUsd=r2(topPx*topQ);
+        out.counterVisibleDepthUsd=out.counterTopUsd;
+        out.depthToNotionalRatio=r2(out.counterTopUsd/notional);
+        out.unfilledNotionalUsd=r2(Math.max(0,notional-out.counterTopUsd));
+      }else out.missingReason='DEPTH_QUANTITIES_MISSING';
+    }else out.missingReason='BOOK_UNAVAILABLE';
+    const tr=(Array.isArray(recentTrades30s)?recentTrades30s:[]).filter(t=>finite(t?.at)>0&&finite(t?.price)>0&&now>=t.at&&now-t.at<=30000).sort((a,b)=>a.at-b.at);
+    if(tr.length>=2){
+      let max200=0,max1s=0,peak1s=0,j200=0,j1s=0,rollUsd=0;
+      for(let i=0;i<tr.length;i++){
+        const ti=tr[i];rollUsd+=finite(ti.quote)||(ti.price*(finite(ti.qty)||0));
+        while(j1s<i&&ti.at-tr[j1s].at>1000){rollUsd-=finite(tr[j1s].quote)||(tr[j1s].price*(finite(tr[j1s].qty)||0));j1s++;}
+        if(rollUsd>peak1s)peak1s=rollUsd;
+        while(j200<i&&ti.at-tr[j200].at>200)j200++;
+        for(let k=j200;k<i;k++){
+          const adv=L?(tr[k].price-ti.price)/tr[k].price*10000:(ti.price-tr[k].price)/tr[k].price*10000;
+          if(adv>max200)max200=adv;
+        }
+        for(let k=j1s;k<i;k++){
+          const adv=L?(tr[k].price-ti.price)/tr[k].price*10000:(ti.price-tr[k].price)/tr[k].price*10000;
+          if(adv>max1s)max1s=adv;
+        }
+      }
+      out.maxAdverseJump200msBps=r2(max200);
+      out.maxAdverseJump1sBps=r2(max1s);
+      out.peakBurst1sUsd=r2(peak1s);
+    }
+    const stressBps=Math.max(out.vwapSweepSlippageBps??0,out.maxAdverseJump200msBps??0,(finite(spreadBps)??0)*0.5);
+    const hasCoreMetric=out.vwapSweepSlippageBps!==null||out.maxAdverseJump200msBps!==null||out.depthToNotionalRatio!==null;
+    if(hasCoreMetric&&ep>0&&st>0){
+      const stopDistBps=Math.abs(ep-st)/ep*10000;
+      const overrunUsd=notional*(stressBps/10000);
+      out.estimatedAdverseStopOverrunUsd=r4(overrunUsd);
+      out.estimatedStopSlippageR=stopDistBps>0?r4(stressBps/stopDistBps):null;
+    }
+    if(!hasCoreMetric)out.stressLevel='UNKNOWN';
+    else if((levels.length>=20&&(out.unfilledNotionalUsd??0)>0)||(out.vwapSweepSlippageBps??0)>=45||(out.maxAdverseJump200msBps??0)>=60||(out.depthToNotionalRatio!==null&&out.depthToNotionalRatio<1.2))out.stressLevel='EXTREME';
+    else if((out.vwapSweepSlippageBps??0)>=20||(out.maxAdverseJump200msBps??0)>=30||(out.depthToNotionalRatio!==null&&out.depthToNotionalRatio<3.0))out.stressLevel='ELEVATED';
+    else out.stressLevel='NORMAL';
+    return out;
+  },
+  recordStopAuditEvent(lot,kind,p={}){
+    if(!lot||!kind)return;
+    const audit=lot.stopTriggerAudit350??={version:'R350_STOP_AUDIT_V1',stopAlgoParams:null,milestones:{},fastPathTriggered:null,latestMarkLagBps:null,orderTrace:null};
+    const markPx=numOrNull(p.markPrice),markAt=numOrNull(p.markAt),now=numOrNull(p.now)??Date.now();
+    const bid=numOrNull(p.bid),ask=numOrNull(p.ask),stopPx=numOrNull(p.stopPx??lot.stopPx);
+    const execPx=lot.side==='LONG'?bid:ask;
+    const markFresh=markPx>0&&markAt>0&&now>=markAt&&now-markAt<=5000;
+    const markLagBps=markFresh&&execPx>0?r2(((execPx-markPx)/markPx)*10000*(lot.side==='SHORT'?1:-1)):null;
+    if(markLagBps!==null)audit.latestMarkLagBps=markLagBps;
+    if(kind==='stopAlgoParams'){
+      audit.stopAlgoParams={algoId:p.algoId??null,clientAlgoId:p.clientAlgoId??null,triggerPrice:numOrNull(p.triggerPrice??lot.stopPx),
+        quantity:numOrNull(p.quantity??lot.qty),workingType:p.workingType||'MARK_PRICE',priceProtect:p.priceProtect!==false,recordedAt:now};
+      return;
+    }
+    const snap={localAt:now,exchangeAt:numOrNull(p.exchangeAt),receivedAt:numOrNull(p.receivedAt),updateId:numOrNull(p.updateId),
+      stopPx,bid,ask,spreadBps:bid>0&&ask>=bid?r2(((ask-bid)/((ask+bid)/2))*10000):null,
+      markPx:markFresh?markPx:null,markAt:markFresh?markAt:null,markAgeMs:markFresh?now-markAt:null,markLagBps,
+      markMissingReason:markFresh?null:(markPx>0?'MARK_SAMPLE_STALE':'MARK_PRICE_UNAVAILABLE'),
+      lastTradePx:numOrNull(p.lastTradePx),lastTradeAt:numOrNull(p.lastTradeAt),
+      counterDepthUsd:numOrNull(p.counterDepthUsd),depthSource:p.depthSource||null,
+      depthMissingReason:numOrNull(p.counterDepthUsd)!==null?null:(p.depthMissingReason||'COUNTER_DEPTH_UNAVAILABLE'),
+      ...(p.extra||{})};
+    if(kind==='fastPathTriggered')audit.fastPathTriggered=snap;
+    else if(!audit.milestones[kind])audit.milestones[kind]=snap;
+  },
+  finalizeStopAudit(lot,rec,meta={}){
+    const audit=lot?.stopTriggerAudit350?JSON.parse(JSON.stringify(lot.stopTriggerAudit350)):{version:'R350_STOP_AUDIT_V1',stopAlgoParams:null,milestones:{},fastPathTriggered:null,latestMarkLagBps:null,orderTrace:null};
+    const firstTouch=audit.milestones?.firstLastTradeTouch?.exchangeAt??audit.milestones?.firstLastTradeTouch?.lastTradeAt??audit.milestones?.firstExecutableBookTouch?.exchangeAt??null;
+    const trigAt=numOrNull(rec?.exitEvidence?.triggerAt);
+    const firstFillAt=numOrNull(rec?.exitTiming?.firstExitFillAt);
+    const lastFillAt=numOrNull(rec?.exitTiming?.lastExitFillAt);
+    audit.orderTrace={
+      closeMechanism:meta.closeMechanism||(lot?.fastStopTriggered350?'FAST_BACKUP_STOP':(rec?.why||'UNKNOWN')),
+      requestedQty:numOrNull(meta.requestedQty??lot?.closeOrder?.requestedQty??lot?.qty),
+      remainingVerifiedQty:numOrNull(lot?.qty),
+      reduceOnly:lot?.hedge?false:true,
+      localSubmitAt:numOrNull(meta.localSubmitAt??lot?.localCloseSubmitAt),
+      localAckAt:numOrNull(meta.localAckAt??lot?.localCloseAckAt),
+      exchangeOrderUpdateTime:numOrNull(lot?.closeOrder?.updateTime),
+      closeOrderId:lot?.closeOrder?.orderId??null,
+      closeClientOrderId:lot?.closeOrder?.clientOrderId??null,
+      exchangeAlgoId:rec?.exitEvidence?.algoId??lot?.stopAlgoId??null,
+      exchangeAlgoTriggerAt:trigAt,
+      exchangeAlgoTriggerMissingReason:trigAt!==null?null:'EXCHANGE_ALGO_TRIGGER_TIME_UNAVAILABLE',
+      firstExitFillAt:firstFillAt,
+      lastExitFillAt:lastFillAt,
+      exitFillCount:Array.isArray(rec?.exitFills)?rec.exitFills.length:0,
+      touchToExchangeTriggerMs:(firstTouch!==null&&trigAt!==null&&trigAt>=firstTouch)?trigAt-firstTouch:null,
+      touchToFirstFillMs:(firstTouch!==null&&firstFillAt!==null&&firstFillAt>=firstTouch)?firstFillAt-firstTouch:null
+    };
+    return audit;
+  },
+  buildReview350({plans=[],policy={},liveBook=null,streamSnap=null,kartalGoz=null,sourceProvenance=null,spreadBps=null,now=Date.now()}={}){
+    const stopExecutionStress={};
+    for(const p of plans){
+      if(!['LONG','SHORT'].includes(p?.side))continue;
+      const m=finite(policy?.marginQuote),lev=finite(p?.safeLev??p?.leverage??policy?.leverage);
+      const notional=m>0&&lev>0?m*lev:null;
+      stopExecutionStress[p.side]=this.stopStress({side:p.side,entryPx:p.px,stopPx:p.stopPx,notionalUsd:notional,
+        book:liveBook,bookLevels:streamSnap?._orderBookLevels||null,recentTrades30s:streamSnap?._recentTrades30s||null,spreadBps,now});
+    }
+    const trap=kartalGoz?.passiveAbsorption?.advisoryTrap||null;
+    const committeeConfirmed=(numOrNull(sourceProvenance?.committee?.voters)??0)>0;
+    const spotConfirmed=sourceProvenance?.spot?.state==='ALIGNED'&&sourceProvenance?.spot?.reliable===true;
+    return {
+      version:'R350_REVIEW_V1',
+      flowContract:{maxTradeAgeMs:3000,minTrades:5,minCoverageRatio:0.8,invalidRatioIsNull:true},
+      stopExecutionStress,
+      absorptionAdvisory:trap?{advisoryOnly:true,canVeto:false,regime:kartalGoz?.passiveAbsorption?.horizonComparison?.regime??null,LONG:trap.LONG,SHORT:trap.SHORT}:null,
+      confirmationAudit:{
+        flow30sConfirmed:sourceProvenance?.kartalFlow30s?.reliable===true,
+        flow120sConfirmed:sourceProvenance?.kartalFlow120s?.reliable===true,
+        takerFlow30sConfirmed:sourceProvenance?.takerFlow30s?.reliable===true,
+        committeeConfirmed,
+        spotConfirmed,
+        invalidOrMissingNeverConfirmed:true
+      }
+    };
+  }
+};
 // R348: observations only. No authority to open, close, resize or extend a trigger.
 // R349. FILLED quantity alone does not establish the price. Never substitute a quote.
 const r349={
@@ -5075,7 +5344,7 @@ function createSpartacus({
   root, dataDir = null, transport = null, credentials = () => null, credentialsReady = c => !!c,
   armed = () => false, testMode = () => true, topUp = async () => {}, symbolBusy = () => false,
   fetchFrames = null, fetchBook = null, radarStreamHealth = null, fetchServerTime = null, fetchUniverse = null, liveTop3Of = null, goxelCheck = null,
-  microstructureOf = null, liquidationsOf = null, derivativesOf = null, recoverEvidence348 = null, warmSymbol = null, streamSnapshotOf = null, committeeVote = null, committeeManageVote = null, committeeStatus = null,
+  microstructureOf = null, liquidationsOf = null, derivativesOf = null, recoverEvidence348 = null, warmSymbol = null, streamSnapshotOf = null, syncWatchedPositions = null, committeeVote = null, committeeManageVote = null, committeeStatus = null,
   jevEntry = null, jevCommander = null, commanderMarket = null, commanderResearch = null, commanderTradeFlow = null,
   commanderEntryAllowed = () => true, mmObserver = null, exitHistory = null,
   jevManage = null, jevStatus = null, balance = () => null,
@@ -6377,7 +6646,9 @@ function createSpartacus({
       journal('SPARTACUS_STOP_IPTAL', cand.sym, { id, mode, side: cand.side, stop: stop.reason || null, close: cr });
       return { ok: false, reason: 'SPARTACUS_STOP_FAILED', orderPlaced: true };
     }
+    if (lot.stopAlgoId != null) r350.recordStopAuditEvent(lot, 'stopAlgoParams', { algoId: lot.stopAlgoId, clientAlgoId: stopArgs.clientAlgoId, triggerPrice: stopPx, quantity: executed, workingType: 'MARK_PRICE', priceProtect: true, now: stopPlacedAt });
     lots.set(id, lot); const saved = saveOpen();
+    if (typeof syncWatchedPositions === 'function') try { syncWatchedPositions([...lots.values()].filter(x => x.status === 'OPEN').map(x => x.sym)); } catch {}
     if(lot.pendingBasis349)await recoverBasis349(lot).catch(()=>bump('basisReadError349'));
     ep=lot.entryBasisVerified===false?null:lot.entryPrice;
     slippageBps=lot.slippageBps;
@@ -6755,6 +7026,7 @@ function createSpartacus({
     }
     if (oldAlgo !== null && oldAlgo !== undefined && oldAlgo !== ns.algoId) await transport.cancelAlgoOrder({ algoId: oldAlgo, credentials: creds }).catch(() => null);
     const oldPx = l.stopPx; l.stopPx = px; l.stopAlgoId = ns.algoId; l.stopPhase = phase || l.stopPhase; l.stopMoves = nextIdx; l.lastMoveAt = clock(); telemetry.stopMoves++;
+    r350.recordStopAuditEvent(l, 'stopAlgoParams', { algoId: ns.algoId, clientAlgoId: 'SPS' + l.id + 'm' + nextIdx, triggerPrice: px, quantity: l.qty, workingType: 'MARK_PRICE', priceProtect: true, now: l.lastMoveAt });
     if (!Array.isArray(l.stopHistory)) l.stopHistory = [];
     l.stopHistory.push({ at: l.lastMoveAt, actor, from: oldPx, to: px, phase: l.stopPhase, reason: reason || null, bestR: r2((l.bestPct || 0) / (l.slPct || 0.01)) });
     if (l.stopHistory.length > 8) l.stopHistory = l.stopHistory.slice(-8);
@@ -6956,6 +7228,7 @@ function createSpartacus({
       }
       const oldAlgo = l.stopAlgoId;
       l.stopAlgoId = ns.algoId;
+      r350.recordStopAuditEvent(l, 'stopAlgoParams', { algoId: ns.algoId, clientAlgoId: 'SPS' + l.id + 't' + t.stopNo, triggerPrice: l.stopPx, quantity: yeniQty, workingType: 'MARK_PRICE', priceProtect: true, now: clock() });
       l.qty=yeniQty;l.origQty=yeniQty;l.entryBasisVerified=false;l.pendingBasis349=details349;
       if (row.orderId != null) {
         const ids = Array.isArray(l.entryOrderIds) && l.entryOrderIds.length ? l.entryOrderIds.map(String) : (l.entryOrderId != null ? [String(l.entryOrderId)] : []);
@@ -7029,6 +7302,7 @@ function createSpartacus({
         if (ns?.ok) {
           if (oldAlgo !== null && oldAlgo !== undefined && oldAlgo !== ns.algoId) await transport.cancelAlgoOrder({ algoId: oldAlgo, credentials: creds }).catch(() => null);
           l.stopAlgoId = ns.algoId; l.stopMoves = nextIdx;
+          r350.recordStopAuditEvent(l, 'stopAlgoParams', { algoId: ns.algoId, clientAlgoId: 'SPS' + l.id + 'p' + nextIdx, triggerPrice: l.stopPx, quantity: l.qty, workingType: 'MARK_PRICE', priceProtect: true, now: clock() });
           qtySyncOk = true; qtySyncReason = 'EXISTING_STOP_QTY_SYNCED_TO_REM_QTY';
         } else {
           qtySyncReason = ns?.reason || 'STOP_QTY_SYNC_FAILED_OLD_STOP_KEPT';
@@ -7155,7 +7429,8 @@ function createSpartacus({
           const ns = await transport.placeRunnerStop({ symbol: l.sym, side: l.side, hedgeMode: l.hedge, quantity: l.qty, triggerPrice: l.stopPx, clientAlgoId: 'SPS' + l.id + 'q' + nextIdx, credentials: creds }).catch(() => null);
           if (ns?.ok) {
             if (oldAlgo !== null && oldAlgo !== undefined && oldAlgo !== ns.algoId) await transport.cancelAlgoOrder({ algoId: oldAlgo, credentials: creds }).catch(() => null);
-            l.stopAlgoId = ns.algoId; l.stopMoves = nextIdx; saveOpen();
+            l.stopAlgoId = ns.algoId; l.stopMoves = nextIdx;
+          r350.recordStopAuditEvent(l, 'stopAlgoParams', { algoId: ns.algoId, clientAlgoId: 'SPS' + l.id + 'p' + nextIdx, triggerPrice: l.stopPx, quantity: l.qty, workingType: 'MARK_PRICE', priceProtect: true, now: clock() }); saveOpen();
             stopSync = { ok: true, stopPx: l.stopPx, algoId: ns.algoId, quantity: l.qty };
           }
         }
@@ -7177,7 +7452,7 @@ function createSpartacus({
   }
 
   async function closeLot(l, why) {
-    if (!l || l.status !== 'OPEN') return { ok: false, reason: 'SPARTACUS_ALREADY_CLOSING' };
+    if (!l || l.status !== 'OPEN' || l._closingInFlight) return { ok: false, reason: 'SPARTACUS_ALREADY_CLOSING' };
     // Consume a local stop signal once, even if the transport throws. New book data re-arms it.
     if(why==='STOP'||why==='ERKEN_IPTAL'){
       if(!currentPositionPrice(l,clock()))return {ok:false,reason:'LOCAL_EXIT_STALE_QUOTE'};
@@ -7186,18 +7461,25 @@ function createSpartacus({
       if(l.localExitQuoteKey===key)return {ok:false,reason:'LOCAL_EXIT_ALREADY_ATTEMPTED'};
       l.localExitQuoteKey=key;
     }
-    l.status = 'CLOSING'; l.lastTry = clock();
+    const qtyToClose = finite(l.qty);
+    if (!(qtyToClose > 0)) return { ok: false, reason: 'INVALID_REMAINING_QTY' };
+    l._closingInFlight = true;
+    l.status = 'CLOSING'; l.lastTry = clock(); l.localCloseSubmitAt = l.lastTry;
     let gone = false, err = null;
     try {
       const closeOrder = await call('POST', '/fapi/v1/order', {
         symbol: l.sym, side: l.side === 'LONG' ? 'SELL' : 'BUY', positionSide: l.hedge ? l.side : 'BOTH',
-        type: 'MARKET', quantity: String(l.qty), ...(l.hedge ? {} : { reduceOnly: 'true' }),
+        type: 'MARKET', quantity: String(qtyToClose), ...(l.hedge ? {} : { reduceOnly: 'true' }),
         newClientOrderId: 'SPX' + l.id, newOrderRespType: 'RESULT'
       });
+      l.localCloseAckAt = clock();
       l.closeOrder={orderId:closeOrder?.orderId??null,clientOrderId:closeOrder?.clientOrderId||'SPX'+l.id,
-        status:closeOrder?.status??null,executedQty:closeOrder?.executedQty??null,avgPrice:closeOrder?.avgPrice??null,updateTime:closeOrder?.updateTime??null};
-    } catch (e) { const code = Number(e?.body?.code ?? e?.code); if (code === -2022) gone = true; else err = String(e?.message || e).slice(0, 120); }
-    if (err) { l.status = 'OPEN'; l.closeError = err; lastError = err; saveOpen(); return { ok: false, reason: err }; }
+        requestedQty:qtyToClose,status:closeOrder?.status??null,executedQty:closeOrder?.executedQty??null,avgPrice:closeOrder?.avgPrice??null,updateTime:closeOrder?.updateTime??null};
+    } catch (e) { l.localCloseAckAt = clock(); const code = Number(e?.body?.code ?? e?.code); if (code === -2022) gone = true; else err = String(e?.message || e).slice(0, 120); }
+    if (err) { l._closingInFlight = false; l.status = 'OPEN'; l.closeError = err; lastError = err; saveOpen(); return { ok: false, reason: err }; }
+    if (l.stopAlgoId !== null && l.stopAlgoId !== undefined && transport && typeof transport.cancelAlgoOrder === 'function') {
+      await transport.cancelAlgoOrder({ algoId: l.stopAlgoId, credentials: credentials() }).catch(() => null);
+    }
     return finalize(l, gone ? 'BORSA' : why);
   }
 
@@ -7366,8 +7648,10 @@ function createSpartacus({
     const finalProof=exitStudies.facts(rec);
     if(finalProof?.gapUsd!=null)rec.stopCosts={...rec.stopCosts,finalStop:rec.finalStop,adverseFillUsd:finalProof.gapUsd,
       finalFillQty:finalProof.qty,finalFillVWAP:rPx(finalProof.price),source:'MATCHED_FINAL_ORDER'};
+    rec.stopTriggerAudit350=r350.finalizeStopAudit(l,rec,{requestedQty:l.closeOrder?.requestedQty??l.qty,localSubmitAt:l.localCloseSubmitAt,localAckAt:l.localCloseAckAt});
     auditMM('EXIT',l.sym,rec.mmExit,{id:l.id,why,netUsd:rec.netUsd,side:l.side,external:why==='EXTERNAL_UNKNOWN'});
     lots.delete(l.id); lotRuntime.delete(l.id); cooldown.set(l.sym, now);
+    if (typeof syncWatchedPositions === 'function') try { syncWatchedPositions([...lots.values()].filter(x => x.status === 'OPEN').map(x => x.sym)); } catch {}
     if (l.top6Pick && top6Model && typeof top6Model.lotKapandi==='function' && spartacusExitAttribution(rec).exitLearningEligible) {
       try{top6Model.lotKapandi({...rec,saat:l.top6Pick.saat,puan:l.top6Pick.puan,modelFiyat:l.top6Pick.modelFiyat});}catch{telemetry.mmRecordError=(telemetry.mmRecordError||0)+1;}
     }
@@ -7660,17 +7944,48 @@ function createSpartacus({
         if(timers.length)scheduleReview();
       }
       let rt = lotRuntime.get(l.id);
-      if (!rt) { rt = { samples: [], atr1mPct: null, atr5mPct: null, stopBreachSince: null, stopBreachCount: 0 }; lotRuntime.set(l.id, rt); }
+      if (!rt) { rt = { samples: [], atr1mPct: null, atr5mPct: null, stopBreachSince: null, stopBreachCount: 0, fastBreachCount: 0, fastBreachFirstAt: null, fastBreachFirstExchangeAt: null, fastBreachLastExchangeAt: null, fastBreachLastUpdateId: null, lastMarkSample: null, lastTradeSample: null }; lotRuntime.set(l.id, rt); }
+      const snapForAudit = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(l.sym) : null;
+      const markPxA = numOrNull(quoteMeta.markPrice ?? rt.lastMarkSample?.price ?? snapForAudit?._markSample?.price);
+      const markAtA = numOrNull(quoteMeta.markAt ?? rt.lastMarkSample?.at ?? snapForAudit?._markSample?.at);
+      const lastTrPxA = numOrNull(quoteMeta.lastTradePx ?? rt.lastTradeSample?.price ?? snapForAudit?._lastTradeSample?.price);
+      const lastTrAtA = numOrNull(quoteMeta.lastTradeAt ?? rt.lastTradeSample?.at ?? snapForAudit?._lastTradeSample?.at);
+      if (markPxA > 0 && markAtA > 0) rt.lastMarkSample = { price: markPxA, at: markAtA };
+      if (lastTrPxA > 0 && lastTrAtA > 0) rt.lastTradeSample = { price: lastTrPxA, at: lastTrAtA };
+      const depthLevelsA = snapForAudit?._orderBookLevels || null;
+      const counterRowsA = depthLevelsA ? (L ? depthLevelsA.bids : depthLevelsA.asks) : null;
+      const counterDepthUsdA = Array.isArray(counterRowsA) && counterRowsA.length ? r2(counterRowsA.reduce((acc, row) => acc + ((finite(row?.[0]) || 0) * (finite(row?.[1]) || 0)), 0)) : null;
+      const auditBase = { now, exchangeAt: quoteMeta.exchangeAt ?? now, receivedAt: quoteMeta.receivedAt ?? now, updateId: quoteMeta.updateId ?? null,
+        bid: finite(bid), ask: finite(ask), stopPx: finite(l.stopPx), markPrice: markPxA, markAt: markAtA,
+        lastTradePx: lastTrPxA, lastTradeAt: lastTrAtA, counterDepthUsd: counterDepthUsdA, depthSource: depthLevelsA?.source || null };
       const stopRef = finite(l.stopPx);
+      if (stopRef !== null && stopRef > 0) {
+        if (lastTrPxA > 0 && (L ? lastTrPxA <= stopRef : lastTrPxA >= stopRef)) r350.recordStopAuditEvent(l, 'firstLastTradeTouch', auditBase);
+        if (L ? px <= stopRef : px >= stopRef) r350.recordStopAuditEvent(l, 'firstExecutableBookTouch', auditBase);
+      }
       const breachPct = (stopRef !== null && stopRef > 0)
         ? (L ? (stopRef - px) / l.entryPrice : (px - stopRef) / l.entryPrice)
         : 0;
       if (breachPct >= Math.max(0.0035, (finite(l.slPct) || 0.01) * 0.30)) {
-        if (!rt.stopBreachSince) rt.stopBreachSince = now;
+        if (!rt.stopBreachSince) { rt.stopBreachSince = now; r350.recordStopAuditEvent(l, 'firstSustainedOvershootTouch', auditBase); }
         rt.stopBreachCount = (rt.stopBreachCount || 0) + 1;
       } else {
         rt.stopBreachSince = null;
         rt.stopBreachCount = 0;
+      }
+      const fastRes = r350.fastBreachCheck({ lot: l, rt, bid: finite(bid), ask: finite(ask), exchangeAt: quoteMeta.exchangeAt ?? now, receivedAt: quoteMeta.receivedAt ?? now, updateId: quoteMeta.updateId ?? null, nowMs: now, clockLeadMs: lead });
+      if (fastRes.count === 1) r350.recordStopAuditEvent(l, 'firstFastTwoSidedTouch', { ...auditBase, extra: fastRes });
+      if (fastRes.triggered) {
+        rt.fastBreachTriggered = true;
+        r350.recordStopAuditEvent(l, 'fastPathTriggered', { ...auditBase, extra: fastRes });
+        if (quoteMeta.origin === 'ws_push' && !l._closingInFlight && shouldEmergencyBreachStop(l, now)) {
+          l.fastStopTriggered350 = true;
+          telemetry.markLagShields++;
+          telemetry.fastStopShields350 = (telemetry.fastStopShields350 || 0) + 1;
+          void closeLot(l, 'STOP').catch(() => null);
+        }
+      } else {
+        rt.fastBreachTriggered = false;
       }
       const lastSample = rt.samples.at(-1);
       if (!lastSample || now - lastSample.at >= 1000) {
@@ -7682,15 +7997,46 @@ function createSpartacus({
       }
     }
   }
+  function onPositionStreamEvent(ev) {
+    if (!ev || !ev.symbol) return;
+    const s = String(ev.symbol).toUpperCase();
+    const now = numOrNull(ev.now) ?? clock();
+    let any = false;
+    for (const l of lots.values()) {
+      if (l.status !== 'OPEN' || l.sym !== s) continue;
+      any = true;
+      let rt = lotRuntime.get(l.id);
+      if (!rt) { rt = { samples: [], atr1mPct: null, atr5mPct: null, stopBreachSince: null, stopBreachCount: 0, fastBreachCount: 0, fastBreachFirstAt: null, fastBreachFirstExchangeAt: null, fastBreachLastExchangeAt: null, fastBreachLastUpdateId: null, lastMarkSample: null, lastTradeSample: null }; lotRuntime.set(l.id, rt); }
+      if (ev.markPrice > 0 && ev.markAt > 0) rt.lastMarkSample = { price: ev.markPrice, at: ev.markAt };
+      if (ev.lastTradePx > 0 && ev.lastTradeAt > 0) {
+        rt.lastTradeSample = { price: ev.lastTradePx, at: ev.lastTradeAt };
+        const L = l.side === 'LONG';
+        if (l.stopPx > 0 && (L ? ev.lastTradePx <= l.stopPx : ev.lastTradePx >= l.stopPx)) {
+          r350.recordStopAuditEvent(l, 'firstLastTradeTouch', { now, exchangeAt: ev.exchangeAt, receivedAt: ev.receivedAt, updateId: ev.updateId, bid: ev.bid, ask: ev.ask, markPrice: ev.markPrice, markAt: ev.markAt, lastTradePx: ev.lastTradePx, lastTradeAt: ev.lastTradeAt });
+        }
+      }
+      if (!(ev.bid > 0 && ev.ask > ev.bid)) continue;
+      const prev = l.quoteEvidence?.last;
+      if (prev && Number.isSafeInteger(ev.exchangeAt) && prev.exchangeAt === ev.exchangeAt && (ev.updateId ?? null) === (prev.updateId ?? null)) continue;
+      onPrice(s, ev.bid, ev.ask, now, {
+        symbol: s, exchangeAt: ev.exchangeAt, receivedAt: ev.receivedAt, updateId: ev.updateId,
+        source: ev.source || 'WS_BOOK', origin: 'ws_push',
+        markPrice: ev.markPrice, markAt: ev.markAt, lastTradePx: ev.lastTradePx, lastTradeAt: ev.lastTradeAt
+      }, l);
+    }
+    return any;
+  }
   function currentPositionPrice(l,t){
     return Number.isFinite(l.priceAt)&&l.priceAt<=t&&t-l.priceAt<=3000;
   }
   function shouldEmergencyBreachStop(l, nowMs) {
-    if (!l || l.status !== 'OPEN' || nowMs - (l.openedAt || 0) < 4000) return false;
+    if (!l || l.status !== 'OPEN' || l._closingInFlight || nowMs - (l.openedAt || 0) < 4000) return false;
     if (!transport || typeof transport._fetchJson !== 'function') return false;
     const rt = lotRuntime.get(l.id);
-    if (!rt?.stopBreachSince || (rt.stopBreachCount || 0) < 2 || nowMs - rt.stopBreachSince < 2500) return false;
+    if (!rt) return false;
     if (l.priceAt && nowMs - l.priceAt > 5000) return false;
+    if (rt.fastBreachTriggered === true && currentPositionPrice(l, nowMs)) return true;
+    if (!rt.stopBreachSince || (rt.stopBreachCount || 0) < 2 || nowMs - rt.stopBreachSince < 2500) return false;
     return true;
   }
   function desiredTrail(l) {
@@ -8091,6 +8437,9 @@ function createSpartacus({
       }
       const now = clock();
       const openLots=[...lots.values()].filter(stillOpen);
+      if (openLots.length && typeof syncWatchedPositions === 'function') {
+        try { syncWatchedPositions(openLots.map(x => x.sym)); } catch {}
+      }
       if (openLots.length && typeof warmSymbol === 'function') {
         const openSyms = openLots.map(x => x.sym);
         const protSyms = [...new Set([...openSyms, ...lastUniverse.slice(0, 16).map(u => u.sym)])];
@@ -8411,7 +8760,7 @@ function createSpartacus({
               }
               const maxCalls = danger.bestR >= 2.0 ? Math.max(3, cfg.jevManageMaxCalls) : cfg.jevManageMaxCalls;
               const baseCoolMs = cfg.jevManageCooldownSec * 1000;
-              const qDec = evaluateRefereeQuotaDecision({ lot, danger, posRow, revTrig, maxCalls, baseCoolMs, now: clock(), confirmedAlarm: freeAlarm && voters > 0 });
+              const qDec = evaluateRefereeQuotaDecision({ lot, danger, posRow, revTrig, maxCalls, baseCoolMs, now: clock(), confirmedAlarm: freeAlarm && voters > 0, severeLocalWithoutCommittee: voters === 0 && danger.severeLocalDanger });
               const usedCalls = lot.jevRefereeCalls || 0;
               if (!qDec.allow) {
                 telemetry.hybridCooldownSkips = (telemetry.hybridCooldownSkips || 0) + 1;
@@ -8437,6 +8786,7 @@ function createSpartacus({
               lot.prevJevRefereeAt = lot.lastJevRefereeAt ?? 0;
               lot.prevJevRefereeR = lot.lastJevRefereeR ?? null;
               lot.jevRefereeCalls = usedCalls + 1;
+              if (qDec.recovery || qDec.postQuotaDanger350) lot.postQuotaExtraUsed350 = true;
               lot.lastJevRefereeAt = clock();
               lot.lastJevRefereeR = danger.curR;
               lot.lastJevRefereePendingSignalsKey = qDec.signalsKey;
@@ -8500,6 +8850,11 @@ function createSpartacus({
               row.actionFeasibility=zoneFeas.actionFeasibility;
               row.sourceProvenance=buildSourceProvenanceManifest({stage:'MANAGEMENT',at:sendAt,book:l.quoteEvidence?.last,kartalGoz:row.kartalGoz,mm:row.mm,deriv:recentDeriv(l.sym,sendAt)});
               row.sourceProvenance.sentAt=sendAt;
+              row.stopExecutionStress=r350.stopStress({side:l.side,entryPx:l.entryPrice,stopPx:l.stopPx,qty:l.qty,
+                notionalUsd:l.qty>0&&(row.curPx??l.curPx??l.entryPrice)>0?l.qty*(row.curPx??l.curPx??l.entryPrice):null,
+                book:l.quoteEvidence?.last||null,bookLevels:snapNow?._orderBookLevels||null,
+                recentTrades30s:snapNow?._recentTrades30s||null,spreadBps:row.multiHorizonFlow?.live3s?.spreadBps??l.spreadBps,now:sendAt});
+              row.markLagBps=l.stopTriggerAudit350?.latestMarkLagBps??null;
               row.continuation347=r347.continuation(l.side,row.kartalGoz,sendAt);
               row.continuation347.earlyProtection=r348.early(l,sendAt);
               if(l.groupReview348)row.continuation347.priorAdvisory=l.groupReview348;
@@ -8524,6 +8879,7 @@ function createSpartacus({
                   });
                   if (!reCheck.allow || (qPre.recovery && !reCheck.recovery)) {
                     l.jevRefereeCalls = Math.max(0, (l.jevRefereeCalls || 1) - 1);
+                    if (qPre.recovery || qPre.postQuotaDanger350) delete l.postQuotaExtraUsed350;
                     l.lastJevRefereeAt = l.prevJevRefereeAt ?? 0;
                     l.lastJevRefereeR = l.prevJevRefereeR ?? null;
                     delete l.lastJevRefereePendingSignalsKey;
@@ -9809,7 +10165,7 @@ function createSpartacus({
       distributionRegime: arenaDist?.postBlowoffDistribution ? 'POST_BLOWOFF_DISTRIBUTION' : 'ACTIVE_MOMENTUM',
       drawdownFromHigh24Pct: arenaDist ? r2((arenaDist.drawdownFromHigh24 || 0) * 100) : null
     } : null;
-    const evidenceKartalGoz = kartalGoz({symbol:sym,now:clock(),rank:uRow.rank,tier:uRow.tier,stream:liveSnapForPulse,frames,deriv,verifiedBook:{symbol:sym,...liveBook},tickSize:tickSizePre});
+    const evidenceKartalGoz = kartalGoz({symbol:sym,now:packedAt,rank:uRow.rank,tier:uRow.tier,stream:liveSnapForPulse,frames,deriv,verifiedBook:{symbol:sym,...liveBook},tickSize:tickSizePre});
     const recentTradesForTest = liveSnapForPulse?._recentTrades30s || takerFlow?._recentTrades30s || null;
     let firstClosed1m;
     const builtExecutionContexts = plans.map((plan,idx)=>{
@@ -9901,7 +10257,15 @@ function createSpartacus({
     if(ateslemeAday&&!ateslemeLib.tetikTaze(originalTrigger,sendAt,(liveBook.bid+liveBook.ask)/2)){
       uRow.skipReason='ATESLEME_EXPIRED_OR_INVALID';bump('ateslemeBayat349');return false;
     }
+    if(sendAt>packedAt){
+      evidence.sourceProvenance=buildSourceProvenanceManifest({
+        stage:'DECISION',at:sendAt,book:liveBook,takerFlow,kartalGoz:evidenceKartalGoz,
+        mm:mmBefore?mmState.brief(mmBefore):null,deriv,committeeSent,committeePending,committeeStatus
+      });
+      evidence.sourceProvenance.cutAt=packedAt;
+    }
     if(evidence.sourceProvenance)evidence.sourceProvenance.sentAt=sendAt;
+    evidence.review350=r350.buildReview350({plans,policy,liveBook,streamSnap:liveSnapForPulse,kartalGoz:evidenceKartalGoz,sourceProvenance:evidence.sourceProvenance,spreadBps:marketGate.spreadBps,now:sendAt});
     if(expired()){bump('komutanMesgulDusen');return false}
     if(!commanderQuoteCurrent(liveBook,sendAt))return restart('BOOK');
     if(top3Arena&&originalTrigger?.triggered&&!isVerifiedFreshArenaTrigger(sym,originalTrigger,sendAt)){bump('postaTetikBayat');return false}
@@ -11628,7 +11992,7 @@ function createSpartacus({
   }
 
   return {
-    start, stop, status, scanTick, manageTick, top3ArenaTick, openLot, closeLot, onPrice, applyJevManage, hasOpen,
+    start, stop, status, scanTick, manageTick, top3ArenaTick, openLot, closeLot, onPrice, onPositionStreamEvent, applyJevManage, hasOpen,
     hasCommanderPending,
     hasCommanderExposure: () => hasCommanderPending() || [...lots.values()].some(l=>l.setup==='JEV_COMMANDER_15M'),
     readConfig: () => readConfig(root), setConfig: patch => { appliedLevBySym.clear(); cfg = writeConfig(root, patch, clock()); return cfg; }, lossCheck, liveLoss,
@@ -11637,7 +12001,7 @@ function createSpartacus({
 }
 
 module.exports = {
-  r349, r348, r347,
+  r350, r349, r348, r347,
   encodeVisualChart, encodeHtfCandleMatrices, // R2544.342 / R2544.345
   evaluateSecondLevelTest, computeStageBarrierGeometry, dedupeFormationsByCandle, detectPreOrderAmbiguousShift, evaluateRefereeQuotaDecision, // R2544.345 CYS
   buildSourceProvenanceManifest, buildManageMultiHorizonFlow, computeManagementZoneAndFeasibility, // R2544.345 ALGO
