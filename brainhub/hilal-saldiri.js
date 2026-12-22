@@ -85,9 +85,15 @@ function duvarCekildiGolge(side, flow, f3) {
   if (!f3?.valid || (L ? f3.signed > -0.25 : f3.signed < 0.25)) return false;
   return (Array.isArray(flow?.possibleLiquidityPulls) ? flow.possibleLiquidityPulls : []).some(p => p?.side === (L ? 'BID' : 'ASK') && p.peakQuote > 0 && p.removedQuote / p.peakQuote >= 0.65);
 }
+// R2544.356: donanımın gerçek alan adları tek yerde
+const derinOfi = snap => { const l = snap?.localL2; return l?.available === true && l.sequenceHealthy === true && (numOrNull(l.ageMs) ?? 9e9) <= 1500 ? birim(l.multiLevelOfi5s) ?? birim(l.multiLevelOfi) : null; };
+const aralikYeri = (chartNow, h) => numOrNull(chartNow?.dealingRangePct) ?? numOrNull(h?.dealingRange?.posPct) ?? numOrNull(h?.paCore?.range15PosPct);
+const gecKovalama = u => ['GEC_KOVALAMA', 'ASIRI_UZAMIS'].includes(u?.durum);
+const goxelFark = gx => { const l = gx?.L?.checked === true ? numOrNull(gx.L.against) : null, s = gx?.S?.checked === true ? numOrNull(gx.S.against) : null; return l !== null && s !== null ? s - l : null; }; // + : LONG'a itiraz daha az
 function extractFlow30s(kartalGoz, takerFlow, snap) {
   const kw30 = kartalGoz?.windows?.['30s'];
-  if (kw30 && kw30.state === 'VALID' && numOrNull(kw30.buyRatio) !== null) {
+  // R2544.356: canlıda state 'BUY_PRICE_PROGRESS' gibi gelir; 'VALID' aranınca Kartal Göz hiç okunmuyordu. Eskimişse (4 sn) canlı akışa düşülür, yeni ret üretmez.
+  if (kw30 && (kw30.valid === true || kw30.state === 'VALID') && numOrNull(kw30.buyRatio) !== null && (numOrNull(kw30.lastTradeAgeMs) ?? numOrNull(kw30.ageMs) ?? 0) <= 4000) {
     return {
       valid: true,
       buyRatio: Number(kw30.buyRatio),
@@ -104,7 +110,7 @@ function extractFlow30s(kartalGoz, takerFlow, snap) {
       buyRatio: Number(tw30.buyPct) / 100,
       trades: Number(tw30.trades),
       ageMs: numOrNull(takerFlow.ageMs) ?? 0,
-      moveBps: numOrNull(tw30.moveBps) ?? 0,
+      moveBps: numOrNull(tw30.moveBps) ?? numOrNull(tw30.priceMoveBps) ?? 0,
       source: 'TAKER_FLOW_30S'
     };
   }
@@ -115,7 +121,7 @@ function extractFlow30s(kartalGoz, takerFlow, snap) {
       buyRatio: Number(sw30.buyRatio),
       trades: Number(sw30.trades),
       ageMs: numOrNull(snap.ageMs) ?? 0,
-      moveBps: numOrNull(sw30.moveBps) ?? 0,
+      moveBps: numOrNull(sw30.moveBps) ?? numOrNull(sw30.priceMoveBps) ?? 0,
       source: 'STREAM_30S'
     };
   }
@@ -280,7 +286,7 @@ function evalSagKanatMikroL2({ snap, book, takerFlow, longFlow, shortFlow, karta
   const f30 = extractFlow30s(kartalGoz, takerFlow, snap);
   const f3 = extractFlow3s(snap, kartalGoz, takerFlow);
   const l1Ofi = defterOfi(kartalGoz, snap) ?? numOrNull(volatilePulse?.ofiPressure) ?? numOrNull(snap?.ofi);
-  const mlOfi = numOrNull(kartalGoz?.combinedBook?.mlOfi) ?? numOrNull(kartalGoz?.combinedBook?.l20Ofi);
+  const mlOfi = numOrNull(kartalGoz?.combinedBook?.mlOfi) ?? numOrNull(kartalGoz?.combinedBook?.l20Ofi) ?? derinOfi(snap);
   const absState = emilimHali(kartalGoz);
 
   // Destek/direnç duvarı çekilmesi (KATUSDT kök nedeni: bidDepth.retreat = 1.0, removed = 154580)
@@ -416,7 +422,7 @@ function evalSolKanat7TfSmc({ plans, frames = null, humanChart, chartNow, visual
     }
 
     // Dealing range tavan/taban kovalama koruması
-    const drPos = numOrNull(chartNow?.dealingRangePct) ?? numOrNull(humanChart?.dealingRange?.posPct);
+    const drPos = aralikYeri(chartNow, humanChart); // R2544.356: gerçek alan paCore.range15PosPct (eskiler canlıda yoktu)
     if (drPos !== null) {
       if (side === 'LONG' && drPos > 84 && !cleared) scoreL -= 0.09;
       if (side === 'SHORT' && drPos < 16 && !cleared) scoreS -= 0.09;
@@ -426,8 +432,9 @@ function evalSolKanat7TfSmc({ plans, frames = null, humanChart, chartNow, visual
 
     // ExecutionContext 1m/3m/5m yapı & formasyon desteği
     const ec = Array.isArray(executionContexts) ? executionContexts.find(x => x?.side === side) : null;
-    const pat = String(ec?.closed1m?.formation?.pattern || '').toUpperCase();
-    const swp = String(ec?.closed1m?.formation?.sweep || '').toUpperCase();
+    const mum1 = ec?.formationEvidence?.tf1m || ec?.closed1m?.formation; // R2544.356: gerçek alan formationEvidence.tf1m
+    const pat = String(mum1?.pattern || '').toUpperCase();
+    const swp = String(mum1?.sweep || '').toUpperCase();
     if (side === 'LONG') {
       if (pat.includes('BULL') || pat === 'PIN_BAR_REJECT_LOW' || swp === 'LOW_SWEEP_RECLAIM') scoreL += 0.07;
       if (pat.includes('BEAR') || pat === 'PIN_BAR_REJECT_HIGH' || swp === 'HIGH_SWEEP_REJECT') scoreL -= 0.07;
@@ -500,7 +507,7 @@ function evalArkaSarkmaAvciAlfa({ frames, deriv, gx, sepet, gelecek, uzama, lide
     const diff = clamp((gxL - gxS) / Math.max(4, gxL + gxS), -1, 1);
     scoreL += diff * 0.07;
     scoreS -= diff * 0.07;
-  }
+  } else { const fark = goxelFark(gx); if (fark !== null) { scoreL += clamp(fark / 4, -1, 1) * 0.07; scoreS -= clamp(fark / 4, -1, 1) * 0.07; } } // R2544.356: gerçek alan 'against'
 
   // Gelecek Sim Brownian-bridge + LİDER birleşik olasılık
   const gL = numOrNull(gelecek?.LONG), gS = numOrNull(gelecek?.SHORT);
@@ -513,12 +520,14 @@ function evalArkaSarkmaAvciAlfa({ frames, deriv, gx, sepet, gelecek, uzama, lide
   if (lidS !== null) scoreS += (lidS - 0.5) * 0.22;
 
   // R327 Hareket Yorgunluğu (aşırı uzamış mum sonu kovalama cezası)
-  if (uzama?.LONG?.durum === 'ASIRI_UZAMIS') scoreL -= 0.09;
-  if (uzama?.SHORT?.durum === 'ASIRI_UZAMIS') scoreS -= 0.09;
+  // R2544.356: ölçer 'GEC_KOVALAMA' der; 'ASIRI_UZAMIS' arandığı için ordunun kovalama freni hiç çalışmamıştı
+  if (gecKovalama(uzama?.LONG)) scoreL -= 0.09;
+  if (gecKovalama(uzama?.SHORT)) scoreS -= 0.09;
 
   // SEPET göreli güç
-  if (sepet?.side === 'LONG') scoreL += 0.04;
-  if (sepet?.side === 'SHORT') scoreS += 0.04;
+  const sepetYon = sepet?.side ?? sepet?.pick; // R2544.356: SEPET yönü 'pick' alanında gelir
+  if (sepetYon === 'LONG') scoreL += 0.04;
+  if (sepetYon === 'SHORT') scoreS += 0.04;
 
   // Türev sıkışma yakıtı
   const oi5 = numOrNull(deriv?.oi?.delta5mPct);
@@ -719,7 +728,8 @@ function karincaOylari({ snap = null, cember = null } = {}) {
 }
 // Çember sinyali yalnız o tekniğin canlı isabeti sözünü bitirmediyse geçerlidir. Sayım serdengeçtiyle birlikte en çok ±1'dir: çok asker = kolay giriş değildir.
 const cemberYonu = k => k?.cember?.sinyal && k.uyanik !== false ? (k.cember.sinyal.side === 'LONG' ? 1 : -1) : 0;
-const taarruzSayim = (serden, karinca) => { const y = clamp(serdenSayim(serden).LONG + cemberYonu(karinca), -1, 1); return { LONG: y, SHORT: -y || 0 }; };
+const donanimSayim = d => !d ? 0 : d.net >= DONANIM.sayimNet && d.nL >= DONANIM.sayimOy ? 1 : d.net <= -DONANIM.sayimNet && d.nS >= DONANIM.sayimOy ? -1 : 0;
+const taarruzSayim = (serden, karinca, donanim = null) => { const y = clamp(serdenSayim(serden).LONG + cemberYonu(karinca) + donanimSayim(donanim), -1, 1); return { LONG: y, SHORT: -y || 0 }; };
 function cemberTetik({ sym, uRow, snap, cfg, akinci = null, now = Date.now() } = {}) {
   const k = akinci?.karinca, s = k?.cember?.sinyal, yok = reason => ({ sym, triggered: false, reason }), rank = numOrNull(uRow?.rank); if (!cemberYonu(k)) return yok('CEMBER_BEKLIYOR');
   if (rank === null || rank > 3) return yok('NOT_TOP3'); if (s.sym !== sym || now - s.at > CEMBER.sinyalMs || now < s.at) return yok('CEMBER_ESKI');
@@ -729,20 +739,87 @@ function cemberTetik({ sym, uRow, snap, cfg, akinci = null, now = Date.now() } =
   return { sym, triggered: true, side: s.side, score: 80, agent: 'HILAL_3556', trigger: 'HILAL_CEMBER_' + s.tip + '_' + s.side, cemberId: s.id, at: now,
     summaryTr: `🐜 Çember Top-#${rank} ${s.side}: ${CEMBER_TR[s.tip]}${s.darbePct != null ? ` (darbe %${s.darbePct}, geri dönüş %${s.geriPct})` : ''}${s.karakol ? ' • ' + s.karakol : ''}` };
 }
+// ── R2544.356 TAM DONANIM (kullanıcı 22.12: "askerler tüm sistemin donanımına sahip olacak, yeniçeriler gibi doğuştan eğitimli") ──
+// Aylardır yüklenen her araç burada bir oy verir. LONG/SHORT aynadır; verisi olmayan araç susar (yok sayılan veri 0 kabul edilmez).
+// Araçların karnesi askerlerinki gibi ileriye dönük tutulur. Öbür askerler de atış yaparken bu donanımın gösterdiği yönü hesaba katar.
+const DONANIM_TR = Object.freeze({ GOXEL: 'Goxel 9 ekran', SEPET: 'Sepet göreli güç', GELECEK: 'Gelecek simülasyonu', LIDER: 'Lider karnesi', SPOT: 'Spot piyasa', PIYASA_YAPICI: 'Piyasa yapıcı 3 sn',
+  KONUM: 'Pozisyon tuzak matrisi', AYAKIZI: 'Kurumsal ayak izi', AVCI_TUZAGI: 'Stop avı dönüşü', VPIN: 'Zehirli akış', KOVALAMA: 'Geç kovalama freni', FIRSAT: 'Fırsat puanı', FORMASYON: 'Grafik formasyonları',
+  TREND7: '7 zaman dilimi', SEVIYE: 'Seviye haritası', LIK_HARITA: 'Likidasyon yoğunluğu', BUYUK_OYUNCU: 'Büyük oyuncu / kalabalık', FONLAMA_OI: 'Fonlama + açık pozisyon', BOLGE: 'OB / FVG bölgesi', FIBO: 'Fibo OTE',
+  TREND_HATTI: 'Trend çizgisi', GRAFIK_SUPURME: 'Grafik süpürmesi', ARALIK: 'Aralık tepesi / dibi', ONCU: 'Hareket öncüsü', MIKROYAPI: 'Mikro yapı', NABIZ: 'Volatil nabız', DERIN_DEFTER: 'Derin emir defteri',
+  DUVAR_KACTI: 'Kaçan duvar', EMILIM: 'Emilim', MUM1M: '1 dk mum', BEYIN: 'Beyin (geçmiş işlem dersi)' });
+const DONANIM = Object.freeze({ surum: 'R2544.356', agirTazeMs: 60000, kanatAgirlik: 0.20, enAzOy: 3, sayimOy: 5, sayimNet: 0.35, yonNet: 0.15, onsel: 10, kayma: 0.05 });
+function donanimOku({ snap = null, frames = null, kartalGoz = null, chart = null, deriv = null, paket = null } = {}) {
+  const oy = {}, dolu = [], p = paket || {}, e = p.evidence || {}, ag = e.agents || {}, n = numOrNull;
+  const koy = (id, var_, L, S) => { if (!var_) return; dolu.push(id); if (Boolean(L) !== Boolean(S)) oy[id] = L ? 'LONG' : 'SHORT'; };
+  const yon = (id, var_, s) => { const y = String(s || '').toUpperCase(); koy(id, var_, y === 'LONG' || y === 'UP' || y === 'BULL', y === 'SHORT' || y === 'DOWN' || y === 'BEAR'); };
+  const cift = (id, a, b, fark) => koy(id, a !== null && b !== null, a - b >= fark, b - a >= fark);
+  const h = p.humanChart || chart || {}, pa = h.paCore || {}, d = p.deriv || deriv || {}, kg = p.kartalGoz || kartalGoz, f3 = extractFlow3s(snap, kg, p.takerFlow), liste = x => Array.isArray(x) ? x : [];
+  // Karar paketinden gelen ağır donanım
+  const gf = goxelFark(p.gx); koy('GOXEL', gf !== null, gf >= 1, gf <= -1);
+  const sy = p.sepet?.pick ?? p.sepet?.side, sq = n(p.sepet?.score); koy('SEPET', Boolean(p.sepet), sy ? sy === 'LONG' : sq !== null && sq >= 1, sy ? sy === 'SHORT' : sq !== null && sq <= -1); // yön seçmediyse göreli güç puanı
+  const gL = n(p.gelecek?.LONG), gS = n(p.gelecek?.SHORT); koy('GELECEK', gL !== null || gS !== null, gL !== null && gL >= 0.55 && gL - (gS ?? 0) >= 0.05, gS !== null && gS >= 0.55 && gS - (gL ?? 0) >= 0.05);
+  cift('LIDER', n(p.liderEvidence?.p1RBirlesik?.LONG), n(p.liderEvidence?.p1RBirlesik?.SHORT), 0.06);
+  const mm = ag.mm, sp = n(mm?.spot?.spotBps); koy('SPOT', mm?.spot?.state === 'ALIGNED' && sp !== null, sp >= 3, sp <= -3);
+  const m3 = n(mm?.flow3s), o3 = n(mm?.ofi3s); koy('PIYASA_YAPICI', m3 !== null && o3 !== null, m3 >= 0.3 && o3 >= 0.1, m3 <= -0.3 && o3 <= -0.1);
+  yon('KONUM', Boolean(e.positioningMatrix), e.positioningMatrix?.favorableSide); yon('AYAKIZI', Boolean(p.institutionalFootprint), p.institutionalFootprint?.favorableSide);
+  yon('AVCI_TUZAGI', Boolean(p.predatorTrap), p.predatorTrap?.triggered ? p.predatorTrap.side : null); yon('VPIN', Boolean(p.vpinAkis?.LONG), p.vpinAkis?.LONG?.sinyalYon);
+  koy('KOVALAMA', Boolean(p.uzama), gecKovalama(p.uzama?.SHORT), gecKovalama(p.uzama?.LONG));
+  const fL = n(e.opportunity?.longScore), fS = n(e.opportunity?.shortScore); koy('FIRSAT', fL > 0 && fS > 0, fL - fS >= 20, fS - fL >= 20); // planı olmayan yön 0 puan alır: kıyas sayılmaz
+  const lm = p.core?.levelMap, ust = n(lm?.above?.[0]?.d), alt = n(lm?.below?.[0]?.d); if (ust !== null && alt !== null) { const u = Math.abs(ust), a = Math.abs(alt); koy('SEVIYE', true, u >= 0.4 && u >= 2 * a, a >= 0.4 && a >= 2 * u); }
+  cift('MIKROYAPI', n(p.longFlow?.preEntry?.netEvidence), n(p.shortFlow?.preEntry?.netEvidence), 0.3);
+  cift('NABIZ', n(p.volatilePulse?.longPulse), n(p.volatilePulse?.shortPulse), 20);
+  if (p.longFlow || p.shortFlow) koy('DUVAR_KACTI', f3.valid, duvarCekildiGolge('SHORT', p.shortFlow, f3), duvarCekildiGolge('LONG', p.longFlow, f3));
+  const m1 = liste(p.executionContexts).find(x => x?.formationEvidence?.tf1m?.available)?.formationEvidence.tf1m; if (m1) { const P = String(m1.pattern || ''), S = String(m1.sweep || ''); koy('MUM1M', true, S === 'LOW_SWEEP_RECLAIM' || P === 'PIN_BAR_REJECT_LOW' || P === 'ENGULFING_BULL', S === 'HIGH_SWEEP_REJECT' || P === 'PIN_BAR_REJECT_HIGH' || P === 'ENGULFING_BEAR'); }
+  const bL = e.sameModeCases?.LONG?.thisSetupSide, bS = e.sameModeCases?.SHORT?.thisSetupSide; if (n(bL?.n) >= 8 && n(bS?.n) >= 8) cift('BEYIN', n(bL.avgR), n(bS.avgR), 0.15);
+  // Her turda tazelenen hafif donanım (grafik + türev + canlı akış)
+  const fo = liste(h.formations).filter(x => x?.status === 'CONFIRMED'), say = (a, s) => a.filter(x => String(x?.side || '').toUpperCase() === s).length; if (Array.isArray(h.formations)) cift('FORMASYON', say(fo, 'LONG'), say(fo, 'SHORT'), 2);
+  const tr = frames ? Object.values(compute7TfTrends(frames, p.chartNow || null, h)).map(x => String(x || '').toUpperCase()) : [], yuk = tr.filter(x => ['UP', 'BULL', 'BULLISH'].includes(x)).length, asa = tr.filter(x => ['DOWN', 'BEAR', 'BEARISH'].includes(x)).length;
+  koy('TREND7', yuk + asa >= 4, yuk >= 5, asa >= 5);
+  const y = d.modeledLiqDensity?.available ? d.modeledLiqDensity.density : null, yU = y ? (n(y.aboveNear) ?? 0) + (n(y.aboveMid) ?? 0) : 0, yA = y ? (n(y.belowNear) ?? 0) + (n(y.belowMid) ?? 0) : 0; koy('LIK_HARITA', Boolean(y), yU >= 0.02 && yU >= 2 * yA, yA >= 0.02 && yA >= 2 * yU);
+  const bo = n(d.topTraderPosLS), ka = n(d.globalAccLS); if (bo > 0 && ka > 0) koy('BUYUK_OYUNCU', true, bo / ka >= 1.15, ka / bo >= 1.15);
+  const oi = n(d.oi?.delta5mPct), fu = n(d.funding?.ratePct); koy('FONLAMA_OI', oi !== null && fu !== null, oi > 0.1 && fu < -0.02, oi > 0.1 && fu > 0.02);
+  const bolge = [...liste(h.orderBlocks), ...liste(h.fvg)].filter(x => x?.near === true && x.broken !== true); if (Array.isArray(h.orderBlocks) || Array.isArray(h.fvg)) cift('BOLGE', say(bolge, 'BULL'), say(bolge, 'BEAR'), 1);
+  koy('FIBO', Boolean(h.fiboOte), h.fiboOte?.inLongOte, h.fiboOte?.inShortOte);
+  const hat = liste(h.trendLines).filter(x => x?.active && !x.broken && (n(x.distancePct) ?? 99) <= 0.5); koy('TREND_HATTI', Array.isArray(h.trendLines), hat.some(x => x.kind === 'UP_SUPPORT'), hat.some(x => x.kind === 'DOWN_RESISTANCE'));
+  if (pa.sweeps5m || pa.sweeps15m) cift('GRAFIK_SUPURME', (n(pa.sweeps5m?.long) ?? 0) + (n(pa.sweeps15m?.long) ?? 0), (n(pa.sweeps5m?.short) ?? 0) + (n(pa.sweeps15m?.short) ?? 0), 1);
+  const ar = aralikYeri(p.chartNow, h); koy('ARALIK', ar !== null, ar <= 15, ar >= 85);
+  yon('ONCU', Boolean(pa.preMove), pa.preMove?.state && pa.preMove.state !== 'NONE' ? pa.preMove.direction : null);
+  const de = derinOfi(snap), db = n(snap?.localL2?.depthImbalance); koy('DERIN_DEFTER', de !== null && db !== null, de >= 0.15 && db >= 0.1, de <= -0.15 && db <= -0.1);
+  const em = emilimHali(kg); koy('EMILIM', em !== '' && em !== 'INSUFFICIENT_OR_STALE_DATA', em === 'AGGRESSIVE_SELL_ABSORBED_PRICE_UP', em === 'AGGRESSIVE_BUY_ABSORBED_PRICE_DOWN');
+  return { oy, dolu };
+}
+function donanimOylari({ snap = null, frames = null, donanim = null } = {}) {
+  const bid = numOrNull(snap?.bid), ask = numOrNull(snap?.ask); if (!donanim || bid === null || ask === null || bid <= 0 || ask < bid) return { px: null, atrPct: null, oy: {} };
+  const px = (bid + ask) / 2, c1 = normCandles(frames?.['1m']);
+  return { px, atrPct: c1.length >= 20 ? c1.slice(-14).reduce((t, c) => t + (c.high - c.low), 0) / 14 / px : null, oy: donanim.oy };
+}
+const donanimYonu = d => !d || d.nL + d.nS < DONANIM.enAzOy ? null : d.net >= DONANIM.yonNet ? 'LONG' : d.net <= -DONANIM.yonNet ? 'SHORT' : null;
+// AÇIK İŞLEMDE KARŞI DARBE: coin bize ters vurur ve ordu ters yönde birleşirse beklenmez; işlem kapanır, ters taarruz yolu açılır. Yeni giriş yine tam karar kapısından geçer.
+const KARSI_DARBE = Object.freeze({ akis: 0.60, net: 0.30, tekrarMs: 3000, olcumMs: 300000 });
+function karsiDarbe({ lot, akinci = null, snap = null, now = Date.now() } = {}) {
+  const k = akinci?.karinca, s = k?.cember?.sinyal, y = cemberYonu(k); if (!lot || lot.status !== 'OPEN' || !y || s.sym !== lot.sym || s.side === lot.side) return null;
+  if (!(s.at > (numOrNull(lot.openedAt) ?? Infinity)) || now < s.at || now - s.at > CEMBER.sinyalMs) return null;
+  const b = sonAkis(snap); if (b === null || (y > 0 ? b < KARSI_DARBE.akis : b > 1 - KARSI_DARBE.akis)) return null;
+  const net = y * ((numOrNull(akinci.net) ?? 0) + (numOrNull(akinci.serden?.net) ?? 0) + (numOrNull(akinci.donanim?.net) ?? 0)); if (net < KARSI_DARBE.net) return null;
+  return { side: s.side, tip: s.tip, id: s.id, net: r2(net), darbePct: s.darbePct ?? null };
+}
 const TAKIM = Object.freeze({
+  DONANIM: { ad: DONANIM_TR, oylar: donanimOylari, dosya: 'hilal-donanim.json' },
   KARINCA: { ad: KARINCA_TR, oylar: karincaOylari, dosya: 'hilal-karinca.json' },
   AKINCI: { ad: AKINCI_TR, oylar: akinciOylari, dosya: 'hilal-akinci.json' }, SERDEN: { ad: SERDEN_TR, oylar: serdenOylari, dosya: 'hilal-serden.json' }
 });
 function createAkinciBirligi({ dataDir = null, clock = () => Date.now(), takim = 'AKINCI' } = {}) {
   const T = TAKIM[takim], ADLAR = T.ad, dosya = dataDir ? path.join(dataDir, 'spartacus', T.dosya) : null;
-  const karne = Object.fromEntries(Object.keys(ADLAR).map(k => [k, { n: 0, dogru: 0, sonuc: [] }]));
+  const karne = Object.fromEntries(Object.keys(ADLAR).map(k => [k, { n: 0, dogru: 0, sonuc: [], uyum: [], ters: [] }]));
   const bekleyen = [], sonOy = new Map(), durum = new Map(); let sonKayit = 0, kirli = false;
+  const temiz = a => Array.isArray(a) ? a.filter(x => x === 0 || x === 1).slice(-120) : [];
   if (dosya) try {
     const h = JSON.parse(fs.readFileSync(dosya, 'utf8'));
-    for (const k of Object.keys(karne)) { const v = h?.karne?.[k]; if (!v || !Array.isArray(v.sonuc)) continue; const s = v.sonuc.filter(x => x === 0 || x === 1).slice(-120); if (Number.isInteger(v.n) && Number.isInteger(v.dogru) && v.n >= v.dogru && v.dogru >= 0) karne[k] = { n: v.n, dogru: v.dogru, sonuc: s }; }
+    for (const k of Object.keys(karne)) { const v = h?.karne?.[k]; if (!v || !Array.isArray(v.sonuc)) continue; const s = v.sonuc.filter(x => x === 0 || x === 1).slice(-120); if (Number.isInteger(v.n) && Number.isInteger(v.dogru) && v.n >= v.dogru && v.dogru >= 0) karne[k] = { n: v.n, dogru: v.dogru, sonuc: s, uyum: temiz(v.uyum), ters: temiz(v.ters) }; }
   } catch {}
   const isabet = id => { const s = karne[id].sonuc; return (s.reduce((a, b) => a + b, 0) + AKINCI.onsel / 2) / (s.length + AKINCI.onsel); };
-  const agirlik = id => clamp(1 + (isabet(id) - 0.5) * 10, 0, 2);
+  // R2544.356: asker, donanım kendi yönünü gösterirken (uyum) ve göstermezken (ters) ayrı ayrı karne tutar. Başta küçük bir pay (±0,05) vardır; gerisini canlı sonuç belirler.
+  const agirlik = (id, bag = null) => { let p = isabet(id); if (bag) { const s = karne[id][bag]; p = (s.reduce((a, b) => a + b, 0) + DONANIM.onsel * (p + (bag === 'uyum' ? DONANIM.kayma : -DONANIM.kayma))) / (s.length + DONANIM.onsel); } return clamp(1 + (p - 0.5) * 10, 0, 2); };
   const kaydet = (zorla = false) => {
     const now = clock(); if (!dosya || !kirli || (!zorla && now - sonKayit < AKINCI.kayitMs)) return; sonKayit = now; kirli = false;
     try { fs.mkdirSync(path.dirname(dosya), { recursive: true }); fs.writeFileSync(dosya + '.tmp', JSON.stringify({ surum: AKINCI.surum, at: now, karne })); fs.renameSync(dosya + '.tmp', dosya); } catch {}
@@ -756,27 +833,28 @@ function createAkinciBirligi({ dataDir = null, clock = () => Date.now(), takim =
       if (g >= b.hedef) r = 1; else if (g <= -b.hedef) r = 0;
       else if (now - b.at >= AKINCI.sureMs) { if (now - b.at > AKINCI.sureMs + 60000 || Math.abs(g) < b.hedef * 0.25) { bekleyen.splice(i, 1); continue; } r = g > 0 ? 1 : 0; }
       if (r === null) continue;
-      const k = karne[b.id]; k.n++; k.dogru += r; k.sonuc.push(r); if (k.sonuc.length > 120) k.sonuc.shift(); bekleyen.splice(i, 1); kirli = true;
+      const k = karne[b.id]; k.n++; k.dogru += r; k.sonuc.push(r); if (k.sonuc.length > 120) k.sonuc.shift(); if (b.bag) { k[b.bag].push(r); if (k[b.bag].length > 120) k[b.bag].shift(); } bekleyen.splice(i, 1); kirli = true;
     }
   }
-  function izle({ sym, snap, frames, kartalGoz = null, cember = null } = {}) {
-    const now = clock(), o = T.oylar({ snap, frames, kartalGoz, cember }); if (!sym || o.px === null) return null;
+  function izle({ sym, snap, frames, kartalGoz = null, cember = null, donanim = null, donanimYon = null } = {}) {
+    const now = clock(), o = T.oylar({ snap, frames, kartalGoz, cember, donanim }); if (!sym || o.px === null) return null;
     const yas = numOrNull(snap?.bookAgeMs) ?? numOrNull(snap?.ageMs); if (yas !== null && yas > 3000) return null;
     sonuclandir(sym, o.px, now);
     let L = 0, S = 0, nL = 0, nS = 0; const askerL = [], askerS = [];
     for (const [id, side] of Object.entries(o.oy)) {
-      const w = agirlik(id); if (side === 'LONG') { L += w; if (w > 0) { nL++; askerL.push(id); } } else { S += w; if (w > 0) { nS++; askerS.push(id); } }
+      const bag = donanimYon ? (donanimYon === side ? 'uyum' : 'ters') : null, w = agirlik(id, bag); if (side === 'LONG') { L += w; if (w > 0) { nL++; askerL.push(id); } } else { S += w; if (w > 0) { nS++; askerS.push(id); } }
       const key = sym + ':' + id;
       if (o.atrPct !== null && now - (sonOy.get(key) ?? -Infinity) >= AKINCI.oyAraMs && bekleyen.length < AKINCI.enCokBekleyen) {
         sonOy.set(key, now); if (sonOy.size > 600) sonOy.delete(sonOy.keys().next().value);
-        bekleyen.push({ id, sym, side, px: o.px, at: now, hedef: clamp(o.atrPct, AKINCI.hedefMinPct, AKINCI.hedefMaxPct) });
+        bekleyen.push({ id, sym, side, bag, px: o.px, at: now, hedef: clamp(o.atrPct, AKINCI.hedefMinPct, AKINCI.hedefMaxPct) });
       }
     }
     const net = (L - S) / (L + S + 2), res = { at: now, sym, net: r4(net), nL, nS, askerL, askerS, longWarriors: nL, shortWarriors: nS, p1R: { LONG: r4(0.5 + 0.12 * net), SHORT: r4(0.5 - 0.12 * net) } };
     durum.set(sym, res); if (durum.size > 40) durum.delete(durum.keys().next().value); kaydet(); return res;
   }
   const oku = (sym, enCokMs = 6000) => { const d = durum.get(sym); return d && clock() - d.at >= 0 && clock() - d.at <= enCokMs ? d : null; };
-  const status = () => ({ surum: AKINCI.surum, bekleyen: bekleyen.length, askerler: Object.keys(ADLAR).map(id => ({ id, ad: ADLAR[id], n: karne[id].n, isabetPct: karne[id].sonuc.length ? Math.round(100 * karne[id].sonuc.reduce((a, b) => a + b, 0) / karne[id].sonuc.length) : null, soz: r2(agirlik(id)) })) });
+  const ozet = a => ({ n: a.length, isabetPct: a.length ? Math.round(100 * a.reduce((x, z) => x + z, 0) / a.length) : null });
+  const status = () => ({ surum: AKINCI.surum, bekleyen: bekleyen.length, askerler: Object.keys(ADLAR).map(id => ({ id, ad: ADLAR[id], n: karne[id].n, isabetPct: karne[id].sonuc.length ? Math.round(100 * karne[id].sonuc.reduce((a, b) => a + b, 0) / karne[id].sonuc.length) : null, soz: r2(agirlik(id)), uyum: ozet(karne[id].uyum), ters: ozet(karne[id].ters) })) });
   return { izle, oku, status, kaydet, agirlik, _bekleyen: bekleyen, _karne: karne };
 }
 // KOÇBAŞI: yakın karşı duvar vetosu yalnız akış duvarı gerçekten zorluyorsa kalkar (30 sn + 3 sn aynı yönde, yeterli işlem, en az 3 kanat).
@@ -890,9 +968,10 @@ function evaluateHilalEntry({
   ];
   // R2544.353: akıncılar 5. kanat; en az 2 asker konuşmuyorsa ağırlığı yoktur (öbür kanatları seyreltmez)
   if (akinci && (akinci.nL + akinci.nS) >= AKINCI.enAzOy) wings.push({ id: 'HILAL_AKINCI', weight: AKINCI.kanatAgirlik, res: akinci });
-  const serden = akinci?.serden || null, karinca = akinci?.karinca || null, sSayim = taarruzSayim(serden, karinca); // R2544.354 6. kanat: en taze an; R2544.355 çember aynı ±1'i paylaşır
+  const serden = akinci?.serden || null, karinca = akinci?.karinca || null, donanim = akinci?.donanim || null, sSayim = taarruzSayim(serden, karinca, donanim); // R2544.354 6. kanat: en taze an; R2544.355 çember aynı ±1'i paylaşır
   if (serden && (serden.nL + serden.nS) >= AKINCI.enAzOy) wings.push({ id: 'HILAL_SERDEN', weight: SERDEN.kanatAgirlik, res: serden, sayim: SESSIZ_SAYIM });
   if (karinca && (karinca.nL + karinca.nS) > 0) wings.push({ id: 'HILAL_KARINCA', weight: KARINCA_AGIRLIK, res: karinca, sayim: SESSIZ_SAYIM });
+  if (donanim && (donanim.nL + donanim.nS) >= DONANIM.enAzOy) wings.push({ id: 'HILAL_DONANIM', weight: DONANIM.kanatAgirlik, res: donanim, sayim: SESSIZ_SAYIM }); // R2544.356 tam donanım kanadı
   const f3 = extractFlow3s(snap, kartalGoz, takerFlow);
 
   const forecasts = { LONG: null, SHORT: null };
@@ -1008,6 +1087,7 @@ function evaluateHilalEntry({
     hilalMeta: {
       sym, rank: uRow?.rank ?? null, side: win.side, alignedWings: win.alignedWings, wingCount: wings.length, kocbasi: win.kocbasi === true, duvarGolge: duvarCekildiGolge(win.side, win.side === 'LONG' ? longFlow : shortFlow, f3), akinci: akinci ? { nL: akinci.nL, nS: akinci.nS, net: akinci.net, asker: win.side === 'LONG' ? akinci.askerL : akinci.askerS } : null,
       serden: serden ? { nL: serden.nL, nS: serden.nS, net: serden.net, sayim: serdenSayim(serden)[win.side], destek: win.side === 'LONG' ? serden.askerL : serden.askerS, itiraz: win.side === 'LONG' ? serden.askerS : serden.askerL } : null,
+      donanim: donanim ? { nL: donanim.nL, nS: donanim.nS, net: donanim.net, dolu: donanim.dolu?.length ?? null, toplam: Object.keys(DONANIM_TR).length, destek: win.side === 'LONG' ? donanim.askerL : donanim.askerS, itiraz: win.side === 'LONG' ? donanim.askerS : donanim.askerL } : null,
       cember: karinca?.cember?.sinyal ? { tip: karinca.cember.sinyal.tip, side: karinca.cember.sinyal.side, darbePct: karinca.cember.sinyal.darbePct, geriPct: karinca.cember.sinyal.geriPct, karakol: karinca.cember.sinyal.karakol || null, sayim: sSayim[win.side] } : null,
       warriorsFor: win.sideWarriors, warriorsAgainst: win.oppWarriors, totalWarriors: TOTAL_WARRIORS,
       warriorConsensus: win.warriorConsensus, p1R: win.p1R, evR: win.evR, confidence: win.confidence,
@@ -1227,10 +1307,27 @@ function createHilalStore({ dataDir = null, clock = () => Date.now() } = {}) {
   const combatFeed = [];
   const feedDedup = new Map();
   const akinci = createAkinciBirligi({ dataDir, clock }), serden = createAkinciBirligi({ dataDir, clock, takim: 'SERDEN' }), karinca = createAkinciBirligi({ dataDir, clock, takim: 'KARINCA' }), cember = createCember({ clock });
+  const donanim = createAkinciBirligi({ dataDir, clock, takim: 'DONANIM' }), agirDonanim = new Map(), sonDolu = {}, karsiBekleyen = [];
+  // Ağır donanım karar paketinden gelir ve en çok 60 sn taşınır; hafif donanım her turda tazelenir ve aynı aracın eskisini ezer.
+  function donanimIzle(o) {
+    const now = clock(), y = donanimOku(o); for (const id of y.dolu) sonDolu[id] = now;
+    if (o.paket) { agirDonanim.set(o.sym, { at: now, ...y }); if (agirDonanim.size > 40) agirDonanim.delete(agirDonanim.keys().next().value); }
+    const a = agirDonanim.get(o.sym), taze = a && !o.paket && now - a.at <= DONANIM.agirTazeMs, oy = { ...y.oy }, dolu = new Set(y.dolu);
+    if (taze) for (const id of a.dolu) if (!dolu.has(id)) { dolu.add(id); if (a.oy[id]) oy[id] = a.oy[id]; }
+    const r = donanim.izle({ ...o, donanim: { oy } }); if (r) r.dolu = [...dolu]; return r;
+  }
+  function karsiSonuc(sym, snap) {
+    const now = clock(), b = numOrNull(snap?.bid), a = numOrNull(snap?.ask);
+    for (let i = karsiBekleyen.length - 1; i >= 0; i--) { const k = karsiBekleyen[i]; if (now - k.at > KARSI_DARBE.olcumMs + 60000) { karsiBekleyen.splice(i, 1); continue; } if (k.sym !== sym || now - k.at < KARSI_DARBE.olcumMs || !(b > 0 && a >= b)) continue;
+      const g = (k.side === 'LONG' ? 1 : -1) * ((a + b) / 2 - k.px) / k.px; karsiBekleyen.splice(i, 1); state.karsi.n++; if (g > 0) state.karsi.isabet++; state.karsi.toplamPct = r4(state.karsi.toplamPct + g * 100); save(); }
+  }
+  const karsiKaydet = ({ sym, side, px, tip = null, eski = null } = {}) => { const p = numOrNull(px); state.karsi.cikis++; if (p > 0 && karsiBekleyen.length < 50) karsiBekleyen.push({ sym, side, px: p, at: clock() }); save(); pushFeed(sym, null, 'KARSI_DARBE', side, `↩️ ${sym} ters darbe: ${eski || ''} kapandı, ordu ${side} yönüne döndü${tip ? ' (' + (CEMBER_TR[tip] || tip) + ')' : ''}`); };
   const cemberli = (k, c) => c ? { ...(k || { net: 0, nL: 0, nS: 0, askerL: [], askerS: [], longWarriors: 0, shortWarriors: 0, p1R: { LONG: 0.5, SHORT: 0.5 } }), cember: c, uyanik: c.sinyal ? karinca.agirlik(c.sinyal.tip) > 0 : true } : k;
+  const donat = (r, d) => r ? { ...r, donanim: d || null } : d ? { at: d.at, sym: d.sym, net: 0, nL: 0, nS: 0, askerL: [], askerS: [], longWarriors: 0, shortWarriors: 0, p1R: { LONG: 0.5, SHORT: 0.5 }, serden: null, karinca: null, donanim: d } : null;
   const birlestir = (a, s, k) => a ? { ...a, serden: s || null, karinca: k || null } : s || k ? { at: (s || k).at ?? k?.cember?.at, sym: (s || k).sym, net: 0, nL: 0, nS: 0, askerL: [], askerS: [], longWarriors: 0, shortWarriors: 0, p1R: { LONG: 0.5, SHORT: 0.5 }, serden: s || null, karinca: k || null } : null;
-  const birlikIzle = o => { const c = cember.izle(o); return birlestir(akinci.izle(o), serden.izle(o), cemberli(karinca.izle({ ...o, cember: c }), c)); }, birlikOku = sym => birlestir(akinci.oku(sym), serden.oku(sym), cemberli(karinca.oku(sym), cember.oku(sym)));
-  const cemberIzle = o => { const c = cember.izle(o); if (c?.sinyal) karinca.izle({ ...o, cember: c }); return c; }; // hızlı nöbet: karar turunu beklemeden darbe görür
+  const birlikIzle = ham => { const c = cember.izle(ham), d = donanimIzle(ham), o = { ...ham, paket: null, donanimYon: donanimYonu(d) }; karsiSonuc(ham.sym, ham.snap); return donat(birlestir(akinci.izle(o), serden.izle(o), cemberli(karinca.izle({ ...o, cember: c }), c)), d); };
+  const birlikOku = sym => donat(birlestir(akinci.oku(sym), serden.oku(sym), cemberli(karinca.oku(sym), cember.oku(sym))), donanim.oku(sym));
+  const cemberIzle = o => { const c = cember.izle(o); karsiSonuc(o.sym, o.snap); if (c?.sinyal) karinca.izle({ ...o, cember: c, donanimYon: donanimYonu(donanim.oku(o.sym)) }); return c; }; // hızlı nöbet: karar turunu beklemeden darbe görür
   const acilmayan = []; // R2544.353: açılmayan her onayın nedeni
   let state = {
     version: HILAL_VERSION,
@@ -1244,6 +1341,7 @@ function createHilalStore({ dataDir = null, clock = () => Date.now() } = {}) {
     lastDecision: null,
     sonuc: { acilan: 0, acilmayan: 0, neden: {} },
     kocbasi: 0,
+    karsi: { cikis: 0, n: 0, isabet: 0, toplamPct: 0 },
     manage: { karKalkaniBe: 0, zirveHasat: 0, dalgaSikilastir: 0, hilalCikis: 0 },
     closed: { TEST: { n: 0, wins: 0, netUsd: 0, bestUsd: 0 }, LIVE: { n: 0, wins: 0, netUsd: 0, bestUsd: 0 } },
     updatedAt: null
@@ -1259,6 +1357,7 @@ function createHilalStore({ dataDir = null, clock = () => Date.now() } = {}) {
           version: HILAL_VERSION,
           totalWarriors: TOTAL_WARRIORS,
           sonuc: { acilan: numOrNull(raw.sonuc?.acilan) ?? 0, acilmayan: numOrNull(raw.sonuc?.acilmayan) ?? 0, neden: { ...(raw.sonuc?.neden || {}) } },
+          karsi: { ...state.karsi, ...(raw.karsi || {}) },
           manage: { ...state.manage, ...(raw.manage || {}) },
           closed: {
             TEST: { ...state.closed.TEST, ...(raw.closed?.TEST || {}) },
@@ -1414,6 +1513,8 @@ function createHilalStore({ dataDir = null, clock = () => Date.now() } = {}) {
       akinci: akinci.status(),
       serden: serden.status(),
       karinca: { ...karinca.status(), cember: cember.status() },
+      donanim: (() => { const s = donanim.status(), now = clock(); return { ...s, surum: DONANIM.surum, toplam: s.askerler.length, dolu: s.askerler.filter(x => sonDolu[x.id] && now - sonDolu[x.id] <= 300000).length, askerler: s.askerler.map(({ uyum, ters, ...x }) => ({ ...x, dolu: Boolean(sonDolu[x.id] && now - sonDolu[x.id] <= 300000) })) }; })(),
+      karsi: { ...state.karsi },
       manage: { ...state.manage },
       openHilalLots: openLots.filter(l => l.hilalSaldiri).length,
       encircledTop3: (Array.isArray(activeTop3) ? activeTop3 : []).slice(0, 3).map(x => ({
@@ -1425,7 +1526,7 @@ function createHilalStore({ dataDir = null, clock = () => Date.now() } = {}) {
     };
   }
 
-  return { updateTop3Battle, recordDecision, recordSonuc, recordManage, recordClose, status, akinciIzle: birlikIzle, akinciOku: birlikOku, cemberIzle };
+  return { updateTop3Battle, recordDecision, recordSonuc, recordManage, recordClose, status, akinciIzle: birlikIzle, akinciOku: birlikOku, cemberIzle, karsiKaydet };
 }
 
 module.exports = {
@@ -1458,6 +1559,12 @@ module.exports = {
   karincaOylari,
   taarruzSayim,
   cemberTetik,
+  DONANIM,
+  DONANIM_TR,
+  donanimOku,
+  donanimYonu,
+  donanimSayim,
+  karsiDarbe,
   createAkinciBirligi,
   kocbasiGecer,
   evaluateHilalEntry,

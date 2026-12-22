@@ -25,7 +25,7 @@ function atesle(d, sym, now, siraFn) {
 }
 
 test('R2544.326 sürüm ve sabit tanım (Top 10 = 24 sa yükselen, hacim ≥ 15 M, 24 sa izleme)', () => {
-  assert.match(SPARTACUS_VERSION, /^R2544\.355-SPARTACUS$/);
+  assert.match(SPARTACUS_VERSION, /^R2544\.356-SPARTACUS$/);
   assert.equal(A.ATESLEME.surum, 'R2544.326');
   assert.deepEqual(A.ATESLEME.top10, { n: 10, izleMs: 86400000, siraMs: 10000, keep: 400, girenKeep: 300 });
   const o = A.top10Karne([], [], T0);
