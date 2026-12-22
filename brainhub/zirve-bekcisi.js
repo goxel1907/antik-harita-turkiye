@@ -2,7 +2,7 @@
 // R2544.358 ZİRVE VE ZARAR BEKÇİLERİ (kullanıcı 22.12: "zirve noktasını neden tahmin edemiyor, asker eksikliği mi var … zararda R'lar uzuyor").
 // Açık Hilal işlemini yarım saniyede bir izler. Dokuz asker "dönüyor" (+1) ya da "sürüyor" (−1) der; susabilir.
 // TEPE  → kalan kâr hemen alınır (yarısı satılmış olsa da).   NEFES → stop bu sırada girişin dibine çekilmez.
-// COKUS → zarardaki işlem −0,50R'yi beklemeden kapanır.
+// COKUS → YALNIZ ÖLÇÜM (kullanıcı onayı 22.12): 60 sn sonrası karneye yazılır, işlemi kapatmaz. Temiz sınavda +0,40R kazananı −0,49R'de kesiyordu.
 // YARIM HAMLE: erken iptal (−0,50R) bir kez +0,20R gören işlemi korumuyordu; o işlem tam stopa (−1,1R) gidiyordu.
 // 02-22.12, 572 gerçek CANLI işlem: önce ≥ 0,2R görüp STOP olan 82 işlem −369 $ (dönem neti −252 $). Aynı −0,50R sınırı artık onlara da uygulanır.
 // BTC'ye bakmaz (kullanıcı 09.12: Top 3 BTC'nin durumuna bakmaz). Yalnız risk azaltan karar verir; giriş, marj ve kaldıraca dokunmaz. Ağ isteği yoktur, yalnız canlı akış okunur.
@@ -14,7 +14,7 @@ const BEKCI = Object.freeze({
   nefesOy: 3, nefesNet: -0.25, nefesToplamMs: 60000,
   geriVermeR: 0.60, geriVermePay: 0.30, geriVermeEnAz: 0.20, geriVermeOy: 3, geriVermeNet: 0.20,
   yarimEnAzBestR: 0.20, yarimKesR: 0.50, yarimKesPct: 0.0056, yarimEnCokR: 0.72,
-  zararR: -0.20, cokusOy: 5, cokusNet: 0.45, teyitMs: 1000, enAzYasMs: 15000,
+  cokusKapatir: false, zararR: -0.20, cokusOy: 5, cokusNet: 0.45, teyitMs: 1000, enAzYasMs: 15000,
   oyAraMs: 20000, olcumMs: 60000, gurultuR: 0.05, onsel: 20, kayitMs: 15000, enCokBekleyen: 400
 });
 const BEKCI_TR = Object.freeze({

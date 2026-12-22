@@ -6084,7 +6084,7 @@ function createSpartacus({
       erkenBasabas: { kural: `zirve 1R'ye varmadan stop başabaşa çekildi (Top-3 ${TOP3_TRAIL.beAtR}R / akış durgun ${0.58}R) ve o stopla kapandı`, ...ozet('ERKEN_BASABAS'), // R2544.319
         not: 'Fark = gerçek çıkış − stop ilk yerinde kalsaydı (ilk stop ya da plan hedefi; 4 saat; açık kalırsa son fiyat). Artı ise erken başabaş kazandırdı. Belirsiz mumda alternatif lehine sayılır. Yalnız ölçüm: kural kendiliğinden değişmez.' },
       zirveBekcisi: { kural: 'askerler "zirve döndü" deyince kalan kâr alınır', ...ozet('ZIRVE_BEKCISI'), not: 'Fark = bekçi çıkışı − (o anki stop ya da zirve + 0,5R; 1 dk mum, 4 saat). Artı ise bekçi kazandırdı.' }, // R2544.358
-      zararBekcisi: { kural: 'zararda askerlerin çoğu karşıysa −0,50R beklenmez', ...ozet('ZARAR_BEKCISI'), not: 'Fark = bekçi çıkışı − plana bırakılsaydı (ilk stop / plan hedefi; 4 saat).' },
+      zararBekcisi: { kural: 'zararda askerlerin çoğu karşı: yalnız ölçüm, kapatmaz', ...ozet('ZARAR_BEKCISI'), not: 'Fark = bekçi çıkışı − plana bırakılsaydı (ilk stop / plan hedefi; 4 saat).' },
       yarimHamle: { kural: 'bir kez +0,20R görüp −0,50R\'ye dönen işlem kapanır', ...ozet('YARIM_HAMLE'), not: 'Fark = çıkış − plana bırakılsaydı (ilk stop / plan hedefi; 4 saat).' },
       erkenKismi: { kural: `zirve ≥ ${R327.erkenKismiAtR}R ve anlık ≥ ${R327.erkenKismiCurR}R iken lotun %${Math.round(R327.erkenKismiFrac * 100)}'i kârla alınır`, acik: erkenKismiAcik(), kapanis: cikisGolge.erkenKismiKapali, geriAlmaN: R328_VPIN.geriAlmaN, ...ozet('ERKEN_KISMI'), // R2544.328
         // R2544.358 YARI SATIŞ karnesi: satış anında bekçiler ne diyordu? "sürüyor" derken fark eksiyse beklemek daha iyiydi. Yalnız ölçüm.
@@ -11621,7 +11621,7 @@ function createSpartacus({
   function bekciNobeti(l, snap) {
     const now = clock(), s = zirveBekcisi.izle({ lot: l, snap, ordu: hilalStore.akinciOku(l.sym) });
     if (now - (l.bekciDenemeAt || 0) < 1500 || kismiYolda.has(l.id) || tamMarjCalisan.has(l.id) || l.entryBasisVerified === false || l.roiAvci || l.top6Model || !currentPositionPrice(l, now)) return false;
-    const why = s?.durum === 'TEPE' && cfg.zirveBekcisi !== false ? 'ZIRVE_BEKCISI' : cfg.zararBekcisi === false ? null : bekciLib.yarimHamle(l, now) ? 'YARIM_HAMLE' : s?.durum === 'COKUS' ? 'ZARAR_BEKCISI' : null;
+    const why = s?.durum === 'TEPE' && cfg.zirveBekcisi !== false ? 'ZIRVE_BEKCISI' : cfg.zararBekcisi === false ? null : bekciLib.yarimHamle(l, now) ? 'YARIM_HAMLE' : bekciLib.BEKCI.cokusKapatir === true && s?.durum === 'COKUS' ? 'ZARAR_BEKCISI' : null;
     if (!why) return false;
     l.bekciDenemeAt = now; l.bekci = { surum: bekciLib.BEKCI.surum, why, at: now, neden: s?.neden ?? null, curR: s?.curR ?? r2(l.curPct / l.slPct), bestR: s?.bestR ?? r2((l.bestPct || 0) / l.slPct), net: s?.net ?? null, donen: s?.donen ?? [], suren: s?.suren ?? [] };
     bump(why === 'ZIRVE_BEKCISI' ? 'zirveBekcisi' : why === 'YARIM_HAMLE' ? 'yarimHamle' : 'zararBekcisi');

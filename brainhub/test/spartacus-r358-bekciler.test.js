@@ -82,6 +82,11 @@ test('R358-8: yarım hamle gerçek yolda −0,50R’de kapatır; anahtar kapalı
   for(const acik of [true,false]){const k=kur({zararBekcisi:acik});await k.ac();for(let i=0;i<20;i++)await k.git(.25,.5);for(let r=.2;r>-.56&&k.lot();r-=.05){await k.git(r,.5);await k.dur();}await bitti(k);
     assert.equal(k.S._test.lots.size,acik?0:1);if(acik){const d=k.S._test.brain.all().at(-1);assert.equal(d.why,'YARIM_HAMLE');assert.ok(d.bekci.curR>-.6&&d.bekci.curR<=-.5,d.bekci.curR+'');}}
 });
+test('R358-8b: asker çoğunluğu zararda "çöküyor" dese de işlem kapanmaz, hüküm yalnız ölçülür',async()=>{
+  const k=kur();await k.ac();const n=k.emir.length;let gordu=0;k.S._test.hilalStore.akinciOku=()=>({net:-.5,serden:{net:-.4},donanim:{net:-.3},karinca:null});
+  for(let i=0;i<90;i++)await k.git(.02*Math.sin(i),.62);for(let i=0;i<40;i++){await k.git(-.22-i*.005,.15);if(k.S._test.zirveBekcisi.oku(k.lot()?.id)?.durum==='COKUS')gordu++;await k.dur();}
+  assert.ok(gordu>0,'hüküm hiç çıkmadı');assert.equal(k.emir.length,n);assert.equal(k.S._test.lots.size,1);assert.equal(k.S.status().bekci.cikis.zarar,0);assert.ok(k.S._test.zirveBekcisi._bekleyen.some(x=>x.hukum==='COKUS'));
+});
 test('R358-9: kısmi satış yoldayken bekçi ikinci satış göndermez; bitince kalan miktarı satar',async()=>{
   const k=kur();await k.ac();for(let i=0;i<40;i++)await k.git(i*.035,.65);for(let i=0;i<140;i++)await k.git(1.28+.08*Math.sin(i/6),.5);const l=k.lot(),q=l.qty,once=k.emir.length;let birak;k.box.bekle=new Promise(r=>birak=r);
   const p=k.S._test.partialTakeProfit(l,'OTO_KISMI_KAR');await k.dur();assert.equal(k.emir.length,once+1);assert.equal((await k.S._test.partialTakeProfit(l,'OTO_KISMI_KAR')).reason,'PARTIAL_IN_FLIGHT');
