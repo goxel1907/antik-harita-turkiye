@@ -2093,17 +2093,27 @@ async function uyumluKareler(sym,f){
   return u.length?readSpartacusFrames(sym,false,null,new Set(['1m',...u])):f;
 }
 const SPARTACUS_KLINE_LIMITS=Object.freeze({'1m':121,'3m':151,'5m':121,'15m':121,'30m':97,'1h':97,'4h':85});
+// R2544.361: borsanın canlı mum yayını eldeki dizinin ucuna eklenir, indirme beklenmez. Boşluk ya da kesinleşmemiş kapanış varsa null döner, eski okuma aynen çalışır.
+function yayinKare(sym,tf,now){
+  if(typeof mumYayini==='undefined'||!mumYayini)return null;
+  const e=spRawTfCache.get(sym)?.get(tf);if(!e||e.contiguous!==true)return null;
+  const y=mumYayini.birlestir(sym,tf,e,now);if(!y)return null;
+  const frame=parseSpartacusFrame(y.raw,y.at,y.at);if(frame.candles?.at(-1)?.closeTime!==expectedFrameClose(tf,now))return null;
+  frame.observation.yayin=true;if(tf==='1m'||tf==='3m')frame.observation.confirmation347='STREAM_CLOSED';
+  saveSpRawTf(sym,tf,y.raw,frame.candles,frame.observation);return frame;
+}
 async function readSpartacusFrames(sym,fresh,kisaYasMs=null,zorla=null){
   const now=Date.now(),c=spFrameCache.get(sym);
   const upper=['30m','1h','4h'];
   const current=(set,tf)=>{const arr=set?.[tf],st={'1m':60000,'3m':180000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'4h':14400000}[tf];if(!Array.isArray(arr)||!arr.length||arr.at(-1)?.closeTime!==expectedFrameClose(tf,now))return false;const cl=arr.filter(b=>Number.isFinite(b?.closeTime)&&b.closeTime<now);return cl.length>=1&&cl.every((b,i)=>i===0||b.closeTime-cl[i-1].closeTime===st);};
   const kisa=tf=>kisaYasMs!==null&&(tf==='1m'||tf==='3m');
-  const yenile=(tf,obs)=>Boolean(zorla?.has(tf)||(kisaYasMs!==null&&geciciKapanis(tf,obs?.requestAt,now))); // R2544.360
+  const yenile=(tf,obs)=>Boolean(zorla?.has(tf)||(kisaYasMs!==null&&obs?.yayin!==true&&geciciKapanis(tf,obs?.requestAt,now))); // R2544.360 (yayının kapanışı borsanın kesin işaretiyle gelir)
   if(!fresh&&!zorla&&c&&now-c.at<12000&&['1m','3m','5m','15m',...upper].every(tf=>current(c.frames,tf))
     &&(kisaYasMs===null||['1m','3m'].every(tf=>now-c.frames.observations?.[tf]?.observedAt<=kisaYasMs))
     &&!['1m','3m','5m','15m',...upper].some(tf=>yenile(tf,c.frames.observations?.[tf])))return c.frames;
-  const out={observations:{},requireShortFrames:true,candleSource:'BINANCE_USDM'},htf=spHtfCache.get(sym);
+  const out={observations:{},requireShortFrames:true,candleSource:'BINANCE_USDM'},htf=spHtfCache.get(sym);let ustYayin=false;
   const wantTfs=['1m','3m','5m','15m'].filter(tf=>{
+    if(!fresh&&!zorla?.has(tf))yayinKare(sym,tf,now); // R2544.361
     const hit=!fresh&&typeof fastSpRawOf==='function'?fastSpRawOf(sym,tf,now,kisa(tf)?kisaYasMs:null):null;
     if(hit&&!yenile(tf,hit.observation)){out[tf]=hit.candles;out.observations[tf]=hit.observation;return false;}
     return true;
@@ -2111,7 +2121,7 @@ async function readSpartacusFrames(sym,fresh,kisaYasMs=null,zorla=null){
   for(const tf of upper){
     if(!fresh&&htf&&now-htf.at<180000&&current(htf,tf)&&!yenile(tf,htf.observations?.[tf])){
       out[tf]=htf[tf];out.observations[tf]=htf.observations[tf];
-    }else wantTfs.push(tf);
+    }else{const y=!fresh&&!zorla?.has(tf)?yayinKare(sym,tf,now):null;if(y){out[tf]=y.candles;out.observations[tf]=y.observation;ustYayin=true;}else wantTfs.push(tf);}
   }
   await Promise.all(wantTfs.map(async tf=>{
     const requestAt=Date.now(),lim=SPARTACUS_KLINE_LIMITS[tf]||96;
@@ -2143,7 +2153,7 @@ async function readSpartacusFrames(sym,fresh,kisaYasMs=null,zorla=null){
       }}catch{}
     if(!out[tf]&&(zorla||kisaYasMs!==null)){const son=fastSpRawOf(sym,tf,Date.now());if(son){out[tf]=son.candles;out.observations[tf]=son.observation;}} // okunamazsa eldeki güncel kapanış kalır
   }));
-  if(wantTfs.some(tf=>upper.includes(tf))){
+  if(ustYayin||wantTfs.some(tf=>upper.includes(tf))){
     const saved={at:now,observations:{}};
     for(const tf of upper){
       if(!current(out,tf)){delete out[tf];delete out.observations[tf];continue;}
@@ -2156,6 +2166,8 @@ async function readSpartacusFrames(sym,fresh,kisaYasMs=null,zorla=null){
   return out;
 }
 const {buildMarketMakerEvidence}=require('./market-maker-evidence');
+const mumYayini=require('./mum-yayini').createMumYayini(); // R2544.361 MUM YAYINI
+{const z=setInterval(()=>{try{mumYayini.bakim();}catch{}},5000);z.unref?.();}
 const spRawTfCache=new Map(),spEngine=require('./engine'),spIz=require('./iz');
 const SP_RAW_STEP_MS=Object.freeze({'1m':60000,'3m':180000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'4h':14400000,'1d':86400000});
 const strictSpNum=v=>(v!==null&&v!==undefined&&v!==''&&typeof v!=='boolean'&&Number.isFinite(Number(v)))?Number(v):null;
@@ -2520,6 +2532,8 @@ const spartacus=createSpartacus({
   jevCommander:jev.sovereignSpartacusCommander,jevManage:jev.sovereignSpartacusManage,jevStatus:spartacusJevStatus,licenseGuard,log,
   kronosAjan:createKronosAjan(), // R2544.287 KRONOS yerel yan servis (C:\JEV-Brain\kronos kurulu değilse susar)
   top6Model:createTop6Model({dataDir:require('path').join(ROOT,'data'),tickerRows:()=>spLiveTop3.tumu(),log,journal:(t,s,d)=>{try{store.journal(t,s,d);}catch{}}}), // R2544.320 (C:\JEV-Brain\top6-model)
+  mumIste:s=>{mumYayini.iste(s);market.marketStream?.ensureSymbol?.(s);}, // Top 3'ün mumu ve akışı hep sıcak
+  mumDurum:()=>mumYayini.durum(),sepetAlfa:s=>{try{return sepet.alfaOku(s);}catch{return null;}}, // R2544.361
   sepetAgent:()=>{try{return sepet.agentView();}catch{return null;}} // R2544.284 SEPET = SPARTACUS ajanı (sepet aşağıda tanımlanır; çağrı çalışma anında)
 });
 live.registerSpartacus(spartacus);
@@ -2551,8 +2565,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.360',
-  currentOfficeVersion:'2.5.310-R2544.360-JEV-Brain',
+  currentRelease:'R2544.361',
+  currentOfficeVersion:'2.5.310-R2544.361-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -2660,7 +2674,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&u.pathname==='/live/spartacus'){return send(res,200,spartacus.status());}
     if(req.method==='POST'&&u.pathname==='/live/spartacus'){
       let body;try{body=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
-      const allow=['enabled','test','live','longEnabled','shortEnabled','jevEnabled','commanderScan','hilalSaldiri','zirveBekcisi','zararBekcisi','committeeEnabled','marginQuote','leverage','maxPositions','entryMode','maxSpreadBps','liveLossLimitUsd','makerGiris','gelecekCanli','kovalamaFreni','roiAvci','top6Model','top6ModelMarj','ilk20Kural','atesleme','erkenKismi'];
+      const allow=['enabled','test','live','longEnabled','shortEnabled','jevEnabled','commanderScan','hilalSaldiri','orduKomutan','zirveBekcisi','zararBekcisi','committeeEnabled','marginQuote','leverage','maxPositions','entryMode','maxSpreadBps','liveLossLimitUsd','makerGiris','gelecekCanli','kovalamaFreni','roiAvci','top6Model','top6ModelMarj','ilk20Kural','atesleme','erkenKismi'];
       const p=body&&typeof body==='object'?Object.fromEntries(Object.entries(body).filter(([k])=>allow.includes(k))):{};
       if(!Object.keys(p).length)return send(res,400,{ok:false,error:'spartacus patch required'});
       const bad=[];
@@ -2668,7 +2682,7 @@ const server=http.createServer(async(req,res)=>{
       if('leverage' in p&&!(Number.isInteger(Number(p.leverage))&&Number(p.leverage)>=1&&Number(p.leverage)<=50))bad.push('kaldıraç 1-50x');
       if('maxPositions' in p&&!(Number.isInteger(Number(p.maxPositions))&&Number(p.maxPositions)>=1&&Number(p.maxPositions)<=20))bad.push('en çok lot 1-20');
       if('entryMode' in p&&!['SMART_LIMIT','MARKET'].includes(String(p.entryMode)))bad.push('giriş tipi');
-      for(const k of ['hilalSaldiri','zirveBekcisi','zararBekcisi','makerGiris','gelecekCanli','kovalamaFreni','roiAvci','top6Model','ilk20Kural','atesleme','erkenKismi'])if(k in p&&typeof p[k]!=='boolean')bad.push(k+' açık/kapalı'); // R2544.351 hilalSaldiri // R2544.311 / R2544.313 / R2544.315 / R2544.320 / R2544.321 / R2544.345
+      for(const k of ['hilalSaldiri','orduKomutan','zirveBekcisi','zararBekcisi','makerGiris','gelecekCanli','kovalamaFreni','roiAvci','top6Model','ilk20Kural','atesleme','erkenKismi'])if(k in p&&typeof p[k]!=='boolean')bad.push(k+' açık/kapalı'); // R2544.351 hilalSaldiri // R2544.311 / R2544.313 / R2544.315 / R2544.320 / R2544.321 / R2544.345
       if('top6ModelMarj' in p&&!(Number(p.top6ModelMarj)>=1&&Number(p.top6ModelMarj)<=100000))bad.push('TOP6 marj 1-100000 $'); // R2544.320
       if('liveLossLimitUsd' in p&&!(Number(p.liveLossLimitUsd)>=5&&Number(p.liveLossLimitUsd)<=1000))bad.push('CANLI zarar sınırı 5-1000 $'); // R2544.284
       if(bad.length)return send(res,400,{ok:false,error:'SPARTACUS_INVALID: '+bad.join(', ')});
@@ -3718,7 +3732,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.360';
+const RUNTIME_RELEASE='R2544.361';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

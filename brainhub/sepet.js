@@ -170,6 +170,7 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
     { const list = [...snap.keys()], t0 = clock(); let res = null; try { res = AM.evaluate(ALFA.list, AM.buildPanel(list, KL, m, PANEL_T, 'BTCUSDT')); } catch (e) { err('alfa', e); }
       let dolu = 0, tum = 0; list.forEach((s, i) => { const f = snap.get(s).f; for (const A of ALFA.list) { const v = res && res[A.name] ? res[A.name][i] : NaN; const ok = Number.isFinite(v); f.push(ok ? v : null); tum++; if (ok) dolu++; } });
       alfaMs = clock() - t0; alfaDolu = tum ? Math.round(100 * dolu / tum) : null; }
+    try { aileSkor(snap, m); } catch (e) { err('aile', e); }
     snaps.set(m, snap); for (const k of [...snaps.keys()]) if (k < m - 70 * 60000) snaps.delete(k); lastMinute = m;
     for (const h of H) { const old = snaps.get(m - h * 60000); if (!old) continue; const common = [...old.keys()].filter(s => snap.has(s)); if (common.length < 15) continue;
       const ret = common.map(s => lr(old.get(s).c, snap.get(s).c)), line = new Array(NF).fill(null);
@@ -179,6 +180,14 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
     if ((m / 60000) % REB === 0) return rebalance(m, snap);
     return null;
   }
+  // R2544.361: dört formül ailesi ayrı ayrı askere gider. Değer, coinin o ailedeki sırasıdır: +1 en güçlü, −1 en zayıf. Her dakika tazelenir.
+  const AILE = FN.map((n, k) => k < BASE.length ? 'temel' : k < NQ ? 'qlib' : n.startsWith('WQ') ? 'alpha' : 'gtja'); let alfa = { at: 0, puan: new Map() }, alfaW = null;
+  function aileSkor(snap, m) {
+    const w = lastW || (alfaW = alfaW || weightsAt(m)), puan = new Map();
+    for (const a of ['temel', 'qlib', 'alpha', 'gtja']) { const sc = scoreSnap(snap, w.map((x, k) => AILE[k] === a ? x : 0)); if (!sc) continue; const l = [...sc.entries()].filter(x => Number.isFinite(x[1])).sort((x, y) => x[1] - y[1]); if (l.length < 12) continue; l.forEach(([s], i) => { const o = puan.get(s) || {}; o[a] = r4(2 * i / (l.length - 1) - 1); puan.set(s, o); }); }
+    alfa = { at: clock(), puan };
+  }
+  const alfaOku = s => clock() - alfa.at <= 150000 ? alfa.puan.get(s) || null : null;
   function weightsAt(m) { return learnWeights(Array.from({ length: NF }, (_, k) => ic[k + '|15']), m); }
   // gölge çift: her 15 dk seçim, dakika kapanışından kâr/zarar, değişen bacakta %0,05 ücret (bacak = marj × kaldıraç)
   function golgeSettle(m, snap, pick, notional) {
@@ -428,7 +437,7 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
     if (!lastPick) return null;
     return { at: lastPick.at, by: lastPick.by, long: lastPick.long?.sym || null, short: lastPick.short?.sym || null, weights: lastPick.weights ?? null, reason: lastPick.reason || null, sira: lastSira };
   }
-  return { start, stop, status, agentView, readConfig: () => readConfig(root), setConfig: p => writeConfig(root, p), minute, rebalance, reconcile, lossCheck, liveLoss, pairGuard, settleKiyas, lessonForJev,
+  return { start, stop, status, agentView, alfaOku, readConfig: () => readConfig(root), setConfig: p => writeConfig(root, p), minute, rebalance, reconcile, lossCheck, liveLoss, pairGuard, settleKiyas, lessonForJev,
     _test: { kiyas: () => kiyas, KL, snaps, ic, FN, golge, onKline, onMarket, feats, weightsAt, universe, setSyms: a => { syms = a; }, setCross: a => { cross = new Set(a); } } };
 }
 module.exports = { createSepet, readConfig, writeConfig, learnWeights, scoreSnap, pickPair, spearman, buildSepetLesson, SEPET_VERSION, SL_PCT, TP_PCT, MAX_MS };
