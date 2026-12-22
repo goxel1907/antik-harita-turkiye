@@ -893,11 +893,12 @@ body.sp-compact-tables #spVisualTheater{display:none!important}
 .sp-hilal-stage svg{width:100%;max-width:264px;height:auto;display:block}
 .hilal-sweep{transform-origin:140px 132px;animation:hilalSweep 4.8s linear infinite}
 .hilal-beam{stroke-dasharray:6 6;animation:hilalBeam 1.2s linear infinite}
+.hilal-ant{animation:hilalSweep 14s linear infinite}
 .hilal-pulse{transform-box:fill-box;transform-origin:center;animation:hilalPulse 2.2s ease-in-out infinite}
 @keyframes hilalSweep{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 @keyframes hilalBeam{from{stroke-dashoffset:24}to{stroke-dashoffset:0}}
 @keyframes hilalPulse{0%,100%{opacity:.92;transform:scale(1)}50%{opacity:.48;transform:scale(1.14)}}
-@media(prefers-reduced-motion:reduce){.hilal-sweep,.hilal-beam,.hilal-pulse{animation:none!important}}
+@media(prefers-reduced-motion:reduce){.hilal-sweep,.hilal-beam,.hilal-pulse,.hilal-ant{animation:none!important}}
 .sp-hilal-coins{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 @media(max-width:860px){.sp-hilal-coins{grid-template-columns:1fr}}
 .sp-hilal-coin{display:flex;flex-direction:column;gap:7px;padding:11px 12px;border-radius:11px;background:#0c1425;border:1px solid #22324f;font-size:11.5px;line-height:1.4}
@@ -3386,6 +3387,7 @@ function spBuildHilalSvgStage(){
       `<g><circle cx="140" cy="24" r="15" fill="#0f172a" stroke="#22c55e" stroke-width="2"/><text x="140" y="22" text-anchor="middle" fill="#4ade80" font-size="8.5" font-weight="800">MERKEZ</text><text x="140" y="32" text-anchor="middle" fill="#e2e8f0" font-size="8">3078</text></g>`+
       `<g><circle cx="38" cy="158" r="15" fill="#0f172a" stroke="#38bdf8" stroke-width="2"/><text x="38" y="156" text-anchor="middle" fill="#7dd3fc" font-size="8" font-weight="800">7-TF</text><text x="38" y="166" text-anchor="middle" fill="#e2e8f0" font-size="8">168</text></g>`+
       `<g><circle cx="242" cy="158" r="15" fill="#0f172a" stroke="#f59e0b" stroke-width="2"/><text x="242" y="156" text-anchor="middle" fill="#fcd34d" font-size="8" font-weight="800">L2/OFI</text><text x="242" y="166" text-anchor="middle" fill="#e2e8f0" font-size="8">180</text></g>`+
+      [[140,100,29],[98,154,27],[182,154,27]].map(([x,y,q],n)=>`<g id="hAnt${n+1}" class="hilal-ant" style="transform-origin:${x}px ${y}px" fill="#94a3b8">${Array.from({length:10},(_,i)=>`<circle cx="${(x+q*Math.cos(i*Math.PI/5)).toFixed(1)}" cy="${(y+q*Math.sin(i*Math.PI/5)).toFixed(1)}" r="1.8"/>`).join('')}</g>`).join('')+
       `<g><circle cx="140" cy="234" r="14" fill="#0f172a" stroke="#a855f7" stroke-width="2"/><text x="140" y="232" text-anchor="middle" fill="#d8b4fe" font-size="7.5" font-weight="800">ALFA</text><text x="140" y="242" text-anchor="middle" fill="#e2e8f0" font-size="8">130</text></g>`+
       `<g id="hNode1"><circle id="hRing1" class="hilal-pulse" cx="140" cy="100" r="21" fill="rgba(56,189,248,.14)" stroke="#38bdf8" stroke-width="2"/><text id="hSym1" x="140" y="98" text-anchor="middle" fill="#f8fafc" font-size="9.5" font-weight="800">#1</text><text id="hSub1" x="140" y="110" text-anchor="middle" fill="#94a3b8" font-size="8">bekliyor</text></g>`+
       `<g id="hNode2"><circle id="hRing2" class="hilal-pulse" cx="98" cy="154" r="19" fill="rgba(56,189,248,.14)" stroke="#38bdf8" stroke-width="2"/><text id="hSym2" x="98" y="152" text-anchor="middle" fill="#f8fafc" font-size="9" font-weight="800">#2</text><text id="hSub2" x="98" y="163" text-anchor="middle" fill="#94a3b8" font-size="7.5">bekliyor</text></g>`+
@@ -3402,11 +3404,18 @@ function spSyncHilalStage(sp){
     const ring=document.getElementById('hRing'+idx),beam=document.getElementById('hBeam'+idx),sym=document.getElementById('hSym'+idx),sub=document.getElementById('hSub'+idx);
     if(ring){ring.setAttribute('stroke',c);ring.setAttribute('fill',c+'24');}
     if(beam){beam.setAttribute('stroke',c);}
+    const ant=document.getElementById('hAnt'+idx),ce=it?.cember;if(ant){ant.setAttribute('fill',ce?.sinyal?(ce.sinyal.side==='LONG'?'#22c55e':'#ef4444'):ce?.darbe?'#fbbf24':'#94a3b8');ant.style.animationDuration=ce?.sinyal?'2s':ce?.darbe?'5s':'14s';}
     if(sym){sym.textContent=it?('#'+idx+' '+String(it.sym||'').replace(/USDT$/,'')):'#'+idx;}
     if(sub){sub.textContent=it?(it.openPos?(it.openPos.side+' '+(it.openPos.pnlR!=null?(it.openPos.pnlR>=0?'+':'')+it.openPos.pnlR+'R':'')):(it.leanSide+' %'+(it.warriors?.consensusPct??50))):'bekliyor';}
   }
   const cap=document.getElementById('spHilalStageCap');
   if(cap&&h){cap.innerHTML=h.active?`<b style="color:#4ade80">● SAVAŞTA</b> • ${h.totalWarriors||3556} savaşçı • hız <b>${h.lastDecisionMs!=null?h.lastDecisionMs+' ms':'<1 ms'}</b>`:'Hilal Ordusu hazır (kapalı)';}
+}
+function spCemberSatir(c){
+  if(!c)return '';const p=v=>(v>=0?'+':'')+v+'%',tip={KARSI:'karşı taarruz',SUPURME:'süpürüp dönme',RICAT:'sahte geri çekilme',KISKAC:'kıskaç'};
+  const ust=(c.karakol||[]).filter(k=>k.uzakPct>=0).sort((a,b)=>a.uzakPct-b.uzakPct)[0],alt=(c.karakol||[]).filter(k=>k.uzakPct<0).sort((a,b)=>b.uzakPct-a.uzakPct)[0];
+  const hal=c.sinyal?`<b style="color:${c.sinyal.side==='LONG'?'#4ade80':'#f87171'}">${esc(tip[c.sinyal.tip]||c.sinyal.tip)} → ${esc(c.sinyal.side)}</b>`:c.darbe?`<b style="color:#fbbf24">darbe ${c.darbe.yon==='YUKARI'?'▲':'▼'} ${esc(p(c.darbe.pct))}</b> • geri dönüş %${esc(c.darbe.geriPct)} • uç izleniyor`:c.faz==='CEMBERDE'?'çember kapalı, darbe bekleniyor':'çember kuruluyor';
+  return `<div class="an-mut" style="font-size:10.5px">🐜 ${hal}<br>${(c.karakol||[]).length} karakol${ust?' • üst '+esc(ust.ad)+' '+esc(p(ust.uzakPct)):''}${alt?' • alt '+esc(alt.ad)+' '+esc(p(alt.uzakPct)):''}</div>`;
 }
 function spBuildHilalBattleCard(sp,keepStage){
   const h=sp?.hilal;if(!h)return '';
@@ -3439,6 +3448,7 @@ function spBuildHilalBattleCard(sp,keepStage){
         `<div><b>Türev:</b> OI ${av.oi5m!=null?(av.oi5m>=0?'+':'')+av.oi5m+'%':'—'} • F ${av.fundPct!=null?av.fundPct+'%':'—'}</div>`+
       `</div>`+
       (sigs?`<div style="display:flex;flex-wrap:wrap;gap:4px">${sigs}</div>`:'')+
+      spCemberSatir(it.cember)+
       `<div class="sp-hilal-act">${esc(it.actionTr||'—')}</div>`+
     `</div>`;
   }).join('');
@@ -3462,6 +3472,7 @@ function spBuildHilalBattleCard(sp,keepStage){
     `</div>`+
     (h.akinci?.askerler?.length?`<div class="sp-hilal-feed" style="grid-template-columns:1fr"><div><b>🐎 Akıncı birliği</b> <span class="an-mut">canlı isabet • söz hakkı (1 = eşit, 0 = uyuyor) • bekleyen tahmin ${esc(h.akinci.bekleyen??0)}</span></div><div class="sp-hilal-log">${h.akinci.askerler.map(a=>`<span class="sp-hilal-ev" style="${a.soz===0?'opacity:.5':''}">${esc(a.ad)} <b>${a.isabetPct!=null?'%'+esc(a.isabetPct):'—'}</b> (${esc(a.n)}) • söz ${esc(a.soz)}</span>`).join('')}</div></div>`:'')+
     (h.serden?.askerler?.length?`<div class="sp-hilal-feed" style="grid-template-columns:1fr"><div><b>⚔ Serdengeçti birliği (en taze an)</b> <span class="an-mut">canlı isabet • söz hakkı (1 = eşit, 0 = uyuyor) • bekleyen tahmin ${esc(h.serden.bekleyen??0)}</span></div><div class="sp-hilal-log">${h.serden.askerler.map(a=>`<span class="sp-hilal-ev" style="${a.soz===0?'opacity:.5':''}">${esc(a.ad)} <b>${a.isabetPct!=null?'%'+esc(a.isabetPct):'—'}</b> (${esc(a.n)}) • söz ${esc(a.soz)}</span>`).join('')}</div></div>`:'')+
+    (h.karinca?.askerler?.length?`<div class="sp-hilal-feed" style="grid-template-columns:1fr"><div><b>🐜 Karınca birliği (çember)</b> <span class="an-mut">canlı isabet • söz hakkı (1 = eşit, 0 = uyuyor) • bekleyen tahmin ${esc(h.karinca.bekleyen??0)} • görülen darbe <b>${esc(h.karinca.cember?.darbe??0)}</b> → karşı taarruz ${esc((h.karinca.cember?.KARSI??0)+(h.karinca.cember?.SUPURME??0))} • ricat ${esc(h.karinca.cember?.RICAT??0)} • kıskaç ${esc(h.karinca.cember?.KISKAC??0)}</span></div><div class="sp-hilal-log">${h.karinca.askerler.map(a=>`<span class="sp-hilal-ev" style="${a.soz===0?'opacity:.5':''}">${esc(a.ad)} <b>${a.isabetPct!=null?'%'+esc(a.isabetPct):'—'}</b> (${esc(a.n)}) • söz ${esc(a.soz)}</span>`).join('')}</div></div>`:'')+
     `<div class="sp-hilal-feed" id="spHilalFeed"><div class="sp-hilal-log">${feedHtml}</div><div class="an-mut" style="white-space:nowrap">Marj: <b>${esc(cfg.marginQuote??30)} $</b> (değişmez) • Kaldıraç: <b>${esc(cfg.leverage??12)}x</b></div></div>`+
   `</section>`;
 }
