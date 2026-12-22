@@ -62,7 +62,7 @@ function kur({karar,gecikme=0}={}){
     derivativesOf:async()=>({available:true,oi:{delta5mPct:.35},funding:{ratePct:-.04}}),
     streamSnapshotOf:sym=>({symbol:sym,available:true,bid:px-h,ask:px+h,ageMs:40,asOf:st.now-40,bookAsOf:st.now-40,bookReceivedAt:st.now-30,cvdAsOf:st.now-30,cvdAgeMs:30,ofi:.45,flow3s:.72,orderFlow:{windows:{'30s':{buyRatio:.78,trades:55,moveBps:22},'3s':{buyRatio:.85,trades:12}}}}),
     commanderMarket:async sym=>{st.sira.push('piyasa+');await bek();st.sira.push('piyasa-');return{symbol:sym,coreFrames:{'5m':cek('5m'),'15m':cek('15m')},timingFrames:{'1m':cek('1m'),'3m':cek('3m')},levelMap:{levels:[]}}},
-    commanderTradeFlow:async()=>{st.sira.push('akis+');await bek();return{available:true,ageMs:50,windows:{'30s':{buyPct:78,trades:55,moveBps:22},'3s':{buyPct:85,trades:12}}}},
+    commanderTradeFlow:async()=>{st.sira.push('akis+');await bek();st.sira.push('akis-');return{available:true,ageMs:50,windows:{'30s':{buyPct:78,trades:55,moveBps:22},'3s':{buyPct:85,trades:12}}}},
     microstructureOf:async()=>({state:'CONTINUATION_SUPPORT',l2DepthUsd:8e4}),symInfo:async()=>({tickSize:px*1e-4,instrument:{tickSize:px*1e-4}}),
     transport:{async _fetchJson(_m,ep,{params={}}={}){if(ep==='/fapi/v1/exchangeInfo')return{symbols:[{symbol:'HOMEUSDT',filters:[{filterType:'LOT_SIZE',stepSize:'1',minQty:'1'},{filterType:'PRICE_FILTER',tickSize:'0.0001'},{filterType:'MIN_NOTIONAL',notional:'5'}]}]};
       if(ep==='/fapi/v1/leverageBracket')return[{symbol:params.symbol,brackets:[{notionalCap:5e4,initialLeverage:25}]}];if(ep==='/fapi/v1/leverage')return{symbol:params.symbol,leverage:Number(params.leverage)};
@@ -84,8 +84,9 @@ test('R353-7: "bekle" kararı coini 45-90 sn değil 8 sn kilitler; sonra ordu ye
   }finally{k.geri()}
 });
 test('R353-8: işlem akışı piyasa çekirdeğini beklemeden başlar; iki okuma üst üste değil yan yana sürer',async()=>{
-  const k=kur({gecikme:300});try{const a=Date.now();await k.S.top3ArenaTick();const ms=Date.now()-a;
-    assert.ok(k.st.sira.indexOf('akis+')<k.st.sira.indexOf('piyasa-'),k.st.sira.join());assert.equal(k.S.status().open.length,1);assert.ok(ms<560,'süre '+ms);}finally{k.geri()}
+  const k=kur({gecikme:300});try{await k.S.top3ArenaTick();const q=k.st.sira,i=x=>{const n=q.indexOf(x);assert.ok(n>=0,x+' yok: '+q.join());return n;};
+    // Saatle değil sırayla denetlenir (yoğun bilgisayarda süre uzar): ikisi de, öbürü bitmeden başlamış olmalı.
+    assert.ok(i('akis+')<i('piyasa-')&&i('piyasa+')<i('akis-'),q.join());assert.equal(k.S.status().open.length,1);}finally{k.geri()}
 });
 test('R353-9: açılmayan onayın nedeni yazılır; Hilal kapalıyken eski 45 sn kuralı aynen durur',()=>{
   const st=H.createHilalStore({clock:()=>T0});st.recordSonuc({sym:'AUSDT',side:'LONG',acildi:false,neden:'SPARTACUS_SPREAD_TOO_WIDE'});st.recordSonuc({sym:'AUSDT',side:'LONG',acildi:true});
