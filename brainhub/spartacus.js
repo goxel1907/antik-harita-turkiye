@@ -22,10 +22,11 @@ const mmState = require('./microstructure-state');
 const ateslemeLib = require('./atesleme-ajanlari'); // R2544.325 ATEŞLEME AJANLARI (KIVILCIM / ATEŞ / İKİNCİ DALGA)
 const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL ajanı (eğitilen model, saatlik tek seçim)
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
+const bekciLib = require('./zirve-bekcisi'); // R2544.358 ZİRVE VE ZARAR BEKÇİLERİ
 const hilalLib = require('./hilal-saldiri'); // R2544.351 TOP-3 HİLAL SALDIRI TİMİ (3.556 savaşçı ajan, < 5 ms yerel karar)
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.357-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.358-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -1318,6 +1319,7 @@ function managementMicroContext(m,now,expectedSym=null,quoteVerified=null){
 const JEV_EDGE_VERSION = 2;
 const DEFAULT_CFG = {
   enabled: true,
+  zirveBekcisi: true, zararBekcisi: true, // R2544.358
   makerGiris: true, gelecekCanli: true, kovalamaFreni: true, roiAvci: true, ilk20Kural: true, erkenKismi: true, // R2544.311 / R2544.313 / R2544.315 / R2544.321 / R2544.327
   atesleme: true, // R2544.325 ATEŞLEME AJANLARI (kullanıcı 16.12: 'hemen kodla deploy et')
   test: false,
@@ -2102,6 +2104,7 @@ function normalizeConfig(raw = {}) {
     atesleme: c.atesleme !== false, // R2544.325 ATEŞLEME AJANLARI (varsayılan açık)
     ilk20Kural: c.ilk20Kural !== false, // R2544.321 İLK 20 SN kuralı (varsayılan açık)
     erkenKismi: c.erkenKismi !== false, // R2544.327 B erken kısmi kâr (varsayılan açık)
+    zirveBekcisi: c.zirveBekcisi !== false, zararBekcisi: c.zararBekcisi !== false, // R2544.358 (varsayılan açık)
     top6Model: c.top6Model !== false, // R2544.320 TOP6-MODEL ajanı (kullanıcı 16.12 onayı; SPARTACUS'un TEST/CANLI moduyla çalışır)
     top6ModelMarj: clamp(finite(c.top6ModelMarj) ?? TOP6_MODEL.varsayilanMarj, 1, 100000), // R2544.320: kullanıcının rakamı (16.12: 50 $), küçültülmez
     gelecekCanli: c.gelecekCanli !== false, // R2544.311 GELECEK JEV kanıtı + LİDER (varsayılan açık)
@@ -5067,10 +5070,10 @@ function spartacusExitAttribution(rec) {
     why==='EXTERNAL_ACTOR_CLOSE'?'EXTERNAL':
     !why||why.includes('EXTERNAL')||['BORSA','OTHER_CLOSE','UNKNOWN_CLOSE'].includes(why)?'UNKNOWN':
     ['JEV_CIK','JEV_EXIT_NOW'].includes(why)?'JEV':
-    ['STOP','KAR_STOPU','BASABAS','IZ_SUREN','JEV_SIKI','NO_STOP_CLOSE','ERKEN_IPTAL','ILK20_ARTI_YOK','TOP6_HEDEF','TOP6_SURE','STOP_LOSS','TAKE_PROFIT','TRAILING_STOP','GUARD_CLOSE','ZARAR_SINIRI','HILAL_CIKIS','HILAL_KARSI_DARBE','FONLAMA_CIKISI','HILAL_KAR_KALKANI_BE','HILAL_ZIRVE_HASAT','HILAL_DALGA_SIKILASTIR'].includes(why)?'SYSTEM':'UNKNOWN';
+    ['STOP','KAR_STOPU','BASABAS','IZ_SUREN','JEV_SIKI','NO_STOP_CLOSE','ERKEN_IPTAL','ILK20_ARTI_YOK','TOP6_HEDEF','TOP6_SURE','STOP_LOSS','TAKE_PROFIT','TRAILING_STOP','GUARD_CLOSE','ZARAR_SINIRI','HILAL_CIKIS','HILAL_KARSI_DARBE','ZIRVE_BEKCISI','ZARAR_BEKCISI','YARIM_HAMLE','FONLAMA_CIKISI','HILAL_KAR_KALKANI_BE','HILAL_ZIRVE_HASAT','HILAL_DALGA_SIKILASTIR'].includes(why)?'SYSTEM':'UNKNOWN';
   const category=historicalGroup348(rec)?'LEGACY_GROUP_EXIT':authority==='JEV'?'JEV_EXIT':
     authority==='USER'?'MANUAL':
-    authority==='SYSTEM'?((rec.netUsd==null||rec.netUsd>0)&&['KAR_STOPU','TOP6_HEDEF','TAKE_PROFIT','IZ_SUREN','BASABAS','JEV_SIKI','TRAILING_STOP','HILAL_KAR_KALKANI_BE','HILAL_ZIRVE_HASAT','HILAL_DALGA_SIKILASTIR','HILAL_CIKIS','HILAL_KARSI_DARBE'].includes(why)?'BOT_TP':'BOT_SL'):
+    authority==='SYSTEM'?((rec.netUsd==null||rec.netUsd>0)&&['KAR_STOPU','TOP6_HEDEF','TAKE_PROFIT','IZ_SUREN','BASABAS','JEV_SIKI','TRAILING_STOP','HILAL_KAR_KALKANI_BE','HILAL_ZIRVE_HASAT','HILAL_DALGA_SIKILASTIR','HILAL_CIKIS','HILAL_KARSI_DARBE','ZIRVE_BEKCISI'].includes(why)?'BOT_TP':'BOT_SL'):
     'EXTERNAL_UNKNOWN';
   return {authority,category,authorityBasis:rec?.exitEvidence?.matched===true?'MATCHED_EXCHANGE_EXIT':'RECORDED_EXIT_REASON',
     exitLearningEligible:!rec.rBasisUncertain&&['JEV','SYSTEM'].includes(authority)&&rec?.fillsVerified!==false&&
@@ -5447,6 +5450,7 @@ function createSpartacus({
   const brain = createSpartacusBrain({ dataDir, clock });
   const kartalGoz = createKartalGoz();
   const lider = createLider({ dataDir, clock }); // R2544.285
+  const zirveBekcisi = bekciLib.createZirveBekcisi({ dataDir, clock }), kismiYolda = new Set(); // R2544.358
   const hilalStore = hilalLib.createHilalStore({ dataDir, clock }); // R2544.351 TOP-3 HİLAL SALDIRI TİMİ
   // R2544.289 STOP karnesi (kullanıcı onayı 09.12): planın stop türüyle açılmış GERÇEK CANLI işlemler, canlı çıkışla (kural 00). Kanıttır, süzgeç değildir.
   let stopKarneCache = null;
@@ -6079,7 +6083,13 @@ function createSpartacus({
         not: 'Fark = İLK 20 çıkışı − plana bırakılsaydı (ilk stop / plan hedefi; 1 dk mum, 4 saat; açık kalırsa son fiyat). Artı ise kural kazandırdı. Plan, canlı yönetimin (başabaş, erken iptal, JEV) yerine geçmez.' },
       erkenBasabas: { kural: `zirve 1R'ye varmadan stop başabaşa çekildi (Top-3 ${TOP3_TRAIL.beAtR}R / akış durgun ${0.58}R) ve o stopla kapandı`, ...ozet('ERKEN_BASABAS'), // R2544.319
         not: 'Fark = gerçek çıkış − stop ilk yerinde kalsaydı (ilk stop ya da plan hedefi; 4 saat; açık kalırsa son fiyat). Artı ise erken başabaş kazandırdı. Belirsiz mumda alternatif lehine sayılır. Yalnız ölçüm: kural kendiliğinden değişmez.' },
+      zirveBekcisi: { kural: 'askerler "zirve döndü" deyince kalan kâr alınır', ...ozet('ZIRVE_BEKCISI'), not: 'Fark = bekçi çıkışı − (o anki stop ya da zirve + 0,5R; 1 dk mum, 4 saat). Artı ise bekçi kazandırdı.' }, // R2544.358
+      zararBekcisi: { kural: 'zararda askerlerin çoğu karşıysa −0,50R beklenmez', ...ozet('ZARAR_BEKCISI'), not: 'Fark = bekçi çıkışı − plana bırakılsaydı (ilk stop / plan hedefi; 4 saat).' },
+      yarimHamle: { kural: 'bir kez +0,20R görüp −0,50R\'ye dönen işlem kapanır', ...ozet('YARIM_HAMLE'), not: 'Fark = çıkış − plana bırakılsaydı (ilk stop / plan hedefi; 4 saat).' },
       erkenKismi: { kural: `zirve ≥ ${R327.erkenKismiAtR}R ve anlık ≥ ${R327.erkenKismiCurR}R iken lotun %${Math.round(R327.erkenKismiFrac * 100)}'i kârla alınır`, acik: erkenKismiAcik(), kapanis: cikisGolge.erkenKismiKapali, geriAlmaN: R328_VPIN.geriAlmaN, ...ozet('ERKEN_KISMI'), // R2544.328
+        // R2544.358 YARI SATIŞ karnesi: satış anında bekçiler ne diyordu? "sürüyor" derken fark eksiyse beklemek daha iyiydi. Yalnız ölçüm.
+        bekci: Object.fromEntries(['SURUYOR', 'KARARSIZ', 'DONUYOR'].map(k => { const v = cikisGolge.done.filter(x => x.tur === 'ERKEN_KISMI' && x.bekci === k).map(x => finite(x.farkUsd)).filter(isNum).sort((a, b) => a - b);
+          return [k, { n: v.length, farkUsd: r2(v.reduce((a, b) => a + b, 0)), ortancaUsd: v.length ? r2(v[v.length >> 1]) : null }]; })),
         not: `Fark = erken kısmi dolum − yarı pozisyon kalanla birlikte kapanışa taşınmış olsaydı (canlı kapanış fiyatı; son ${R328_VPIN.geriAlmaN} çıkışta net eksi ise kendiliğinden kapanır).` }
     };
   }
@@ -6732,7 +6742,7 @@ function createSpartacus({
   }
 
   // R2544.312: makerGiris / gelecekCanli anahtarını açıp kapamak uçuştaki girişi (JEV kararı, maker beklemesi) iptal etmez.
-  const izinOzu = c => { const { makerGiris, gelecekCanli, kovalamaFreni, roiAvci, atesleme: _ates, top6Model: _t6, top6ModelMarj: _t6m, ilk20Kural: _i20, erkenKismi: _ek, ...r } = c || {}; return JSON.stringify(r); }; // R2544.315 roiAvci // R2544.313: fren anahtarı da
+  const izinOzu = c => { const { makerGiris, gelecekCanli, kovalamaFreni, roiAvci, atesleme: _ates, top6Model: _t6, top6ModelMarj: _t6m, ilk20Kural: _i20, erkenKismi: _ek, zirveBekcisi: _zb, zararBekcisi: _zrb, ...r } = c || {}; return JSON.stringify(r); }; // R2544.315 roiAvci // R2544.313: fren anahtarı da
   // R341: the review, maker and IOC all own the SAME trigger deadline.
   // A fresh bid after a pullback does not grant a fresh JEV authorization.
   function arenaExpired(permit,now=clock()){
@@ -7097,8 +7107,14 @@ function createSpartacus({
       lastError = 'spStopMove: ' + String(ns?.reason || 'FAILED').slice(0, 80);
       return finishSkip(ns?.reason || 'STOP_MOVE_FAILED', px);
     }
+    // R2544.358: yeni stop borsaya giderken işlem kapanmaya başladıysa yeni stop geri alınır (yoksa sahipsiz kalıp sonraki işlemi vurabilir).
+    if (l.status !== 'OPEN') {
+      if (ns.algoId != null && ns.algoId !== oldAlgo) await transport.cancelAlgoOrder({ algoId: ns.algoId, credentials: creds }).catch(() => null);
+      bump('stopSahipsizKalmadi'); return finishSkip('LOT_CLOSING_DURING_STOP_MOVE', px);
+    }
+    l.stopAlgoId = ns.algoId; // eski stop iptal edilirken kapanış başlarsa yeni stopun kimliği bilinsin
     if (oldAlgo !== null && oldAlgo !== undefined && oldAlgo !== ns.algoId) await transport.cancelAlgoOrder({ algoId: oldAlgo, credentials: creds }).catch(() => null);
-    const oldPx = l.stopPx; l.stopPx = px; l.stopAlgoId = ns.algoId; l.stopPhase = phase || l.stopPhase; l.stopMoves = nextIdx; l.lastMoveAt = clock(); telemetry.stopMoves++;
+    const oldPx = l.stopPx; l.stopPx = px; l.stopPhase = phase || l.stopPhase; l.stopMoves = nextIdx; l.lastMoveAt = clock(); telemetry.stopMoves++;
     r350.recordStopAuditEvent(l, 'stopAlgoParams', { algoId: ns.algoId, clientAlgoId: 'SPS' + l.id + 'm' + nextIdx, triggerPrice: px, quantity: l.qty, workingType: 'MARK_PRICE', priceProtect: true, now: l.lastMoveAt });
     if (!Array.isArray(l.stopHistory)) l.stopHistory = [];
     l.stopHistory.push({ at: l.lastMoveAt, actor, from: oldPx, to: px, phase: l.stopPhase, reason: reason || null, bestR: r2((l.bestPct || 0) / (l.slPct || 0.01)) });
@@ -7322,11 +7338,19 @@ function createSpartacus({
       return { ok: true, eklenen: ex, qty: yeniQty, entryPrice:l.entryBasisVerified?l.entryPrice:null, oran: t.oran };
     } finally { tamMarjCalisan.delete(l.id); }
   }
+  // R2544.358: kısmi satış borsaya yoldayken ikinci bir satış ya da bekçi kapanışı gönderilmez (miktar eski kalır, emir reddedilir).
   async function partialTakeProfit(l, reason = 'JEV_PARTIAL') {
+    if (l && kismiYolda.has(l.id)) return { ok: false, reason: 'PARTIAL_IN_FLIGHT' };
+    if (l) kismiYolda.add(l.id);
+    try { return await kismiSat(l, reason); } finally { if (l) kismiYolda.delete(l.id); }
+  }
+  async function kismiSat(l, reason) {
     if(l.entryBasisVerified===false||tamMarjCalisan.has(l.id))return {ok:false,reason:'BASIS_PENDING'};
     if (!l || l.status !== 'OPEN' || l.partialDone) return { ok: false, reason: 'PARTIAL_NOT_ELIGIBLE' };
     const baseFrac = l.top3Arena ? TOP3_TRAIL.partialFrac : TRAIL.partialFrac;
     let frac = baseFrac;
+    // R2544.358: yarı satış karnesi için bekçilerin satış ANINDAKİ sözü (emir cevabından önce) yazılır; satışı değiştirmez.
+    const yariSoz = reason === 'ERKEN_KISMI_KAR' ? zirveBekcisi.oku(l.id) : null, yariBekci = !yariSoz ? null : yariSoz.durum === 'NEFES' ? 'SURUYOR' : yariSoz.net >= 0.2 ? 'DONUYOR' : 'KARARSIZ';
     if (reason === 'HIZ_TUKENISI_KISMI_KAR') {
       frac = 0.45;
     } else if (reason === 'ERKEN_KISMI_KAR') { // R2544.327 B
@@ -7359,7 +7383,7 @@ function createSpartacus({
       partialOrder={orderId:ack?.orderId??null,clientOrderId:ack?.clientOrderId||'SPP'+l.id,status:ack?.status??null,executedQty:ack?.executedQty??null,avgPrice:ack?.avgPrice??null,updateTime:ack?.updateTime??null};
     } catch (e) { return { ok: false, reason: String(e?.message || e).slice(0, 100) }; }
     l.partialOrder={...partialOrder,reason,requestedQty:partQty,recordedAt:clock()};
-    if (reason === 'ERKEN_KISMI_KAR') l.erkenKismi = { surum: R327.surum, frac: R327.erkenKismiFrac, bestR: r2((l.bestPct || 0) / (l.slPct || 1)), curR: r2((l.curPct || 0) / (l.slPct || 1)), at: clock() };
+    if (reason === 'ERKEN_KISMI_KAR') l.erkenKismi = { surum: R327.surum, frac: R327.erkenKismiFrac, bestR: r2((l.bestPct || 0) / (l.slPct || 1)), curR: r2((l.curPct || 0) / (l.slPct || 1)), at: clock(), bekci: yariBekci };
     l.qty = remQty; l.partialDone = true; telemetry.partialTps++;
     saveOpen(); // Preserve the exact partial order before any stop update/restart.
     // Kalan miktar için güvenli başa baş stop güncelle (volatilite tamponlu)
@@ -7641,6 +7665,7 @@ function createSpartacus({
       entryAt: new Date(l.openedAt).toISOString(), exitAt: new Date(now).toISOString(), planQty: isNum(l.planQty) ? l.planQty : null, tamMarj: l.tamMarj || null, // R2544.317 TAM MARJ
       ...(l.top6Model ? { top6Model: l.top6Model } : {}), // R2544.320
       ...(l.ilk20 ? { ilk20: l.ilk20 } : {}), // R2544.321
+      ...(l.bekci ? { bekci: l.bekci } : {}), // R2544.358: kapatan bekçi kararı (zirve, anlık, askerler)
       ...(l.kaymaPayi ? { kaymaPayi: l.kaymaPayi } : {}), // R2544.324 kayma payı: eski formülün kaldıracı ile gerçek kaldıraç
       ...(l.likiditeKaldirac ? { likiditeKaldirac: l.likiditeKaldirac } : {}), ...(l.uzama ? { uzama: l.uzama } : {}), ...(l.vpinAkis ? { vpinAkis: l.vpinAkis } : {}), ...(l.erkenKismi ? { erkenKismi: l.erkenKismi } : {}), // R2544.327 / R2544.328
       ...(l.atesleme ? { atesleme: { surum: l.atesleme.surum ?? null, id: l.atesleme.id ?? null, ajan: l.atesleme.ajan ?? null, tespitAt: l.atesleme.tespitAt ?? null, tespitPx: l.atesleme.tespitPx ?? null, chg10: l.atesleme.chg10 ?? null, v10: l.atesleme.v10 ?? null, qv24: l.atesleme.qv24 ?? null, stopTavan: l.atesleme.stopTavan === true } } : {}), // R2544.325
@@ -7697,7 +7722,7 @@ function createSpartacus({
         const uncertainHoldOnly = modelRows.length > 0 && choices.every(c => c === 'HOLD_UNCERTAIN');
         const countsAsDirectionalForecast = modelRows.some(x => x.decision?.choice && x.decision.choice !== 'HOLD_UNCERTAIN');
         const partialActor = !l.partialDone ? null : (l.partialOrder?.reason === 'JEV_PARTIAL' ? 'JEV_MODEL' : 'SYSTEM_AUTO_PARTIAL');
-        const finalExitAuthority = (['JEV_CIK', 'JEV_EXIT_NOW'].includes(String(why || '').toUpperCase()) ? 'JEV' : (['USER_MANUAL', 'MANUAL', 'MANUAL_CLOSE'].includes(String(why || '').toUpperCase()) ? 'USER' : (['STOP', 'KAR_STOPU', 'BASABAS', 'IZ_SUREN', 'JEV_SIKI', 'NO_STOP_CLOSE', 'ERKEN_IPTAL', 'ILK20_ARTI_YOK', 'TOP6_HEDEF', 'TOP6_SURE', 'STOP_LOSS', 'TAKE_PROFIT', 'TRAILING_STOP', 'GUARD_CLOSE', 'ZARAR_SINIRI'].includes(String(why || '').toUpperCase()) ? 'SYSTEM' : 'UNKNOWN')));
+        const finalExitAuthority = (['JEV_CIK', 'JEV_EXIT_NOW'].includes(String(why || '').toUpperCase()) ? 'JEV' : (['USER_MANUAL', 'MANUAL', 'MANUAL_CLOSE'].includes(String(why || '').toUpperCase()) ? 'USER' : (['STOP', 'KAR_STOPU', 'BASABAS', 'IZ_SUREN', 'JEV_SIKI', 'NO_STOP_CLOSE', 'ERKEN_IPTAL', 'ILK20_ARTI_YOK', 'TOP6_HEDEF', 'TOP6_SURE', 'STOP_LOSS', 'TAKE_PROFIT', 'TRAILING_STOP', 'GUARD_CLOSE', 'ZARAR_SINIRI', 'HILAL_CIKIS', 'HILAL_KARSI_DARBE', 'FONLAMA_CIKISI', 'ZIRVE_BEKCISI', 'ZARAR_BEKCISI', 'YARIM_HAMLE'].includes(String(why || '').toUpperCase()) ? 'SYSTEM' : 'UNKNOWN')));
         return {
           jevCallsUsed: l.jevRefereeCalls || modelRows.length,
           maxCalls: cfg.jevManageMaxCalls,
@@ -7785,6 +7810,13 @@ function createSpartacus({
         cikisGolgeEkle({ tur: 'ILK20', id: l.id, mode: l.mode, sym: l.sym, side: l.side, entry: l.entryPrice, stop: rec.initialStop, target: rec.target, qty: qx,
           exitAt: now, exitPx: rPx(exit), grossUsd: r4(grossAt(exit)), maxPct: l.ilk20?.maxPct ?? null });
       }
+      // R2544.358 BEKÇİ karnesi. Zirve: alternatif = o anki stop ya da zirve + 0,5R. Zarar / yarım hamle: alternatif = planın stopu ya da hedefi. (1 dk mum, 4 saat)
+      if (['ZIRVE_BEKCISI', 'ZARAR_BEKCISI', 'YARIM_HAMLE'].includes(why) && fillsVerified && qx > 0 && l.slPct > 0) {
+        const z = why === 'ZIRVE_BEKCISI', st = z ? numOrNull(l.stopPx) : numOrNull(rec.initialStop);
+        const tg = z ? l.entryPrice * (1 + (Lx ? 1 : -1) * ((l.bestPct || 0) + KAR_MERDIVENI.upR * l.slPct)) : numOrNull(rec.target);
+        if (st > 0 && tg > 0) cikisGolgeEkle({ tur: why, id: l.id, mode: l.mode, sym: l.sym, side: l.side, entry: l.entryPrice, stop: st, target: tg, qty: qx,
+          exitAt: now, exitPx: rPx(exit), grossUsd: r4(grossAt(exit)), bestR: rec.mfeR, rMultiple: rec.rMultiple });
+      }
       if (why === 'JEV_CIK' && l.lastJev?.reason === 'EXIT_GROUP_MAJORITY' && fillsVerified && qx > 0) {
         const tg = finite(l.targetPx) > 0 ? finite(l.targetPx) : (Lx ? l.entryPrice * (1 + l.slPct) : l.entryPrice * (1 - l.slPct));
         cikisGolgeEkle({ tur: 'CIK_COGUNLUK', id: l.id, mode: l.mode, sym: l.sym, side: l.side, entry: l.entryPrice, stop: l.stopPx, target: tg, qty: qx,
@@ -7803,7 +7835,7 @@ function createSpartacus({
           const sonuc = Lx ? (exit > pPx ? 'HEDEF' : 'STOP') : (exit < pPx ? 'HEDEF' : 'STOP');
           cikisGolge.done.push({ tur: 'ERKEN_KISMI', id: l.id, mode: l.mode, sym: l.sym, side: l.side, entry: l.entryPrice,
             partialPx: rPx(pPx), exitPx: rPx(exit), qty: pQty, exitAt: now, cozuldu: now, dk: Math.max(0, Math.round((now - (finite(l.erkenKismi.at) || l.openedAt)) / 60000)),
-            grossUsd: r4(pGross), planGrossUsd: r4(altGross), farkUsd, sonuc });
+            grossUsd: r4(pGross), planGrossUsd: r4(altGross), farkUsd, sonuc, bekci: l.erkenKismi.bekci ?? null });
           while (cikisGolge.done.length > KAR_MERDIVENI.karneKeep) cikisGolge.done.shift();
           telemetry.erkenKismiCozuldu = (telemetry.erkenKismiCozuldu || 0) + 1;
           erkenKismiGeriAlmaDenetimi(now);
@@ -8825,7 +8857,7 @@ function createSpartacus({
             });
             telemetry.hilalManageTicks = (telemetry.hilalManageTicks || 0) + 1;
             lotH.lastHilalManage = { at: clock(), ...hDec };
-            if (hDec.action === 'LOCK_FEE_BE' && numOrNull(hDec.wantStopPx) !== null) {
+            if (hDec.action === 'LOCK_FEE_BE' && numOrNull(hDec.wantStopPx) !== null && !nefesVar(lotH)) {
               const mv = await moveStop(lotH, hDec.wantStopPx, 'BASABAS', 'HILAL_KAR_KALKANI_BE').catch(() => null);
               if (mv?.ok) hilalStore.recordManage('LOCK_FEE_BE', { sym: lotH.sym, side: lotH.side });
             } else if (hDec.action === 'PARTIAL_TP') {
@@ -11578,10 +11610,23 @@ function createSpartacus({
   const cemberGorulen = new Map();
   // R2544.356: açık işleme ters darbe gelir ve ordu ters yönde birleşirse işlem hemen kapanır, tur beklenmeden ters taarruz aranır (giriş yine tam karardan geçer).
   function karsiTaarruz(l, snap) {
-    const now = clock(); if (now - (l.karsiDarbeAt || 0) < 3000 || !currentPositionPrice(l, now)) return false;
+    const now = clock(); if (now - (l.karsiDarbeAt || 0) < 3000 || kismiYolda.has(l.id) || !currentPositionPrice(l, now)) return false;
     const k = hilalLib.karsiDarbe({ lot: l, akinci: hilalStore.akinciOku(l.sym), snap, now }); if (!k) return false; l.karsiDarbeAt = now;
     const px = (snap.bid + snap.ask) / 2; telemetry.karsiDarbe = (telemetry.karsiDarbe || 0) + 1;
     closeLot(l, 'HILAL_KARSI_DARBE').then(r => { if (l.status === 'OPEN' || r?.ok === false) return; hilalStore.karsiKaydet({ sym: l.sym, side: k.side, px, tip: k.tip, eski: l.side }); if (!arenaTicking && timers.length) return top3ArenaTick(); }).catch(e => { lastError = loopFailure(e, 'karsiTaarruz'); });
+    return true;
+  }
+  // R2544.358 BEKÇİ NÖBETİ: açık işlemde yarım saniyede bir "zirve döndü mü / zarar çöküyor mu" kararı. Yalnız kapatır; giriş, marj, kaldıraç değişmez.
+  const nefesVar = l => cfg.zirveBekcisi !== false && zirveBekcisi.oku(l.id)?.nefes === true; // askerler "sürüyor" derken stop girişin dibine çekilmez (en çok 60 sn)
+  function bekciNobeti(l, snap) {
+    const now = clock(), s = zirveBekcisi.izle({ lot: l, snap, ordu: hilalStore.akinciOku(l.sym) });
+    if (now - (l.bekciDenemeAt || 0) < 1500 || kismiYolda.has(l.id) || tamMarjCalisan.has(l.id) || l.entryBasisVerified === false || l.roiAvci || l.top6Model || !currentPositionPrice(l, now)) return false;
+    const why = s?.durum === 'TEPE' && cfg.zirveBekcisi !== false ? 'ZIRVE_BEKCISI' : cfg.zararBekcisi === false ? null : bekciLib.yarimHamle(l, now) ? 'YARIM_HAMLE' : s?.durum === 'COKUS' ? 'ZARAR_BEKCISI' : null;
+    if (!why) return false;
+    l.bekciDenemeAt = now; l.bekci = { surum: bekciLib.BEKCI.surum, why, at: now, neden: s?.neden ?? null, curR: s?.curR ?? r2(l.curPct / l.slPct), bestR: s?.bestR ?? r2((l.bestPct || 0) / l.slPct), net: s?.net ?? null, donen: s?.donen ?? [], suren: s?.suren ?? [] };
+    bump(why === 'ZIRVE_BEKCISI' ? 'zirveBekcisi' : why === 'YARIM_HAMLE' ? 'yarimHamle' : 'zararBekcisi');
+    // Kapanınca karar turu beklenmeden yeni av aranır (savaş durmaz).
+    closeLot(l, why).then(r => { if (l.status === 'OPEN') { l.bekci = null; return; } if (r?.ok !== false && !arenaTicking && timers.length) return top3ArenaTick(); }).catch(e => { lastError = loopFailure(e, 'bekciNobeti'); });
     return true;
   }
   function cemberNobet() {
@@ -11591,7 +11636,8 @@ function createSpartacus({
       const snap = streamSnapshotOf(u.sym); if (!snap || snap.available === false) continue;
       const c = hilalStore.cemberIzle({ sym: u.sym, snap, frames: chartsBySym.get(u.sym)?.frames || null }), id = c?.sinyal?.id;
       if (id && cemberGorulen.get(u.sym) !== id) { cemberGorulen.set(u.sym, id); if (cemberGorulen.size > 30) cemberGorulen.delete(cemberGorulen.keys().next().value); yeni++; }
-      for (const l of acik) if (l.sym === u.sym) karsiTaarruz(l, snap);
+      zirveBekcisi.olc(u.sym, snap);
+      for (const l of acik) if (l.sym === u.sym && !karsiTaarruz(l, snap)) bekciNobeti(l, snap);
     }
     if (yeni) { telemetry.cemberSinyal = (telemetry.cemberSinyal || 0) + yeni; if (!arenaTicking && timers.length) top3ArenaTick().catch(() => {}); }
     return yeni;
@@ -11711,7 +11757,7 @@ function createSpartacus({
                 : null;
               if (l.roiAvci) { await roiYonet(l).catch(e => { lastError = 'spRoiAvci: ' + String(e?.message || e).slice(0, 80); }); continue; } // R2544.315
               if (erkenKismiAcik() && erkenKismiGerekli(l)) await partialTakeProfit(l, 'ERKEN_KISMI_KAR').catch(() => null); // R2544.327/328 B
-              if ((cfg.hilalSaldiri || l.hilalSaldiri) && !l.partialDone && l.stopPhase === 'KORUMA' && bestRNow >= 0.38 && (bestRNow - curRNow) >= 0.13) {
+              if ((cfg.hilalSaldiri || l.hilalSaldiri) && !nefesVar(l) && !l.partialDone && l.stopPhase === 'KORUMA' && bestRNow >= 0.38 && (bestRNow - curRNow) >= 0.13) {
                 const hSnapLoop = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(l.sym) : null;
                 const hQuick = hilalLib.evaluateHilalPosition({
                   lot: l, snap: hSnapLoop, profitGuard: pgArenaLoop,
@@ -12244,6 +12290,7 @@ function createSpartacus({
       activeNow: enabledNow(cfg) && armed() === true, config: cfg, hesap,
       evCalibration: { winR: EV_WIN_R, minEvR: cfg.evMinR, minConfidence: cfg.jevConfMin, shadowCalibration: alphaStore.calibrationSummary(), exitAlternatives:brain.exitSummary(modeNow()),studyStatus:brain.studyStatus() },
       hilal: hilalStore.status({ cfg, activeTop3: top3ArenaState.activeTop3, openLots: [...lots.values()] }),
+      bekci: { ...zirveBekcisi.status(), acikZirve: cfg.zirveBekcisi !== false, acikZarar: cfg.zararBekcisi !== false, cikis: { zirve: telemetry.zirveBekcisi || 0, zarar: telemetry.zararBekcisi || 0, yarim: telemetry.yarimHamle || 0 } }, // R2544.358
       top3Arena: { activeTop3: top3ArenaState.activeTop3, leaderboardSource: top3ArenaState.leaderboardSource, leaderboardAgeMs: top3ArenaState.leaderboardAgeMs, triggersFired: top3ArenaState.triggersFired, jevDispatches: top3ArenaState.jevDispatches, dryPlanSkips: top3ArenaState.dryPlanSkips || 0, lastTickAt: top3ArenaState.lastTickAt, slotReservedForTop3: cfg.maxPositions >= 2 && hasLiveTop3Pool() && ![...lots.values()].some(l => l.top3Arena) },
       gears, agents,
       universe: lastUniverse,
@@ -12319,7 +12366,7 @@ function createSpartacus({
     hasCommanderPending,
     hasCommanderExposure: () => hasCommanderPending() || [...lots.values()].some(l=>l.setup==='JEV_COMMANDER_15M'),
     readConfig: () => readConfig(root), setConfig: patch => { appliedLevBySym.clear(); cfg = writeConfig(root, patch, clock()); return cfg; }, lossCheck, liveLoss,
-    _test: { hilalStore, cemberNobet, turevIsit, goxelIsit, goxelHazir, isDuplicateArenaTrigger, radarSubmit, ateslemeStatus, ateslemeSlotGate, ateslemeIslenen, ateslemeLotSayisi, ilk20Tick, ilk20Degerlendir, ilk20Status, top6ModelTick, top6Yonet, top6SureDoldu, top6LotSayisi, normalLotSayisi, tetikGolgeEkle, tetikGolgeTick, tetikGolgeStatus, tetikGolgeRows: () => tetikGolge.rows, tamMarjTamamla, tamMarjGerekli, lotlar: () => [...lots.values()], bboDogrula, bboKurtar, roiHuni, roiYonet, roiAvciState, roiAvciStatus, karaKutu, karaKutuEkle, karaKutuTick, karaKutuStatus, frenTick, frenKarneTick, frenStatus, fren, frenKaydet, frenPlanSonuc, makerStatus, makerGirisi, commanderPending, gelecekSonucYaz, gelecekOzet, gelecekSonuc, gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, erkenKismiGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox.peek(), setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
+    _test: { hilalStore, zirveBekcisi, bekciNobeti, nefesVar, kismiYolda, cemberNobet, turevIsit, goxelIsit, goxelHazir, isDuplicateArenaTrigger, radarSubmit, ateslemeStatus, ateslemeSlotGate, ateslemeIslenen, ateslemeLotSayisi, ilk20Tick, ilk20Degerlendir, ilk20Status, top6ModelTick, top6Yonet, top6SureDoldu, top6LotSayisi, normalLotSayisi, tetikGolgeEkle, tetikGolgeTick, tetikGolgeStatus, tetikGolgeRows: () => tetikGolge.rows, tamMarjTamamla, tamMarjGerekli, lotlar: () => [...lots.values()], bboDogrula, bboKurtar, roiHuni, roiYonet, roiAvciState, roiAvciStatus, karaKutu, karaKutuEkle, karaKutuTick, karaKutuStatus, frenTick, frenKarneTick, frenStatus, fren, frenKaydet, frenPlanSonuc, makerStatus, makerGirisi, commanderPending, gelecekSonucYaz, gelecekOzet, gelecekSonuc, gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, erkenKismiGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox.peek(), setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
   };
 }
 
