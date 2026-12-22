@@ -2526,8 +2526,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.353',
-  currentOfficeVersion:'2.5.303-R2544.353-JEV-Brain',
+  currentRelease:'R2544.354',
+  currentOfficeVersion:'2.5.304-R2544.354-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -2538,6 +2538,10 @@ const clientUpdater=createClientUpdater({
   },
   log
 });
+
+// R2544.354: güncelleme kartı her durum okumasında bütün SPARTACUS durumunu ikinci kez kuruyordu; kart 10 sn tutulur. Güncelleme uygulanırken güvenlik yine taze okunur.
+let guncelleme354=null;
+function guncellemeOzeti(){const t=Date.now();if(!guncelleme354||t-guncelleme354.t>=10000||t<guncelleme354.t)guncelleme354={t,v:clientUpdater.compactAppUpdate()};return guncelleme354.v;}
 
 const server=http.createServer(async(req,res)=>{
   try{
@@ -2577,7 +2581,7 @@ const server=http.createServer(async(req,res)=>{
       return send(res,out?.ok?200:409,out);
     }
     if(req.method==='GET'&&u.pathname==='/live/status'){
-      const report={...live.status(),license:licenseGuard.status(),appUpdate:clientUpdater.compactAppUpdate(),jevSovereign:{packageVersion:'9.5.114-R2.5.3.2-JEV-SOVEREIGN-5M15M',releaseVersion:'R2542-JEV-TRADER-OFFICE',enabled:true,decisionOwner:'JEV',primaryLanes:['5m','15m'],passLimit:2,workerMode:'JEV_DIRECTED_EVIDENCE_ONLY',experienceMemory:'LIFETIME_AGGREGATE_PLUS_RECENT24_PLUS_JEV_LESSONS_PLUS_CASE_MEMORY',traderCortex:{version:'R2.5.3.4',mode:'LIVE_REASONING_REFERENCE_READ_ONLY'},dynamicKnowledge:{version:'R2.5.3.6',mode:'JEV_VERIFIED_RESILIENT_FREE_RESEARCH_OSS_REFERENCE'},marketContext:{version:'R2.5.3.7',mode:'COMPLETE_CORE_5M15M_PLUS_CONTEXT',entryTiming:'JEV_EXPLICIT',learningTaxonomy:'SETUP_FAMILY_TIMING_EDGE'},liveMirror:{version:'R2.5.4.0',mode:'READ_ONLY_FULL_OVERLAY_PACKET_PARITY'},positionManagement:{exitNow:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',partial:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',reduceRisk:'BINDING_REDUCE_ONLY_WHEN_ADVERSE_AND_LIVE_ARMED',protectProfit:'RUNNER_MANAGED',jevProfiles:'PARTIAL_BREAKEVEN_TRAIL_EXECUTABLE',externalPositions:'ADVISORY_ONLY'}},runtimeRelease:RUNTIME_RELEASE,runtimePatch:'R2544.200_ANLIK_OFFICE_CARD',runtimeBuiltBy:RUNTIME_BUILT_BY,binanceRateLimit:binanceRate.status(),featureVersion:claudeV112.featureVersion,builtBy:claudeV112.builtBy,claudeV112Marker:claudeV112.marker,claudeV111Marker:claudeV111.marker,claudeV111Config:claudeV111.readConfig(),claudeRunner:live.runnerStatus(),claudeFastLane:live.fastLaneStatus(),v110FeatureVersion:v110.featureVersion,v110Marker:v110.marker,tradeLanePolicy:v110.tradeLanePolicy,visionProfile:v110.visionProfile,claudeMarker:claudeV109.marker,claudeV109Config:claudeV109.readConfig(),sizingAuthority:'USER_PANEL_EXACT',userSizing:live.userSizingStatus(),visionAvailability:visionAvailability(),visionProgress:{...localVisionProgress,queueDepth:localVisionQueueDepth,pipelineActive:decisionPipelineActive},jev:jev.localStatus(),openRouterFreeWorker:freeWorker.status(),knowledgeResearch:knowledgeResearch.status(),openRouterBilling:jev.billingSnapshot()};
+      const report={...live.status(),license:licenseGuard.status(),appUpdate:guncellemeOzeti(),jevSovereign:{packageVersion:'9.5.114-R2.5.3.2-JEV-SOVEREIGN-5M15M',releaseVersion:'R2542-JEV-TRADER-OFFICE',enabled:true,decisionOwner:'JEV',primaryLanes:['5m','15m'],passLimit:2,workerMode:'JEV_DIRECTED_EVIDENCE_ONLY',experienceMemory:'LIFETIME_AGGREGATE_PLUS_RECENT24_PLUS_JEV_LESSONS_PLUS_CASE_MEMORY',traderCortex:{version:'R2.5.3.4',mode:'LIVE_REASONING_REFERENCE_READ_ONLY'},dynamicKnowledge:{version:'R2.5.3.6',mode:'JEV_VERIFIED_RESILIENT_FREE_RESEARCH_OSS_REFERENCE'},marketContext:{version:'R2.5.3.7',mode:'COMPLETE_CORE_5M15M_PLUS_CONTEXT',entryTiming:'JEV_EXPLICIT',learningTaxonomy:'SETUP_FAMILY_TIMING_EDGE'},liveMirror:{version:'R2.5.4.0',mode:'READ_ONLY_FULL_OVERLAY_PACKET_PARITY'},positionManagement:{exitNow:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',partial:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',reduceRisk:'BINDING_REDUCE_ONLY_WHEN_ADVERSE_AND_LIVE_ARMED',protectProfit:'RUNNER_MANAGED',jevProfiles:'PARTIAL_BREAKEVEN_TRAIL_EXECUTABLE',externalPositions:'ADVISORY_ONLY'}},runtimeRelease:RUNTIME_RELEASE,runtimePatch:'R2544.200_ANLIK_OFFICE_CARD',runtimeBuiltBy:RUNTIME_BUILT_BY,binanceRateLimit:binanceRate.status(),featureVersion:claudeV112.featureVersion,builtBy:claudeV112.builtBy,claudeV112Marker:claudeV112.marker,claudeV111Marker:claudeV111.marker,claudeV111Config:claudeV111.readConfig(),claudeRunner:live.runnerStatus(),claudeFastLane:live.fastLaneStatus(),v110FeatureVersion:v110.featureVersion,v110Marker:v110.marker,tradeLanePolicy:v110.tradeLanePolicy,visionProfile:v110.visionProfile,claudeMarker:claudeV109.marker,claudeV109Config:claudeV109.readConfig(),sizingAuthority:'USER_PANEL_EXACT',userSizing:live.userSizingStatus(),visionAvailability:visionAvailability(),visionProgress:{...localVisionProgress,queueDepth:localVisionQueueDepth,pipelineActive:decisionPipelineActive},jev:jev.localStatus(),openRouterFreeWorker:freeWorker.status(),knowledgeResearch:knowledgeResearch.status(),openRouterBilling:jev.billingSnapshot()};
       // R2544.57: the APK also gets the lanes (in tradingMode.run) and a compact İlk 3 summary
       // R2544.78: the phone also gets the balance (15 s cache: the phone's polling adds at most one account read per 15 s)
       if(u.searchParams.get('compact')==='1'){let account=null;try{account=await live.accountSummary({maxAgeMs:15000});}catch(e){account={ok:false,reasons:[String(e?.message||e)]};}
@@ -3689,7 +3693,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.353';
+const RUNTIME_RELEASE='R2544.354';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

@@ -80,24 +80,48 @@ function decisions(events){
  const symbols=new Set(a.map(x=>x.symbol));
  return {analyses:a.length,pass1:a.filter(x=>x.jevPass1Called).length,pass2:final.length,long:final.filter(x=>x.jevFinalAction==='LONG').length,short:final.filter(x=>x.jevFinalAction==='SHORT').length,wait:final.filter(x=>x.jevFinalAction==='WAIT').length,marketNow:final.filter(x=>x.jevEntryTiming==='MARKET_NOW'&&x.jevFinalAction!=='WAIT').length,timing:distribution(final,'jevEntryTiming'),waitReasons:distribution(final.filter(x=>x.jevEntryTiming!=='MARKET_NOW'),'jevWaitReason'),approved,intentBuilt,safetyPassed,orders,hardBlocked:unique('HARD_BLOCK'),execution:executionTelemetry(events),blockedReasons:reasons,decisionToIntentPct:approved?100*intentBuilt/approved:null,intentToSafetyPct:intentBuilt?100*safetyPassed/intentBuilt:null,decisionToSafetyPct:approved?100*safetyPassed/approved:null,safetyToOrderPct:safetyPassed?100*orders/safetyPassed:null,decisionToOrderPct:approved?100*orders/approved:null,uniqueCoverage:symbols.size,reanalysisRatePct:a.length?100*(a.length-symbols.size)/a.length:null,materialChanges:distribution(a,'materialChangeReason'),dedupeSkipped:events.filter(x=>x.kind==='DEDUPE').length};
 }
-function performanceReport(records=[],open=[],now=Date.now()){
- const events=records.filter(x=>x.kind==='R2542_OFFICE_EVENT').map(x=>({...x.payload,id:x.id,ts:x.ts}));
+// R2544.354: her ekran yenilemesi 216 bin olayı baştan geçirip çekirdeği ~0,6 sn donduruyordu (Hilal'in kararı da bekliyordu).
+// Olaylar bir kez gruplanır; yeni olay yalnız kendi grubunun özetini tazeler. Sonuç eski hesapla aynıdır.
+const surumu=x=>x.releaseContract||x.entryContext?.releaseContract||'LEGACY';
+function createEventIndex(){
+ const hepsi=[],grup=new Map(),surumler=new Map();let sira=0;
+ const bos=()=>({olay:[],ozet:null});
+ const yerlestir=(a,x)=>{let l=0,r=a.length;while(l<r){const m=(l+r)>>1;if(a[m].ts>=x.ts)l=m+1;else r=m;}if(l===a.length)a.push(x);else a.splice(l,0,x);};
+ function add(rows){
+   // rows: defter sırası (eskiden yeniye); ilk yüklemede tek sıralama yeter
+   const yeni=rows.map(x=>({...x.payload,id:x.id,ts:x.ts})),toplu=yeni.length>2000,degisen=new Set();
+   for(const x of yeni){
+     const test=isTestRow(x),v=surumu(x),k=(test?'T|':'R|'+v+'|')+laneOf(x);sira++;
+     if(!test){const e=surumler.get(v);if(!e||x.ts>e.ts)surumler.set(v,{ts:x.ts,sira});}
+     let g=grup.get(k);if(!g)grup.set(k,g=bos());g.ozet=null;
+     if(toplu){hepsi.push(x);g.olay.push(x);degisen.add(g);}else{yerlestir(hepsi,x);yerlestir(g.olay,x);}
+   }
+   if(toplu){const s=(a,b)=>b.ts-a.ts;hepsi.sort(s);for(const g of degisen)g.olay.sort(s);}
+ }
+ const ozet=k=>{const g=grup.get(k);if(!g)return decisions([]);return g.ozet||(g.ozet=decisions(g.olay));};
+ return {add,count:()=>hepsi.length,
+   recent:since=>{const out=[];for(const x of hepsi){if(!(x.ts>=since))break;out.push(x);}return out;},
+   versions:()=>[...surumler].sort((a,b)=>b[1].ts-a[1].ts||a[1].sira-b[1].sira).map(x=>x[0]),
+   hasTest:()=>[...grup.keys()].some(k=>k.startsWith('T|')),
+   real:(v,desk)=>ozet('R|'+v+'|'+desk),test:desk=>ozet('T|'+desk)};
+}
+function performanceReport(records=[],open=[],now=Date.now(),index=null){
+ if(!index){index=createEventIndex();index.add(records.filter(x=>x.kind==='R2542_OFFICE_EVENT').sort((a,b)=>a.ts-b.ts));}
  const closed=records.filter(x=>x.kind==='POSITION_CLOSED').map(x=>({...x.payload,id:x.id,ts:x.ts,symbol:x.symbol}));
- const version=x=>x.releaseContract||x.entryContext?.releaseContract||'LEGACY';
+ const version=surumu;
  const {trades:canonical,excluded}=reconcileCloses(enrichCloses(closed,records));
  // R2544.51: TEST (paper) rows never enter the real-money totals, versions or desk cohorts; they get their own section
  // and a 'TEST' cohort per desk. The decision funnel keeps both (it counts decisions, not money).
  const trades=canonical.filter(x=>!isTestRow(x)),testTrades=canonical.filter(isTestRow);
  const realOpen=open.filter(x=>!isTestRow(x)),testOpen=open.filter(isTestRow);
- const realEvents=events.filter(x=>!isTestRow(x)),testEvents=events.filter(isTestRow);
- const versions=[...new Set([RELEASE,...trades.map(version),...realEvents.map(version)])];
- const make=(name,ev,ts,os,complete)=>({name,telemetryAvailable:complete,...decisions(ev),...summary(ts,os)});
- const recentEvents=events.filter(x=>x.ts>=now-3600000),recentTrades=trades.filter(x=>Date.parse(x.closedAt||'')>=now-3600000);
+ const versions=[...new Set([RELEASE,...trades.map(version),...index.versions()])];
+ const make=(name,karar,ts,os,complete)=>({name,telemetryAvailable:complete,...karar,...summary(ts,os)});
+ const recentEvents=index.recent(now-3600000),recentTrades=trades.filter(x=>Date.parse(x.closedAt||'')>=now-3600000);
  const DESKS=['5M_SCALP','15M_TRADE','BURST_SCALP','TOP3_HUNTER','ZIRVE5','UNSPECIFIED'];
- const testCohort=desk=>({...make('TEST (sanal)',testEvents.filter(x=>laneOf(x)===desk),testTrades.filter(x=>laneOf(x)===desk),testOpen.filter(x=>laneOf(x)===desk),true),version:'TEST',tradingMode:'TEST'});
- const hasTest=testTrades.length>0||testOpen.length>0||testEvents.length>0;
+ const testCohort=desk=>({...make('TEST (sanal)',index.test(desk),testTrades.filter(x=>laneOf(x)===desk),testOpen.filter(x=>laneOf(x)===desk),true),version:'TEST',tradingMode:'TEST'});
+ const hasTest=testTrades.length>0||testOpen.length>0||index.hasTest();
  return {source:'SQLITE_JOURNAL_ALL_ROWS',generatedAt:now,reconciliation:{rawClosedRows:closed.length,canonicalClosedRows:canonical.length,testClosedRows:testTrades.length,excluded},historyNote:'Karar telemetrisi bu güncellemeden itibaren kalıcıdır; eski eksik olaylar yeniden üretilmez.',funnel:decisions(recentEvents),total:summary(trades,realOpen),
    testMode:{total:summary(testTrades,testOpen),desks:DESKS.map(desk=>({desk,...summary(testTrades.filter(x=>laneOf(x)===desk),testOpen.filter(x=>laneOf(x)===desk))}))},
-   versions:versions.map(v=>({version:v,...summary(trades.filter(x=>version(x)===v),realOpen.filter(x=>version(x)===v))})),desks:DESKS.map(desk=>({desk,recent:make('Son 60 dk',recentEvents.filter(x=>laneOf(x)===desk),recentTrades.filter(x=>laneOf(x)===desk),realOpen.filter(x=>laneOf(x)===desk),true),cohorts:[...versions.map(v=>({...make(v,realEvents.filter(x=>version(x)===v&&laneOf(x)===desk),trades.filter(x=>version(x)===v&&laneOf(x)===desk),realOpen.filter(x=>version(x)===v&&laneOf(x)===desk),v===RELEASE),version:v})),...(hasTest?[testCohort(desk)]:[])]}))};
+   versions:versions.map(v=>({version:v,...summary(trades.filter(x=>version(x)===v),realOpen.filter(x=>version(x)===v))})),desks:DESKS.map(desk=>({desk,recent:make('Son 60 dk',decisions(recentEvents.filter(x=>laneOf(x)===desk)),recentTrades.filter(x=>laneOf(x)===desk),realOpen.filter(x=>laneOf(x)===desk),true),cohorts:[...versions.map(v=>({...make(v,index.real(v,desk),trades.filter(x=>version(x)===v&&laneOf(x)===desk),realOpen.filter(x=>version(x)===v&&laneOf(x)===desk),v===RELEASE),version:v})),...(hasTest?[testCohort(desk)]:[])]}))};
 }
-module.exports={enrichCloses,RELEASE,laneOf,isTestRow,summary,decisions,performanceReport,sameEntry,reconcileCloses};
+module.exports={createEventIndex,enrichCloses,RELEASE,laneOf,isTestRow,summary,decisions,performanceReport,sameEntry,reconcileCloses};

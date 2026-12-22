@@ -56,7 +56,7 @@ function buildFrames(now, px = 1.0, step = 0.0004) {
 }
 
 test('R306 (1) numOrNull avoids finite(null)===0 trap and buildSideComparisonEvidence presents symmetric LONG/SHORT comparison', () => {
-  assert.equal(sp.SPARTACUS_VERSION, 'R2544.353-SPARTACUS');
+  assert.equal(sp.SPARTACUS_VERSION, 'R2544.354-SPARTACUS');
   assert.equal(sp.numOrNull(null), null);
   assert.equal(sp.numOrNull(undefined), null);
   assert.equal(sp.numOrNull(''), null);

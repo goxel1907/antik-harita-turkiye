@@ -155,7 +155,8 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
       book.has(s) ? book.get(s) : null, rv60 * 1e4, tk ? tk.P : null, ...(QL.compute(r) || new Array(QL.NAMES.length).fill(null))].map(v => (v === null || v === undefined || !Number.isFinite(v) ? null : v));
   }
   function persistIc(m, h, line) { try { const f = icFile(m), day = f; if (icDay !== day) { icDay = day; fs.appendFileSync(f, JSON.stringify({ adlar: FN }) + '\n'); } fs.appendFileSync(f, JSON.stringify({ t: m, h, v: line }) + '\n'); } catch (e) { err('ic', e); } }
-  function loadIc() { const idx = new Map(FN.map((x, i) => [x, i])); let n = 0;
+  let icSurum = 0;
+  function loadIc() { icSurum++; const idx = new Map(FN.map((x, i) => [x, i])); let n = 0;
     for (const back of [2, 1, 0]) { const f = icFile(clock() - back * 86400e3); if (!fs.existsSync(f)) continue; let names = null;
       for (const ln of fs.readFileSync(f, 'utf8').split('\n')) { if (!ln) continue; let o; try { o = JSON.parse(ln); } catch { continue; } if (o.adlar) { names = o.adlar; continue; } if (!names || !Array.isArray(o.v)) continue;
         o.v.forEach((v, jx) => { const k = idx.get(names[jx]); if (k === undefined || v === null) return; const key = k + '|' + o.h; (ic[key] || (ic[key] = [])).push({ t: o.t, v }); if (ic[key].length > 3000) ic[key].shift(); }); n++; } }
@@ -174,7 +175,7 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
       const ret = common.map(s => lr(old.get(s).c, snap.get(s).c)), line = new Array(NF).fill(null);
       for (let k = 0; k < NF; k++) { const xs = [], ys = []; common.forEach((s, i) => { const v = old.get(s).f[k]; if (Number.isFinite(v) && ret[i] !== null) { xs.push(v); ys.push(ret[i]); } });
         const v = spearman(xs, ys); line[k] = v === null ? null : Math.round(v * 1e4) / 1e4; if (v !== null) { const key = k + '|' + h; (ic[key] || (ic[key] = [])).push({ t: m, v }); if (ic[key].length > 3000) ic[key].shift(); } }
-      persistIc(m, h, line); }
+      icSurum++; persistIc(m, h, line); }
     if ((m / 60000) % REB === 0) return rebalance(m, snap);
     return null;
   }
@@ -374,10 +375,23 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
 
   // ---- durum ----
   function st(a) { const n = a.length; if (!n) return null; const m = a.reduce((x, y) => x + y, 0) / n, sd = Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / n); return { n, m, t: n > 1 && sd > 0 ? m / (sd / Math.sqrt(n)) : null }; }
-  function icTable(limit = 15) { const rows = [];
-    for (let k = 0; k < NF; k++) for (const h of H) { const a = ic[k + '|' + h] || []; if (a.length < 10) continue; const nov = a.filter(x => (x.t / 60000) % h === 0).map(x => x.v); if (nov.length < 10) continue;
-      const s = st(nov), hf = Math.floor(nov.length / 2); rows.push({ gozlem: FN[k], ufukDk: h, n: nov.length, ic: r4(st(a.map(x => x.v)).m), t: s && s.t !== null ? r4(s.t) : null, yari1: r4(st(nov.slice(0, hf))?.m ?? NaN), yari2: r4(st(nov.slice(hf))?.m ?? NaN) }); }
-    return rows.sort((a, b) => Math.abs(b.t || 0) - Math.abs(a.t || 0)).slice(0, limit); }
+  // R2544.354: 1 836 gözlem listesi her Office sorgusunda baştan süzülüyor, çekirdeği ~0,5 sn donduruyordu. Tablo dakikada bir değişir:
+  // dakika başına bir kez, ara liste kurmadan (aynı sayı, aynı sıra) ve küçük dilimlerle arkada hesaplanır; ekran o sırada son tabloyu görür.
+  let icOnbellek = null, icArkada = false;
+  function icTable(limit = 15) {
+    const kopya = () => icOnbellek.rows.map(x => ({ ...x }));
+    if (icOnbellek && icOnbellek.limit === limit) { if (icOnbellek.surum !== icSurum && !icArkada) { icArkada = true; const it = icHesap(limit), adim = () => {
+      let r; try { r = it.next(); } catch (e) { icArkada = false; err('icTablo', e); return; } if (r.done) icArkada = false; else setImmediate(adim); }; setImmediate(adim); } return kopya(); }
+    const it = icHesap(limit); while (!it.next().done); return kopya(); }
+  function* icHesap(limit) { const surum = icSurum;
+    const rows = [], top = (a, i, j) => { let s = 0; for (; i < j; i++) s += a[i]; return s; };
+    const nov = [];
+    for (let k = 0; k < NF; k++) { if (k && k % 30 === 0) yield; for (const h of H) { const a = ic[k + '|' + h]; if (!a || a.length < 10) continue;
+      nov.length = 0; let hep = 0; for (let i = 0; i < a.length; i++) { const x = a[i], q = x.t / 60000, d = q | 0; hep += x.v; if (d === q && d % h === 0) nov.push(x.v); }
+      const n = nov.length; if (n < 10) continue; const m = top(nov, 0, n) / n; let kare = 0; for (let i = 0; i < n; i++) kare += (nov[i] - m) ** 2;
+      const sd = Math.sqrt(kare / n), t = sd > 0 ? m / (sd / Math.sqrt(n)) : null, hf = Math.floor(n / 2);
+      rows.push({ gozlem: FN[k], ufukDk: h, n, ic: r4(hep / a.length), t: t !== null ? r4(t) : null, yari1: r4(top(nov, 0, hf) / hf), yari2: r4(top(nov, hf, n) / (n - hf)) }); } }
+    icOnbellek = { surum, limit, rows: rows.sort((a, b) => Math.abs(b.t || 0) - Math.abs(a.t || 0)).slice(0, limit) }; }
   function status() {
     const cfg = readConfig(root), ex = executor ? executor.status() : null, w = lastW || [], wn = w.filter(x => x).length;
     const g = golge.recs, gNet = g.reduce((s, x) => s + x.net, 0), gHalf = Math.floor(g.length / 2);

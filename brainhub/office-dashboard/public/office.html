@@ -3461,6 +3461,7 @@ function spBuildHilalBattleCard(sp,keepStage){
       `<div class="sp-hilal-coins">${coinHtml}</div>`+
     `</div>`+
     (h.akinci?.askerler?.length?`<div class="sp-hilal-feed" style="grid-template-columns:1fr"><div><b>🐎 Akıncı birliği</b> <span class="an-mut">canlı isabet • söz hakkı (1 = eşit, 0 = uyuyor) • bekleyen tahmin ${esc(h.akinci.bekleyen??0)}</span></div><div class="sp-hilal-log">${h.akinci.askerler.map(a=>`<span class="sp-hilal-ev" style="${a.soz===0?'opacity:.5':''}">${esc(a.ad)} <b>${a.isabetPct!=null?'%'+esc(a.isabetPct):'—'}</b> (${esc(a.n)}) • söz ${esc(a.soz)}</span>`).join('')}</div></div>`:'')+
+    (h.serden?.askerler?.length?`<div class="sp-hilal-feed" style="grid-template-columns:1fr"><div><b>⚔ Serdengeçti birliği (en taze an)</b> <span class="an-mut">canlı isabet • söz hakkı (1 = eşit, 0 = uyuyor) • bekleyen tahmin ${esc(h.serden.bekleyen??0)}</span></div><div class="sp-hilal-log">${h.serden.askerler.map(a=>`<span class="sp-hilal-ev" style="${a.soz===0?'opacity:.5':''}">${esc(a.ad)} <b>${a.isabetPct!=null?'%'+esc(a.isabetPct):'—'}</b> (${esc(a.n)}) • söz ${esc(a.soz)}</span>`).join('')}</div></div>`:'')+
     `<div class="sp-hilal-feed" id="spHilalFeed"><div class="sp-hilal-log">${feedHtml}</div><div class="an-mut" style="white-space:nowrap">Marj: <b>${esc(cfg.marginQuote??30)} $</b> (değişmez) • Kaldıraç: <b>${esc(cfg.leverage??12)}x</b></div></div>`+
   `</section>`;
 }

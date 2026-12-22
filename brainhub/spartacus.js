@@ -25,7 +25,7 @@ const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.30
 const hilalLib = require('./hilal-saldiri'); // R2544.351 TOP-3 HİLAL SALDIRI TİMİ (3.556 savaşçı ajan, < 5 ms yerel karar)
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.353-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.354-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -5309,7 +5309,12 @@ function createSpartacusBrain({ dataDir = null, clock = () => Date.now() } = {})
     const arch = loadArchive();
     return { counts: arch.counts, liveOverall: archiveStats(arch.rows.filter(x => x.mode === 'LIVE')) };
   }
-  function lessonViews(){return lessons.map(raw=>{const row=historicalGroup348(raw)?{...raw,managementAttribution:{...raw.managementAttribution,finalExitActor:'SYSTEM',
+  // R2544.354: ders görünümü tek durum isteğinde 4-6 kez baştan kuruluyordu (~120 ms donma). Yeni ders gelince hemen, yoksa saniyede bir kurulur.
+  let gorunum354=null;
+  function lessonViews(){const son=lessons.at(-1),t=Date.now();
+    if(!gorunum354||gorunum354.son!==son||gorunum354.n!==lessons.length||t-gorunum354.t>=1000||t<gorunum354.t)gorunum354={son,n:lessons.length,t,rows:lessonViewsHam()};
+    return gorunum354.rows.slice();}
+  function lessonViewsHam(){return lessons.map(raw=>{const row=historicalGroup348(raw)?{...raw,managementAttribution:{...raw.managementAttribution,finalExitActor:'SYSTEM',
       finalExitMechanism:'LEGACY_GROUP_EXIT'},exitAttribution:spartacusExitAttribution(raw)}:raw;
     const x=studies.view(correctLessonRisk(row));
     const auto=buildAutopsy(x);return {...x,exitAttribution:spartacusExitAttribution(x),verdict:auto.verdict,diagnosis:auto.diagnosis,autopsyTr:auto.lineTr};});}
@@ -10431,7 +10436,9 @@ function createSpartacus({
           humanChart: ev.humanChart, chartNow, visualChart: evidence.visualChart, reviewSeven: evidence.reviewSeven,
           review350: evidence.review350, executionContexts: builtExecutionContexts, kartalGoz: evidenceKartalGoz,
           volatilePulse, institutionalFootprint, predatorTrap, deriv, latestLiq, gx, sepet: sepetAjan,
-          gelecek: preGelecek, vpinAkis: preVpin, uzama: evidence.agents?.uzama || null, liderEvidence, akinci: hilalStore.akinciOku(sym), policy, now: sendAt
+          gelecek: preGelecek, vpinAkis: preVpin, uzama: evidence.agents?.uzama || null, liderEvidence, policy, now: sendAt,
+          // R2544.354: askerler karar anındaki akışa bakar (eskiden 6 sn'ye kadar eski oy okunuyordu)
+          akinci: hilalStore.akinciIzle({ sym, snap: typeof streamSnapshotOf === 'function' ? streamSnapshotOf(sym) : liveSnapForPulse, frames, kartalGoz: evidenceKartalGoz }) || hilalStore.akinciOku(sym)
         });
         telemetry.hilalEvaluations = (telemetry.hilalEvaluations || 0) + 1;
         if (hRes.decision === 'APPROVE') telemetry.hilalApprovals = (telemetry.hilalApprovals || 0) + 1;
@@ -11056,7 +11063,7 @@ function createSpartacus({
     if (jev?.hilalAutonomous) {
       cand.hilalSaldiri = true;
       cand.hilalEntry = jev.hilalMeta || null;
-      cand.entryReasonTr = `🌙 Hilal 3556 (${jev.hilalMeta?.alignedWings || 4}/${jev.hilalMeta?.wingCount || 4} kanat • ${jev.hilalMeta?.warriorsFor || 0}/3556 savaşçı • ${jev.decisionMs ?? 0}ms)` + (jev.hilalMeta?.kocbasi ? ' • 🐏 koçbaşı (akış duvarı zorluyor)' : '') + (cand.entryReasonTr ? ' • ' + cand.entryReasonTr : '');
+      cand.entryReasonTr = `🌙 Hilal 3556 (${jev.hilalMeta?.alignedWings || 4}/${jev.hilalMeta?.wingCount || 4} kanat • ${jev.hilalMeta?.warriorsFor || 0}/3556 savaşçı • ${jev.decisionMs ?? 0}ms)` + (jev.hilalMeta?.kocbasi ? ' • 🐏 koçbaşı (akış duvarı zorluyor)' : '') + (jev.hilalMeta?.serden?.sayim > 0 ? ' • ⚔ serdengeçti destekli' : '') + (cand.entryReasonTr ? ' • ' + cand.entryReasonTr : '');
     }
     cand.gelecekKey = sym + ':' + closedAt; // R2544.310: simülasyon sonucu hazırsa lot açılırken, değilse gelince lot'a yazılır
     cand.entryContext=commanderEntryContext({cand,jev,evidence});

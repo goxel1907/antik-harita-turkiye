@@ -547,7 +547,7 @@ function evalArkaSarkmaAvciAlfa({ frames, deriv, gx, sepet, gelecek, uzama, lide
 // ── R2544.353 AKINCI BİRLİĞİ (kullanıcı 22.12: "orduya askerler kat, Top 3'ü abluka altına al") ──
 // 12 bağımsız asker; her biri LONG / SHORT / sessiz der. Geçmiş veri kullanılmaz: oy ÖNCE yazılır, sonuç SONRA canlı fiyattan gelir.
 // Doğru görenin sözü artar, yanılanınki azalır; ağırlığı 0'a inen asker uyur ama ölçülmeye devam eder, düzelince geri döner.
-const AKINCI = Object.freeze({ surum: 'R2544.353', oyAraMs: 60000, sureMs: 300000, hedefMinPct: 0.006, hedefMaxPct: 0.02, onsel: 20, enCokBekleyen: 600, kayitMs: 15000, kanatAgirlik: 0.20, enAzOy: 2, tetikOy: 4, tetikNet: 0.5 });
+const AKINCI = Object.freeze({ surum: 'R2544.354', oyAraMs: 60000, sureMs: 300000, hedefMinPct: 0.006, hedefMaxPct: 0.02, onsel: 20, enCokBekleyen: 600, kayitMs: 15000, kanatAgirlik: 0.20, enAzOy: 2, tetikOy: 4, tetikNet: 0.5 });
 const AKINCI_TR = Object.freeze({
   HIZ: 'Hız (3 sn + 30 sn akış)', IVME: 'İvme (akış hızlanıyor)', DEFTER: 'Defter baskısı', ITIS: '30 sn fiyat itişi', KIRILIM: '10 dk kırılım',
   SUPURME: 'Süpür ve geri al', DONUS: 'Tepe/dip dönüşü', GERI_ALIM: 'Geri çekilme alımı', VWAP: 'VWAP geçişi', HACIM: 'Hacim patlaması',
@@ -588,9 +588,49 @@ function akinciOylari({ snap = null, frames = null, kartalGoz = null } = {}) {
   ver('YORGUNLUK', kucul && s4.every(c => c.close < c.open) && (s3 ?? 0) >= 0.2, kucul && s4.every(c => c.close > c.open) && (s3 ?? 0) <= -0.2);
   return { px, atrPct, oy };
 }
-function createAkinciBirligi({ dataDir = null, clock = () => Date.now() } = {}) {
-  const dosya = dataDir ? path.join(dataDir, 'spartacus', 'hilal-akinci.json') : null;
-  const karne = Object.fromEntries(Object.keys(AKINCI_TR).map(k => [k, { n: 0, dogru: 0, sonuc: [] }]));
+// ── R2544.354 SERDENGEÇTİ BİRLİĞİ (kullanıcı 22.12: "ajanları çoğalt, 20 sn'de savaşı kaybettin") ──
+// O işlemde ordu 30 sn'lik ortalamaya bakıp girdi; satıcılar son saniyelerde bastırmıştı ve kimse görmedi. Bu 12 asker yalnız EN TAZE ana bakar:
+// son 20 işlem, 1-15 sn pencereleri, defter ucu. LONG ve SHORT aynadır. Karşı çıkarlarsa bir kanat eksilir, destek verirlerse bir kanat artar;
+// tek başlarına engel değildirler. Söz hakkı akıncılardaki gibi yalnız sonradan gelen canlı fiyatla değişir.
+const SERDEN_TR = Object.freeze({
+  SON20: 'Son 20 işlem', SAGANAK: 'İşlem sağanağı', SELALE: '5 sn şelale', KARSI: 'Karşı taarruz', TUZAK: 'Alıcı/satıcı tuzağı', MIKRO: 'Defter ucu',
+  DERINLIK: 'Derinlik üstünlüğü', BALINA: 'Büyük işlemler', UCLU: '5-15-60 sn birliği', TASFIYE: 'Tasfiye dalgası', SIRADISI: 'Sıra dışı hamle', ISRAR: 'Israrlı defter baskısı'
+});
+const SERDEN = Object.freeze({ kanatAgirlik: 0.20, sayimOy: 3, sayimNet: 0.4 });
+function serdenOylari({ snap = null, frames = null } = {}) {
+  const oy = {}, bid = numOrNull(snap?.bid), ask = numOrNull(snap?.ask);
+  if (bid === null || ask === null || bid <= 0 || ask < bid) return { px: null, atrPct: null, oy };
+  const px = (bid + ask) / 2, c1 = normCandles(frames?.['1m']), atrPct = c1.length >= 20 ? c1.slice(-14).reduce((t, c) => t + (c.high - c.low), 0) / 14 / px : null;
+  const ver = (id, L, S) => { if (L !== S) oy[id] = L ? 'LONG' : 'SHORT'; };
+  const pen = (k, enAz) => { const w = snap?.orderFlow?.windows?.[k], b = numOrNull(w?.buyRatio); return b !== null && (numOrNull(w.trades) ?? 0) >= enAz ? { b, m: numOrNull(w.priceMoveBps) ?? 0, w } : null; };
+  const saat = snap?.orderFlow?.tradeClock, h = saat?.fast, hb = numOrNull(h?.buyRatio), hm = numOrNull(h?.priceMoveBps) ?? 0, tam = h?.complete === true && hb !== null;
+  if (tam) {
+    ver('SON20', hb >= 0.66, hb <= 0.34);
+    if ((numOrNull(saat.intensityRatio) ?? 0) >= 2) ver('SAGANAK', hb >= 0.6 && hm > 0, hb <= 0.4 && hm < 0);
+    const g = numOrNull(saat.noiseBps20); if (g !== null && g > 0) ver('SIRADISI', hm >= 2.5 * g && hb >= 0.55, hm <= -2.5 * g && hb <= 0.45);
+  }
+  const p5 = pen('5s', 5), p10 = pen('10s', 10), p15 = pen('15s', 8), p30 = pen('30s', 15), p60 = pen('60s', 20);
+  if (p5) ver('SELALE', p5.m >= 8 && p5.b >= 0.55, p5.m <= -8 && p5.b <= 0.45);
+  if (p5 && p60) ver('KARSI', p60.m <= -15 && p5.b >= 0.6 && p5.m > 0, p60.m >= 15 && p5.b <= 0.4 && p5.m < 0); // hamle tükendi, karşı taraf döndü
+  if (p10) ver('TUZAK', p10.b <= 0.35 && p10.m >= -1, p10.b >= 0.65 && p10.m <= 1); // bastıran taraf fiyatı götüremiyor
+  if (p5 && p15 && p60) ver('UCLU', Math.min(p5.b, p15.b, p60.b) >= 0.56, Math.max(p5.b, p15.b, p60.b) <= 0.44);
+  if (p30) { const l = numOrNull(p30.w.largeBuyCount) ?? 0, s = numOrNull(p30.w.largeSellCount) ?? 0; ver('BALINA', l >= 3 && l >= 3 * s, s >= 3 && s >= 3 * l); }
+  const ofi = k => { const w = snap?.level1Ofi?.windows?.[k]; return w?.available === true && (numOrNull(w.transitions) ?? 0) >= 2 ? numOrNull(w.normalizedOfi) : null; };
+  const o3 = ofi('3s'), o15 = ofi('15s'), mp = numOrNull(snap?.depthSoftContext?.micropriceBps), sp = (ask - bid) / px * 10000;
+  if (mp !== null && o3 !== null && sp > 0) ver('MIKRO', mp >= 0.25 * sp && o3 >= 0.2, mp <= -0.25 * sp && o3 <= -0.2);
+  if (o3 !== null && o15 !== null) ver('ISRAR', Math.min(o3, o15) >= 0.25, Math.max(o3, o15) <= -0.25);
+  const der = numOrNull(snap?.depth20Imbalance); if (der !== null) ver('DERINLIK', der >= 0.3, der <= -0.3);
+  const t60 = snap?.observedLiquidations?.velocity?.['60s']; if ((numOrNull(t60?.count) ?? 0) >= 2) { const l = numOrNull(t60.longQuote) ?? 0, s = numOrNull(t60.shortQuote) ?? 0; ver('TASFIYE', s > 0 && s >= 3 * l, l > 0 && l >= 3 * s); }
+  return { px, atrPct, oy };
+}
+// Kanat sayımı: en az 3 uyanık asker ve belirgin çoğunluk varsa +1 / karşıysa -1; kararsızsa 0.
+const serdenSayim = r => { const y = !r ? 0 : r.net >= SERDEN.sayimNet && r.nL >= SERDEN.sayimOy ? 1 : r.net <= -SERDEN.sayimNet && r.nS >= SERDEN.sayimOy ? -1 : 0; return { LONG: y, SHORT: -y || 0 }; };
+const TAKIM = Object.freeze({
+  AKINCI: { ad: AKINCI_TR, oylar: akinciOylari, dosya: 'hilal-akinci.json' }, SERDEN: { ad: SERDEN_TR, oylar: serdenOylari, dosya: 'hilal-serden.json' }
+});
+function createAkinciBirligi({ dataDir = null, clock = () => Date.now(), takim = 'AKINCI' } = {}) {
+  const T = TAKIM[takim], ADLAR = T.ad, dosya = dataDir ? path.join(dataDir, 'spartacus', T.dosya) : null;
+  const karne = Object.fromEntries(Object.keys(ADLAR).map(k => [k, { n: 0, dogru: 0, sonuc: [] }]));
   const bekleyen = [], sonOy = new Map(), durum = new Map(); let sonKayit = 0, kirli = false;
   if (dosya) try {
     const h = JSON.parse(fs.readFileSync(dosya, 'utf8'));
@@ -615,7 +655,7 @@ function createAkinciBirligi({ dataDir = null, clock = () => Date.now() } = {}) 
     }
   }
   function izle({ sym, snap, frames, kartalGoz = null } = {}) {
-    const now = clock(), o = akinciOylari({ snap, frames, kartalGoz }); if (!sym || o.px === null) return null;
+    const now = clock(), o = T.oylar({ snap, frames, kartalGoz }); if (!sym || o.px === null) return null;
     const yas = numOrNull(snap?.bookAgeMs) ?? numOrNull(snap?.ageMs); if (yas !== null && yas > 3000) return null;
     sonuclandir(sym, o.px, now);
     let L = 0, S = 0, nL = 0, nS = 0; const askerL = [], askerS = [];
@@ -631,7 +671,7 @@ function createAkinciBirligi({ dataDir = null, clock = () => Date.now() } = {}) 
     durum.set(sym, res); if (durum.size > 40) durum.delete(durum.keys().next().value); kaydet(); return res;
   }
   const oku = (sym, enCokMs = 6000) => { const d = durum.get(sym); return d && clock() - d.at >= 0 && clock() - d.at <= enCokMs ? d : null; };
-  const status = () => ({ surum: AKINCI.surum, bekleyen: bekleyen.length, askerler: Object.keys(AKINCI_TR).map(id => ({ id, ad: AKINCI_TR[id], n: karne[id].n, isabetPct: karne[id].sonuc.length ? Math.round(100 * karne[id].sonuc.reduce((a, b) => a + b, 0) / karne[id].sonuc.length) : null, soz: r2(agirlik(id)) })) });
+  const status = () => ({ surum: AKINCI.surum, bekleyen: bekleyen.length, askerler: Object.keys(ADLAR).map(id => ({ id, ad: ADLAR[id], n: karne[id].n, isabetPct: karne[id].sonuc.length ? Math.round(100 * karne[id].sonuc.reduce((a, b) => a + b, 0) / karne[id].sonuc.length) : null, soz: r2(agirlik(id)) })) });
   return { izle, oku, status, kaydet, agirlik, _bekleyen: bekleyen, _karne: karne };
 }
 // KOÇBAŞI: yakın karşı duvar vetosu yalnız akış duvarı gerçekten zorluyorsa kalkar (30 sn + 3 sn aynı yönde, yeterli işlem, en az 3 kanat).
@@ -745,6 +785,8 @@ function evaluateHilalEntry({
   ];
   // R2544.353: akıncılar 5. kanat; en az 2 asker konuşmuyorsa ağırlığı yoktur (öbür kanatları seyreltmez)
   if (akinci && (akinci.nL + akinci.nS) >= AKINCI.enAzOy) wings.push({ id: 'HILAL_AKINCI', weight: AKINCI.kanatAgirlik, res: akinci });
+  const serden = akinci?.serden || null, sSayim = serdenSayim(serden); // R2544.354 6. kanat: en taze an
+  if (serden && (serden.nL + serden.nS) >= AKINCI.enAzOy) wings.push({ id: 'HILAL_SERDEN', weight: SERDEN.kanatAgirlik, res: serden, sayim: sSayim });
   const f3 = extractFlow3s(snap, kartalGoz, takerFlow);
 
   const forecasts = { LONG: null, SHORT: null };
@@ -764,11 +806,12 @@ function evaluateHilalEntry({
       wingP1R[side][w.id] = r4(ps);
       pSum += ps * w.weight;
       wSum += w.weight;
-      if (ps >= 0.515) alignedWings++;
+      if (w.sayim) alignedWings += w.sayim[side]; else if (ps >= 0.515) alignedWings++;
       if (w.res.veto?.[side]) vetoes.push(w.res.veto[side]);
       sideWarriors += (side === 'LONG' ? w.res.longWarriors : w.res.shortWarriors) || 0;
       oppWarriors += (side === 'LONG' ? w.res.shortWarriors : w.res.longWarriors) || 0;
     }
+    alignedWings = Math.max(0, alignedWings);
     let kocbasi = false;
     if (vetoes.length && vetoes.every(v => v === 'HILAL_IMMEDIATE_OPPOSING_BARRIER') && kocbasiGecer({ side, f30, f3, kanat: alignedWings })) { kocbasi = true; vetoes.length = 0; }
     const p1R = r4(clamp(wSum > 0 ? pSum / wSum : 0.5, 0.15, 0.88));
@@ -858,6 +901,7 @@ function evaluateHilalEntry({
     reason: `HILAL_3556_${win.side}_ONAY(${win.alignedWings}/${wings.length}_KANAT,${win.sideWarriors}/${TOTAL_WARRIORS}_SAVASCI,${decisionMs}ms)`,
     hilalMeta: {
       sym, rank: uRow?.rank ?? null, side: win.side, alignedWings: win.alignedWings, wingCount: wings.length, kocbasi: win.kocbasi === true, duvarGolge: duvarCekildiGolge(win.side, win.side === 'LONG' ? longFlow : shortFlow, f3), akinci: akinci ? { nL: akinci.nL, nS: akinci.nS, net: akinci.net, asker: win.side === 'LONG' ? akinci.askerL : akinci.askerS } : null,
+      serden: serden ? { nL: serden.nL, nS: serden.nS, net: serden.net, sayim: sSayim[win.side], destek: win.side === 'LONG' ? serden.askerL : serden.askerS, itiraz: win.side === 'LONG' ? serden.askerS : serden.askerL } : null,
       warriorsFor: win.sideWarriors, warriorsAgainst: win.oppWarriors, totalWarriors: TOTAL_WARRIORS,
       warriorConsensus: win.warriorConsensus, p1R: win.p1R, evR: win.evR, confidence: win.confidence,
       decisionMs, entryStyle, dominantSignals: wMerkez.dominantSignals[win.side]
@@ -992,6 +1036,7 @@ function inspectTop3Coin({ uRow = null, snap = null, chartRec = null, deriv = nu
     { w: 0.32, r: wMerkez }, { w: 0.28, r: wMikro }, { w: 0.24, r: w7tf }, { w: 0.16, r: wAvci }
   ];
   if (akinci && (akinci.nL + akinci.nS) >= AKINCI.enAzOy) wingsArr.push({ w: AKINCI.kanatAgirlik, r: akinci }); // R2544.353
+  const serden = akinci?.serden || null; if (serden && (serden.nL + serden.nS) >= AKINCI.enAzOy) wingsArr.push({ w: SERDEN.kanatAgirlik, r: serden, sayim: serdenSayim(serden) }); // R2544.354
   const kanatSay = wingsArr.length, agTop = wingsArr.reduce((t, x) => t + x.w, 0);
   let longW = 0, shortW = 0, pL = 0, pS = 0, alL = 0, alS = 0;
   for (const x of wingsArr) {
@@ -999,9 +1044,11 @@ function inspectTop3Coin({ uRow = null, snap = null, chartRec = null, deriv = nu
     shortW += x.r.shortWarriors || 0;
     const pl = numOrNull(x.r.p1R?.LONG) ?? 0.5, ps = numOrNull(x.r.p1R?.SHORT) ?? 0.5;
     pL += pl * x.w; pS += ps * x.w;
+    if (x.sayim) { alL += x.sayim.LONG; alS += x.sayim.SHORT; continue; }
     if (pl >= 0.515) alL++;
     if (ps >= 0.515) alS++;
   }
+  alL = Math.max(0, alL); alS = Math.max(0, alS);
   pL = r4(clamp(pL / agTop, 0.18, 0.86));
   pS = r4(clamp(pS / agTop, 0.18, 0.86));
   const activeW = Math.min(TOTAL_WARRIORS, longW + shortW);
@@ -1071,7 +1118,9 @@ function createHilalStore({ dataDir = null, clock = () => Date.now() } = {}) {
   let liveTop3Battle = [];
   const combatFeed = [];
   const feedDedup = new Map();
-  const akinci = createAkinciBirligi({ dataDir, clock });
+  const akinci = createAkinciBirligi({ dataDir, clock }), serden = createAkinciBirligi({ dataDir, clock, takim: 'SERDEN' });
+  const birlestir = (a, s) => a ? { ...a, serden: s || null } : s ? { at: s.at, sym: s.sym, net: 0, nL: 0, nS: 0, askerL: [], askerS: [], longWarriors: 0, shortWarriors: 0, p1R: { LONG: 0.5, SHORT: 0.5 }, serden: s } : null;
+  const birlikIzle = o => birlestir(akinci.izle(o), serden.izle(o)), birlikOku = sym => birlestir(akinci.oku(sym), serden.oku(sym));
   const acilmayan = []; // R2544.353: açılmayan her onayın nedeni
   let state = {
     version: HILAL_VERSION,
@@ -1140,7 +1189,7 @@ function createHilalStore({ dataDir = null, clock = () => Date.now() } = {}) {
       const deriv = typeof derivOf === 'function' ? derivOf(sym) : null;
       const kg = typeof kartalOf === 'function' ? kartalOf(sym, snap, chartRec?.frames || null, deriv) : null;
       const openLot = (Array.isArray(openLots) ? openLots : []).find(l => l && l.status === 'OPEN' && l.sym === sym) || null;
-      const item = inspectTop3Coin({ uRow, snap, chartRec, deriv, kartalGoz: kg, openLot, cfg, akinci: akinci.oku(sym), now });
+      const item = inspectTop3Coin({ uRow, snap, chartRec, deriv, kartalGoz: kg, openLot, cfg, akinci: birlikOku(sym), now });
       out.push(item);
       if (item.phase === 'SALDIRI_ONAY' || item.phase === 'KALKAN_VETO') {
         pushFeed(item.sym, item.rank, item.phase, item.leanSide, item.actionTr);
@@ -1252,6 +1301,7 @@ function createHilalStore({ dataDir = null, clock = () => Date.now() } = {}) {
       sonuc: { ...state.sonuc, neden: { ...state.sonuc.neden }, son: acilmayan.slice(0, 5) },
       kocbasi: state.kocbasi || 0,
       akinci: akinci.status(),
+      serden: serden.status(),
       manage: { ...state.manage },
       openHilalLots: openLots.filter(l => l.hilalSaldiri).length,
       encircledTop3: (Array.isArray(activeTop3) ? activeTop3 : []).slice(0, 3).map(x => ({
@@ -1263,7 +1313,7 @@ function createHilalStore({ dataDir = null, clock = () => Date.now() } = {}) {
     };
   }
 
-  return { updateTop3Battle, recordDecision, recordSonuc, recordManage, recordClose, status, akinciIzle: akinci.izle, akinciOku: akinci.oku };
+  return { updateTop3Battle, recordDecision, recordSonuc, recordManage, recordClose, status, akinciIzle: birlikIzle, akinciOku: birlikOku };
 }
 
 module.exports = {
@@ -1285,6 +1335,10 @@ module.exports = {
   AKINCI,
   AKINCI_TR,
   akinciOylari,
+  SERDEN,
+  SERDEN_TR,
+  serdenOylari,
+  serdenSayim,
   createAkinciBirligi,
   kocbasiGecer,
   evaluateHilalEntry,

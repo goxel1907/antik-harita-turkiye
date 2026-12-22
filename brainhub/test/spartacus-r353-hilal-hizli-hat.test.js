@@ -1,5 +1,5 @@
 'use strict';
-// R2544.353 HİLAL HIZLI HAT + AKINCI BİRLİĞİ doğrulama testleri
+// R2544.354 HİLAL HIZLI HAT + AKINCI BİRLİĞİ doğrulama testleri
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const H=require('../hilal-saldiri'),sp=require('../spartacus');
 const T0=Date.parse('2026-12-22T01:00:10Z');
