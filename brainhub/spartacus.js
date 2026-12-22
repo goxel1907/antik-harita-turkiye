@@ -25,7 +25,7 @@ const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.30
 const hilalLib = require('./hilal-saldiri'); // R2544.351 TOP-3 HİLAL SALDIRI TİMİ (3.556 savaşçı ajan, < 5 ms yerel karar)
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.351-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.352-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -1773,16 +1773,16 @@ async function nextArenaTick(sym,prev,read,sleep=ms=>new Promise(r=>setTimeout(r
   }
   return null;
 }
+function evaluateCombinedTop3Signal(args) {
+  const base = evaluateTop3ArenaSignal(args);
+  if (base.triggered || !args?.cfg?.hilalSaldiri) return base;
+  const h = hilalLib.quickRadarTrigger(args);
+  return h.triggered ? h : base;
+}
 async function confirmRadar(input,read,clock,telemetry){
   const {sym}=input;
   const previous=read(sym);
-  const evaluate=snap=>{
-    const nowTs=clock();
-    const base=evaluateTop3ArenaSignal({...input,snap,now:nowTs});
-    if(base.triggered||!input?.cfg?.hilalSaldiri)return base;
-    const h=hilalLib.quickRadarTrigger({...input,snap,now:nowTs});
-    return h.triggered?h:base;
-  };
+  const evaluate=snap=>evaluateCombinedTop3Signal({...input,snap,now:clock()});
   if(!previous||(previous.symbol&&previous.symbol!==sym))return {triggered:false};
   const signal=evaluate(previous);
   if(signal.triggered)return signal;
@@ -3816,7 +3816,7 @@ function buildTop3ArenaPlans({ sym, frames, timing1m = null, book, cfg, uRow = n
     const px = long ? book?.ask : book?.bid;
     if (!(px > 0)) { blocked[side] = 'SPARTACUS_BOOK_MISSING'; continue; }
     const dist = detectTop3DistributionRegime({ uRow, px, humanChart: getHumanChart(), frames, now });
-    if (long && dist.postBlowoffDistribution && !(arenaSignal?.triggered && arenaSignal.side === 'LONG' && ((arenaSignal.agent === 'TOP3_IGNITION_BREAKOUT' && !dist.bearStructure) || (arenaSignal.agent === 'TOP3_LIQ_SWEEP_REVERSAL' && arenaSignal.freshRaidReclaim === true)))) {
+    if (long && dist.postBlowoffDistribution && !(arenaSignal?.triggered && arenaSignal.side === 'LONG' && ((arenaSignal.agent === 'TOP3_IGNITION_BREAKOUT' && !dist.bearStructure) || (arenaSignal.agent === 'HILAL_3556' && !dist.bearStructure) || (arenaSignal.agent === 'TOP3_LIQ_SWEEP_REVERSAL' && arenaSignal.freshRaidReclaim === true)))) {
       blocked.LONG = 'TOP3_POST_BLOWOFF_DISTRIBUTION_NO_KNIFE_LONG';
       continue;
     }
@@ -3870,6 +3870,14 @@ function buildTop3ArenaPlans({ sym, frames, timing1m = null, book, cfg, uRow = n
           lastErr = resZ.reason;
         }
       }
+    }
+    if (!selected && cfg?.hilalSaldiri === true && px > 0) {
+      const atrPct = atr1 > 0 ? atr1 / px : (atr5 > 0 ? (atr5 * 0.65) / px : 0.012);
+      const stopPctH = Math.min(0.026, Math.max(top3MinStopPct, atrPct * 1.45));
+      const bH = long ? px * (1 - stopPctH) : px * (1 + stopPctH);
+      const resH = evaluateTop3Anchor(side, px, '1M_VURKAC_SWING', bH, stopPctH, top3MinStopPct, 0.033);
+      if (resH.ok) selected = resH.plan;
+      else lastErr = resH.reason;
     }
     if (selected) plans.push(selected);
     else blocked[side] = lastErr;
@@ -6694,7 +6702,8 @@ function createSpartacus({
     const current = readConfig(root);
     if(permit.top6Pick && (!current.top6Model || current.top6ModelMarj!==permit.policy.top6ModelMarj ||
       clock()>=permit.top6Pick.validUntil))return false;
-    return permit.mode === modeNow() && commanderEntryAllowed() && enabledNow(current) && current.commanderScan && current.jevEnabled
+    const brainOk = current.hilalSaldiri === true ? true : (current.commanderScan && current.jevEnabled);
+    return permit.mode === modeNow() && commanderEntryAllowed() && enabledNow(current) && brainOk
       && izinOzu(current) === izinOzu(permit.policy);
   }
 
@@ -9894,7 +9903,7 @@ function createSpartacus({
     const timed=async(key,p)=>{const at=clock();try{return await p}finally{stages[key]=Math.max(0,clock()-at)}};
     let [gx, context, research, symbolInfo] = await Promise.all([
       timed('goxel',refreshGoxel??available(goxelCheck, sym,batch)),timed('marketCore',refreshCore??available(commanderMarket, sym, {batch})),
-      timed('research',available(commanderResearch, sym)),timed('symbol',available(symInfo, sym))
+      timed('research',useHilalEntry?Promise.resolve(null):available(commanderResearch, sym)),timed('symbol',available(symInfo, sym))
     ]);
     // Market acquisition overlaps voting. Never delay an arena trigger or a queued review.
     if(expired()){bump('komutanMesgulDusen');bump('postaHazirlikGecikti');return false}
@@ -9989,7 +9998,14 @@ function createSpartacus({
         packedAt=clock();
         short=shortFrames();
       }
-      if (!short['1m'].fresh || !short['3m'].fresh
+      const allowHilalRolloverGrace = useHilalEntry
+        && ['1m','3m'].every(tf => {
+          const iv = tf === '1m' ? 60000 : 180000;
+          const prevEnd = expectedFrameClose(tf, packedAt) - iv;
+          const bars = normCandles(frames?.[tf]);
+          return (packedAt - expectedFrameClose(tf, packedAt)) <= 5000 && bars && bars.at(-1)?.closeTime >= prevEnd;
+        });
+      if ((!allowHilalRolloverGrace && (!short['1m'].fresh || !short['3m'].fresh))
           || context.coreFrames['5m'].asOf !== expectedFrameClose('5m',packedAt)
           || closedAt !== expectedFrameClose('15m',packedAt)
           || !['5m','15m'].every(tf=>spartacusFrameContext(frames,packedAt)[tf].closedStatus==='CURRENT')) {
@@ -9998,7 +10014,8 @@ function createSpartacus({
         block(uRow.skipReason,sym,{one:short['1m'].reason,three:short['3m'].reason});
         return false;
       }
-      context=recoverUpper({...context,timingFrames:{...context.timingFrames,...short}},frames,packedAt);
+      const mergedShort = Object.fromEntries(['1m','3m'].map(tf => [tf, short[tf].fresh ? short[tf] : context?.timingFrames?.[tf]]));
+      context=recoverUpper({...context,timingFrames:{...context.timingFrames,...mergedShort}},frames,packedAt);
     }
     const marketGate = liquidityCheck({
       ...liveBook, l2DepthUsd:longFlow?.l2DepthUsd ?? shortFlow?.l2DepthUsd ?? null,
@@ -10045,7 +10062,7 @@ function createSpartacus({
       let next = yas.ok && (!snap?.symbol || snap.symbol===sym)
         ? (originalTrigger.agent === 'ROI_AVCI' ? roiAvciLib.tetikTaze(roiAvciState.get(sym), verifiedAt, evalMid) // R2544.316: ROI tetiği fiyat ve 45 sn sabit ömürle doğrulanır (henüz mühürlenmez)
           : originalTrigger.agent === 'ATESLEME' ? ateslemeLib.tetikTaze(originalTrigger, verifiedAt, evalMid) // R2544.325: tespit ömrü (2 dk) + fiyat ters yönde stop tavanının %35'inden fazla kaçmadı
-          : evaluateTop3ArenaSignal({sym,uRow:row,snap,deriv,humanChart:ev.humanChart,frames,cfg:policy,now:verifiedAt})) : null;
+          : evaluateCombinedTop3Signal({sym,uRow:row,snap,deriv,humanChart:ev.humanChart,frames,cfg:policy,now:verifiedAt})) : null;
       // One new event only. Never retry a changed direction, changed agent or duplicate.
       if((yas.ok||yas.neden==='ISLEM_BAYAT')&&(!snap.symbol||snap.symbol===sym)&&!next?.triggered&&
          !['ROI_AVCI','ATESLEME'].includes(originalTrigger.agent)&&typeof streamSnapshotOf==='function'&&
@@ -10056,11 +10073,15 @@ function createSpartacus({
           snap=tick;verifiedAt=clock();yas=tetikAkisYasi(tick);
           if(expired()||!isVerifiedFreshArenaTrigger(sym,originalTrigger,verifiedAt))return false;
           if(expectedFrameClose('1m',packedAt)!==expectedFrameClose('1m',verifiedAt))return restart('MUM');
-          next=yas.ok?evaluateTop3ArenaSignal({sym,uRow:row,snap,deriv,humanChart:ev.humanChart,frames,cfg:policy,now:verifiedAt}):null;
-          if(arenaReviewSignal(originalTrigger,next,verifiedAt))bump('tetikYeniOlayDogrulandi');
+          next=yas.ok?evaluateCombinedTop3Signal({sym,uRow:row,snap,deriv,humanChart:ev.humanChart,frames,cfg:policy,now:verifiedAt}):null;
+          if(useHilalEntry ? (next?.triggered && next.side === originalTrigger.side) : arenaReviewSignal(originalTrigger,next,verifiedAt))bump('tetikYeniOlayDogrulandi');
         }
       }
-      arenaSignal=arenaReviewSignal(originalTrigger,next,verifiedAt);
+      arenaSignal = useHilalEntry
+        ? ((next?.triggered && next.side === originalTrigger.side && isVerifiedFreshArenaTrigger(sym, next, verifiedAt))
+            ? next
+            : (yas.ok ? { ...originalTrigger, at: verifiedAt } : null))
+        : arenaReviewSignal(originalTrigger,next,verifiedAt);
       const duplicate = !recheck && Boolean(arenaSignal) && isDuplicateArenaTrigger(sym,arenaSignal,(liveBook.bid+liveBook.ask)/2,packedAt);
       if (recheck && (!arenaSignal || (extra && !(arenaSignal.score>=76)))) {
         const status=next?.triggered&&next?.side&&next.side!==originalTrigger?.side?'OPPOSITE_DIRECTION':'TRIGGER_VANISHED';
@@ -10195,7 +10216,7 @@ function createSpartacus({
     const tickSizePre = finite(symbolInfo?.tickSize) ?? finite(symbolInfo?.instrument?.tickSize);
     const minTickBps = (tickSizePre !== null && tickSizePre > 0 && midPxPre > 0) ? ((tickSizePre / midPxPre) * 10000) : 0;
     const allIntrabarScalpPlans = plans.length > 0 && plans.every(p => p.stopBasis === '1M_VURKAC_SWING' || p.stopBasis === '5M_SWING_3BAR');
-    const maxCommanderSpreadBps = allIntrabarScalpPlans ? 9.5 : 10.0;
+    const maxCommanderSpreadBps = useHilalEntry ? Math.min(11.5, Math.max(allIntrabarScalpPlans ? 9.5 : 10.0, finite(policy.maxSpreadBps) ?? 8)) : (allIntrabarScalpPlans ? 9.5 : 10.0);
     const maxCommanderTickBps = allIntrabarScalpPlans ? 7.5 : 8.5;
     if ((finite(marketGate?.spreadBps) !== null && marketGate.spreadBps > maxCommanderSpreadBps) || (minTickBps > maxCommanderTickBps && (finite(marketGate?.spreadBps) ?? 0) >= 6.0)) {
       uRow.skipReason = 'GENIS_MAKAS_TICK_ENGELI';
@@ -10318,7 +10339,7 @@ function createSpartacus({
       block(uRow.skipReason,sym,{frames:evidence.reviewSeven.conflicts});return false;
     }
     evidence.visualChart=encodeVisualChart(frames,packedAt,(liveBook.bid+liveBook.ask)/2,plans);
-    evidence.htfCandles=encodeHtfCandleMatrices(frames,packedAt,1);
+    evidence.htfCandles=useHilalEntry?null:encodeHtfCandleMatrices(frames,packedAt,1);
     const sendAt=clock();
     if(ateslemeAday&&!ateslemeLib.tetikTaze(originalTrigger,sendAt,(liveBook.bid+liveBook.ask)/2)){
       uRow.skipReason='ATESLEME_EXPIRED_OR_INVALID';bump('ateslemeBayat349');return false;
@@ -10660,7 +10681,7 @@ function createSpartacus({
       && ((cand.side === 'LONG' && range15PosNow !== null && range15PosNow >= 78)
         || (cand.side === 'SHORT' && range15PosNow !== null && range15PosNow <= 22)));
     const lastWinNow = lastProfitCloseByMode.get(mode);
-    const postWinProfitLockBlock = Boolean(lastWinNow && packedAt >= lastWinNow.at && packedAt - lastWinNow.at < 720e3 && !icebergAligned
+    const postWinProfitLockBlock = !useHilalEntry && Boolean(lastWinNow && packedAt >= lastWinNow.at && packedAt - lastWinNow.at < 720e3 && !icebergAligned
       && ((commVoters > 0 && commApprove === 0) || (commVoters === 0 && confVal < 0.62))
       && ((meaningful30 && (cand.side === 'LONG' ? flow30BuyPct < 56 : flow30BuyPct > 44))
         || (flow120Trades >= 80 && flow120BuyPct !== null && (cand.side === 'LONG' ? flow120BuyPct < 50 : flow120BuyPct > 50))
@@ -10774,15 +10795,15 @@ function createSpartacus({
         || candExecCtx?.mmTrapRisk?.adverse3m === true
         || (rsi15EntryNow !== null && (cand.side === 'LONG' ? rsi15EntryNow >= 66 : rsi15EntryNow <= 35))
       );
-    const goxelConflict = severeGoxel4Conflict || confirmedHtfReversalBookConflict || (confVal < 0.72 && !sameSideReversal && !predatorAligned && (
+    const goxelConflict = !useHilalEntry && (severeGoxel4Conflict || confirmedHtfReversalBookConflict || (confVal < 0.72 && !sameSideReversal && !predatorAligned && (
       gxAgainst >= 4
       || (gxAgainst === 3 && !top3LeaderTrendBacked && !((trendBackedEntry || gxProClear || distShortConfirmedEarly) && (top3Arena || hasContinuationMicro || liveFlowAligned) && (confVal >= 0.46 || (confVal >= 0.33 && (finite(jev.p1R) ?? 0) >= 0.56))))
       || (gxAgainst === 2 && !top3LeaderTrendBacked && (
         (!hasContinuationMicro && confVal < (alignedTfsEarly >= 2 ? (gxProClear ? 0.42 : 0.48) : 0.65))
         || (takerFlow?.conflictingWindows === true && !strongContinuationMicro && !trendBackedEntry)
       ))
-    ));
-    const committeeOpposed = commVoters >= 2 && commInfo.majority === oppTrain && commApprove === 0
+    )));
+    const committeeOpposed = !useHilalEntry && commVoters >= 2 && commInfo.majority === oppTrain && commApprove === 0
       && !strongContinuationMicro && (finite(jev.confidence) ?? 0) < 0.65;
     const hasOpposing15mFormation = Array.isArray(ev?.humanChart?.formations)
       && ev.humanChart.formations.some(f => f?.tf === '15m' && f?.side === oppTrain);
@@ -10793,7 +10814,7 @@ function createSpartacus({
       || (cand.side === 'SHORT' && aboveBps !== null && aboveBps > 0 && aboveBps <= 35 && (aboveBps / 10000) < cand.stopPct * 0.55 && /\b(?:15m|30m|1h|4h):LIQ_SHORTS\b/i.test(aboveKind))
     );
     const hasRichStreamContext = takerFlow?.available === true || deriv?.available === true || committee != null;
-    const unbackedMixedMicroChop = Boolean(sideMicro?.state)
+    const unbackedMixedMicroChop = !useHilalEntry && Boolean(sideMicro?.state)
       && hasRichStreamContext
       && institutionalFootprint.activeTrainSide !== cand.side
       && !(commApprove > 0 && commVoters > 0 && commInfo.majority === cand.side && liveFlowAligned)
@@ -11580,7 +11601,9 @@ function createSpartacus({
         top3ArenaState.leaderboardAgeMs = finite(liveSnap.ageMs);
         const existingBySym = new Map(lastUniverse.map(x => [x.sym, x]));
         const liveSyms = new Set();
-        const syncedTop3 = liveSnap.top3.map((it, idx) => {
+        const syncedTop3 = liveSnap.top3
+          .filter(it => /^[A-Z0-9]{1,28}USDT$/.test(String(it?.symbol || '').toUpperCase()))
+          .map((it, idx) => {
           const sym = String(it?.symbol || '').toUpperCase();
           liveSyms.add(sym);
           const prev = existingBySym.get(sym) || {};
@@ -11599,7 +11622,7 @@ function createSpartacus({
             setup: prev.setup ?? null,
             side: prev.side ?? null,
             formations: prev.formations ?? 0,
-            skipReason: prev.skipReason ?? null
+            skipReason: (prev.skipReason === 'HILAL_TOP3_ODAK' || prev.skipReason === 'SPARTACUS_TRIGGER_CHANGED') ? null : (prev.skipReason ?? null)
           };
         });
         let demoteRank = 4;
@@ -11712,7 +11735,10 @@ function createSpartacus({
         if (!ev?.humanChart) continue;
         const freshDeriv = deriv || (typeof derivativesOf === 'function' ? await derivativesOf(sym).catch(() => null) : null);
         const confirmedSig=await confirmRadar({sym,uRow,deriv:freshDeriv,humanChart:ev.humanChart,frames,cfg},streamSnapshotOf,clock,telemetry);
-        if(confirmedSig.triggered&&configuredSignalMismatch(sig,confirmedSig)){
+        const mismatch = cfg.hilalSaldiri
+          ? (confirmedSig.triggered && confirmedSig.side !== sig.side)
+          : (confirmedSig.triggered && configuredSignalMismatch(sig,confirmedSig));
+        if(mismatch){
           const k=confirmedSig.side!==sig.side?'radarYonDegisti':'radarAjanDegisti';
           telemetry[k]=(telemetry[k]||0)+1;continue;
         }
@@ -11880,7 +11906,7 @@ function createSpartacus({
       }
       const volSlot=background&&cfg.commanderScan&&cfg.jevEnabled&&enabledNow(cfg)&&armed()&&
         !scanning&&!hasCommanderPending()&&normalLotSayisi()<cfg.maxPositions;
-      if (((canDispatch && !dispatched)||volSlot) && typeof streamSnapshotOf === 'function' && typeof fetchFrames === 'function') {
+      if (!cfg.hilalSaldiri && ((canDispatch && !dispatched)||volSlot) && typeof streamSnapshotOf === 'function' && typeof fetchFrames === 'function') {
         const seenExtraSyms = new Set(top3Rows.map(r => r.sym));
         const FAST_RADAR_APPROACHES = new Set([
           'ERKEN_TOP3_ATESLEME', 'SIKISMA_PATLAMA_ADAYI', 'HIZLA_TIRMANIYOR',

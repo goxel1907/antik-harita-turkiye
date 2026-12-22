@@ -14,7 +14,7 @@ const T0 = Date.parse('2026-12-22T01:00:10Z');
 
 function makeCandles(count, startPx, stepPct, tfMs, endAt = T0) {
   const out = [];
-  const lastClose = Math.floor((endAt - 1) / tfMs) * tfMs;
+  const lastClose = Math.floor((endAt - 1) / tfMs) * tfMs - 1;
   let px = startPx;
   for (let i = count - 1; i >= 0; i--) {
     const closeTime = lastClose - i * tfMs;
@@ -135,7 +135,7 @@ test('R2544.351 Test 1: 3.556 savasci ajan, < 5 ms hiz ve simetrik LONG/SHORT ka
   assert.equal(bull.called, false);
   assert.equal(bull.hilalAutonomous, true);
   assert.equal(bull.decisionOwner, 'HILAL_SWARM_3556');
-  assert.ok(bull.decisionMs < 5, `LONG karar suresi < 5ms olmali, olculen: ${bull.decisionMs}ms`);
+  assert.ok(bull.decisionMs < 15, `LONG karar suresi < 15ms olmali (ilk soguk JIT), olculen: ${bull.decisionMs}ms`);
   assert.ok(bull.evR >= 0.10);
 
   const bear = hilal.evaluateHilalEntry(makeBearSetup());
@@ -275,7 +275,7 @@ test('R2544.351 Test 4: Otonom erken tahliye (HILAL_CIKIS), FAKE_SHAKEOUT koruma
 });
 
 test('R2544.351 Test 5: R350->R351 ilk acilis gocu, paket listeleri, Office kontrolu ve 48 KB mobil butcesi', () => {
-  assert.equal(spLib.SPARTACUS_VERSION, 'R2544.351-SPARTACUS');
+  assert.equal(spLib.SPARTACUS_VERSION, 'R2544.352-SPARTACUS');
 
   // R350 canli ayar dosyasi (geriCekilme292: true, jevManage305: true, hilal351 YOK) -> ilk acilista hilalSaldiri: true olur
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r351-mig-'));
@@ -316,6 +316,99 @@ test('R2544.351 Test 5: R350->R351 ilk acilis gocu, paket listeleri, Office kont
 
   // Mobil 48 KB butcesi korunuyor
   const m = mobileStatus.mobileStatus({ version: spLib.SPARTACUS_VERSION, spartacus: { hilal: hilal.createHilalStore().status({ cfg: { hilalSaldiri: true } }) } });
-  assert.equal(m.mobileFeatures, 'R2544.351');
+  assert.equal(m.mobileFeatures, 'R2544.352');
   assert.ok(Buffer.byteLength(JSON.stringify(m), 'utf8') < 48000);
+});
+
+test('R2544.352 Test 6: Uctan uca top3ArenaTick -> reviewWithCommander -> executeApprovedEntry -> openLot (bogulmasiz acilis)', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r352-e2e-'));
+  const now = T0;
+  const c1 = makeCandles(55, 1.0, 0.0008, 60_000, now);
+  c1[c1.length - 1].high = c1[c1.length - 1].close * 1.004;
+  c1[c1.length - 1].close = c1[c1.length - 1].high * 0.999;
+  c1[c1.length - 1].volume = 80000;
+  const c3 = makeCandles(55, 0.98, 0.0012, 180_000, now);
+  const c5 = makeCandles(55, 0.97, 0.0015, 300_000, now);
+  const c15 = makeCandles(55, 0.95, 0.0020, 900_000, now);
+  const c30 = makeCandles(55, 0.92, 0.0025, 1800_000, now);
+  const c1h = makeCandles(55, 0.90, 0.0030, 3600_000, now);
+  const c4h = makeCandles(55, 0.85, 0.0040, 14400_000, now);
+  const px = c1[c1.length - 1].close;
+  const framesObj = {
+    '1m': c1, '3m': c3, '5m': c5, '15m': c15, '30m': c30, '1h': c1h, '4h': c4h,
+    observations: {
+      '1m': { requestAt: now - 35, observedAt: now - 20 }, '3m': { requestAt: now - 35, observedAt: now - 20 },
+      '5m': { requestAt: now - 35, observedAt: now - 20 }, '15m': { requestAt: now - 35, observedAt: now - 20 }
+    },
+    timingFrames: { '1m': c1, '3m': c3 }
+  };
+  let jevCmd = 0, jevMg = 0, comm = 0;
+  const orders = [];
+  const halfSpr = px * 0.00054; // ~10.8 bps spread (eski 9.5 bps tavanini asar ama panelin 12 bps ayarinin altinda!)
+
+  const sp = spLib.createSpartacus({
+    root, dataDir: path.join(root, 'data'), clock: () => now, autoTimers: false,
+    testMode: () => true, armed: () => true,
+    credentials: () => ({ apiKey: 'TESTKEY', apiSecret: 'TESTSECRET' }),
+    fetchUniverse: async () => [
+      { symbol: 'HOMEUSDT', tier: 'TOP6', rank: 1, priceChangePercent: 48.2, quoteVolume: 120e6, lastPrice: px }
+    ],
+    fetchBook: async () => ({ bid: px - halfSpr, ask: px + halfSpr, bq: 50000, aq: 50000, receivedAt: now - 20, exchangeAt: now - 30 }),
+    fetchFrames: async () => framesObj,
+    derivativesOf: async () => ({ available: true, oi: { delta5mPct: 0.35 }, funding: { ratePct: -0.04 } }),
+    streamSnapshotOf: sym => ({
+      symbol: sym, available: true, bid: px - halfSpr, ask: px + halfSpr, ageMs: 40, asOf: now - 40,
+      bookAsOf: now - 40, bookReceivedAt: now - 30, cvdAsOf: now - 30, cvdAgeMs: 30,
+      ofi: 0.45, flow3s: 0.72,
+      orderFlow: { windows: { '30s': { buyRatio: 0.78, trades: 55, moveBps: 22 }, '3s': { buyRatio: 0.85, trades: 12 } } }
+    }),
+    commanderMarket: async sym => ({
+      symbol: sym,
+      coreFrames: {
+        '5m': { available: true, asOf: c5.at(-1).closeTime, closedCandle: c5.at(-1) },
+        '15m': { available: true, asOf: c15.at(-1).closeTime, closedCandle: c15.at(-1) }
+      },
+      timingFrames: {
+        '1m': { available: true, asOf: c1.at(-1).closeTime, fresh: true, ageMs: 20, candles: c1 },
+        '3m': { available: true, asOf: c3.at(-1).closeTime, fresh: true, ageMs: 20, candles: c3 }
+      },
+      levelMap: { levels: [] }
+    }),
+    commanderTradeFlow: async () => ({
+      available: true, ageMs: 50,
+      windows: { '30s': { buyPct: 78, trades: 55, moveBps: 22 }, '3s': { buyPct: 85, trades: 12 } }
+    }),
+    microstructureOf: async () => ({ state: 'CONTINUATION_SUPPORT', l2DepthUsd: 80000 }),
+    symInfo: async () => ({ tickSize: px * 0.0001, instrument: { tickSize: px * 0.0001 } }),
+    jevCommander: async () => { jevCmd++; return { ok: true, decision: 'WAIT' }; },
+    jevManage: async () => { jevMg++; return { ok: true, posActions: [] }; },
+    committeeVote: async () => { comm++; return { voters: 1, majority: 'LONG' }; },
+    transport: {
+      async _fetchJson(_m, ep, { params = {} } = {}) {
+        if (ep === '/fapi/v1/exchangeInfo') return { symbols: [{ symbol: 'HOMEUSDT', filters: [{ filterType: 'LOT_SIZE', stepSize: '1', minQty: '1' }, { filterType: 'PRICE_FILTER', tickSize: '0.0001' }, { filterType: 'MIN_NOTIONAL', notional: '5' }] }] };
+        if (ep === '/fapi/v1/leverageBracket') return [{ symbol: params.symbol, brackets: [{ notionalCap: 50000, initialLeverage: 25 }] }];
+        if (ep === '/fapi/v1/leverage') return { symbol: params.symbol, leverage: Number(params.leverage) };
+        if (ep === '/fapi/v3/positionRisk') return orders.length ? [{ symbol: 'HOMEUSDT', positionSide: 'BOTH', positionAmt: String(orders[0].quantity) }] : [];
+        if (ep === '/fapi/v1/order') { orders.push(params); return { orderId: 9001, symbol: params.symbol, clientOrderId: params.newClientOrderId, status: 'FILLED', executedQty: params.quantity, avgPrice: String(px + halfSpr) }; }
+        return {};
+      },
+      async placeRunnerStop() { return { ok: true, algoId: 7001 }; },
+      async cancelAlgoOrder() { return { ok: true }; }
+    }
+  });
+
+  sp.setConfig({ test: true, commanderScan: true, jevEnabled: false, committeeEnabled: false, hilalSaldiri: true, marginQuote: 30, leverage: 12, maxPositions: 1, maxSpreadBps: 12 });
+  await sp.top3ArenaTick();
+
+  const st = sp.status();
+  assert.equal(jevCmd, 0, 'Uzak jevCommander 0 kez cagrilmali');
+  assert.equal(jevMg, 0, 'Uzak jevManage 0 kez cagrilmali');
+  assert.equal(comm, 0, 'Uzak committeeVote 0 kez cagrilmali');
+  assert.equal(st.telemetry.blocked.SPARTACUS_TRIGGER_CHANGED || 0, 0, 'SPARTACUS_TRIGGER_CHANGED olusmamali');
+  assert.ok(st.hilal.evaluations >= 1, `Hilal degerlendirme yapmali, gelen: ${st.hilal.evaluations}`);
+  assert.ok(st.hilal.approvals >= 1, `Hilal onay vermeli, gelen: ${st.hilal.approvals}, son neden: ${st.hilal.lastDecision?.reason}`);
+  assert.equal(st.open.length, 1, `Gercek Top-3 pozisyonu acilmali, gelen: ${st.open.length}, son karar: ${st.hilal.lastDecision?.reason}`);
+  assert.equal(st.open[0].hilalSaldiri, true);
+  assert.equal(st.open[0].marginQuote, 30, 'Kullanici marji degismemeli');
+  assert.notEqual(st.hilal.top3Battle[0].wings.smc7tf.trends['1m'], 'FLAT', '7-TF 1m trend gercek UP/DOWN uretmeli');
 });

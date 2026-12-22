@@ -322,9 +322,46 @@ function evalSagKanatMikroL2({ snap, book, takerFlow, longFlow, shortFlow, karta
   };
 }
 
+// 7 Zaman Dilimi Gerçek Trend Hesaplayıcı (EMA9/EMA21 + son eğim, saf CPU < 0.2ms)
+function compute7TfTrends(frames, chartNow = null, humanChart = null) {
+  const tfs = ['1m', '3m', '5m', '15m', '30m', '1h', '4h'];
+  const out = {};
+  const src = chartNow?.trends || humanChart?.trends || {};
+  const ema = (vals, span) => {
+    if (!vals.length) return null;
+    const k = 2 / (span + 1);
+    let e = vals[0];
+    for (let i = 1; i < vals.length; i++) e = vals[i] * k + e * (1 - k);
+    return e;
+  };
+  for (const tf of tfs) {
+    const raw = String(src[tf] || '').toUpperCase();
+    if (raw === 'UP' || raw === 'BULL' || raw === 'BULLISH') { out[tf] = 'UP'; continue; }
+    if (raw === 'DOWN' || raw === 'BEAR' || raw === 'BEARISH') { out[tf] = 'DOWN'; continue; }
+    const bars = normCandles(frames?.[tf]);
+    if (bars.length >= 6) {
+      const closes = bars.slice(-26).map(b => b.close);
+      const fast = ema(closes, Math.min(9, Math.max(3, Math.floor(closes.length / 2))));
+      const slow = ema(closes, Math.min(21, closes.length));
+      const last = closes[closes.length - 1];
+      const base = closes[Math.max(0, closes.length - 4)];
+      const slope = base > 0 ? (last - base) / base : 0;
+      const spread = slow > 0 ? (fast - slow) / slow : 0;
+      if (spread > 0.0005 && (last >= fast * 0.998 || slope > 0.0008)) out[tf] = 'UP';
+      else if (spread < -0.0005 && (last <= fast * 1.002 || slope < -0.0008)) out[tf] = 'DOWN';
+      else if (slope > 0.0022) out[tf] = 'UP';
+      else if (slope < -0.0022) out[tf] = 'DOWN';
+      else out[tf] = 'FLAT';
+    } else {
+      out[tf] = 'FLAT';
+    }
+  }
+  return out;
+}
+
 // KANAT 3: SOL_KANAT_7TF_SMC (168 7-Zaman-Dilimli Yapı, SMC, Fibo & Karşı Duvar Savaşçısı)
-function evalSolKanat7TfSmc({ plans, humanChart, chartNow, visualChart, reviewSeven, executionContexts }) {
-  const trends = chartNow?.trends || humanChart?.trends || {};
+function evalSolKanat7TfSmc({ plans, frames = null, humanChart, chartNow, visualChart, reviewSeven, executionContexts }) {
+  const trends = compute7TfTrends(frames, chartNow, humanChart);
   const tfs = ['1m', '3m', '5m', '15m', '30m', '1h', '4h'];
   const tfWeights = { '1m': 0.10, '3m': 0.14, '5m': 0.18, '15m': 0.20, '30m': 0.14, '1h': 0.13, '4h': 0.11 };
 
@@ -348,7 +385,7 @@ function evalSolKanat7TfSmc({ plans, humanChart, chartNow, visualChart, reviewSe
     const cleared = ib?.cleared === true || ib?.closedTest === 'CLOSED_BEYOND';
     const netRoom = numOrNull(ib?.netAfterFeeR);
     const oppWallR = numOrNull(plan?.opposingWallR);
-    if (ib && !cleared && netRoom !== null && netRoom < 0.22) {
+    if (ib && !cleared && netRoom !== null && netRoom < 0.20) {
       veto[side] = 'HILAL_IMMEDIATE_OPPOSING_BARRIER';
     } else if (!cleared && oppWallR !== null && oppWallR < 0.35) {
       veto[side] = 'HILAL_IMMEDIATE_OPPOSING_BARRIER';
@@ -396,7 +433,8 @@ function evalSolKanat7TfSmc({ plans, humanChart, chartNow, visualChart, reviewSe
     shortWarriors,
     p1R: { LONG: r4(pL), SHORT: r4(pS) },
     veto,
-    trendBias: r4(trendBias)
+    trendBias: r4(trendBias),
+    trends
   };
 }
 
@@ -484,33 +522,39 @@ function evalArkaSarkmaAvciAlfa({ frames, deriv, gx, sepet, gelecek, uzama, lide
 
 // Top-3 Arena içinde klasik dar tetikler ateşlenmese bile 3.556 savaşçı hızlı kuşatma tetikleyici (< 1.5 ms)
 function quickRadarTrigger({ sym, uRow, snap, deriv, humanChart, frames, cfg, now = Date.now() } = {}) {
+  const symNorm = typeof sym === 'string' && sym.trim() ? sym.trim().toUpperCase() : null;
+  if (!symNorm) return { sym: null, triggered: false, reason: 'NO_SYM' };
   const rank = numOrNull(uRow?.rank);
-  if (rank === null || rank > 3) return { triggered: false, reason: 'NOT_TOP3' };
+  if (rank === null || rank > 3) return { sym: symNorm, triggered: false, reason: 'NOT_TOP3' };
   const bid = numOrNull(snap?.bid), ask = numOrNull(snap?.ask);
-  if (bid === null || ask === null || bid <= 0 || ask < bid) return { triggered: false, reason: 'NO_BOOK' };
+  if (bid === null || ask === null || bid <= 0 || ask < bid) return { sym: symNorm, triggered: false, reason: 'NO_BOOK' };
   const ageMs = numOrNull(snap?.ageMs) ?? (numOrNull(snap?.asOf) !== null ? Math.max(0, now - Number(snap.asOf)) : 0);
-  if (ageMs > 2500) return { triggered: false, reason: 'STALE_BOOK' };
+  if (ageMs > 3000) return { sym: symNorm, triggered: false, reason: 'STALE_BOOK' };
   const f30 = extractFlow30s(null, null, snap);
-  if (!f30.valid || f30.trades < 6) return { triggered: false, reason: 'THIN_FLOW_30S' };
+  if (!f30.valid || f30.trades < 5) return { sym: symNorm, triggered: false, reason: 'THIN_FLOW_30S' };
 
   const merkez = evalMerkez3078({ snap, frames, book: { bid, ask }, deriv });
-  const totalSide = Math.max(1, merkez.longWarriors + merkez.shortWarriors);
+  const smc = evalSolKanat7TfSmc({ plans: [], frames, humanChart });
+  const longTot = merkez.longWarriors + smc.longWarriors;
+  const shortTot = merkez.shortWarriors + smc.shortWarriors;
+  const totalSide = Math.max(1, longTot + shortTot);
   const allowL = cfg?.longEnabled !== false;
   const allowS = cfg?.shortEnabled !== false;
-  const consL = merkez.longWarriors / totalSide;
-  const consS = merkez.shortWarriors / totalSide;
+  const consL = longTot / totalSide;
+  const consS = shortTot / totalSide;
 
   let side = null, warriors = 0, cons = 0, pSide = 0.5;
-  if (allowL && merkez.longWarriors >= 320 && consL >= 0.62 && f30.buyRatio >= 0.54) {
-    side = 'LONG'; warriors = merkez.longWarriors; cons = consL; pSide = merkez.p1R.LONG;
+  if (allowL && (merkez.longWarriors >= 220 || (longTot >= 320 && smc.p1R.LONG >= 0.52)) && consL >= 0.56 && f30.buyRatio >= 0.51) {
+    side = 'LONG'; warriors = longTot; cons = consL; pSide = (merkez.p1R.LONG * 0.6 + smc.p1R.LONG * 0.4);
   }
-  if (allowS && merkez.shortWarriors >= 320 && consS >= 0.62 && f30.buyRatio <= 0.46 && (!side || merkez.shortWarriors > warriors)) {
-    side = 'SHORT'; warriors = merkez.shortWarriors; cons = consS; pSide = merkez.p1R.SHORT;
+  if (allowS && (merkez.shortWarriors >= 220 || (shortTot >= 320 && smc.p1R.SHORT >= 0.52)) && consS >= 0.56 && f30.buyRatio <= 0.49 && (!side || shortTot > warriors)) {
+    side = 'SHORT'; warriors = shortTot; cons = consS; pSide = (merkez.p1R.SHORT * 0.6 + smc.p1R.SHORT * 0.4);
   }
-  if (!side) return { triggered: false, reason: 'HILAL_NO_CONSENSUS' };
+  if (!side) return { sym: symNorm, triggered: false, reason: 'HILAL_NO_CONSENSUS' };
 
-  const score = Math.round(clamp(55 + (cons - 0.5) * 60 + (pSide - 0.5) * 80, 60, 99));
+  const score = Math.round(clamp(58 + (cons - 0.5) * 60 + (pSide - 0.5) * 80, 62, 99));
   return {
+    sym: symNorm,
     triggered: true,
     side,
     score,
@@ -552,16 +596,16 @@ function evaluateHilalEntry({
   const bid = numOrNull(book?.bid), ask = numOrNull(book?.ask);
   if (bid === null || ask === null || bid <= 0 || ask < bid) return baseFail('HILAL_NO_BOOK');
   const bookRecAt = numOrNull(book?.receivedAt) ?? numOrNull(book?.exchangeAt);
-  if (bookRecAt !== null && now - bookRecAt > 1500) return baseFail('HILAL_STALE_BOOK');
+  if (bookRecAt !== null && now - bookRecAt > 2500) return baseFail('HILAL_STALE_BOOK');
 
   const f30 = extractFlow30s(kartalGoz, takerFlow, snap);
-  if (!f30.valid || f30.trades < 5 || (f30.ageMs !== null && f30.ageMs > 3000)) {
+  if (!f30.valid || f30.trades < 5 || (f30.ageMs !== null && f30.ageMs > 4000)) {
     return baseFail('HILAL_STALE_OR_MISSING_30S_FLOW');
   }
 
   const wMerkez = evalMerkez3078({ snap, frames, takerFlow, longFlow, shortFlow, kartalGoz, volatilePulse, deriv, latestLiq, book });
   const wMikro = evalSagKanatMikroL2({ snap, book, takerFlow, longFlow, shortFlow, kartalGoz, volatilePulse, vpinAkis, review350 });
-  const w7tf = evalSolKanat7TfSmc({ plans, humanChart, chartNow, visualChart, reviewSeven, executionContexts });
+  const w7tf = evalSolKanat7TfSmc({ plans, frames, humanChart, chartNow, visualChart, reviewSeven, executionContexts });
   const wAvci = evalArkaSarkmaAvciAlfa({ frames, deriv, gx, sepet, gelecek, uzama, liderEvidence, institutionalFootprint, predatorTrap });
 
   const wings = [
@@ -574,9 +618,10 @@ function evaluateHilalEntry({
   const forecasts = { LONG: null, SHORT: null };
   const wingP1R = { LONG: {}, SHORT: {} };
   const evalBySide = {};
-  const minEv = Math.max(0.10, numOrNull(policy?.evMinR) ?? 0.05);
-  const minConf = Math.max(0.40, numOrNull(policy?.jevConfMin) ?? 0.04);
+  const minEv = Math.max(0.08, numOrNull(policy?.evMinR) ?? 0.05);
+  const minConf = Math.max(0.36, numOrNull(policy?.jevConfMin) ?? 0.04);
   const spreadBps = ((ask - bid) / ((ask + bid) / 2)) * 10000;
+  const feeRt = policy?.entryMode === 'MARKET' ? 0.0012 : 0.0009;
 
   for (const side of ['LONG', 'SHORT']) {
     const plan = plans.find(p => p?.side === side) || null;
@@ -587,7 +632,7 @@ function evaluateHilalEntry({
       wingP1R[side][w.id] = r4(ps);
       pSum += ps * w.weight;
       wSum += w.weight;
-      if (ps >= 0.52) alignedWings++;
+      if (ps >= 0.515) alignedWings++;
       if (w.res.veto?.[side]) vetoes.push(w.res.veto[side]);
       sideWarriors += (side === 'LONG' ? w.res.longWarriors : w.res.shortWarriors) || 0;
       oppWarriors += (side === 'LONG' ? w.res.shortWarriors : w.res.longWarriors) || 0;
@@ -596,7 +641,7 @@ function evaluateHilalEntry({
     forecasts[side] = p1R;
     const activeBoth = Math.max(1, sideWarriors + oppWarriors);
     const warriorConsensus = sideWarriors / activeBoth;
-    const evR = plan ? spartacusBarrierEdge(p1R, plan.stopPct) : null;
+    const evR = plan ? spartacusBarrierEdge(p1R, plan.stopPct, feeRt) : null;
     const confidence = r4(clamp(
       (alignedWings / 4) * 0.42 + clamp((warriorConsensus - 0.45) * 1.1, 0, 0.35) + clamp((p1R - 0.50) * 1.4, 0, 0.25),
       0.05, 0.95
@@ -605,8 +650,8 @@ function evaluateHilalEntry({
       plan
       && vetoes.length === 0
       && alignedWings >= 3
-      && warriorConsensus >= 0.58
-      && p1R >= 0.56
+      && warriorConsensus >= 0.56
+      && p1R >= 0.54
       && confidence >= minConf
       && evR !== null && evR >= minEv
     );
@@ -806,7 +851,7 @@ function inspectTop3Coin({ uRow = null, snap = null, chartRec = null, deriv = nu
 
   const wMerkez = evalMerkez3078({ snap, frames, kartalGoz, deriv, book });
   const wMikro = evalSagKanatMikroL2({ snap, book, kartalGoz });
-  const w7tf = evalSolKanat7TfSmc({ plans: [], humanChart, chartNow: humanChart ? { trends: humanChart.trends, dealingRangePct: humanChart.dealingRange?.posPct } : null });
+  const w7tf = evalSolKanat7TfSmc({ plans: [], frames, humanChart, chartNow: humanChart ? { trends: humanChart.trends, dealingRangePct: humanChart.dealingRange?.posPct } : null });
   const wAvci = evalArkaSarkmaAvciAlfa({ frames, deriv });
 
   const wingsArr = [
@@ -818,8 +863,8 @@ function inspectTop3Coin({ uRow = null, snap = null, chartRec = null, deriv = nu
     shortW += x.r.shortWarriors || 0;
     const pl = numOrNull(x.r.p1R?.LONG) ?? 0.5, ps = numOrNull(x.r.p1R?.SHORT) ?? 0.5;
     pL += pl * x.w; pS += ps * x.w;
-    if (pl >= 0.52) alL++;
-    if (ps >= 0.52) alS++;
+    if (pl >= 0.515) alL++;
+    if (ps >= 0.515) alS++;
   }
   pL = r4(clamp(pL, 0.18, 0.86));
   pS = r4(clamp(pS, 0.18, 0.86));
@@ -839,12 +884,7 @@ function inspectTop3Coin({ uRow = null, snap = null, chartRec = null, deriv = nu
   const wideSpread = spreadBps !== null && spreadBps > maxSpr;
 
   const domSigs = (wMerkez.dominantSignals?.[focusSide] || []).map(k => SIGNAL_TR[k] || k);
-  const trendsObj = {};
-  const rawTrends = humanChart?.trends || {};
-  for (const tf of ['1m', '3m', '5m', '15m', '30m', '1h', '4h']) {
-    const v = String(rawTrends[tf] || '').toUpperCase();
-    trendsObj[tf] = (v === 'UP' || v === 'BULL' || v === 'BULLISH') ? 'UP' : (v === 'DOWN' || v === 'BEAR' || v === 'BEARISH') ? 'DOWN' : 'FLAT';
-  }
+  const trendsObj = w7tf.trends || compute7TfTrends(frames, null, humanChart);
 
   let phase = 'PUSUDA_IZLIYOR', phaseLabelTr = 'Pusuda İzliyor', actionTr = '';
   let openPos = null;
@@ -861,12 +901,12 @@ function inspectTop3Coin({ uRow = null, snap = null, chartRec = null, deriv = nu
     phaseLabelTr = 'Kalkan Vetosu';
     const why = wideSpread ? `Spread geniş (${spreadBps} > ${maxSpr} bps)` : (VETO_TR[vetoCode] || vetoCode);
     actionTr = `🛡️ ${focusSide} engellendi: ${why} — sermaye korunuyor.`;
-  } else if (alignedWings >= 3 && focusCons >= 0.58 && focusP >= 0.56 && (focusEv ?? -1) >= 0.10) {
+  } else if (alignedWings >= 3 && focusCons >= 0.56 && focusP >= 0.54 && (focusEv ?? -1) >= 0.08) {
     phase = 'SALDIRI_ONAY';
     phaseLabelTr = `Saldırı Hazır (${focusSide})`;
     actionTr = `🔥 ${alignedWings}/4 kanat ${focusSide} mutabakatında (%${Math.round(focusCons * 100)} • p1R %${Math.round(focusP * 100)} • EV +${focusEv}R)${domSigs.length ? ' — ' + domSigs.slice(0, 2).join(', ') : ''}`;
   } else {
-    const need = alignedWings < 3 ? `${alignedWings}/4 kanat (en az 3/4 bekleniyor)` : (focusCons < 0.58 ? `mutabakat %${Math.round(focusCons * 100)} (<%58)` : `p1R %${Math.round(focusP * 100)} / EV ${focusEv ?? '—'}R eşik altı`);
+    const need = alignedWings < 3 ? `${alignedWings}/4 kanat (en az 3/4 bekleniyor)` : (focusCons < 0.56 ? `mutabakat %${Math.round(focusCons * 100)} (<%56)` : `p1R %${Math.round(focusP * 100)} / EV ${focusEv ?? '—'}R eşik altı`);
     actionTr = `🎯 ${focusSide} eğilimi izleniyor: ${need}${domSigs.length ? ' • ' + domSigs.slice(0, 2).join(', ') : ''}`;
   }
 
