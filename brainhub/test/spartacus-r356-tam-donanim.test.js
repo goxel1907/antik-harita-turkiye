@@ -78,6 +78,7 @@ function kur({sonSn=60,yon='LONG',why='STOP',netUsd=-4,hilal=true}={}){
     streamSnapshotOf:s=>s==='AUSDT'?{...snap(box.px,box.b),asOf:box.now-20,bookAsOf:box.now-20,cvdAsOf:box.now-20,_recentTrades30s:[]}:null,
     transport:{async _fetchJson(_m,ep,{params={}}={}){
       if(ep==='/fapi/v1/exchangeInfo')return{symbols:[{symbol:'AUSDT',filters:[{filterType:'LOT_SIZE',stepSize:'0.01',minQty:'0.01'},{filterType:'PRICE_FILTER',tickSize:'0.01'},{filterType:'MIN_NOTIONAL',notional:'5'}]}]};
+      if(ep==='/fapi/v1/userTrades')return[];
       if(ep==='/fapi/v1/leverageBracket')return[{symbol:params.symbol,brackets:[{notionalCap:50000,initialLeverage:25}]}];if(ep==='/fapi/v3/positionRisk')return[];if(ep==='/fapi/v1/leverage')return{symbol:params.symbol,leverage:Number(params.leverage)};
       if(ep==='/fapi/v1/order'){emir.push(params);return{symbol:params.symbol,clientOrderId:params.newClientOrderId,status:'FILLED',executedQty:params.quantity,avgPrice:String(box.px)};}return{};},async placeRunnerStop(){return{ok:true,algoId:901}},async cancelAlgoOrder(){return{ok:true}}}});
   return{S,box,emir,ac:side=>S.openLot({cand:{sym:'AUSDT',side,setup:'JEV_COMMANDER_15M',lane:'TOP3_ARENA',top3Arena:true,px:box.px,stopPct:.015,targetPct:.06},book:{bid:box.px-.01,ask:box.px+.01,bq:500,aq:500}}),lot:()=>[...S._test.lots.values()][0]};

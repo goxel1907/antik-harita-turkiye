@@ -13,3 +13,6 @@
 *.sqlite-shm
 *.sqlite-wal
 *.dpapi
+
+# yerel deneme verisi
+/data/

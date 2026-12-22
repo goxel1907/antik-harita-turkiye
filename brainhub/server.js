@@ -2389,7 +2389,7 @@ async function spartacusDerivatives(sym){
       bucketAgeMin:d.taker?.timestamp!=null?(d.asOf-(d.taker.timestamp+300000))/60000:null,
       bucketTimes:{taker:d.taker?.timestamp??null,oiDelta5m:d.openInterest?.lastBucketAt??null,topTraderPosition:d.topTraderPosition?.timestamp??null,topTraderAccount:d.topTraderAccount?.timestamp??null,globalAccount:d.globalAccount?.timestamp??null},
       oi:{current:d.openInterest?.current??null,sampleAt:d.openInterest?.lastBucketAt??null,fetchedAt:d.asOf??null,delta5mPct:d.openInterest?.delta5mPct??null,valueUsd:d.openInterest?.valueLast??null},
-      funding:{ratePct:d.funding?.lastFundingRate!=null?Number((d.funding.lastFundingRate*100).toFixed(4)):null,basisBps,markPrice:d.funding?.markPrice??null,indexPrice:d.funding?.indexPrice??null,time:d.funding?.time??null},
+      funding:{ratePct:d.funding?.lastFundingRate!=null?Number((d.funding.lastFundingRate*100).toFixed(4)):null,basisBps,markPrice:d.funding?.markPrice??null,indexPrice:d.funding?.indexPrice??null,time:d.funding?.time??null,nextFundingTime:d.funding?.nextFundingTime??null}, // R2544.357: gerçek ödeme saati (4 saatlik coinler)
       takerBuySellRatio:d.taker?.buySellRatio??null,
       topTraderPosLS:d.topTraderPosition?.longShortRatio??null,
       topTraderAccLS:d.topTraderAccount?.longShortRatio??null,
@@ -2461,6 +2461,7 @@ const spartacus=createSpartacus({
   commanderTradeFlow:(sym,now)=>market.commanderTradeFlow(sym,now,spRadarStream||market.marketStream),
   liquidationsOf:spartacusLiquidations,
   derivativesOf:spartacusDerivatives,
+  derivIsit:sym=>market.derivativesContext(sym,false,18000), // R2544.357
   recoverEvidence348:require('./spartacus-recovery').createRecovery(),
   commanderMarket:async (sym, opts = {})=>{
     spRadarStream?.ensureSymbol?.(sym);
@@ -2526,8 +2527,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.356',
-  currentOfficeVersion:'2.5.306-R2544.356-JEV-Brain',
+  currentRelease:'R2544.357',
+  currentOfficeVersion:'2.5.307-R2544.357-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -3693,7 +3694,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.356';
+const RUNTIME_RELEASE='R2544.357';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

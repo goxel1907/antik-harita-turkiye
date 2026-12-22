@@ -288,11 +288,11 @@ test('R2544.256 (6) blocks STRK-like blowoff ceiling chase AND triggers markLagS
 });
 
 test('R2544.256 version identity across core, Office, mobile and deploy scripts', () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.356-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.357-SPARTACUS');
   const rootDir = path.join(__dirname, '..');
-  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.356';/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.306-R2544\.356-JEV-Brain/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8'), /const RUNTIME_RELEASE='R2544\.357';/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'office-server.js'), 'utf8'), /2\.5\.307-R2544\.357-JEV-Brain/);
   assert.match(fs.readFileSync(path.join(rootDir, 'office-dashboard', 'public', 'office.html'), 'utf8'), /ZIRVE_YORULMA_TUZAGI/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'jev-brain', 'JEV-DEPLOY.ps1'), 'utf8'), /\$EXPECTED_RELEASE = 'R2544\.356'/);
-  assert.match(fs.readFileSync(path.join(rootDir, 'jev-brain', 'JEV-TEST-DEPLOY.ps1'), 'utf8'), /R2544.356-SPARTACUS/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'jev-brain', 'JEV-DEPLOY.ps1'), 'utf8'), /\$EXPECTED_RELEASE = 'R2544\.357'/);
+  assert.match(fs.readFileSync(path.join(rootDir, 'jev-brain', 'JEV-TEST-DEPLOY.ps1'), 'utf8'), /R2544.357-SPARTACUS/);
 });

@@ -1259,11 +1259,11 @@ function modeledLiquidationDensityFromOi(rows, markPrice){
 }
 
 const oiModelHistCache=new Map();
-async function derivativesContext(symbol,review=false) {
+async function derivativesContext(symbol,review=false,enEskiMs=30000) { // R2544.357: ısıtma 18 sn'de tazeler; okuyan yeni veri gelene dek 30 sn'lik önbelleği kullanır
   if(!validSymbol(symbol))throw new Error('invalid USDT perpetual symbol');
   const now=Date.now();
   const cached=derivativesCache.get(symbol);
-  if(cached&&now-cached.at<30000)return cached.result;
+  if(cached&&now-cached.at<Math.min(30000,enEskiMs))return cached.result;
   const bucket15m=Math.floor(now/900000);
   const cachedModelHist=oiModelHistCache.get(symbol);
   const reuseModelHist=cachedModelHist&&cachedModelHist.bucket15m===bucket15m&&Array.isArray(cachedModelHist.rows)&&cachedModelHist.rows.length>0;
