@@ -51,6 +51,6 @@ test('R359-5: ısıtma yalnız sistem çalışırken ve Hilal açıkken; karar y
   assert.equal(kur(async()=>null,{arm:false}).t.kareNobet(),0);assert.equal(kur(async()=>null,{hilal:false}).t.kareNobet(),0);
   const {t}=kur(async()=>null);assert.deepEqual(t.kareOku(false),{fresh:true});assert.deepEqual(t.kareOku(true),{eksik:true,kisaYasMs:9000});assert.deepEqual(t.kareOku(true,0),{eksik:true,kisaYasMs:0});
   const src=fs.readFileSync(path.join(__dirname,'..','spartacus.js'),'utf8'),a=src.indexOf('async function reviewWithCommander('),z=src.indexOf('function komutanPostasiniIsle',a);assert.ok(a>0&&z>a);
-  assert.equal((src.slice(a,z).match(/fetchFrames, ?sym, ?kareOku\(useHilalEntry/g)||[]).length,4);assert.doesNotMatch(src.slice(a,z),/fetchFrames, ?sym, ?\{ ?fresh: ?true/);
+  assert.equal((src.slice(a,z).match(/fetchFrames, ?sym, ?kareOku\(useHilalEntry&&hizliMum/g)||[]).length,4);assert.doesNotMatch(src.slice(a,z),/fetchFrames, ?sym, ?\{ ?fresh: ?true/);
   assert.match(src,/now - obs\.observedAt > MAX_ARENA_TRIGGER_AGE_MS/,'15 sn tazelik kuralı yerinde');assert.match(src,/const MAX_ARENA_TRIGGER_AGE_MS = 15_000;/);
 });

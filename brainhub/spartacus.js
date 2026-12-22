@@ -26,7 +26,7 @@ const bekciLib = require('./zirve-bekcisi'); // R2544.358 ZİRVE VE ZARAR BEKÇ�
 const hilalLib = require('./hilal-saldiri'); // R2544.351 TOP-3 HİLAL SALDIRI TİMİ (3.556 savaşçı ajan, < 5 ms yerel karar)
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.359-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.360-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -9870,6 +9870,8 @@ function createSpartacus({
       && !isDuplicateArenaTrigger(sym, arenaSignal, bookMid0, reviewStartedAt)
     );
     // One bounded re-evaluation of THIS unfilled approval. No reuse of a direction or permit.
+    // R2544.360: mum kapanışları tutmadıysa ikinci deneme hepsini baştan okur (R2544.358 yolu); hız kestirmesi yalnız ilk denemede
+    const hizliMum=reviewArgs._retry!=='CLOSE_CONFLICT';
     const recheck=reviewArgs._drain&&reviewArgs._retry==='ENTRY_CHANGED'&&
       reviewArgs._approval?.sym===sym&&reviewArgs._approval.closedAt===closedAt&&
       reviewedCandles.get(sym)===closedAt&&(!top3Arena||
@@ -9918,11 +9920,11 @@ function createSpartacus({
       if(typeof warmSymbol==='function')try{warmSymbol(sym,{localL2:true,activeCandidate:true,top3Arena,commanderReview:true})}catch{}
       const safe=(fn,...args)=>Promise.resolve().then(()=>fn?.(...args)).catch(()=>null);
       // R2544.359: Hilal'de sıradan alınan karar da yalnız eksik mumu okur (her şeyi baştan okumak 2-3 sn sürüyordu)
-      refreshBatch=useHilalEntry?{at:clock(),reads:new Map(),fastScreen:true}:{at:clock(),reads:new Map(),freshFor:sym};
-      refreshCore=safe(commanderMarket,sym,useHilalEntry?{batch:refreshBatch}:{fresh:true,batch:refreshBatch});
+      refreshBatch=useHilalEntry&&hizliMum?{at:clock(),reads:new Map(),fastScreen:true}:{at:clock(),reads:new Map(),freshFor:sym};
+      refreshCore=safe(commanderMarket,sym,useHilalEntry&&hizliMum?{batch:refreshBatch}:{fresh:true,batch:refreshBatch});
       if(typeof goxelCheck==='function')telemetry.goxelChecks++;
       refreshGoxel=(useHilalEntry?goxelHazir(sym):null)??safe(goxelCheck,sym,refreshBatch);
-      const [f,earlyBook,d]=await Promise.all([safe(fetchFrames,sym,kareOku(useHilalEntry)),safe(fetchBook,sym,{fresh:true}),safe(derivativesOf,sym)]);
+      const [f,earlyBook,d]=await Promise.all([safe(fetchFrames,sym,kareOku(useHilalEntry&&hizliMum)),safe(fetchBook,sym,{fresh:true}),safe(derivativesOf,sym)]);
       let b=earlyBook;
       if(!expired()&&f&&closedAt===expectedFrameClose('15m',clock())&&!commanderQuoteCurrent(b,clock())){
         bump('postaDefterTekrar');b=await safe(fetchBook,sym,{fresh:true});
@@ -10047,7 +10049,7 @@ function createSpartacus({
       available(microstructureOf, sym, 'SHORT', deriv),
       erken353 ? sureli(erken353.liq, HILAL_HIZ.tasfiyeMs) : available(liquidationsOf, sym, fallbackLiqPx),
       erken353 ? sureli(erken353.akis, HILAL_HIZ.akisMs) : available(commanderTradeFlow, sym, clock()),
-      canSkipSecondFrames ? Promise.resolve(null) : timed('timingFrames',available(fetchFrames, sym, kareOku(useHilalEntry))),
+      canSkipSecondFrames ? Promise.resolve(null) : timed('timingFrames',available(fetchFrames, sym, kareOku(useHilalEntry&&hizliMum))),
       !finished&&!partial&&elapsed<KURUL_BEKLEME_MS&&grace>0 ? settleWithin(Promise.race([committeePromise,firstVote]),grace) : null,
       recoverEvidence348&&(need348.depth||need348.oi)?settleWithin(available(recoverEvidence348,sym,need348),200):null
     ]);
@@ -10064,8 +10066,8 @@ function createSpartacus({
     }
     if (spartacusFrameContext(frames, packedAt)['5m'].closedStatus !== 'CURRENT' || context?.coreFrames?.['5m']?.asOf !== expectedFrameClose('5m', packedAt)) {
       const [freshFrames, freshContext] = await Promise.all([
-        available(fetchFrames, sym, kareOku(useHilalEntry)),
-        available(commanderMarket, sym, useHilalEntry ? { batch: { at: clock(), reads: new Map(), fastScreen: true } } : { fresh: true })
+        available(fetchFrames, sym, kareOku(useHilalEntry&&hizliMum)),
+        available(commanderMarket, sym, useHilalEntry&&hizliMum ? { batch: { at: clock(), reads: new Map(), fastScreen: true } } : { fresh: true })
       ]);
       if (freshFrames) frames = freshFrames;
       if (freshContext) context = freshContext;
@@ -10094,7 +10096,7 @@ function createSpartacus({
       const shortFrames = () => Object.fromEntries(['1m','3m'].map(tf => [tf,shortFramePacket(frames,tf,packedAt)]));
       let short = shortFrames();
       if (!short['1m'].fresh || !short['3m'].fresh) {
-        const retry = await timed('ikinciMum',available(fetchFrames, sym, kareOku(useHilalEntry, 0)));
+        const retry = await timed('ikinciMum',available(fetchFrames, sym, kareOku(useHilalEntry&&hizliMum, 0)));
         if (retry) frames=retry;
         packedAt=clock();
         short=shortFrames();

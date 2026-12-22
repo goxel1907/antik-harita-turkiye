@@ -2064,7 +2064,7 @@ async function spartacusFetchBook(sym,{fresh=false,position=false,bboFallback=fa
 // A final evidence refresh must always perform its own fresh request.
 async function spartacusFetchFrames(sym, { fresh = false, eksik = false, kisaYasMs = 9000 } = {}){
   // R2544.359: yalnız eksik / eskimiş mum okunur; kapanışı güncel olan mum tekrar istenmez. Tazelik kuralları karar kodunda aynen denetlenir.
-  if(eksik)return readSpartacusFrames(sym,false,kisaYasMs);
+  if(eksik)return uyumluKareler(sym,await readSpartacusFrames(sym,false,kisaYasMs));
   if(fresh)return readSpartacusFrames(sym,true);
   const close=expectedFrameClose('1m',Date.now()),pending=spPendingFrames.get(sym);
   if(pending&&pending.close===close)return pending.task;
@@ -2075,22 +2075,41 @@ async function spartacusFetchFrames(sym, { fresh = false, eksik = false, kisaYas
   return task;
 }
 const spPendingFrames=new Map();
+// R2544.360: Binance kapanan mumu birkaç saniye daha düzeltir (22.12 ölçümü: MIRA 0,02855 -> 0,02849; 7-10 sn'de kesinleşti).
+// İlk 10 sn'de okunan kapanış geçicidir: süre dolunca bir kez daha okunur. Yoksa 5/15 dk eski kapanışta kalır, karar CLOSE_CONFLICT ile düşer.
+const KAPANIS_KESIN_MS=10000;
+function geciciKapanis(tf,okundu,now){
+  const son=expectedFrameClose(tf,now);
+  return typeof okundu==='number'&&Number.isFinite(okundu)&&okundu-son<KAPANIS_KESIN_MS&&now-son>=KAPANIS_KESIN_MS;
+}
+// Aynı anda kapanan dilimlerin kapanışı aynı olmalı; tutmuyorsa yalnız o dilimler ve 1 dk bir kez daha okunur.
+function uyumsuzDilimler(f){
+  const bir=new Map((f?.['1m']||[]).map(b=>[b?.closeTime,b?.close])),out=[];
+  for(const tf of ['3m','5m','15m','30m','1h','4h']){const b=f?.[tf]?.at(-1);if(b&&bir.has(b.closeTime)&&bir.get(b.closeTime)!==b.close)out.push(tf);}
+  return out;
+}
+async function uyumluKareler(sym,f){
+  const u=uyumsuzDilimler(f);
+  return u.length?readSpartacusFrames(sym,false,null,new Set(['1m',...u])):f;
+}
 const SPARTACUS_KLINE_LIMITS=Object.freeze({'1m':121,'3m':151,'5m':121,'15m':121,'30m':97,'1h':97,'4h':85});
-async function readSpartacusFrames(sym,fresh,kisaYasMs=null){
+async function readSpartacusFrames(sym,fresh,kisaYasMs=null,zorla=null){
   const now=Date.now(),c=spFrameCache.get(sym);
   const upper=['30m','1h','4h'];
   const current=(set,tf)=>{const arr=set?.[tf],st={'1m':60000,'3m':180000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'4h':14400000}[tf];if(!Array.isArray(arr)||!arr.length||arr.at(-1)?.closeTime!==expectedFrameClose(tf,now))return false;const cl=arr.filter(b=>Number.isFinite(b?.closeTime)&&b.closeTime<now);return cl.length>=1&&cl.every((b,i)=>i===0||b.closeTime-cl[i-1].closeTime===st);};
   const kisa=tf=>kisaYasMs!==null&&(tf==='1m'||tf==='3m');
-  if(!fresh&&c&&now-c.at<12000&&['1m','3m','5m','15m',...upper].every(tf=>current(c.frames,tf))
-    &&(kisaYasMs===null||['1m','3m'].every(tf=>now-c.frames.observations?.[tf]?.observedAt<=kisaYasMs)))return c.frames;
+  const yenile=(tf,obs)=>Boolean(zorla?.has(tf)||(kisaYasMs!==null&&geciciKapanis(tf,obs?.requestAt,now))); // R2544.360
+  if(!fresh&&!zorla&&c&&now-c.at<12000&&['1m','3m','5m','15m',...upper].every(tf=>current(c.frames,tf))
+    &&(kisaYasMs===null||['1m','3m'].every(tf=>now-c.frames.observations?.[tf]?.observedAt<=kisaYasMs))
+    &&!['1m','3m','5m','15m',...upper].some(tf=>yenile(tf,c.frames.observations?.[tf])))return c.frames;
   const out={observations:{},requireShortFrames:true,candleSource:'BINANCE_USDM'},htf=spHtfCache.get(sym);
   const wantTfs=['1m','3m','5m','15m'].filter(tf=>{
     const hit=!fresh&&typeof fastSpRawOf==='function'?fastSpRawOf(sym,tf,now,kisa(tf)?kisaYasMs:null):null;
-    if(hit){out[tf]=hit.candles;out.observations[tf]=hit.observation;return false;}
+    if(hit&&!yenile(tf,hit.observation)){out[tf]=hit.candles;out.observations[tf]=hit.observation;return false;}
     return true;
   });
   for(const tf of upper){
-    if(!fresh&&htf&&now-htf.at<180000&&current(htf,tf)){
+    if(!fresh&&htf&&now-htf.at<180000&&current(htf,tf)&&!yenile(tf,htf.observations?.[tf])){
       out[tf]=htf[tf];out.observations[tf]=htf.observations[tf];
     }else wantTfs.push(tf);
   }
@@ -2122,7 +2141,7 @@ async function readSpartacusFrames(sym,fresh,kisaYasMs=null){
         out.observations[tf]=frame.observation;
         if(typeof saveSpRawTf==='function')saveSpRawTf(sym,tf,raw,frame.candles,frame.observation);
       }}catch{}
-    if(!out[tf]&&kisa(tf)){const son=fastSpRawOf(sym,tf,Date.now());if(son){out[tf]=son.candles;out.observations[tf]=son.observation;}} // okunamazsa eldeki güncel kapanış kalır
+    if(!out[tf]&&(zorla||kisaYasMs!==null)){const son=fastSpRawOf(sym,tf,Date.now());if(son){out[tf]=son.candles;out.observations[tf]=son.observation;}} // okunamazsa eldeki güncel kapanış kalır
   }));
   if(wantTfs.some(tf=>upper.includes(tf))){
     const saved={at:now,observations:{}};
@@ -2532,8 +2551,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.359',
-  currentOfficeVersion:'2.5.309-R2544.359-JEV-Brain',
+  currentRelease:'R2544.360',
+  currentOfficeVersion:'2.5.310-R2544.360-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -3699,7 +3718,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.359';
+const RUNTIME_RELEASE='R2544.360';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

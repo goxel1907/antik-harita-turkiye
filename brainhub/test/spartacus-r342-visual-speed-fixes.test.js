@@ -114,7 +114,7 @@ test('R342 T2: visualChart gerçek arşiv paketine eklendiğinde 192 KB altında
 test('R342 T3: server.js readSpartacusFrames fresh=true iken spHtfCache atlar ve derin mum limitleri kullanır', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   assert.match(src, /SPARTACUS_KLINE_LIMITS=Object\.freeze\(\{'1m':121,'3m':151,'5m':121,'15m':121,'30m':97,'1h':97,'4h':85\}\)/);
-  assert.match(src, /if\(!fresh&&htf&&now-htf\.at<180000&&current\(htf,tf\)\)/);
+  assert.match(src, /if\(!fresh&&htf&&now-htf\.at<180000&&current\(htf,tf\)&&!yenile\(tf,htf\.observations\?\.\[tf\]\)\)/); // R2544.360: geçici kapanış önbellekten verilmez
   assert.match(src, /limit=\$\{lim\}/);
 });
 
