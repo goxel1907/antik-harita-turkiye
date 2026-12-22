@@ -1056,7 +1056,7 @@ function inspectTop3Coin({ uRow = null, snap = null, chartRec = null, deriv = nu
     confidence: r2(clamp(Math.min(1, alignedWings / 4) * 0.42 + clamp((focusCons - 0.45) * 1.1, 0, 0.35) + clamp((focusP - 0.50) * 1.4, 0, 0.25), 0.05, 0.95)),
     wings: {
       merkez: { L: wMerkez.longWarriors, S: wMerkez.shortWarriors, total: WINGS.MERKEZ_3078, signals: domSigs.slice(0, 3) },
-      mikro: { L: wMikro.longWarriors, S: wMikro.shortWarriors, total: WINGS.SAG_KANAT_MIKRO_L2, buy30Pct: f30.valid ? Math.round(f30.buyRatio * 100) : null, trades30: f30.trades, flow3s: f3.valid ? r2(f3.signed) : null, l1Ofi: numOrNull(kartalGoz?.combinedBook?.l1Ofi) ?? numOrNull(snap?.ofi), veto: wMikro.veto?.[focusSide] || null },
+      mikro: { L: wMikro.longWarriors, S: wMikro.shortWarriors, total: WINGS.SAG_KANAT_MIKRO_L2, buy30Pct: f30.valid ? Math.round(f30.buyRatio * 100) : null, trades30: f30.trades, flow3s: f3.valid ? r2(f3.signed) : null, l1Ofi: defterOfi(kartalGoz, snap) ?? numOrNull(snap?.ofi), veto: wMikro.veto?.[focusSide] || null },
       smc7tf: { L: w7tf.longWarriors, S: w7tf.shortWarriors, total: WINGS.SOL_KANAT_7TF_SMC, trends: trendsObj, veto: w7tf.veto?.[focusSide] || null },
       avci: { L: wAvci.longWarriors, S: wAvci.shortWarriors, total: WINGS.ARKA_SARKMA_AVCI_ALFA, oi5m: numOrNull(deriv?.oi?.delta5mPct), fundPct: numOrNull(deriv?.funding?.ratePct) }
     },

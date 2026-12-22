@@ -125,3 +125,7 @@ test('R353-12: eksik mum en çok bekleme süresi kadar beklenir; yine eksikse es
   assert.equal(await kur({frames:async()=>{throw Error('ağ')},raw:()=>({}),d1:async()=>{},build:()=>null})('AUSDT'),null);
   assert.match(src,/if\(!fastSnap&&opts\?\.fresh!==true&&opts\?\.batch\?\.fastScreen===true\)fastSnap=await completeFastFrameSnapshot\(sym\)/);
 });
+test('R353-13: Office kartı da kararla aynı defter baskısını okur, eski boş alan tek başına kullanılmaz',()=>{
+  const src=fs.readFileSync(path.join(__dirname,'../hilal-saldiri.js'),'utf8');
+  assert.match(src,/l1Ofi: defterOfi\(kartalGoz, snap\)/);assert.equal(src.split('combinedBook?.l1Ofi').length-1,1,'yalnız defterOfi içinde yedek olarak kalır');
+});
