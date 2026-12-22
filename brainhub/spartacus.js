@@ -20,13 +20,14 @@ const {createLider,sepetToP,fonlamaToP}=require('./spartacus-lider');
 const roiAvciLib = require('./roi-avci'); // R2544.316 ROI AVCI ajanı
 const mmState = require('./microstructure-state');
 const ateslemeLib = require('./atesleme-ajanlari'); // R2544.325 ATEŞLEME AJANLARI (KIVILCIM / ATEŞ / İKİNCİ DALGA)
+const sizmaLib = require('./sizma'); // R2544.362
 const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL ajanı (eğitilen model, saatlik tek seçim)
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const bekciLib = require('./zirve-bekcisi'); // R2544.358 ZİRVE VE ZARAR BEKÇİLERİ
 const hilalLib = require('./hilal-saldiri'); // R2544.351 TOP-3 HİLAL SALDIRI TİMİ (3.556 savaşçı ajan, < 5 ms yerel karar)
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.361-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.362-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -1362,6 +1363,7 @@ const DEFAULT_CFG = {
   liveLossLimitUsd: 30, liveAt: null, lossHitAt: null, lossHitUsd: null,
   // R2544.351 TOP-3 HİLAL SALDIRI TİMİ: kod varsayılanı false (eski testler korunur), R350->R351 ilk açılış göçünde canlıda otomatik true olur
   hilalSaldiri: false,
+  sizmaBirligi: true, // R2544.362 SIZMA BİRLİĞİ: ilk 3'e tırmanan coin listeye girmeden görevli takıma bağlanır
   orduKomutan: true, // R2544.361 ORDU KOMUTANI (hücum yetkisi; kapalıyken yalnız ölçer)
   hilal351: false
 };
@@ -2144,6 +2146,7 @@ function normalizeConfig(raw = {}) {
     liveLossLimitUsd: Math.round(clamp(finite(c.liveLossLimitUsd) ?? DEFAULT_CFG.liveLossLimitUsd, 5, 1000) * 100) / 100,
     liveAt: isoOrNull(c.liveAt), lossHitAt: isoOrNull(c.lossHitAt), lossHitUsd: c.lossHitUsd == null ? null : finite(c.lossHitUsd),
     hilalSaldiri: c.hilalSaldiri === true,
+    sizmaBirligi: c.sizmaBirligi !== false, // R2544.362
     orduKomutan: c.orduKomutan !== false, // R2544.361
     hilal351: true
   };
@@ -3949,6 +3952,7 @@ function scoreInstantVolatility({ ticker, volumePair = null, histRows = [], now 
 
 function isEligibleSpartacusUniverseRow(uRow) {
   if (!uRow || typeof uRow !== 'object') return false;
+  if (uRow.sizma && uRow.tier === 'SIZMA') return true; // R2544.362: sızan coin sıradan değil tırmanış hızından gelir
   if (uRow.atesleme === true && (uRow.tier === 'ATESLEME')) return true; // R2544.325: ATEŞLEME tespiti sıralamadan değil canlı hareketten gelir (düşüş ateşlemesi dahil)
   const chg = finite(uRow.chg24 ?? uRow.priceChangePercent);
   if (chg !== null && chg <= 0) return false;
@@ -4206,11 +4210,18 @@ function computeAdaptiveProfitGuard({ lot = null, runtime = null, snap = null, n
   return { volUnitPct, pullbackRegime, minRetainFrac, effectiveGapPct, pullbackFromPeakPct, bestR: r2(bestR), curR: r2(curR), bestRoi: r4(bestRoi), curRoi: r4(curRoi), adversePulse, velocityDecayStall, pulseRegime: pulse?.regime ?? null };
 }
 
-function createLiveTop3Feed({ WebSocketImpl = (typeof WebSocket === 'function' ? WebSocket : null), wsUrl = 'wss://fstream.binance.com/market/ws/!ticker@arr', fetchImpl = (typeof fetch === 'function' ? fetch : null), minQuoteVolume = DEFAULT_CFG.minQuoteVolume, clock = () => Date.now(), onLeaderChange = null, ateslemeKayit = null } = {}) {
+function createLiveTop3Feed({ WebSocketImpl = (typeof WebSocket === 'function' ? WebSocket : null), wsUrl = 'wss://fstream.binance.com/market/ws/!ticker@arr', fetchImpl = (typeof fetch === 'function' ? fetch : null), minQuoteVolume = DEFAULT_CFG.minQuoteVolume, clock = () => Date.now(), onLeaderChange = null, ateslemeKayit = null, sizmaKayit = null } = {}) {
   const rows = new Map();
   const ates = ateslemeLib.createAteslemeDedektoru({ clock }); // R2544.325 ATEŞLEME AJANLARI: 15 M hacim sınırı olmadan bütün coinler
   // R2544.326 TOP 10 karnesi: canlı sıralama (24 sa yükselen, hacim ≥ minQuoteVolume) 10 sn'de bir dedektöre; istatistik dosyada kalıcı
-  let lastSiraAt = 0, lastKayitAt = 0;
+  let lastSiraAt = 0, lastKayitAt = 0, lastSizmaKayitAt = 0;
+  const sizma = sizmaLib.createSizma({ clock }); // R2544.362
+  if (sizmaKayit) { try { sizma.iceri(JSON.parse(fs.readFileSync(sizmaKayit, 'utf8'))); } catch {} }
+  function sizmaKaydet(now, zorla = false) {
+    if (!sizmaKayit || !sizma.kirli() || (!zorla && now - lastSizmaKayitAt < 60e3)) return false;
+    lastSizmaKayitAt = now;
+    try { fs.mkdirSync(path.dirname(sizmaKayit), { recursive: true }); fs.writeFileSync(sizmaKayit + '.tmp', JSON.stringify(sizma.disari())); fs.renameSync(sizmaKayit + '.tmp', sizmaKayit); return true; } catch { return false; }
+  }
   if (ateslemeKayit) { try { ates.top10Iceri(JSON.parse(fs.readFileSync(ateslemeKayit, 'utf8'))); } catch {} }
   function ateslemeKaydet(now, zorla = false) {
     if (!ateslemeKayit || !ates.top10Kirli() || (!zorla && now - lastKayitAt < 60e3)) return false;
@@ -4230,6 +4241,7 @@ function createLiveTop3Feed({ WebSocketImpl = (typeof WebSocket === 'function' ?
       .sort((a, b) => b.priceChangePercent - a.priceChangePercent || (a.symbol < b.symbol ? -1 : 1))
       .map(x => ({ sym: x.symbol, px: x.lastPrice }));
     try { ates.siraIsle(now, liste); } catch {}
+    try { sizma.isle(now, [...rows.values()], computeTop3(minQuoteVolume), ates.durum(now).aktif); sizmaKaydet(now); } catch {} // R2544.362
     ateslemeKaydet(now);
   }
   let ws = null, stopped = false, running = false, connecting = false, retryMs = 1000;
@@ -4375,7 +4387,8 @@ function createLiveTop3Feed({ WebSocketImpl = (typeof WebSocket === 'function' ?
       ageMs: asOf !== null && now >= asOf ? now - asOf : null,
       trackedCount: rows.size,
       top3: computeTop3(minVol),
-      atesleme: ates.durum(now) // R2544.325
+      atesleme: ates.durum(now), // R2544.325
+      sizma: sizma.durum(now) // R2544.362
     };
   }
 
@@ -4397,7 +4410,7 @@ function createLiveTop3Feed({ WebSocketImpl = (typeof WebSocket === 'function' ?
 
   function stop() {
     stopped = true; running = false; connecting = false;
-    ateslemeKaydet(clock(), true); // R2544.326
+    ateslemeKaydet(clock(), true); sizmaKaydet(clock(), true); // R2544.326 // R2544.362
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     if (fallbackTimer) { clearInterval(fallbackTimer); fallbackTimer = null; }
     if (ws) { try { ws.onclose = null; ws.close(); } catch {} ws = null; }
@@ -5407,7 +5420,7 @@ function spartacusPartialEvidence(lot, entryRows, exitRows, observedAt) {
 function createSpartacus({
   root, dataDir = null, transport = null, credentials = () => null, credentialsReady = c => !!c,
   armed = () => false, testMode = () => true, topUp = async () => {}, symbolBusy = () => false,
-  fetchFrames = null, fetchBook = null, radarStreamHealth = null, fetchServerTime = null, fetchUniverse = null, liveTop3Of = null, goxelCheck = null, derivIsit = null,
+  fetchFrames = null, fetchBook = null, radarStreamHealth = null, fetchServerTime = null, fetchUniverse = null, liveTop3Of = null, goxelCheck = null, derivIsit = null, agYuku = null,
   microstructureOf = null, liquidationsOf = null, derivativesOf = null, recoverEvidence348 = null, warmSymbol = null, streamSnapshotOf = null, syncWatchedPositions = null, committeeVote = null, committeeManageVote = null, committeeStatus = null,
   jevEntry = null, jevCommander = null, commanderMarket = null, commanderResearch = null, commanderTradeFlow = null,
   commanderEntryAllowed = () => true, mmObserver = null, exitHistory = null,
@@ -6473,6 +6486,7 @@ function createSpartacus({
     }
     return hedge.v;
   }
+  const isSizmaRow = uRow => Boolean(cfg.hilalSaldiri && cfg.sizmaBirligi !== false && uRow?.tier === 'SIZMA' && uRow.sizma && finite(uRow.chg24) > 0); // R2544.362
   const isTop3Row = uRow => Boolean(uRow && uRow.tier === 'TOP6' && finite(uRow.rank) !== null && uRow.rank <= 3 && finite(uRow.chg24) !== null && uRow.chg24 > 0);
   const hasLiveTop3Pool = () => lastUniverse.some(isTop3Row);
   // R2544.320: TOP6-MODEL lotları SPARTACUS'un lot sınırına (maxPositions) sayılmaz; kendi sınırı TOP6_MODEL.maxLot (top6SlotGate).
@@ -6655,6 +6669,7 @@ function createSpartacus({
       stopBasis: cand.stopBasis || null, top3Agent: cand.top3Agent || null, top3Trigger: cand.top3Trigger || null, eskiKilit: cand.eskiKilit || null, eskiBekleme: cand.eskiBekleme || null, geriCekilme: cand.geriCekilme || null,
       ...(roiDolum ? { roiAvci: roiDolum } : {}),
       ...(cand.top6Model ? { top6Model: { ...cand.top6Model } } : {}), // R2544.320
+      ...(cand.sizma ? { sizma: { ...cand.sizma } } : {}), // R2544.362
       ...(cand.atesleme ? { atesleme: { ...cand.atesleme } } : {}), // R2544.325 ATEŞLEME ajanı tespiti (karne)
       ...(cand.hilalSaldiri ? { hilalSaldiri: true, hilalEntry: cand.hilalEntry || null, orduAsti: Array.isArray(cand.orduAsti) ? cand.orduAsti.map(x => x.ad) : [] } : {}), // R2544.351 TOP-3 HİLAL SALDIRI TİMİ
       entryOrderId:entry?.orderId==null?null:String(entry.orderId),
@@ -6759,7 +6774,7 @@ function createSpartacus({
   }
 
   // R2544.312: makerGiris / gelecekCanli anahtarını açıp kapamak uçuştaki girişi (JEV kararı, maker beklemesi) iptal etmez.
-  const izinOzu = c => { const { makerGiris, gelecekCanli, kovalamaFreni, roiAvci, atesleme: _ates, top6Model: _t6, top6ModelMarj: _t6m, ilk20Kural: _i20, erkenKismi: _ek, zirveBekcisi: _zb, zararBekcisi: _zrb, ...r } = c || {}; return JSON.stringify(r); }; // R2544.315 roiAvci // R2544.313: fren anahtarı da
+  const izinOzu = c => { const { makerGiris, gelecekCanli, kovalamaFreni, roiAvci, atesleme: _ates, top6Model: _t6, top6ModelMarj: _t6m, ilk20Kural: _i20, erkenKismi: _ek, zirveBekcisi: _zb, zararBekcisi: _zrb, sizmaBirligi: _szb, ...r } = c || {}; return JSON.stringify(r); }; // R2544.315 roiAvci // R2544.313: fren anahtarı da
   // R341: the review, maker and IOC all own the SAME trigger deadline.
   // A fresh bid after a pullback does not grant a fresh JEV authorization.
   function arenaExpired(permit,now=clock()){
@@ -7685,6 +7700,7 @@ function createSpartacus({
       ...(l.bekci ? { bekci: l.bekci } : {}), // R2544.358: kapatan bekçi kararı (zirve, anlık, askerler)
       ...(l.kaymaPayi ? { kaymaPayi: l.kaymaPayi } : {}), // R2544.324 kayma payı: eski formülün kaldıracı ile gerçek kaldıraç
       ...(l.likiditeKaldirac ? { likiditeKaldirac: l.likiditeKaldirac } : {}), ...(l.uzama ? { uzama: l.uzama } : {}), ...(l.vpinAkis ? { vpinAkis: l.vpinAkis } : {}), ...(l.erkenKismi ? { erkenKismi: l.erkenKismi } : {}), // R2544.327 / R2544.328
+      ...(l.sizma ? { sizma: { ...l.sizma } } : {}), // R2544.362
       ...(l.atesleme ? { atesleme: { surum: l.atesleme.surum ?? null, id: l.atesleme.id ?? null, ajan: l.atesleme.ajan ?? null, tespitAt: l.atesleme.tespitAt ?? null, tespitPx: l.atesleme.tespitPx ?? null, chg10: l.atesleme.chg10 ?? null, v10: l.atesleme.v10 ?? null, qv24: l.atesleme.qv24 ?? null, stopTavan: l.atesleme.stopTavan === true } } : {}), // R2544.325
       ...(l.roiAvci ? { roiAvci: { surum: l.roiAvci.surum ?? null, sweepId: l.roiAvci.sweepId ?? null, L: l.roiAvci.L ?? null, ds: l.roiAvci.ds ?? null, Rs: l.roiAvci.Rs ?? null, Rt: l.roiAvci.Rt ?? null, cift: l.roiAvci.cift === true,
         adim: l.roiAvci.adim ?? 0, netRoi: fillsVerified ? roiAvciLib.netRoi(net, l.marginQuote) : null, golge: l.roiAvci.golge ?? null, reaksiyon: l.roiAvci.reaksiyon ?? null,
@@ -9878,7 +9894,7 @@ function createSpartacus({
       return false;
     }
     const useHilalEntry = Boolean(cfg.hilalSaldiri && !reviewArgs.top6Pick);
-    if (useHilalEntry && !isTop3Row(uRow)) {
+    if (useHilalEntry && !isTop3Row(uRow) && !isSizmaRow(uRow)) {
       uRow.skipReason = 'HILAL_TOP3_ODAK';
       return false;
     }
@@ -10176,8 +10192,8 @@ function createSpartacus({
     }
     if (top3Arena && originalTrigger?.triggered && (refresh || requireTiming || !isVerifiedFreshArenaTrigger(sym,originalTrigger,packedAt))) {
       // Match the existing discovery policy. Synthetic rank is never written to evidence.
-      const extra=!isTop3Row(uRow);
-      const row=extra ? extraRadarRow(uRow) : uRow;
+      const extra=!isTop3Row(uRow)&&!isSizmaRow(uRow); // R2544.362: sızan coin Top 3 ile aynı ölçüye tabidir
+      const row=isTop3Row(uRow) ? uRow : extraRadarRow(uRow);
       let snap=typeof streamSnapshotOf==='function' ? streamSnapshotOf(sym) : null;
       let verifiedAt = clock();
       // R2544.308 A: yerel saat (clock) Binance olay saatiyle (snap.asOf) çıkarılmaz; yaş akışın hizalı saatinden (snap.ageMs) okunur.
@@ -10269,6 +10285,7 @@ function createSpartacus({
         .find(p => p?.side === oppSide);
       if (stdOpp) { plans.push(stdOpp); delete unavailableSides[oppSide]; }
     }
+    if (isSizmaRow(uRow)) for (let i = plans.length - 1; i >= 0; i--) if (plans[i]?.side !== 'LONG') { plans.splice(i, 1); unavailableSides.SHORT = 'SIZMA_YALNIZ_LONG'; } // R2544.362: tırmanan coinde takım yalnız tırmanış yönünde vurur
     if (top3Arena && plans.length === 0) {
       uRow.skipReason = unavailableSides[arenaSignal?.side] || Object.values(unavailableSides)[0] || 'STOP_OUT_OF_LIMITS';
       top3ArenaState.dryPlanSkips = (top3ArenaState.dryPlanSkips || 0) + 1;
@@ -10682,6 +10699,7 @@ function createSpartacus({
       return true;
     }
     const radarReview = top3Arena;
+    if (isSizmaRow(uRow)) { cand.sizma = { ...uRow.sizma }; bump('sizmaOnay'); } // R2544.362
     if (orduSinyal && cand.side === orduSinyal.side) arenaSignal = orduSinyal; // R2544.361
     if (top3Arena && arenaSignal?.side && cand.side !== arenaSignal.side) {
       top3Arena = false;
@@ -11758,12 +11776,20 @@ function createSpartacus({
     if (!h?.val || !(t >= h.at) || t - h.at > 12000 || h.okunan !== expectedFrameClose('5m', t)) return null;
     bump('goxelHazirKullanim'); return h.val;
   }
+  // R2544.362: arena turunun İZLEME kısmı aynı coinin görüntüsünü 3-5 kez baştan hesaplıyordu. Yalnız izleme, yalnız aynı tur, en çok 100 ms.
+  // Tetik onayı, emir ve açık işlem yolu bunu KULLANMAZ; onlar her seferinde streamSnapshotOf ile taze okur.
+  const turGoz = new Map();
+  function izlemeSnap(sym) {
+    if (typeof streamSnapshotOf !== 'function') return null;
+    const t = Date.now(), h = turGoz.get(sym); if (h && t >= h.t && t - h.t < 100) return h.s;
+    const s = streamSnapshotOf(sym); turGoz.set(sym, { t: Date.now(), s }); return s;
+  }
   async function top3ArenaTick() {
     const background = timers.length > 0; // Otomatik döngü JEV yanıtını beklemez.
     const radarEpoch=commanderEpoch,radarMode=modeNow();
     const submit=(args,bg)=>radarEpoch===commanderEpoch&&radarMode===modeNow()?radarSubmit(args,bg):false;
     if (arenaTicking) return { ok: true, skipped: true };
-    arenaTicking = true;
+    arenaTicking = true; turGoz.clear();
     // R2544.319 TUR ÖLÇÜMÜ (yalnız ölçüm): 15.12 arena turu bir kez 21,2 sn gecikti; hangi bölümün sürdüğü bilinmiyordu.
     // Bölümler: karne (ölçüm tikleri), giris (geri çekilme + fren girişleri), arena (Top 3 inceleme; komutan ayrıca), roi (ROI AVCI + sonrası).
     const tur = { bas: clock(), son: clock(), parca: {}, komutan: 0 };
@@ -11930,17 +11956,28 @@ function createSpartacus({
       }
 
       const top3Rows = lastUniverse.filter(isTop3Row).slice(0, 3);
+      // R2544.362: her sızan coine bir takım bağlı. Takımlar Top 3 ordusunun yanında savaşır; Top 3'ün yeri azalmaz.
+      const top3Set = new Set(top3Rows.map(u => u.sym));
+      const sizmaRows = cfg.hilalSaldiri && cfg.sizmaBirligi !== false ? (Array.isArray(liveSnap?.sizma?.hedefler) ? liveSnap.sizma.hedefler : []).filter(h => !top3Set.has(h.sym)).slice(0, sizmaLib.SIZMA.takim).map(sizmaLib.sizmaSatiri).filter(isSizmaRow) : [];
+      const savasRows = [...top3Rows, ...sizmaRows];
+      // Varışı yakın sızana hemen vurulur; uzaktaki takım önce 2 dk'lık akışı yayından toplar (borsaya ek istek yok). Borsa istek payı %70'i geçerse Top 3'e yol verilir.
+      const agDolu = (() => { try { const y = typeof agYuku === 'function' ? agYuku() : null; return isNum(y) && y > 0.7; } catch { return false; } })();
+      const akisHazir = s => { const w = izlemeSnap(s)?.orderFlow?.windows?.['120s']; return isNum(w?.coverageMs) && w.coverageMs >= 96000 && w.trades >= 5; };
+      const hazirSet = new Set(agDolu ? [] : sizmaRows.filter(u => u.sizma.sicak || akisHazir(u.sym)).map(u => u.sym)), sizmaHazir = u => hazirSet.has(u.sym);
+      const okunanRows = [...top3Rows, ...sizmaRows.filter(sizmaHazir)];
       if (typeof warmSymbol === 'function') {
         const atesWarmSyms = (Array.isArray(liveSnap?.atesleme?.aktif) ? liveSnap.atesleme.aktif : [])
           .slice(0, 10).map(x => String(x?.sym || '').toUpperCase()).filter(s => /^[A-Z0-9]{1,28}USDT$/.test(s));
-        const allRadarSyms = [...new Set([...lastUniverse.map(u => u.sym).filter(s => /^[A-Z0-9]{1,28}USDT$/.test(s)), ...atesWarmSyms])];
+        const allRadarSyms = [...new Set([...sizmaRows.map(u => u.sym), ...lastUniverse.map(u => u.sym).filter(s => /^[A-Z0-9]{1,28}USDT$/.test(s)), ...atesWarmSyms])];
         const openSyms = [...lots.values()].filter(stillOpen).map(l => l.sym);
         const protSyms = [...new Set([...openSyms, ...allRadarSyms])];
         if (top3Rows.length) {
           top3Rows.forEach((u, i) => {
             try { warmSymbol(u.sym, i === 0 ? { localL2: true, activeCandidate: true, top3Arena: true, batchSymbols: allRadarSyms, protectedSymbols: protSyms } : { localL2: true, activeCandidate: true, top3Arena: true }); } catch {}
           });
-        } else if (allRadarSyms.length) {
+        }
+        sizmaRows.forEach((u, i) => { try { warmSymbol(u.sym, i === 0 ? { localL2: true, activeCandidate: true, top3Arena: true } : { localL2: false }); } catch {} }); // R2544.362: derin defter en yakın sızana
+        if (!top3Rows.length && allRadarSyms.length) {
           try { warmSymbol(allRadarSyms[0], { localL2: false, batchSymbols: allRadarSyms, protectedSymbols: protSyms }); } catch {}
         }
       }
@@ -11950,15 +11987,15 @@ function createSpartacus({
       const canDispatch = (cfg.commanderScan || cfg.hilalSaldiri) && (cfg.jevEnabled || cfg.hilalSaldiri) && enabledNow(cfg) && armed()
         && !commanderBusy && !scanning && !hasCommanderPending() && normalLotSayisi() < cfg.maxPositions;
       let hilalWarmedBg = false;
-      if (cfg.hilalSaldiri && enabledNow(cfg) && armed()) { turevIsit(top3Rows.map(u => u.sym)); if (canDispatch) goxelIsit(top3Rows.map(u => u.sym)); } // R2544.357: beklemez
+      if (cfg.hilalSaldiri && enabledNow(cfg) && armed()) { turevIsit(okunanRows.map(u => u.sym)); if (canDispatch) goxelIsit([...top3Rows, ...sizmaRows.filter(u => u.sizma.sicak && !agDolu)].map(u => u.sym)); } // R2544.357: beklemez
 
-      if (cfg.hilalSaldiri && typeof streamSnapshotOf === 'function') for (const u of top3Rows) { // R2544.353 akıncılar her turda oy yazar, eski oyları canlı fiyatla sonuçlanır
+      if (cfg.hilalSaldiri && typeof streamSnapshotOf === 'function') for (const u of savasRows) { // R2544.353 akıncılar her turda oy yazar, eski oyları canlı fiyatla sonuçlanır
         if (typeof mumIste === 'function') try { mumIste(u.sym); } catch {} // R2544.361: Top 3'ün mumu canlı yayından akar
-        try { const sn = streamSnapshotOf(u.sym); if (sn) hilalStore.akinciIzle({ sym: u.sym, snap: sn, frames: chartsBySym.get(u.sym)?.frames || null, chart: chartsBySym.get(u.sym)?.humanChart || null, deriv: derivCache.get(u.sym)?.val || null, kartalGoz: kartalGoz({ symbol: u.sym, now: clock(), stream: sn }) }); } catch {}
+        try { const sn = izlemeSnap(u.sym); if (sn) hilalStore.akinciIzle({ sym: u.sym, snap: sn, frames: chartsBySym.get(u.sym)?.frames || null, chart: chartsBySym.get(u.sym)?.humanChart || null, deriv: derivCache.get(u.sym)?.val || null, kartalGoz: kartalGoz({ symbol: u.sym, now: clock(), stream: sn }) }); } catch {}
       }
       // R2544.353: üç coinin mumları sırayla değil BİRLİKTE ısınır; en çok 2,5 sn beklenir, gecikirse eldeki mumla devam edilir (tazelik kapıları incelemede aynen çalışır)
-      if (cfg.hilalSaldiri && canDispatch && typeof fetchFrames === 'function') await Promise.all(top3Rows.map(u => {
-        const c = chartsBySym.get(u.sym), kapanis = expectedFrameClose('5m', now), sn = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(u.sym) : null;
+      if (cfg.hilalSaldiri && canDispatch && typeof fetchFrames === 'function') await Promise.all(okunanRows.map(u => {
+        const c = chartsBySym.get(u.sym), kapanis = expectedFrameClose('5m', now), sn = izlemeSnap(u.sym);
         if (!sn || sn.available === false || (c?.frames && now - (c.at || 0) <= 25000 && c.closed5mAt === kapanis)) return null;
         return sureli((async () => {
           const f = await fetchFrames(u.sym).catch(() => null); if (!f) return;
@@ -11968,9 +12005,10 @@ function createSpartacus({
         })(), 2500);
       }));
       // R2544.355: tur başına tek saldırı çıkar; taze çember hükmü olan coin önce okunur ki darbenin karşılığı sırada beklemesin
-      const cemberTaze = u => cfg.hilalSaldiri && hilalStore.akinciOku(u.sym)?.karinca?.cember?.sinyal ? 0 : 1;
-      for (const uRow of [...top3Rows].sort((a, b) => cemberTaze(a) - cemberTaze(b))) {
-        const sym = uRow.sym;
+      // R2544.362: sonra varışına ≤10 dk kalan sızan, sonra Top 3, sonra diğer sızanlar
+      const cemberTaze = u => cfg.hilalSaldiri && hilalStore.akinciOku(u.sym)?.karinca?.cember?.sinyal ? 0 : u.sizma ? (u.sizma.sicak ? 1 : 3) : 2;
+      for (const uRow of [...savasRows].sort((a, b) => cemberTaze(a) - cemberTaze(b))) {
+        const sym = uRow.sym, tRow = uRow.sizma ? extraRadarRow(uRow) : uRow;
         let snap = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(sym) : null;
         const close5mNow = expectedFrameClose('5m', now);
         let cachedChart = chartsBySym.get(sym);
@@ -11992,10 +12030,10 @@ function createSpartacus({
         }
         const deriv = derivCache.get(sym)?.val || null;
         if(typeof streamSnapshotOf==='function')snap=streamSnapshotOf(sym);
-        let sig = cfg.hilalSaldiri ? hilalLib.cemberTetik({ sym, uRow, snap, cfg, akinci: hilalStore.akinciOku(sym), now: clock() }) : null; // R2544.355
-        if (!sig?.triggered) sig = evaluateTop3ArenaSignal({sym,uRow,snap,deriv,humanChart:cachedChart?.humanChart||null,frames:cachedChart?.frames||null,cfg,now:clock()});
+        let sig = cfg.hilalSaldiri ? hilalLib.cemberTetik({ sym, uRow: tRow, snap, cfg, akinci: hilalStore.akinciOku(sym), now: clock() }) : null; // R2544.355
+        if (!sig?.triggered) sig = evaluateTop3ArenaSignal({sym,uRow:tRow,snap,deriv,humanChart:cachedChart?.humanChart||null,frames:cachedChart?.frames||null,cfg,now:clock()});
         if (!sig.triggered && cfg.hilalSaldiri) {
-          const hSig = hilalLib.quickRadarTrigger({ sym, uRow, snap, deriv, humanChart: cachedChart?.humanChart || null, frames: cachedChart?.frames || null, cfg, akinci: hilalStore.akinciOku(sym), now: clock() });
+          const hSig = hilalLib.quickRadarTrigger({ sym, uRow: tRow, snap, deriv, humanChart: cachedChart?.humanChart || null, frames: cachedChart?.frames || null, cfg, akinci: hilalStore.akinciOku(sym), now: clock() });
           if (hSig.triggered) sig = hSig;
         }
         arenaSummaries.push({
@@ -12003,6 +12041,7 @@ function createSpartacus({
           side: sig.side, agent: sig.agent, trigger: sig.trigger, summaryTr: sig.summaryTr
         });
         if (!canDispatch || dispatched || !sig.triggered) continue;
+        if (uRow.sizma && (sig.side !== 'LONG' || !sizmaHazir(uRow))) { bump(sig.side !== 'LONG' ? 'sizmaTersYon' : agDolu ? 'sizmaAgYolVerdi' : 'sizmaMevzi'); continue; } // R2544.362
         if (hasOpen(sym) || symbolBusy(sym)) continue;
         const cdArena = symbolCooldownInfo(sym, sig.side, true, now);
         if (cdArena.lastAt > 0 && now - cdArena.lastAt < cdArena.cdMs) {
@@ -12023,7 +12062,7 @@ function createSpartacus({
         const ev = evaluateCandidate({ sym, frames, ticker: { symbol: sym, priceChangePercent: uRow.chg24, lastPrice: livePx }, cfg, now });
         if (!ev?.humanChart) continue;
         const freshDeriv = deriv || (typeof derivativesOf === 'function' ? await derivativesOf(sym).catch(() => null) : null);
-        const confirmedSig=await confirmRadar({sym,uRow,deriv:freshDeriv,humanChart:ev.humanChart,frames,cfg,akinci:cfg.hilalSaldiri?hilalStore.akinciOku(sym):null},streamSnapshotOf,clock,telemetry);
+        const confirmedSig=await confirmRadar({sym,uRow:tRow,deriv:freshDeriv,humanChart:ev.humanChart,frames,cfg,akinci:cfg.hilalSaldiri?hilalStore.akinciOku(sym):null},streamSnapshotOf,clock,telemetry);
         const mismatch = cfg.hilalSaldiri
           ? (confirmedSig.triggered && confirmedSig.side !== sig.side)
           : (confirmedSig.triggered && configuredSignalMismatch(sig,confirmedSig));
@@ -12043,12 +12082,15 @@ function createSpartacus({
         const ok = await submit({ sym, uRow, ev, frames, book, candidateAt: now, deriv: freshDeriv, liq, top3Arena: true, arenaSignal: confirmedSig },background);
         tur.komutan += Math.max(0, clock() - tKom); // R2544.319
         if (ok) dispatched = sym;
+        if (ok && uRow.sizma) bump('sizmaInceleme'); // R2544.362
       }
-      top3ArenaState.activeTop3 = arenaSummaries.sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99));
+      top3ArenaState.sizma = sizmaRows.map(u => { const o = hilalStore.orduOku(u.sym); return { sym: u.sym, rank: u.rank, chg24: u.chg24, ...u.sizma, ordu: o ? { side: o.side ?? null, net: o.net ?? null, n: o.n ?? 0, guclu: o.guclu === true } : null, sinyal: arenaSummaries.find(x => x.sym === u.sym && x.triggered)?.side ?? null, neden: u.skipReason }; }); // R2544.362
+      top3ArenaState.sizmaKarne = liveSnap?.sizma?.karne ?? null;
+      top3ArenaState.activeTop3 = arenaSummaries.filter(x => !sizmaRows.some(u => u.sym === x.sym)).sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99));
       try {
         hilalStore.updateTop3Battle({
           top3Rows,
-          snapOf: s => (typeof streamSnapshotOf === 'function' ? streamSnapshotOf(s) : null),
+          snapOf: s => izlemeSnap(s),
           chartOf: s => chartsBySym.get(s) || null,
           derivOf: s => derivCache.get(s)?.val || null,
           kartalOf: (s, sn, fr, dv) => { try { return kartalGoz({ symbol: s, now: clock(), stream: sn, frames: fr, deriv: dv }); } catch { return null; } },
@@ -12374,6 +12416,7 @@ function createSpartacus({
       activeNow: enabledNow(cfg) && armed() === true, config: cfg, hesap,
       evCalibration: { winR: EV_WIN_R, minEvR: cfg.evMinR, minConfidence: cfg.jevConfMin, shadowCalibration: alphaStore.calibrationSummary(), exitAlternatives:brain.exitSummary(modeNow()),studyStatus:brain.studyStatus() },
       hilal: hilalStore.status({ cfg, activeTop3: top3ArenaState.activeTop3, openLots: [...lots.values()] }),
+      sizma: { surum: sizmaLib.SIZMA.surum, acik: cfg.sizmaBirligi !== false, takim: sizmaLib.SIZMA.takim, hedefler: cfg.hilalSaldiri && cfg.sizmaBirligi !== false ? (top3ArenaState.sizma || []) : [], karne: top3ArenaState.sizmaKarne ?? null, inceleme: telemetry.sizmaInceleme || 0, mevzi: telemetry.sizmaMevzi || 0, yolVerdi: telemetry.sizmaAgYolVerdi || 0, onay: telemetry.sizmaOnay || 0 }, // R2544.362
       mumYayini: (() => { try { return typeof mumDurum === 'function' ? mumDurum() : null; } catch { return null; } })(), // R2544.361
       bekci: { ...zirveBekcisi.status(), acikZirve: cfg.zirveBekcisi !== false, acikZarar: cfg.zararBekcisi !== false, cikis: { zirve: telemetry.zirveBekcisi || 0, zarar: telemetry.zararBekcisi || 0, yarim: telemetry.yarimHamle || 0 } }, // R2544.358
       top3Arena: { activeTop3: top3ArenaState.activeTop3, leaderboardSource: top3ArenaState.leaderboardSource, leaderboardAgeMs: top3ArenaState.leaderboardAgeMs, triggersFired: top3ArenaState.triggersFired, jevDispatches: top3ArenaState.jevDispatches, dryPlanSkips: top3ArenaState.dryPlanSkips || 0, lastTickAt: top3ArenaState.lastTickAt, slotReservedForTop3: cfg.maxPositions >= 2 && hasLiveTop3Pool() && ![...lots.values()].some(l => l.top3Arena) },

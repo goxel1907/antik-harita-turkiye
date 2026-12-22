@@ -275,7 +275,7 @@ test('R2544.351 Test 4: Otonom erken tahliye (HILAL_CIKIS), FAKE_SHAKEOUT koruma
 });
 
 test('R2544.351 Test 5: R350->R351 ilk acilis gocu, paket listeleri, Office kontrolu ve 48 KB mobil butcesi', () => {
-  assert.equal(spLib.SPARTACUS_VERSION, 'R2544.361-SPARTACUS');
+  assert.equal(spLib.SPARTACUS_VERSION, 'R2544.362-SPARTACUS');
 
   // R350 canli ayar dosyasi (geriCekilme292: true, jevManage305: true, hilal351 YOK) -> ilk acilista hilalSaldiri: true olur
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r351-mig-'));
@@ -316,7 +316,7 @@ test('R2544.351 Test 5: R350->R351 ilk acilis gocu, paket listeleri, Office kont
 
   // Mobil 48 KB butcesi korunuyor
   const m = mobileStatus.mobileStatus({ version: spLib.SPARTACUS_VERSION, spartacus: { hilal: hilal.createHilalStore().status({ cfg: { hilalSaldiri: true } }) } });
-  assert.equal(m.mobileFeatures, 'R2544.361');
+  assert.equal(m.mobileFeatures, 'R2544.362');
   assert.ok(Buffer.byteLength(JSON.stringify(m), 'utf8') < 48000);
 });
 

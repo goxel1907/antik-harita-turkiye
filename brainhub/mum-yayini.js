@@ -4,7 +4,7 @@
 // Kapanış yalnız borsanın "mum kapandı" işareti (x:true) gelince kesin sayılır. Arada boşluk varsa hiçbir şey eklenmez, eski yol (indirme) aynen çalışır.
 const ADIM = Object.freeze({ '1m': 60000, '3m': 180000, '5m': 300000, '15m': 900000, '30m': 1800000, '1h': 3600000, '4h': 14400000 });
 const DILIM = Object.keys(ADIM);
-const AYAR = Object.freeze({ surum: 'R2544.361', url: 'wss://fstream.binance.com/market/ws', enCokCoin: 6, kiraMs: 240000, sessizMs: 15000, kapaliAdet: 4 });
+const AYAR = Object.freeze({ surum: 'R2544.361', url: 'wss://fstream.binance.com/market/ws', enCokCoin: 8 /* R2544.362: 3 lider + 4 sızan + pay */, kiraMs: 240000, sessizMs: 15000, kapaliAdet: 4 });
 const say = v => { const n = Number(v); return v === null || v === undefined || v === '' || !Number.isFinite(n) ? null : n; };
 const satir = k => [Number(k.t), k.o, k.h, k.l, k.c, k.v, Number(k.T), k.q, k.n, k.V, k.Q, '0'];
 
