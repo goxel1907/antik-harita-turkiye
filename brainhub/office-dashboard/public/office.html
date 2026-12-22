@@ -1874,13 +1874,13 @@ function renderSpartacusBrainSection(sp,el,sub){
   const gStop=grpExit(t=>t.why==='STOP');
   const pbRows=[
     ['🔒 Kâr Stopu & İz-Süren Kilit (+0,58R Başabaş → İz-Süren)',gKar,'AKTİF ANA KURAL','ok'],
-    ['💰 Kısmi Kâr (+1,20R) + Kalan Taşıyıcı Lot',gPart,'AKTİF KÂR HASADI','ok'],
+    ['💰 Kısmi Kâr (+0,60R, yarısı) + Kalan Taşıyıcı Lot',gPart,'AKTİF KÂR HASADI','ok'],
     ['🛡️ Erken İptal (+0,2R Görmeden -0,5R Kesim)',gErken,`AKTİF KORUMA (${ei.kesilen??0} toplam)`,'cur'],
     ['⚖️ JEV Acil Hakem Çıkışı (1dk/5dk Bariyersiz Anında Çıkış)',gJev,'ACİL HAKEM HİBRİT','cur'],
     ['🛑 İlk Yapısal Stop (-1,0R Tam Stop)',gStop,'SON SİGORTA','wait']
   ];
   const pbSection=`<div class="br-sum"><h5>📘 SPARTACUS OYUN KİTABI — Aktif Çıkış &amp; Kâr Koruma Yönetimleri (${all.n??0} toplam ders • son ${rTrades.length} canlı işlem kırılımı + karşı-olgu ölçümü)</h5>`
-    +`<p><b>Nasıl çalışır:</b> Eski Kasım 97-işlem sanal tablosu yerine doğrudan aktif SPARTACUS kâr koruma katmanlarını ölçer. +0,58R ölü bölgesinde Başabaş kilidi devreye girer, +1,20R'de kısmi kâr cebinize alınır, hiç +0,20R görmeden -0,50R'ye sarkan ters işlemler tam stop beklenmeden kesilir ve sadece tehlike anında JEV Acil Hakem çağrılır (%96 kredi tasarrufu).</p>`
+    +`<p><b>Nasıl çalışır:</b> Eski Kasım 97-işlem sanal tablosu yerine doğrudan aktif SPARTACUS kâr koruma katmanlarını ölçer. +0,58R ölü bölgesinde Başabaş kilidi devreye girer, +0,60R'de yarım kâr alınır, hiç +0,20R görmeden -0,50R'ye sarkan ters işlemler tam stop beklenmeden kesilir ve sadece tehlike anında JEV Acil Hakem çağrılır (%96 kredi tasarrufu).</p>`
     +`<table class="pb-t"><tr><th>SPARTACUS çıkış / koruma katmanı</th><th>son örnek (n)</th><th>kazanan</th><th>ort. sonuç (R)</th><th>ort. zirve (MFE)</th><th>net dolar</th><th>durum</th></tr>`
     +pbRows.map(([tr,g,stTxt,cls])=>`<tr><td><b>${esc(tr)}</b></td><td>${g.n}</td><td>${g.n?'%'+g.win:'—'}</td><td>${g.avgR!==null?pbR(g.avgR):'—'}</td><td>${g.mfe!==null?'+'+g.mfe.toFixed(2).replace('.',',')+'R':'—'}</td><td style="color:${g.net>0?'#4ade80':g.net<0?'#fb7185':'#cbd5e1'};font-weight:700">${g.n?(g.net>=0?'+':'')+g.net.toFixed(2)+' $':'—'}</td><td><span class="pb-v ${cls}">${esc(stTxt)}</span></td></tr>`).join('')
     +`</table>`
@@ -2086,7 +2086,7 @@ function renderSpartacusCC(s,sp){
       +row('DURUM',`${isLive?'<b class="bad">CANLI — gerçek para</b>':'<b>TEST — sanal</b>'} • ${armed?'<b class="ok">aktif tarıyor</b>':'<b class="bad">durduruldu</b>'} • Binance cüzdan <b>${binEq!=null?Number(binEq).toFixed(2)+' $':'—'}</b> • boyut <b>${esc(cfg.marginQuote??40)}$ × ${esc(cfg.leverage??17)}x</b>`)
       +row('AÇIK POZİSYON',open.length?open.map(o=>`<b>${esc(String(o.sym||'').replace(/USDT$/,''))} ${esc(o.side)}</b> (${esc(SP_WHY_TR[o.stopPhase]||o.stopPhase||'KORUMA')} • ${Number.isFinite(Number(o.pnlR))?(Number(o.pnlR)>=0?'+':'')+Number(o.pnlR).toFixed(2)+'R':'—'})`).join(' • '):`Açık pozisyon yok • 16 coin (Top-6 + Aday + Anlık Volatil) 1 sn WebSocket ile izleniyor${t3?' • Top-3: <b>'+esc(t3)+'</b>':''}.`)
       +row('KARAR & HIZ',`Girişte tüm ajanların (İnsan Gözü OB/FVG/Fibo, Kartal Göz L2/OFI, Goxel 9-Ekran, SEPET 458-Alfa, LİDER, ~8ms Hızlı Kurul) kanıtı <b>JEV Komutanına</b> gider; son kararı JEV verir. Açık pozisyonda yerel kalkanlar 1 sn'de korur, tehlikede JEV Acil Hakem devreye girer.`)
-      +row('KORUMA ZIRHI',`<b>-${esc(cfg.liveLossLimitUsd??30)} $</b> canlı zarar sınırı • Goxel ≥ 2 karşı ekranda sıkı EV/güven kalkanı • +0,58R Başabaş kilidi • +1,20R kısmi kâr • +0,20R görmeden -0,50R'de Erken İptal.`);
+      +row('KORUMA ZIRHI',`<b>-${esc(cfg.liveLossLimitUsd??30)} $</b> canlı zarar sınırı • Goxel ≥ 2 karşı ekranda sıkı EV/güven kalkanı • +0,58R Başabaş kilidi • +0,60R yarım kâr • +0,20R görmeden -0,50R'de Erken İptal.`);
   }
   const tr=$('ccTotR');if(tr){tr.textContent=ccR(stObj.sumR??0);tr.style.color=ccCol(stObj.sumR??0);}
   if($('ccPnlSub'))$('ccPnlSub').textContent=`${isLive&&(ls.n||0)>0?'CANLI SPARTACUS karnesi':'Tüm SPARTACUS hafızası'} (${stObj.n??0} işlem)`;
@@ -2948,7 +2948,7 @@ function spBuildAutopsyCardsHtml(sp){
     const entryNar=t.entryReasonTr
       ?`${t.entryReasonTr}${t.p1R!=null?' • p(+1R): %'+Math.round(Number(t.p1R)*100):''}${t.evR!=null?' • EV: '+(Number(t.evR)>=0?'+':'')+Number(t.evR).toFixed(2)+'R':''}${t.microState?' • L2: '+t.microState:''}.`
       :`${setupTr} kurulumu ile ${t.leverage?t.leverage+'x kaldıraç ve ':''}${spFmtPx(t.entry)} fiyatından giriş yapıldı.`;
-    const trackNar=`Pozisyon içinde en kötü ${mae.toFixed(2)}R (MAE), en iyi +${mfe.toFixed(2)}R (MFE) görüldü. Stop ${t.stopMoves??0} kez taşındı${t.partialDone?', +1,20R kısmi kâr cebinize alındı':''}${t.slippageBps!=null?', giriş kayması '+Number(t.slippageBps).toFixed(1)+' bps oldu':''}.`;
+    const trackNar=`Pozisyon içinde en kötü ${mae.toFixed(2)}R (MAE), en iyi +${mfe.toFixed(2)}R (MFE) görüldü. Stop ${t.stopMoves??0} kez taşındı${t.partialDone?', kısmi kâr alındı':''}${t.slippageBps!=null?', giriş kayması '+Number(t.slippageBps).toFixed(1)+' bps oldu':''}.`;
     const lessonNar=a.autopsyTr||t.diagnosis||t.autopsyTr||'Sonuç birleşik beyin matrisine doğrulanan ders olarak kaydedildi.';
     const svg=`<svg viewBox="0 0 380 58" style="width:100%;height:auto;display:block;background:#080d18;border-radius:8px;border:1px solid #1b2945" aria-label="İşlem MAE MFE ve Çıkış Grafiği">`
       +`<line x1="14" y1="28" x2="366" y2="28" stroke="#243454" stroke-width="4" stroke-linecap="round"/>`
@@ -3429,7 +3429,7 @@ function spBuildHilalBattleCard(sp,keepStage){
       `<div>`+
         `<div style="display:flex;justify-content:space-between;font-size:10.5px;margin-bottom:3px"><span style="color:#4ade80">LONG ${wL} savaşçı (%${pctL})</span><span style="color:#f87171">SHORT ${wS} (%${pctS})</span></div>`+
         `<div class="sp-hilal-tug"><div class="sp-hilal-tug-l" style="width:${pctL}%"></div><div class="sp-hilal-tug-s" style="width:${pctS}%"></div></div>`+
-        `<div class="an-mut" style="margin-top:3px;font-size:10.5px">Kanat: <b>${esc(it.alignedWings??0)}/4</b> • p1R L:${it.p1R?.LONG!=null?Math.round(it.p1R.LONG*100)+'%':'—'} / S:${it.p1R?.SHORT!=null?Math.round(it.p1R.SHORT*100)+'%':'—'} • EV L:${it.evR?.LONG!=null?(it.evR.LONG>=0?'+':'')+it.evR.LONG+'R':'—'} / S:${it.evR?.SHORT!=null?(it.evR.SHORT>=0?'+':'')+it.evR.SHORT+'R':'—'}</div>`+
+        `<div class="an-mut" style="margin-top:3px;font-size:10.5px">Kanat: <b>${esc(it.alignedWings??0)}/${esc(it.wingCount??4)}</b> • p1R L:${it.p1R?.LONG!=null?Math.round(it.p1R.LONG*100)+'%':'—'} / S:${it.p1R?.SHORT!=null?Math.round(it.p1R.SHORT*100)+'%':'—'} • EV L:${it.evR?.LONG!=null?(it.evR.LONG>=0?'+':'')+it.evR.LONG+'R':'—'} / S:${it.evR?.SHORT!=null?(it.evR.SHORT>=0?'+':'')+it.evR.SHORT+'R':'—'}</div>`+
       `</div>`+
       `<div class="sp-hilal-tfs">${tfs}</div>`+
       `<div class="sp-hilal-wings">`+
@@ -3449,6 +3449,9 @@ function spBuildHilalBattleCard(sp,keepStage){
       `<div style="display:flex;flex-wrap:wrap;gap:6px;font-size:11px">`+
         `<span class="sp-hilal-pill">Savaşçı: <b>${h.totalWarriors||3556}</b></span>`+
         `<span class="sp-hilal-pill">Tarama/Onay/Veto: <b>${h.evaluations||0}/${h.approvals||0}/${h.vetoes||0}</b></span>`+
+        `<span class="sp-hilal-pill" title="${esc(Object.entries(h.sonuc?.neden||{}).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([k,v])=>k+': '+v).join(' • ')||'Açılmayan onay yok')}">Onay → işlem: <b>${h.sonuc?.acilan||0}</b> açıldı / <b>${h.sonuc?.acilmayan||0}</b> açılmadı</span>`+
+        `<span class="sp-hilal-pill">Koçbaşı: <b>${h.kocbasi||0}</b></span>`+
+        `<span class="sp-hilal-pill">Tetik → karar: <b>${sp?.telemetry?.sonTetikGonderimMs!=null?(sp.telemetry.sonTetikGonderimMs/1000).toFixed(1)+' sn':'—'}</b></span>`+
         `<span class="sp-hilal-pill">Kâr Kalkanı/Hasat/Çıkış: <b>${h.manage?.karKalkaniBe||0}/${h.manage?.zirveHasat||0}/${h.manage?.hilalCikis||0}</b></span>`+
         `<span class="sp-hilal-pill">CANLI: <b style="color:${(cl.netUsd||0)>=0?'#4ade80':'#f87171'}">${cl.n||0} işl (${(cl.netUsd||0)>=0?'+':''}${cl.netUsd||0} $)</b></span>`+
       `</div>`+
@@ -3457,6 +3460,7 @@ function spBuildHilalBattleCard(sp,keepStage){
       (keepStage?'<div id="spHilalSvgSlot"></div>':spBuildHilalSvgStage())+
       `<div class="sp-hilal-coins">${coinHtml}</div>`+
     `</div>`+
+    (h.akinci?.askerler?.length?`<div class="sp-hilal-feed" style="grid-template-columns:1fr"><div><b>🐎 Akıncı birliği</b> <span class="an-mut">canlı isabet • söz hakkı (1 = eşit, 0 = uyuyor) • bekleyen tahmin ${esc(h.akinci.bekleyen??0)}</span></div><div class="sp-hilal-log">${h.akinci.askerler.map(a=>`<span class="sp-hilal-ev" style="${a.soz===0?'opacity:.5':''}">${esc(a.ad)} <b>${a.isabetPct!=null?'%'+esc(a.isabetPct):'—'}</b> (${esc(a.n)}) • söz ${esc(a.soz)}</span>`).join('')}</div></div>`:'')+
     `<div class="sp-hilal-feed" id="spHilalFeed"><div class="sp-hilal-log">${feedHtml}</div><div class="an-mut" style="white-space:nowrap">Marj: <b>${esc(cfg.marginQuote??30)} $</b> (değişmez) • Kaldıraç: <b>${esc(cfg.leverage??12)}x</b></div></div>`+
   `</section>`;
 }

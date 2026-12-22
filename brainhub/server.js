@@ -2165,6 +2165,26 @@ function fastSpRawOf(sym,tf,now=Date.now(),maxAgeMs=null){
   if(maxAgeMs!==null&&now-e.observedAt>maxAgeMs)return null;
   return e;
 }
+async function fetchSp1d(sym){
+  const reqAt=Date.now();
+  try{
+    const r=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=1d&limit=73`,{signal:AbortSignal.timeout(5000)});
+    const raw=r.ok?await r.json():null;
+    if(Array.isArray(raw)&&raw.length)saveSpRawTf(sym,'1d',raw,null,{requestAt:reqAt,observedAt:Date.now()});
+  }catch{}
+}
+// R2544.353: dakika/5 dk kapanışında tek mum eksik kalınca inceleme 1-3,5 sn'lik yavaş yola düşüyordu. Önce yalnız eksik mumlar yan yana istenir;
+// en çok 1,2 sn beklenir, yine eksikse eski yol aynen çalışır. Bayat mum kullanılmaz (fastSpRawOf kapanış saatini denetler).
+async function completeFastFrameSnapshot(sym,{maxWaitMs=1200}={}){
+  let timer=null;
+  try{
+    await Promise.race([
+      Promise.all([spartacusFetchFrames(sym).catch(()=>null),fastSpRawOf(sym,'1d',Date.now(),900000)?null:fetchSp1d(sym)]),
+      new Promise(r=>{timer=setTimeout(r,maxWaitMs);})
+    ]);
+  }finally{clearTimeout(timer);}
+  return buildFastFrameSnapshot(sym,Date.now());
+}
 function buildFastFrameSnapshot(sym,now=Date.now()){
   const req=['1m','3m','5m','15m','30m','1h','4h'],rawFrames={},requestedAtByFrame={};
   for(const tf of req){
@@ -2451,7 +2471,8 @@ const spartacus=createSpartacus({
     if(opts?.batch&&!opts.batch.freshFor&&opts.batch.fastScreen===true){
       opts.batch.fastScreenFn=buildFastGxScreen;
     }
-    const fastSnap=opts?.fresh!==true?buildFastFrameSnapshot(sym,nowCm):null;
+    let fastSnap=opts?.fresh!==true?buildFastFrameSnapshot(sym,nowCm):null;
+    if(!fastSnap&&opts?.fresh!==true&&opts?.batch?.fastScreen===true)fastSnap=await completeFastFrameSnapshot(sym); // R2544.353
     // R2544.284 (kullanıcı 09.12: "Top 3, Top 6 ve adaylar BTC'nin durumuna bakmaz"): SPARTACUS paketine BTC/ETH/hakimiyet bağlamı girmez
     const [symbol,global]=await Promise.all([
       market.symbolContext(sym, { ...(fastSnap?{frameSnapshot:fastSnap}:{}), forceFreshFrames: opts?.fresh === true, commander:true, batch:opts?.batch }),
@@ -2489,11 +2510,7 @@ const spWarmTimer=setInterval(()=>{try{
   for(const sym of uniq){
     if(!fastSpRawOf(sym,'1m',now)||!fastSpRawOf(sym,'15m',now))readSpartacusFrames(sym,false).catch(()=>{});
     if(!fastSpRawOf(sym,'1d',now,900000)){
-      const reqAt=Date.now();
-      fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=1d&limit=73`,{signal:AbortSignal.timeout(5000)})
-        .then(r=>r.ok?r.json():null)
-        .then(raw=>{if(Array.isArray(raw)&&raw.length)saveSpRawTf(sym,'1d',raw,null,{requestAt:reqAt,observedAt:Date.now()});})
-        .catch(()=>{});
+      fetchSp1d(sym);
     }
     if(typeof market.cachedDerivatives==='function'&&!market.cachedDerivatives(sym,25000)){
       market.derivativesContext(sym,false).catch(()=>{});
@@ -2509,8 +2526,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.352',
-  currentOfficeVersion:'2.5.302-R2544.352-JEV-Brain',
+  currentRelease:'R2544.353',
+  currentOfficeVersion:'2.5.303-R2544.353-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -3672,7 +3689,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.352';
+const RUNTIME_RELEASE='R2544.353';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

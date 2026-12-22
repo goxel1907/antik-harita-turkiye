@@ -159,6 +159,8 @@ test('R319 tur ölçümü kaynakta: fren girişi ölçümden önce beklenir (sı
   const bas = kaynak.indexOf('async function top3ArenaTick()');
   const govde = kaynak.slice(bas, kaynak.indexOf('\n  }\n', kaynak.indexOf('R2544.319 TUR ÖLÇÜMÜ\n', bas)));
   assert.match(govde, /try \{ await frenTick\(now\); \} catch \(e\) \{[^\n]*\n\s*turNokta\('giris'\);/);
-  assert.match(govde, /try \{ await cikisGolgeTick\(now\); \} catch \{\} \/\/ R2544\.308 G\/F\n\s*turNokta\('karne'\);/);
+  // R2544.353: Hilal'in otomatik döngüsünde karne arka planda (tek uçuş); diğer bütün yollarda eskisi gibi beklenir
+  assert.match(govde, /const karneArkada = background && cfg\.hilalSaldiri;/);
+  assert.match(govde, /if \(!karneArkada\) await karneIsi\(\);\n\s*else if \(!karneCalisiyor353\)[^\n]*\n\s*turNokta\('karne'\);/);
   assert.match(govde, /finally \{\n\s*arenaTicking = false;\n\s*try \{ \/\/ R2544\.319 TUR ÖLÇÜMÜ/);
 });
