@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { performance } = require('node:perf_hooks');
 const orduLib = require('./hilal-ordu'); // R2544.361
+const { HAYALET, HAYALET_TR, createHayalet } = require('./hayalet'); // R2544.364
 
 const HILAL_VERSION = 'R2544.351-HILAL-3556';
 const EV_WIN_R = 1.25;
@@ -733,7 +734,8 @@ function karincaOylari({ snap = null, cember = null } = {}) {
 // Çember sinyali yalnız o tekniğin canlı isabeti sözünü bitirmediyse geçerlidir. Sayım serdengeçtiyle birlikte en çok ±1'dir: çok asker = kolay giriş değildir.
 const cemberYonu = k => k?.cember?.sinyal && k.uyanik !== false ? (k.cember.sinyal.side === 'LONG' ? 1 : -1) : 0;
 const donanimSayim = d => !d ? 0 : d.net >= DONANIM.sayimNet && d.nL >= DONANIM.sayimOy ? 1 : d.net <= -DONANIM.sayimNet && d.nS >= DONANIM.sayimOy ? -1 : 0;
-const taarruzSayim = (serden, karinca, donanim = null) => { const y = clamp(serdenSayim(serden).LONG + cemberYonu(karinca) + donanimSayim(donanim), -1, 1); return { LONG: y, SHORT: -y || 0 }; };
+const hayaletYonu = h => h?.sinyal && h.uyanik !== false ? (h.sinyal.side === 'LONG' ? 1 : -1) : 0; // R2544.364: aynı ±1'i paylaşır
+const taarruzSayim = (serden, karinca, donanim = null, hayalet = null) => { const y = clamp(serdenSayim(serden).LONG + cemberYonu(karinca) + donanimSayim(donanim) + hayaletYonu(hayalet), -1, 1); return { LONG: y, SHORT: -y || 0 }; };
 function cemberTetik({ sym, uRow, snap, cfg, akinci = null, now = Date.now() } = {}) {
   const k = akinci?.karinca, s = k?.cember?.sinyal, yok = reason => ({ sym, triggered: false, reason }), rank = numOrNull(uRow?.rank); if (!cemberYonu(k)) return yok('CEMBER_BEKLIYOR');
   if (rank === null || rank > 3) return yok('NOT_TOP3'); if (s.sym !== sym || now - s.at > CEMBER.sinyalMs || now < s.at) return yok('CEMBER_ESKI');
@@ -742,6 +744,15 @@ function cemberTetik({ sym, uRow, snap, cfg, akinci = null, now = Date.now() } =
   const b = sonAkis(snap); if (b === null || (s.side === 'LONG' ? b < 0.5 : b > 0.5)) return yok('CEMBER_AKIS_DONDU');
   return { sym, triggered: true, side: s.side, score: 80, agent: 'HILAL_3556', trigger: 'HILAL_CEMBER_' + s.tip + '_' + s.side, cemberId: s.id, at: now,
     summaryTr: `🐜 Çember Top-#${rank} ${s.side}: ${CEMBER_TR[s.tip]}${s.darbePct != null ? ` (darbe %${s.darbePct}, geri dönüş %${s.geriPct})` : ''}${s.karakol ? ' • ' + s.karakol : ''}` };
+}
+// R2544.364: hayalete çarpıp dönen fiyat. Tetiktir, karar değildir: son sözü bütün ordu verir. Kimlik çemberle aynı alanı kullanır ki yeni çarpma 8 sn beklemesin.
+function hayaletTetik({ sym, uRow, snap, cfg, akinci = null, now = Date.now() } = {}) {
+  const h = akinci?.hayalet, s = h?.sinyal, yok = reason => ({ sym, triggered: false, reason }), rank = numOrNull(uRow?.rank); if (cfg?.hayaletBirligi === false || !hayaletYonu(h)) return yok('HAYALET_BEKLIYOR');
+  if (rank === null || rank > 3) return yok('NOT_TOP3'); if (s.sym !== sym || now < s.at || now - s.at > HAYALET.sinyalMs) return yok('HAYALET_ESKI');
+  if (cfg?.[s.side === 'LONG' ? 'longEnabled' : 'shortEnabled'] === false) return yok('YON_KAPALI');
+  const bid = numOrNull(snap?.bid), ask = numOrNull(snap?.ask), yas = numOrNull(snap?.bookAgeMs) ?? numOrNull(snap?.ageMs); if (bid === null || ask === null || bid <= 0 || ask < bid || (yas !== null && yas > 3000)) return yok('STALE_BOOK');
+  const b = sonAkis(snap); if (b === null || (s.side === 'LONG' ? b < 0.5 : b > 0.5)) return yok('HAYALET_AKIS_DONDU');
+  return { sym, triggered: true, side: s.side, score: 78, agent: 'HILAL_3556', trigger: 'HILAL_HAYALET_' + s.asker + '_' + s.side, cemberId: 'H' + s.id, at: now, summaryTr: `👻 Hayalet Top-#${rank} ${s.side}: fiyat ${s.dalga} dalga ötedeki hayalete çarpıp döndü (uç %${s.ucPct}, dönüş %${s.geriPct})` };
 }
 // ── R2544.356 TAM DONANIM (kullanıcı 22.12: "askerler tüm sistemin donanımına sahip olacak, yeniçeriler gibi doğuştan eğitimli") ──
 // Aylardır yüklenen her araç burada bir oy verir. LONG/SHORT aynadır; verisi olmayan araç susar (yok sayılan veri 0 kabul edilmez).
@@ -812,6 +823,7 @@ function karsiDarbe({ lot, akinci = null, snap = null, now = Date.now() } = {}) 
 const TAKIM = Object.freeze({
   YENICERI: { ad: orduLib.YENICERI_TR, oylar: donanimOylari, dosya: 'hilal-yeniceri.json' }, KAPI: { ad: orduLib.KAPI_TR, oylar: donanimOylari, dosya: 'hilal-kapi.json' },
   KOMUTAN: { ad: orduLib.KOMUTAN_TR, oylar: donanimOylari, dosya: 'hilal-komutan.json' }, // R2544.361
+  HAYALET: { ad: HAYALET_TR, oylar: donanimOylari, dosya: 'hilal-hayalet.json' }, // R2544.364
   DONANIM: { ad: DONANIM_TR, oylar: donanimOylari, dosya: 'hilal-donanim.json' },
   KARINCA: { ad: KARINCA_TR, oylar: karincaOylari, dosya: 'hilal-karinca.json' },
   AKINCI: { ad: AKINCI_TR, oylar: akinciOylari, dosya: 'hilal-akinci.json' }, SERDEN: { ad: SERDEN_TR, oylar: serdenOylari, dosya: 'hilal-serden.json' }
@@ -982,7 +994,7 @@ function evaluateHilalEntry({
   ];
   // R2544.353: akıncılar 5. kanat; en az 2 asker konuşmuyorsa ağırlığı yoktur (öbür kanatları seyreltmez)
   if (akinci && (akinci.nL + akinci.nS) >= AKINCI.enAzOy) wings.push({ id: 'HILAL_AKINCI', weight: AKINCI.kanatAgirlik, res: akinci });
-  const serden = akinci?.serden || null, karinca = akinci?.karinca || null, donanim = akinci?.donanim || null, sSayim = taarruzSayim(serden, karinca, donanim); // R2544.354 6. kanat: en taze an; R2544.355 çember aynı ±1'i paylaşır
+  const serden = akinci?.serden || null, karinca = akinci?.karinca || null, donanim = akinci?.donanim || null, hayalet = akinci?.hayalet || null, sSayim = taarruzSayim(serden, karinca, donanim, hayalet); // R2544.354 6. kanat: en taze an; R2544.355 çember aynı ±1'i paylaşır
   if (serden && (serden.nL + serden.nS) >= AKINCI.enAzOy) wings.push({ id: 'HILAL_SERDEN', weight: SERDEN.kanatAgirlik, res: serden, sayim: SESSIZ_SAYIM });
   if (karinca && (karinca.nL + karinca.nS) > 0) wings.push({ id: 'HILAL_KARINCA', weight: KARINCA_AGIRLIK, res: karinca, sayim: SESSIZ_SAYIM });
   if (donanim && (donanim.nL + donanim.nS) >= DONANIM.enAzOy) wings.push({ id: 'HILAL_DONANIM', weight: DONANIM.kanatAgirlik, res: donanim, sayim: SESSIZ_SAYIM }); // R2544.356 tam donanım kanadı
@@ -1112,6 +1124,7 @@ function evaluateHilalEntry({
       serden: serden ? { nL: serden.nL, nS: serden.nS, net: serden.net, sayim: serdenSayim(serden)[win.side], destek: win.side === 'LONG' ? serden.askerL : serden.askerS, itiraz: win.side === 'LONG' ? serden.askerS : serden.askerL } : null,
       donanim: donanim ? { nL: donanim.nL, nS: donanim.nS, net: donanim.net, dolu: donanim.dolu?.length ?? null, toplam: Object.keys(DONANIM_TR).length, destek: win.side === 'LONG' ? donanim.askerL : donanim.askerS, itiraz: win.side === 'LONG' ? donanim.askerS : donanim.askerL } : null,
       cember: karinca?.cember?.sinyal ? { tip: karinca.cember.sinyal.tip, side: karinca.cember.sinyal.side, darbePct: karinca.cember.sinyal.darbePct, geriPct: karinca.cember.sinyal.geriPct, karakol: karinca.cember.sinyal.karakol || null, sayim: sSayim[win.side] } : null,
+      hayalet: hayalet?.sinyal ? { asker: hayalet.sinyal.asker, side: hayalet.sinyal.side, ucPct: hayalet.sinyal.ucPct, geriPct: hayalet.sinyal.geriPct, uyanik: hayalet.uyanik !== false, sayim: sSayim[win.side] } : null, // R2544.364
       warriorsFor: win.sideWarriors, warriorsAgainst: win.oppWarriors, totalWarriors: TOTAL_WARRIORS,
       warriorConsensus: win.warriorConsensus, p1R: win.p1R, evR: win.evR, confidence: win.confidence,
       decisionMs, entryStyle, dominantSignals: wMerkez.dominantSignals[win.side]
@@ -1328,7 +1341,8 @@ function inspectTop3Coin({ uRow = null, snap = null, chartRec = null, deriv = nu
 }
 
 // Kalıcı Hilal Saldırı Timi Karnesi (data/spartacus/hilal-karne.json)
-function createHilalStore({ dataDir = null, clock = () => Date.now(), derinOku = null, sistemOku = null } = {}) {
+function createHilalStore({ dataDir = null, clock = () => Date.now(), derinOku = null, sistemOku = null, hayaletUyandir = null } = {}) {
+  const hayalet = createHayalet({ clock, uyandir: hayaletUyandir }), hayaletB = createAkinciBirligi({ dataDir, clock, takim: 'HAYALET' }); // R2544.364
   const file = dataDir ? path.join(dataDir, 'spartacus', 'hilal-karne.json') : null;
   let liveTop3Battle = [];
   const combatFeed = [];
@@ -1375,8 +1389,9 @@ function createHilalStore({ dataDir = null, clock = () => Date.now(), derinOku =
   const cemberli = (k, c) => c ? { ...(k || { net: 0, nL: 0, nS: 0, askerL: [], askerS: [], longWarriors: 0, shortWarriors: 0, p1R: { LONG: 0.5, SHORT: 0.5 } }), cember: c, uyanik: c.sinyal ? karinca.agirlik(c.sinyal.tip) > 0 : true } : k;
   const donat = (r, d) => r ? { ...r, donanim: d || null } : d ? { at: d.at, sym: d.sym, net: 0, nL: 0, nS: 0, askerL: [], askerS: [], longWarriors: 0, shortWarriors: 0, p1R: { LONG: 0.5, SHORT: 0.5 }, serden: null, karinca: null, donanim: d } : null;
   const birlestir = (a, s, k) => a ? { ...a, serden: s || null, karinca: k || null } : s || k ? { at: (s || k).at ?? k?.cember?.at, sym: (s || k).sym, net: 0, nL: 0, nS: 0, askerL: [], askerS: [], longWarriors: 0, shortWarriors: 0, p1R: { LONG: 0.5, SHORT: 0.5 }, serden: s || null, karinca: k || null } : null;
-  const birlikIzle = ham => { const c = cember.izle(ham), d = donanimIzle(ham), o = { ...ham, paket: null, donanimYon: donanimYonu(d) }; karsiSonuc(ham.sym, ham.snap); const ar = akinci.izle(o), sr = serden.izle(o), kr = karinca.izle({ ...o, cember: c }); return komuta(donat(birlestir(ar, sr, cemberli(kr, c)), d), orduIzle(ham, [{ r: ar, b: akinci }, { r: sr, b: serden }, { r: kr, b: karinca }, { r: d, b: donanim }])); };
-  const birlikOku = sym => komuta(donat(birlestir(akinci.oku(sym), serden.oku(sym), cemberli(karinca.oku(sym), cember.oku(sym))), donanim.oku(sym)), orduOku(sym));
+  const hayaletli = (r, sym) => { const h = hayalet.oku(sym); return h ? { ...(r || { at: h.at, sym, net: 0, nL: 0, nS: 0, askerL: [], askerS: [], longWarriors: 0, shortWarriors: 0, p1R: { LONG: 0.5, SHORT: 0.5 }, serden: null, karinca: null, donanim: null }), hayalet: { ...h, uyanik: h.sinyal ? hayaletB.agirlik(h.sinyal.asker) > 0 : true } } : r; };
+  const birlikIzle = ham => { const c = cember.izle(ham), d = donanimIzle(ham), o = { ...ham, paket: null, donanimYon: donanimYonu(d) }; karsiSonuc(ham.sym, ham.snap); const ar = akinci.izle(o), sr = serden.izle(o), kr = karinca.izle({ ...o, cember: c }), hr = hayaletB.izle({ ...o, donanim: { oy: hayalet.oku(ham.sym)?.oy || {} } }); return hayaletli(komuta(donat(birlestir(ar, sr, cemberli(kr, c)), d), orduIzle(ham, [{ r: ar, b: akinci }, { r: sr, b: serden }, { r: kr, b: karinca }, { r: d, b: donanim }, { r: hr, b: hayaletB }])), ham.sym); };
+  const birlikOku = sym => hayaletli(komuta(donat(birlestir(akinci.oku(sym), serden.oku(sym), cemberli(karinca.oku(sym), cember.oku(sym))), donanim.oku(sym)), orduOku(sym)), sym);
   const cemberIzle = o => { const c = cember.izle(o); karsiSonuc(o.sym, o.snap); if (c?.sinyal) karinca.izle({ ...o, cember: c, donanimYon: donanimYonu(donanim.oku(o.sym)) }); return c; }; // hızlı nöbet: karar turunu beklemeden darbe görür
   const acilmayan = []; // R2544.353: açılmayan her onayın nedeni
   let state = {
@@ -1568,6 +1583,7 @@ function createHilalStore({ dataDir = null, clock = () => Date.now(), derinOku =
       serden: serden.status(),
       karinca: { ...karinca.status(), cember: cember.status() },
       donanim: (() => { const s = donanim.status(), now = clock(); return { ...s, surum: DONANIM.surum, toplam: s.askerler.length, dolu: s.askerler.filter(x => sonDolu[x.id] && now - sonDolu[x.id] <= 300000).length, askerler: s.askerler.map(({ uyum, ters, ...x }) => ({ ...x, dolu: Boolean(sonDolu[x.id] && now - sonDolu[x.id] <= 300000) })) }; })(),
+      hayalet: { ...hayalet.durum(), bekleyen: hayaletB.status().bekleyen, askerler: hayaletB.status().askerler.map(({ uyum, ters, ...x }) => x) }, // R2544.364
       karsi: { ...state.karsi },
       ordu: orduDurum(),
       manage: { ...state.manage },
@@ -1581,7 +1597,7 @@ function createHilalStore({ dataDir = null, clock = () => Date.now(), derinOku =
     };
   }
 
-  return { updateTop3Battle, recordDecision, recordSonuc, recordManage, recordClose, status, akinciIzle: birlikIzle, akinciOku: birlikOku, cemberIzle, karsiKaydet, orduOku, kapiAsar, kapiYaz: ordu.kapiYaz };
+  return { updateTop3Battle, recordDecision, recordSonuc, recordManage, recordClose, status, akinciIzle: birlikIzle, akinciOku: birlikOku, cemberIzle, karsiKaydet, orduOku, kapiAsar, kapiYaz: ordu.kapiYaz, hayaletTik: hayalet.tik, hayaletOku: hayalet.oku, hayaletSil: hayalet.sil };
 }
 
 module.exports = {
@@ -1613,7 +1629,7 @@ module.exports = {
   createCember,
   karincaOylari,
   taarruzSayim,
-  cemberTetik,
+  cemberTetik, hayaletTetik,
   DONANIM,
   DONANIM_TR,
   donanimOku,

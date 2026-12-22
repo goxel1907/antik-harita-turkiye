@@ -21,13 +21,14 @@ const roiAvciLib = require('./roi-avci'); // R2544.316 ROI AVCI ajanı
 const mmState = require('./microstructure-state');
 const ateslemeLib = require('./atesleme-ajanlari'); // R2544.325 ATEŞLEME AJANLARI (KIVILCIM / ATEŞ / İKİNCİ DALGA)
 const sizmaLib = require('./sizma'); // R2544.362
+const hayaletLib = require('./hayalet'); // R2544.364
 const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL ajanı (eğitilen model, saatlik tek seçim)
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const bekciLib = require('./zirve-bekcisi'); // R2544.358 ZİRVE VE ZARAR BEKÇİLERİ
 const hilalLib = require('./hilal-saldiri'); // R2544.351 TOP-3 HİLAL SALDIRI TİMİ (3.556 savaşçı ajan, < 5 ms yerel karar)
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.363-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.364-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -1363,6 +1364,7 @@ const DEFAULT_CFG = {
   liveLossLimitUsd: 30, liveAt: null, lossHitAt: null, lossHitUsd: null,
   // R2544.351 TOP-3 HİLAL SALDIRI TİMİ: kod varsayılanı false (eski testler korunur), R350->R351 ilk açılış göçünde canlıda otomatik true olur
   hilalSaldiri: false,
+  hayaletBirligi: true, // R2544.364 HAYALET BİRLİĞİ: fiyat gelmeden dizilen hayaletler; çarpıp dönen fiyat karar turunu anında uyandırır
   sizmaBirligi: true, // R2544.362 SIZMA BİRLİĞİ: ilk 3'e tırmanan coin listeye girmeden görevli takıma bağlanır
   orduKomutan: true, // R2544.361 ORDU KOMUTANI (hücum yetkisi; kapalıyken yalnız ölçer)
   hilal351: false
@@ -1780,7 +1782,7 @@ async function nextArenaTick(sym,prev,read,sleep=ms=>new Promise(r=>setTimeout(r
 }
 function evaluateCombinedTop3Signal(args) {
   // R2544.355: taze çember hükmü (darbenin dönüşü / ricat / kıskaç) önce okunur; 30 sn'lik ortalamalar dönüşte geç kalır
-  if (args?.cfg?.hilalSaldiri) { const c = hilalLib.cemberTetik(args); if (c.triggered) return c; }
+  if (args?.cfg?.hilalSaldiri) { const c = hilalLib.cemberTetik(args); if (c.triggered) return c; const g = hilalLib.hayaletTetik(args); if (g.triggered) return g; }
   const base = evaluateTop3ArenaSignal(args);
   if (base.triggered || !args?.cfg?.hilalSaldiri) return base;
   const h = hilalLib.quickRadarTrigger(args);
@@ -2147,6 +2149,7 @@ function normalizeConfig(raw = {}) {
     liveAt: isoOrNull(c.liveAt), lossHitAt: isoOrNull(c.lossHitAt), lossHitUsd: c.lossHitUsd == null ? null : finite(c.lossHitUsd),
     hilalSaldiri: c.hilalSaldiri === true,
     sizmaBirligi: c.sizmaBirligi !== false, // R2544.362
+    hayaletBirligi: c.hayaletBirligi !== false, // R2544.364
     orduKomutan: c.orduKomutan !== false, // R2544.361
     hilal351: true
   };
@@ -5481,7 +5484,8 @@ function createSpartacus({
   const orduSistem = sym => { const now = clock(), o = {}, at = top3ArenaState.atesleme, t = at?.aktif?.find(x => x.sym === sym && now - x.at <= 600000); if (typeof sepetAlfa === 'function') o.alfa = sepetAlfa(sym);
     if (at) o.atesleme = t ? t.side : null; const s = top6Durum(now)?.son; if (s?.durum === 'HAZIR' && now - s.at <= 4500000) o.top6 = s.adaylar?.find(x => x.sym === sym)?.side ?? null; return o; };
   let top6Son = { at: 0, v: null }; const top6Durum = now => { if (now - top6Son.at > 30000) { let v = null; try { v = typeof top6Model?.durum === 'function' ? top6Model.durum(now) : null; } catch {} top6Son = { at: now, v }; } return top6Son.v; };
-  const hilalStore = hilalLib.createHilalStore({ dataDir, clock, derinOku: orduDerin, sistemOku: orduSistem }); // R2544.351 TOP-3 HİLAL SALDIRI TİMİ
+  let hayaletSaha = new Set(), hayaletUyanAt = -Infinity; // R2544.364
+  const hilalStore = hilalLib.createHilalStore({ dataDir, clock, derinOku: orduDerin, sistemOku: orduSistem, hayaletUyandir: s => hayaletUyan(s) }); // R2544.351 TOP-3 HİLAL SALDIRI TİMİ
   // R2544.289 STOP karnesi (kullanıcı onayı 09.12): planın stop türüyle açılmış GERÇEK CANLI işlemler, canlı çıkışla (kural 00). Kanıttır, süzgeç değildir.
   let stopKarneCache = null;
   const stopKarnesiOf = sb => {
@@ -6774,7 +6778,7 @@ function createSpartacus({
   }
 
   // R2544.312: makerGiris / gelecekCanli anahtarını açıp kapamak uçuştaki girişi (JEV kararı, maker beklemesi) iptal etmez.
-  const izinOzu = c => { const { makerGiris, gelecekCanli, kovalamaFreni, roiAvci, atesleme: _ates, top6Model: _t6, top6ModelMarj: _t6m, ilk20Kural: _i20, erkenKismi: _ek, zirveBekcisi: _zb, zararBekcisi: _zrb, sizmaBirligi: _szb, ...r } = c || {}; return JSON.stringify(r); }; // R2544.315 roiAvci // R2544.313: fren anahtarı da
+  const izinOzu = c => { const { makerGiris, gelecekCanli, kovalamaFreni, roiAvci, atesleme: _ates, top6Model: _t6, top6ModelMarj: _t6m, ilk20Kural: _i20, erkenKismi: _ek, zirveBekcisi: _zb, zararBekcisi: _zrb, sizmaBirligi: _szb, hayaletBirligi: _hyb, ...r } = c || {}; return JSON.stringify(r); }; // R2544.315 roiAvci // R2544.313: fren anahtarı da
   // R341: the review, maker and IOC all own the SAME trigger deadline.
   // A fresh bid after a pullback does not grant a fresh JEV authorization.
   function arenaExpired(permit,now=clock()){
@@ -11707,6 +11711,17 @@ function createSpartacus({
     closeLot(l, why).then(r => { if (l.status === 'OPEN') { l.bekci = null; return; } if (r?.ok !== false && !arenaTicking && timers.length) return top3ArenaTick(); }).catch(e => { lastError = loopFailure(e, 'bekciNobeti'); });
     return true;
   }
+  // R2544.364 HAYALET UYANIŞI: işlem akışı buraya doğrudan gelir (ağ isteği yok). Fiyat hayalete çarpıp dönünce yarım saniyelik nöbet de 2,5 saniyelik tur da beklenmez.
+  // Açık işlem varsa bekçiler hemen bakar; yer varsa karar turu hemen başlar. Giriş yine tam karardan geçer.
+  function islemGeldi(sym, px, at, isaret, quote) { if (hayaletSaha.has(sym)) hilalStore.hayaletTik(sym, px, at, isaret, quote); }
+  function hayaletUyan(sym) {
+    const now = clock(); if (!cfg.hilalSaldiri || cfg.hayaletBirligi === false || now - hayaletUyanAt < hayaletLib.HAYALET.uyanMs) return false; hayaletUyanAt = now; bump('hayaletUyandi');
+    setImmediate(() => {
+      try { if ([...lots.values()].some(l => l.sym === sym && l.status === 'OPEN' && l.hilalSaldiri && stillOpen(l))) cemberNobet(); } catch (e) { lastError = loopFailure(e, 'hayaletNobet'); }
+      if (!arenaTicking && timers.length && normalLotSayisi() < cfg.maxPositions) top3ArenaTick().catch(() => {});
+    });
+    return true;
+  }
   function cemberNobet() {
     if (!cfg.hilalSaldiri || typeof streamSnapshotOf !== 'function') return 0; let yeni = 0;
     const acik = [...lots.values()].filter(l => l.status === 'OPEN' && l.hilalSaldiri && stillOpen(l)), ilk3 = lastUniverse.filter(isTop3Row).slice(0, 3);
@@ -11961,6 +11976,7 @@ function createSpartacus({
       const top3Set = new Set(top3Rows.map(u => u.sym));
       const sizmaRows = cfg.hilalSaldiri && cfg.sizmaBirligi !== false ? (Array.isArray(liveSnap?.sizma?.hedefler) ? liveSnap.sizma.hedefler : []).filter(h => !top3Set.has(h.sym)).slice(0, sizmaLib.SIZMA.takim).map(sizmaLib.sizmaSatiri).filter(isSizmaRow) : [];
       const savasRows = [...top3Rows, ...sizmaRows];
+      hayaletSaha = new Set(cfg.hilalSaldiri && cfg.hayaletBirligi !== false ? [...savasRows.map(u => u.sym), ...[...lots.values()].filter(stillOpen).map(l => l.sym)] : []); // R2544.364
       // Varışı yakın sızana hemen vurulur; uzaktaki takım önce 2 dk'lık akışı yayından toplar (borsaya ek istek yok). Borsa istek payı %70'i geçerse Top 3'e yol verilir.
       const agDolu = (() => { try { const y = typeof agYuku === 'function' ? agYuku() : null; return isNum(y) && y > 0.7; } catch { return false; } })();
       const akisHazir = s => { const w = izlemeSnap(s)?.orderFlow?.windows?.['120s']; return isNum(w?.coverageMs) && w.coverageMs >= 96000 && w.trades >= 5; };
@@ -12007,7 +12023,7 @@ function createSpartacus({
       }));
       // R2544.355: tur başına tek saldırı çıkar; taze çember hükmü olan coin önce okunur ki darbenin karşılığı sırada beklemesin
       // R2544.362: sonra varışına ≤10 dk kalan sızan, sonra Top 3, sonra diğer sızanlar
-      const cemberTaze = u => cfg.hilalSaldiri && hilalStore.akinciOku(u.sym)?.karinca?.cember?.sinyal ? 0 : u.sizma ? (u.sizma.sicak ? 1 : 3) : 2;
+      const cemberTaze = u => cfg.hilalSaldiri && (hilalStore.akinciOku(u.sym)?.karinca?.cember?.sinyal || hilalStore.hayaletOku(u.sym)?.sinyal) ? 0 : u.sizma ? (u.sizma.sicak ? 1 : 3) : 2;
       for (const uRow of [...savasRows].sort((a, b) => cemberTaze(a) - cemberTaze(b))) {
         const sym = uRow.sym, tRow = uRow.sizma ? extraRadarRow(uRow) : uRow;
         let snap = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(sym) : null;
@@ -12032,6 +12048,7 @@ function createSpartacus({
         const deriv = derivCache.get(sym)?.val || null;
         if(typeof streamSnapshotOf==='function')snap=streamSnapshotOf(sym);
         let sig = cfg.hilalSaldiri ? hilalLib.cemberTetik({ sym, uRow: tRow, snap, cfg, akinci: hilalStore.akinciOku(sym), now: clock() }) : null; // R2544.355
+        if (cfg.hilalSaldiri && !sig?.triggered) sig = hilalLib.hayaletTetik({ sym, uRow: tRow, snap, cfg, akinci: hilalStore.akinciOku(sym), now: clock() }); // R2544.364
         if (!sig?.triggered) sig = evaluateTop3ArenaSignal({sym,uRow:tRow,snap,deriv,humanChart:cachedChart?.humanChart||null,frames:cachedChart?.frames||null,cfg,now:clock()});
         if (!sig.triggered && cfg.hilalSaldiri) {
           const hSig = hilalLib.quickRadarTrigger({ sym, uRow: tRow, snap, deriv, humanChart: cachedChart?.humanChart || null, frames: cachedChart?.frames || null, cfg, akinci: hilalStore.akinciOku(sym), now: clock() });
@@ -12491,11 +12508,11 @@ function createSpartacus({
   }
 
   return {
-    start, stop, status, scanTick, manageTick, top3ArenaTick, openLot, closeLot, onPrice, onPositionStreamEvent, applyJevManage, hasOpen,
+    start, stop, status, scanTick, manageTick, top3ArenaTick, islemGeldi, openLot, closeLot, onPrice, onPositionStreamEvent, applyJevManage, hasOpen,
     hasCommanderPending,
     hasCommanderExposure: () => hasCommanderPending() || [...lots.values()].some(l=>l.setup==='JEV_COMMANDER_15M'),
     readConfig: () => readConfig(root), setConfig: patch => { appliedLevBySym.clear(); cfg = writeConfig(root, patch, clock()); return cfg; }, lossCheck, liveLoss,
-    _test: { hilalStore, zirveBekcisi, bekciNobeti, nefesVar, kismiYolda, cemberNobet, kareIsit, kareNobet, kareOku, kareIsi, turevIsit, goxelIsit, goxelHazir, isDuplicateArenaTrigger, radarSubmit, ateslemeStatus, ateslemeSlotGate, ateslemeIslenen, ateslemeLotSayisi, ilk20Tick, ilk20Degerlendir, ilk20Status, top6ModelTick, top6Yonet, top6SureDoldu, top6LotSayisi, normalLotSayisi, tetikGolgeEkle, tetikGolgeTick, tetikGolgeStatus, tetikGolgeRows: () => tetikGolge.rows, tamMarjTamamla, tamMarjGerekli, lotlar: () => [...lots.values()], bboDogrula, bboKurtar, roiHuni, roiYonet, roiAvciState, roiAvciStatus, karaKutu, karaKutuEkle, karaKutuTick, karaKutuStatus, frenTick, frenKarneTick, frenStatus, fren, frenKaydet, frenPlanSonuc, makerStatus, makerGirisi, commanderPending, gelecekSonucYaz, gelecekOzet, gelecekSonuc, gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, erkenKismiGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox.peek(), setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
+    _test: { hayaletUyan, hilalStore, zirveBekcisi, bekciNobeti, nefesVar, kismiYolda, cemberNobet, kareIsit, kareNobet, kareOku, kareIsi, turevIsit, goxelIsit, goxelHazir, isDuplicateArenaTrigger, radarSubmit, ateslemeStatus, ateslemeSlotGate, ateslemeIslenen, ateslemeLotSayisi, ilk20Tick, ilk20Degerlendir, ilk20Status, top6ModelTick, top6Yonet, top6SureDoldu, top6LotSayisi, normalLotSayisi, tetikGolgeEkle, tetikGolgeTick, tetikGolgeStatus, tetikGolgeRows: () => tetikGolge.rows, tamMarjTamamla, tamMarjGerekli, lotlar: () => [...lots.values()], bboDogrula, bboKurtar, roiHuni, roiYonet, roiAvciState, roiAvciStatus, karaKutu, karaKutuEkle, karaKutuTick, karaKutuStatus, frenTick, frenKarneTick, frenStatus, fren, frenKaydet, frenPlanSonuc, makerStatus, makerGirisi, commanderPending, gelecekSonucYaz, gelecekOzet, gelecekSonuc, gelecekKarneIsle, gelecekStatus, gelecekTerfi, lider, cikisGolge, cikisGolgeTick, cikisGolgeStatus, merdivenGeriAlmaDenetimi, tersTrendGeriAlmaDenetimi, erkenKismiGeriAlmaDenetimi, cikisGolgeEkle, trailMove, komutanPostasiniIsle, reviewWithCommander, mailbox: () => commanderMailbox.peek(), setCommanderBusy: v => { commanderBusy = Boolean(v); }, refreshQuote, positionPriceFields, geriCekilme, geriCekilmeTick, gcKarneTick, geriCekilmeStatus, executeApprovedEntry, erkenKarne, erkenKarneTick, erkenIptalStatus, waitEvidence:()=>Promise.allSettled([...partialEvidenceJobs.values()]), lots, brain, alphaStore, stopHistoryBySym, lastCloseOutcome, lastProfitCloseByMode, desiredTrail, moveStop, partialTakeProfit, finalize, telemetry, top3ArenaTick, top3ArenaState, loadCleanKnowledge: () => loadCleanKnowledge(dataDir) }
   };
 }
 

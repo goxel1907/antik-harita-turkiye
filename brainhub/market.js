@@ -503,6 +503,7 @@ class StreamingMarket {
     this.protectedSymbols = new Set();
     this.watchedPositions = new Set();
     this.onPositionEvent = null;
+    this.onTradeTick = null; // R2544.364
     this.tradeWindowMs = 120000;
     this.liquidationWindowMs = 15 * 60 * 1000;
     this.staleMs = 15000;
@@ -802,6 +803,7 @@ class StreamingMarket {
           state.trades.push({ at, id:data.a,price,qty,quote:price*qty,sign:data.m?-1:1 });
         } else state.trades.push({ at, price, qty, quote:price * qty, sign:data.m ? -1 : 1 });
         state.tradeAt = Math.max(state.tradeAt, at);
+        if (this.onTradeTick) try { this.onTradeTick(symbol, price, at, data.m ? -1 : 1, price * qty); } catch {} // R2544.364: hayaletler işlemi anında görür
       }
     } else if (eventType === 'markPriceUpdate') {
       const mp = finite(data.p);
