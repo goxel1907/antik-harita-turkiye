@@ -27,7 +27,7 @@ const bekciLib = require('./zirve-bekcisi'); // R2544.358 ZİRVE VE ZARAR BEKÇ�
 const hilalLib = require('./hilal-saldiri'); // R2544.351 TOP-3 HİLAL SALDIRI TİMİ (3.556 savaşçı ajan, < 5 ms yerel karar)
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.362-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.363-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -9566,6 +9566,7 @@ function createSpartacus({
     if (!akisSaglikHafiza || clock() - akisSaglikHafiza.at >= 3000 || clock() < akisSaglikHafiza.at) akisSaglikHafiza = { at: clock(), v: typeof radarStreamHealth === 'function' ? radarStreamHealth() : null }; // R2544.361: yalnız gösterim
     const sh = akisSaglikHafiza.v;
     const akisSaglik = sh ? {
+      islemKanallari: Object.values(sh.channels || {}).filter(c => c.kind === 'trade').map(c => ({ coin: c.symbols, acilis: c.opens, p50Ms: c.lagP50Ms, p90Ms: c.lagP90Ms, enCokMs: c.lagMaxMs })), // R2544.363: işlem akışı geriden geliyor mu
       publicShardSize: sh.publicShardSize ?? 0, freshSymbols: sh.freshSymbols ?? null, subscribedSymbols: sh.subscribedSymbols ?? null,
       lastBookTickerAt: sh.lastBookTickerAt ?? null, lastDepthMsgAt: sh.lastDepthMsgAt ?? null,
       puGapCount: sh.localL2?.puGapCount ?? 0, snapshotResyncCount: sh.localL2?.snapshotResyncCount ?? 0, resyncWaitMs: sh.localL2?.resyncWaitMs ?? null,

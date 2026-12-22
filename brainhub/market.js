@@ -5,6 +5,7 @@ const { FRAMES, NATIVE_FRAMES, analyzeFrames, microstructure, parseKlines, aggre
 const { combinePreMove } = require('./premove');
 const { LocalL2Manager } = require('./local-l2');
 const binanceRate = require('./binance-rate-limit');
+const { HafifSoket } = require('./hafif-soket');
 const { fiboZones } = require('./fibo-zones');
 const z5Lib = require('./zirve5');
 const PA = require('./pa-core'); // R2544.70 chart: SFP sweeps + untaken liquidity (same core as the lanes) // R2544.68: 15m chart shows the ZİRVE-5 video-rule state of each zone
@@ -153,18 +154,28 @@ function parseDepthLevels(rows,limit=12) {
     return {price,qty,quote:price&&qty?price*qty:null};
   }).filter(x=>x.price>0&&x.qty>0&&x.quote>0);
 }
+// R2544.363: tek geçiş. ZEC gibi saniyede 120+ işlemli coinde her görüntü 14 bin işlemi 8 pencerede defalarca süzüp sıralıyordu. Çıktı eskisiyle birebir aynı (test R363-5).
 function flowWindowStats(trades, now, windowMs) {
-  const rows=(Array.isArray(trades)?trades:[]).filter(x=>now>=x.at&&now-x.at<=windowMs);
-  const buy=rows.filter(x=>x.sign>0), sell=rows.filter(x=>x.sign<0);
-  const sum=a=>a.reduce((s,x)=>s+(Number(x.quote)||0),0);
-  const buyQuote=sum(buy), sellQuote=sum(sell), totalQuote=buyQuote+sellQuote;
+  const rows=[], src=Array.isArray(trades)?trades:[];
+  let buyQuote=0, sellQuote=0, nQ=0;
+  for(let i=0;i<src.length;i++){
+    const x=src[i];
+    if(!(now>=x.at&&now-x.at<=windowMs))continue;
+    rows.push(x);
+    const q=Number(x.quote)||0;
+    if(x.sign>0)buyQuote+=q; else if(x.sign<0)sellQuote+=q;
+    if(q>0)nQ++;
+  }
+  const totalQuote=buyQuote+sellQuote;
   const first=rows[0], last=rows.at(-1);
   const priceMoveBps=first?.price>0&&last?.price>0 ? (last.price-first.price)/first.price*10000 : null;
-  const quotes=rows.map(x=>Number(x.quote)||0).filter(x=>x>0).sort((a,b)=>a-b);
+  const quotes=new Float64Array(nQ);
+  for(let i=0,m=0;i<rows.length;i++){const q=Number(rows[i].quote)||0;if(q>0)quotes[m++]=q;}
+  quotes.sort();
   const p90=quotes.length?quotes[Math.min(quotes.length-1,Math.floor(quotes.length*0.90))]:0;
   const threshold=Math.max(p90, totalQuote>0?totalQuote*0.03:0);
-  const large=rows.filter(x=>(Number(x.quote)||0)>=threshold&&threshold>0);
-  const largeBuy=large.filter(x=>x.sign>0), largeSell=large.filter(x=>x.sign<0);
+  const largeBuy=[], largeSell=[];
+  if(threshold>0)for(const x of rows)if((Number(x.quote)||0)>=threshold){if(x.sign>0)largeBuy.push(x);else if(x.sign<0)largeSell.push(x);}
   const regularity = sideRows => {
     if(sideRows.length<4)return null;
     const ints=[];
@@ -329,8 +340,9 @@ function depthDynamics(history, trades, now, mid) {
   const currentBid=last.bids,currentAsk=last.asks, peakBid=peakMap('bids'),peakAsk=peakMap('asks');
   const nearbyTradeQuote=(price)=>{
     if(!(price>0))return 0;
-    return (Array.isArray(trades)?trades:[]).filter(t=>now>=t.at&&now-t.at<=45000&&t.price>0&&Math.abs(t.price-price)/price<=0.0006)
-      .reduce((s,t)=>s+(Number(t.quote)||0),0);
+    let top=0; const L=Array.isArray(trades)?trades:[];
+    for(let i=0;i<L.length;i++){const t=L[i];if(now>=t.at&&now-t.at<=45000&&t.price>0&&Math.abs(t.price-price)/price<=0.0006)top+=Number(t.quote)||0;}
+    return top;
   };
   const pulls=[];
   const scanPull=(side,peaks,current)=>{
@@ -645,7 +657,9 @@ class StreamingMarket {
     if (this.stopped || !this.WebSocketImpl || channel.ws || channel.connecting || !this.subscribed.size || (channel.symbols && !channel.symbols.size)) return;
     channel.connecting = true;
     let ws;
-    try { ws = new this.WebSocketImpl(channel.endpoint); }
+    // R2544.363: yalnız işlem akışı düz metin okunur; sıkıştırmada tur başına 1 mesaj açılıyor, ZEC akışı CANLI'da 30 sn geriye düşmüştü. Defter bağlantıları değişmedi.
+    const Soket = channel.kind === 'trade' && this.WebSocketImpl === globalThis.WebSocket ? HafifSoket : this.WebSocketImpl;
+    try { ws = new Soket(channel.endpoint); }
     catch { channel.connecting = false; this.scheduleReconnect(channel); return; }
     channel.ws = ws;
     const on = (name, fn) => {
