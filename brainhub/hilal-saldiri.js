@@ -748,6 +748,7 @@ function cemberTetik({ sym, uRow, snap, cfg, akinci = null, now = Date.now() } =
 // R2544.364: hayalete çarpıp dönen fiyat. Tetiktir, karar değildir: son sözü bütün ordu verir. Kimlik çemberle aynı alanı kullanır ki yeni çarpma 8 sn beklemesin.
 function hayaletTetik({ sym, uRow, snap, cfg, akinci = null, now = Date.now() } = {}) {
   const h = akinci?.hayalet, s = h?.sinyal, yok = reason => ({ sym, triggered: false, reason }), rank = numOrNull(uRow?.rank); if (cfg?.hayaletBirligi === false || !hayaletYonu(h)) return yok('HAYALET_BEKLIYOR');
+  if (cfg?.superpozisyon === true) return yok('SUPERPOZISYON_BEKLIYOR'); // R2544.365: aynı çarpmada emir zaten orada bekliyor; ikinci kez pahalı ücretle girilmez
   if (rank === null || rank > 3) return yok('NOT_TOP3'); if (s.sym !== sym || now < s.at || now - s.at > HAYALET.sinyalMs) return yok('HAYALET_ESKI');
   if (cfg?.[s.side === 'LONG' ? 'longEnabled' : 'shortEnabled'] === false) return yok('YON_KAPALI');
   const bid = numOrNull(snap?.bid), ask = numOrNull(snap?.ask), yas = numOrNull(snap?.bookAgeMs) ?? numOrNull(snap?.ageMs); if (bid === null || ask === null || bid <= 0 || ask < bid || (yas !== null && yas > 3000)) return yok('STALE_BOOK');
@@ -1597,7 +1598,7 @@ function createHilalStore({ dataDir = null, clock = () => Date.now(), derinOku =
     };
   }
 
-  return { updateTop3Battle, recordDecision, recordSonuc, recordManage, recordClose, status, akinciIzle: birlikIzle, akinciOku: birlikOku, cemberIzle, karsiKaydet, orduOku, kapiAsar, kapiYaz: ordu.kapiYaz, hayaletTik: hayalet.tik, hayaletOku: hayalet.oku, hayaletSil: hayalet.sil };
+  return { updateTop3Battle, recordDecision, recordSonuc, recordManage, recordClose, status, akinciIzle: birlikIzle, akinciOku: birlikOku, cemberIzle, karsiKaydet, orduOku, kapiAsar, kapiYaz: ordu.kapiYaz, hayaletTik: hayalet.tik, hayaletOku: hayalet.oku, hayaletDalga: hayalet.dalga, hayaletSil: hayalet.sil };
 }
 
 module.exports = {

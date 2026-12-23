@@ -46,7 +46,9 @@ function createHayalet({ clock = () => Date.now(), uyandir = null } = {}) {
     if (s) oy[s.asker] = s.side; else if (t) oy[(t.durum === 'KIRILDI' ? 'KIR' : 'GERI') + t.k] = (t.durum === 'KIRILDI' ? t.kir : -t.kir) > 0 ? 'LONG' : 'SHORT';
     return s || t ? { at: c.at, sinyal: s, oy } : null;
   }
+  // R2544.365: süperpozisyon aynı dalgayı kullanır (ikinci bir ölçüm yok).
+  const dalga = sym => { const c = alan.get(sym), now = clock(); return c && c.vary !== null && c.nSn >= HAYALET.isinmaSn && now >= c.at && now - c.at <= HAYALET.bayatMs ? { dalga: Math.sqrt(c.vary * HAYALET.dalgaMs / 1000), px: c.son, at: c.at } : null; };
   const durum = () => { const now = clock(); return { surum: HAYALET.surum, ...sayac, coin: [...alan].filter(([, c]) => now - c.at < 15000).map(([sym, c]) => ({ sym, dalgaBps: c.vary === null ? null : Math.round(Math.sqrt(c.vary * HAYALET.dalgaMs / 1000) * 1e5) / 10, faz: c.sinyal && now - c.sinyal.at <= HAYALET.sinyalMs ? 'SALDIRI' : c.temas ? c.temas.durum : c.ag ? 'PUSUDA' : 'ISINIYOR', side: c.sinyal && now - c.sinyal.at <= HAYALET.sinyalMs ? c.sinyal.side : null })) }; };
-  return { tik, oku, durum, sil: () => alan.clear() };
+  return { tik, oku, dalga, durum, sil: () => alan.clear() };
 }
 module.exports = { HAYALET, HAYALET_TR, createHayalet };
