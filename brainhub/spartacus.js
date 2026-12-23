@@ -1371,7 +1371,7 @@ const DEFAULT_CFG = {
   hilalSaldiri: false,
   zirveOdak: false, zirve366: false, // R2544.366 ZİRVE ODAĞI: kod varsayılanı false (eski testler korunur), R2544.366 ilk açılış göçünde Hilal açıksa bir kez true yazılır
   kirilimKontrolu: true, // R2544.369 KIRILIM KONTROLÜ: 1 saatlik tepe/dip delinince 15 sn tartılır; para fiyatı itiyorsa yönde, itemiyorsa ters. Stop %0,6, 5 dakika
-  geriDonus: true, // R2544.368 EN ÇOK GİDENİN DÖNÜŞÜ: işaretten beri en çok giden coinin tersine girer; stop %1,8, 15 dakika
+  geriDonus: false, // R2544.369: 23.12 12:00-13:30 canlı sınavını geçmedi, KAPALI gelir. R2544.368 EN ÇOK GİDENİN DÖNÜŞÜ: işaretten beri en çok giden coinin tersine girer; stop %1,8, 15 dakika
   yazgi: true, // R2544.367 YAZGI: 24 saatlik listenin önümüzdeki 90 dakikası bellidir; olay gelmeden mevzi alınır
   superpozisyon: true, // R2544.365 SÜPERPOZİSYON: iki yönde bekleyen emir; yönü fiyat seçer
   hayaletBirligi: true, // R2544.364 HAYALET BİRLİĞİ: fiyat gelmeden dizilen hayaletler; çarpıp dönen fiyat karar turunu anında uyandırır
@@ -2161,7 +2161,7 @@ function normalizeConfig(raw = {}) {
     sizmaBirligi: c.sizmaBirligi !== false, // R2544.362
     superpozisyon: c.superpozisyon !== false, // R2544.365
     yazgi: c.yazgi !== false, // R2544.367
-    geriDonus: c.geriDonus !== false, // R2544.368
+    geriDonus: c.geriDonus === true, // R2544.368 (R2544.369: yalnız kullanıcı açarsa)
     kirilimKontrolu: c.kirilimKontrolu !== false, // R2544.369
     zirveOdak: c.zirveOdak === true, zirve366: true, // R2544.366
     hayaletBirligi: c.hayaletBirligi !== false, // R2544.364
@@ -11914,7 +11914,7 @@ function createSpartacus({
   let geriSecim = null, geriCalisiyor = false, geriBekle = 0, geriIslenen = null, geriSon = null, geriTurevAt = 0; const GERI = geriLib.GERI;
   const GERI_GECICI = new Set([...GECICI_ENGEL, 'LOT_DOLU', 'BASKA_GIRIS_SURUYOR', 'COIN_MESGUL', 'DEFTER_ESKI', 'HATA']); // 60 sn içinde yeniden denenir
   const kipIzni = side => !enabledNow(cfg) || !armed() ? 'KIP_KAPALI' : !commanderEntryAllowed() || entryLicenseBlock() ? 'IZIN_YOK' : side && cfg[side === 'LONG' ? 'longEnabled' : 'shortEnabled'] === false ? 'YON_KAPALI' : null;
-  const geriIzin = side => cfg.geriDonus === false ? 'KAPALI' : kipIzni(side);
+  const geriIzin = side => cfg.geriDonus !== true ? 'KAPALI' : kipIzni(side);
   function geriEngel(s = null) {
     const k = geriIzin(s?.yon); if (k) return k; if (!credentialsReady(credentials())) return 'ANAHTAR_YOK'; if (hasCommanderPending() || inflight.size > 0) return 'BASKA_GIRIS_SURUYOR';
     return !canUsePositionSlot(true).ok ? 'LOT_DOLU' : s && (hasOpen(s.sym) || symbolBusy(s.sym)) ? 'COIN_MESGUL' : null;
@@ -12194,7 +12194,7 @@ function createSpartacus({
       if (licBlock) return { ok: true, skipped: true, reason: licBlock };
       if (!cfg.enabled) return { ok: true, skipped: true };
       const liveSnap = typeof liveTop3Of === 'function' ? liveTop3Of(cfg) : null;
-      top3ArenaState.geriDonus = liveSnap?.geriDonus ?? null; geriSecim = cfg.geriDonus !== false ? liveSnap?.geriDonus?.secim ?? null : null; // R2544.368
+      top3ArenaState.geriDonus = liveSnap?.geriDonus ?? null; geriSecim = cfg.geriDonus === true ? liveSnap?.geriDonus?.secim ?? null : null; // R2544.368
       if (geriSecim) { if (typeof warmSymbol === 'function') try { warmSymbol(geriSecim.sym, { localL2: false }); } catch {} geriTik(); } // beklemez
       if (Array.isArray(liveSnap?.top3) && liveSnap.top3.length) {
         top3ArenaState.leaderboardSource = liveSnap.source || 'BINANCE_WS_TICKER_ARR_1S';
@@ -12730,7 +12730,7 @@ function createSpartacus({
       superpozisyon: { ...superpoz.durum(), acik: cfg.superpozisyon !== false, engel: superEngel(), sonuc: superSonuc() }, // R2544.365
       zirve: { ...zirveEmri.durum(), acik: cfg.zirveOdak === true, engel: superEngel(), artik: zirveArtik.size, sonuc: superSonuc('ZIRVE'), tasima: zirveTasimaSonuc(), islemler: [...lots.values()].filter(l => l.zirve && l.status === 'OPEN').map(l => ({ sym: l.sym, side: l.side, kat: l.zirve.kat, ilk: l.zirve.ilk, pay: l.zirve.pay, tasima: l.zirve.tasima, emirFiyat: l.zirve.emir?.fiyat ?? null, stop: l.stopPx, stopPhase: l.stopPhase, soz: zirveBekcisi.oku(l.id)?.durum ?? null })) }, // R2544.366
       kirilim: { ...(kirilim ? kirilim.durum() : { surum: KIRILIM.surum, coin: 0 }), acik: cfg.kirilimKontrolu !== false, engel: kirilimEngel(), sonDeneme: kirilimSon, sonuc: superSonuc('KIRILIM') }, // R2544.369
-      geriDonus: { ...(top3ArenaState.geriDonus ?? {}), surum: GERI.surum, acik: cfg.geriDonus !== false, engel: geriEngel(), sonDeneme: geriSon, sonuc: superSonuc('GERI_DONUS') }, // R2544.368
+      geriDonus: { ...(top3ArenaState.geriDonus ?? {}), surum: GERI.surum, acik: cfg.geriDonus === true, engel: geriEngel(), sonDeneme: geriSon, sonuc: superSonuc('GERI_DONUS') }, // R2544.368
       yazgi: { surum: yazgiLib.YAZGI.surum, acik: cfg.yazgi !== false, takvim: top3ArenaState.yazgi ?? null, mevziDk: yazgiLib.YAZGI.mevziDk, sonuc: superSonuc('YAZGI') }, // R2544.367
       hilal: hilalStore.status({ cfg, activeTop3: top3ArenaState.activeTop3, openLots: [...lots.values()] }),
       sizma: { surum: sizmaLib.SIZMA.surum, acik: cfg.sizmaBirligi !== false, takim: sizmaLib.SIZMA.takim, hedefler: cfg.hilalSaldiri && cfg.sizmaBirligi !== false ? (top3ArenaState.sizma || []) : [], karne: top3ArenaState.sizmaKarne ?? null, inceleme: telemetry.sizmaInceleme || 0, mevzi: telemetry.sizmaMevzi || 0, yolVerdi: telemetry.sizmaAgYolVerdi || 0, onay: telemetry.sizmaOnay || 0 }, // R2544.362
