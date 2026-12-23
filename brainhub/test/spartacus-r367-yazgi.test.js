@@ -1,7 +1,7 @@
 'use strict';
 // R2544.367 YAZGI: 24 saatlik listenin önümüzdeki 90 dakikası. Sahte borsa: uydurma anahtar, gerçek ağ yok.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {YAZGI,takvim,turKarnesi,createYazgi}=require('../yazgi'),{SUPER,planla}=require('../superpozisyon'),sp=require('../spartacus');
+const {YAZGI,takvim,turKarnesi,yankiKarnesi,createYazgi}=require('../yazgi'),{SUPER,planla}=require('../superpozisyon'),sp=require('../spartacus');
 const kok=path.join(__dirname,'..'),oku=f=>fs.readFileSync(path.join(kok,f),'utf8').replace(/\r\n/g,'\n'),T0=Date.parse('2026-12-23T00:00:20Z');
 const mum=n=>Array.from({length:n},()=>({open:100,high:100.3,low:99.7,close:100,volume:1000,quoteVolume:1e5,takerBuyQuote:5e4,trades:50}));
 // Borsa: emirler defterde bekler; fiyat() emrin fiyatından geçince dolar. Miktar, pozisyon ve durumlar gerçek borsadaki alanlarla döner.
@@ -75,9 +75,12 @@ test('R367-2: bir dakikalık zıplama olay sayılmaz; hacmi az, dünü eksik ya 
   const g=alan({HUSDT:d=>d>=20&&d<22?70:95});assert.deepEqual(takvim(T0,g.L,g.T).olaylar,[]);const h=alan({HUSDT:d=>d>=20?70:95});h.L.at(-1).quoteVolume=14e6;assert.deepEqual(takvim(T0,h.L,h.T).olaylar,[]);
   const e=alan({HUSDT:d=>d>=20?70:95});e.T.get('HUSDT').delete(m0+40-GUN);assert.equal(takvim(T0,e.L,e.T).coin,7);assert.deepEqual(takvim(T0,e.L,e.T).olaylar.filter(o=>o.sym==='HUSDT'),[]);for(const x of [0,null,NaN,'100']){const b=alan({HUSDT:d=>d>=20?70:95});b.L.at(-1).lastPrice=x;assert.doesNotThrow(()=>takvim(T0,b.L,b.T))}assert.deepEqual(takvim(T0,[],new Map()).olaylar,[]);
 });
-test('R367-3: yön ancak toplam, ortanca ve en iyi hariç toplam birlikte aksini gösterirse döner; az örnekte dönmez',()=>{
-  const k=(tur,...f)=>f.map(fark=>({tur,fark})),n=(c,x)=>Array(c).fill(x);assert.equal(turKarnesi([],'GIRER').yon,'LONG');assert.equal(turKarnesi([],'SONER').yon,'SHORT');assert.equal(turKarnesi(k('GIRER',...n(9,-1)),'GIRER').yon,'LONG','az örnek');
-  const t=turKarnesi(k('GIRER',...n(10,-.2)),'GIRER');assert.equal(t.yon,'SHORT');assert.equal(t.dondu,true);assert.equal(turKarnesi(k('GIRER',...n(9,.1),-9),'GIRER').yon,'LONG','tek uç sonuç yönü döndüremez');assert.equal(turKarnesi(k('CIKAR',...n(12,.3)),'CIKAR').yon,'LONG');assert.equal(turKarnesi([...k('GIRER',...n(10,-.2)),...k('GIRER',null,undefined,NaN)],'GIRER').n,10);
+test('R367-3: yön varsayılmaz; ancak toplam, ortanca ve en iyi hariç toplam birlikte aynı şeyi gösterirse vardır',()=>{
+  const k=(tur,...f)=>f.map(fark=>({tur,fark})),n=(c,x)=>Array(c).fill(x),y=a=>turKarnesi(k('GIRER',...a),'GIRER').yon;assert.equal(y([]),null);assert.equal(y(n(9,-1)),null,'az örnek');assert.equal(y(n(10,-.2)),'SHORT');assert.equal(y(n(10,.2)),'LONG');assert.equal(y([...n(9,.1),-9]),null,'tek uç sonuç yön vermez');assert.equal(y([...n(9,-.1),9]),null);
+  assert.equal(turKarnesi([...k('GIRER',...n(10,-.2)),...k('GIRER',null,undefined,NaN)],'GIRER').n,10);
+});
+test('R367-3b: yankı karnesi en az 6 dilim ve t≥2 ister; tek uç dilim, az dilim ve gürültü yön vermez',()=>{
+  const d=(...a)=>a.map((e,i)=>({at:T0-i*6e5,e})),y=(...a)=>yankiKarnesi(d(...a)).yon;assert.equal(yankiKarnesi([]).yon,0);assert.equal(y(.3,.2,.4,.3,.2),0);assert.equal(y(.3,.2,.4,.3,.2,.1),1);assert.equal(y(-.3,-.2,-.4,-.3,-.2,-.1),-1);assert.equal(y(.3,-.2,.4,-.3,.2,.1),0);assert.equal(y(9,-.1,-.1,-.1,-.1,-.1),0);assert.equal(y(.1,.1,.1,.1,.1,null,NaN),0);assert.equal(yankiKarnesi(d(...Array(100).fill(.1))).n,YAZGI.yankiPencere);
 });
 const kur=(F,o={})=>{let t=T0,px={};const iste=[],y=createYazgi({clock:()=>t,bekle:async()=>{},fetchImpl:async u=>{iste.push(u);if(o.kod)return{ok:false,status:o.kod};const s=/symbol=(\w+)/.exec(u)[1],b=Number(/startTime=(\d+)/.exec(u)[1]);return{ok:true,json:async()=>Array.from({length:YAZGI.tabanMum},(_,i)=>[b+i*DK,String(F[s](Math.max(0,b/DK+i+GUN-m0)))])}}});
   const L=()=>Object.entries(F).map(([s,f])=>{const p=px[s]??100,d=Math.max(0,Math.floor(t/DK)-m0);return{symbol:s,lastPrice:p,priceChangePercent:(p/f(d)-1)*100,quoteVolume:9e7}});
@@ -94,6 +97,13 @@ test('R367-6: karne olaydan 10 dk önce yazılır, 3 dk sonra ölçülür, piyas
   for(const s of Object.keys(alan().F))z.px[s]=101;z.px.HUSDT=102;for(let i=0;i<14;i++)await z.git(DK);const q=z.y.disari().karne.find(x=>x.id===h.id);assert.equal(q.bitti,true);assert.equal(q.fark,1,'%2 yükseldi, piyasa %1');assert.equal(z.y.ozet().GIRER.n,1);
   const y=createYazgi({});assert.equal(y.iceri(JSON.parse(JSON.stringify(z.y.disari()))),true);assert.equal(y.ozet().GIRER.ortPct,1);assert.equal(y.iceri({}),false);assert.equal(y.iceri(null),false);
 });
+test('R367-6b: dilimin sıralaması dilim başlarken yazılır, bitince ölçülür; ölçüm tutarlıysa yön ve YANKI hedefi çıkar, belirsizse çıkmaz',async()=>{
+  // 24 coin; her 10 dakikada ilk 12'si dün %1 yükselmiş, kalanı %1 düşmüş görünür
+  const F=Object.fromEntries(Array.from({length:24},(_,i)=>['C'+String(i).padStart(2,'0')+'USDT',d=>(60+i)*(1+(i<12?1:-1)*(.01+i*1e-4)*Math.floor(d/10))])),z=kur(F);await z.git(0);await z.git(10e3);assert.equal(z.y.durum().yanki.n,0);assert.deepEqual(z.y.olaylar().filter(o=>o.tur==='YANKI'),[]);assert.ok(z.y.olaylar().every(o=>o.yon===null),'ölçüm yokken yön yok');
+  const ad=Object.keys(F);let tur=0;for(let i=0;i<75;i++){await z.git(DK);if(Math.floor(z.saat()/DK)%10===5){tur++;ad.forEach((s,k)=>{z.px[s]=(z.px[s]??100)*(1+(k<12?1:-1)*(.002+tur*1e-4))})}}
+  const y=z.y.durum().yanki;assert.ok(y.n>=6,JSON.stringify(y));assert.equal(y.yon,1);assert.ok(y.ortPct>.1);assert.equal(y.arti,y.n);const h=z.y.olaylar().filter(o=>o.tur==='YANKI');assert.equal(h.length,YAZGI.yankiHedef);for(const o of h){assert.equal(o.yon,o.dun>0?'LONG':'SHORT');assert.ok(o.dk>=7&&o.dk<=20,o.dk);assert.equal(o.at%6e5,0)}
+  const w=createYazgi({});w.iceri(JSON.parse(JSON.stringify(z.y.disari())));assert.equal(w.durum().yanki.yon,1);
+});
 test('R367-7: Yazgı emri 1 dalga uzakta bekler; stop ve hedef Zirve ile aynıdır',()=>{
   const a=planla({px:100,dalga:.002}),b=planla({px:100,dalga:.002,kat:YAZGI.giris});assert.equal(b.stopPct,a.stopPct);assert.equal(b.hedefPct,a.hedefPct);assert.ok(Math.abs(b.LONG-99.8)<1e-9);assert.ok(Math.abs(a.LONG-99.2)<1e-9);
 });
@@ -101,10 +111,10 @@ const olay=(dk,yon='LONG',tur='GIRER',sym='CUSDT')=>t=>[{sym,tur,yon,at:T0+dk*DK
 for(const side of ['LONG','SHORT'])test('R367-8: yazılı olay yaklaşınca tek yönlü '+side+' mevzi alınır; dolunca stop konur, satışı Zirve yönetir, işlem olay dakikasını görür',async()=>{
   const z=await sahne({},{olaylar:olay(11,side,side==='LONG'?'GIRER':'CIKAR')},null);await z.isit();await z.tik();const g=z.gtx();assert.equal(g.length,1,JSON.stringify(z.q()));assert.equal(g[0].side,side==='LONG'?'BUY':'SELL');const c=z.q().cift;assert.ok(Math.abs(Math.abs(g[0].price/c.ref-1)*1e4-c.dalgaBps)<2,g[0].price+' '+JSON.stringify(c));
   await z.git(g[0].price,50);const l=z.lot();assert.ok(l,JSON.stringify(z.q()));assert.equal(l.side,side);assert.equal(l.top3Agent,'YAZGI');assert.equal(l.superpoz.zirve,true);assert.equal(l.superpoz.yazgi.at,T0+11*DK);assert.equal(l.superpoz.sureSonu,T0+14*DK);assert.equal(z.b.stoplar.length,1);assert.equal(l.leverage,10);assert.equal(z.satis().length,1,'satış emri ilk zirvede');assert.match(JSON.stringify(l),/Yazgı/);
-  await z.git(l.entryPrice,125e3);assert.ok(z.lot(),'2 dakikada kapanmaz, olayı bekler');
+  await z.git(l.entryPrice,125e3);assert.ok(z.lot(),'2 dakikada kapanmaz, olayı bekler');for(let i=0;i<8&&z.lot();i++)await z.git((z.satis()[0]?.price??z.b.px)*(side==='LONG'?1.0002:.9998),700);assert.equal(z.lot(),null);const k=z.S.status().recentTrades.at(-1);assert.equal(k.top3Agent,'YAZGI');assert.equal(k.yazgi.at,T0+11*DK);assert.equal(k.yazgi.tur,side==='LONG'?'GIRER':'CIKAR');
 });
-test('R367-9: olay uzaksa, geçmişse ya da düğme kapalıysa Zirve iki yönde bekler; olay gelince çift tek yöne döner',async()=>{
-  for(const [c,o] of [[{},olay(19)],[{},olay(.2)],[{yazgi:false},olay(11)]]){const z=await sahne(c,{olaylar:o},null);await z.isit();await z.tik();assert.equal(z.gtx().length,2,JSON.stringify(c))}
+test('R367-9: olay uzaksa, geçmişse, yönü ölçülmemişse ya da düğme kapalıysa Zirve iki yönde bekler; olay gelince çift tek yöne döner',async()=>{
+  for(const [c,o] of [[{},olay(19)],[{},olay(.2)],[{},olay(11,null)],[{yazgi:false},olay(11)]]){const z=await sahne(c,{olaylar:o},null);await z.isit();await z.tik();assert.equal(z.gtx().length,2,JSON.stringify(c))}
   let ac=false;const z=await sahne({},{olaylar:t=>ac?olay(11)(t):[]},null);await z.isit();await z.tik();assert.equal(z.gtx().length,2);ac=true;z.ilerle(11e3);await z.isit();await z.tik();await z.tik();const g=z.gtx();assert.equal(g.length,1,JSON.stringify(z.q()));assert.equal(g[0].side,'BUY');
 });
 test('R367-10: Zirve odağı ve Süperpozisyon kapalıyken yalnız yazılı olay işlem açabilir; LONG kapalıysa LONG mevzi alınmaz',async()=>{
