@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.311-R2544.365-JEV-Brain';
+const OFFICE_VERSION = '2.5.311-R2544.366-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -154,7 +154,7 @@ const CONTROL_BODY = {
   // R2544.217 SPARTACUS: tek ana strateji — yalnız izinli aç/kapa, yön, JEV/kurul, marj, kaldıraç, lot ve giriş tipi alanları
   '/api/control/spartacus': b => {
     const out = {};
-    for (const k of ['enabled', 'test', 'live', 'longEnabled', 'shortEnabled', 'jevEnabled', 'commanderScan', 'hilalSaldiri', 'orduKomutan', 'sizmaBirligi', 'hayaletBirligi','superpozisyon', 'zirveBekcisi', 'zararBekcisi', 'committeeEnabled', 'makerGiris', 'gelecekCanli', 'kovalamaFreni', 'roiAvci', 'top6Model', 'ilk20Kural', 'atesleme', 'erkenKismi']) if (typeof b[k] === 'boolean') out[k] = b[k]; // R2544.351 hilalSaldiri // R2544.345 erkenKismi // R2544.325 atesleme // R2544.321 ilk20Kural // R2544.320 top6Model // R2544.313 kovalamaFreni // R2544.311 maker giriş + GELECEK canlı anahtarları
+    for (const k of ['enabled', 'test', 'live', 'longEnabled', 'shortEnabled', 'jevEnabled', 'commanderScan', 'hilalSaldiri', 'orduKomutan', 'sizmaBirligi', 'hayaletBirligi','superpozisyon','zirveOdak', 'zirveBekcisi', 'zararBekcisi', 'committeeEnabled', 'makerGiris', 'gelecekCanli', 'kovalamaFreni', 'roiAvci', 'top6Model', 'ilk20Kural', 'atesleme', 'erkenKismi']) if (typeof b[k] === 'boolean') out[k] = b[k]; // R2544.351 hilalSaldiri // R2544.345 erkenKismi // R2544.325 atesleme // R2544.321 ilk20Kural // R2544.320 top6Model // R2544.313 kovalamaFreni // R2544.311 maker giriş + GELECEK canlı anahtarları
     for (const k of ['marginQuote', 'leverage', 'maxPositions', 'maxSpreadBps', 'liveLossLimitUsd', 'top6ModelMarj']) if (b[k] != null && Number.isFinite(Number(b[k]))) out[k] = Number(b[k]); // R2544.284 tek CANLI zarar sınırı
     if (b.entryMode === 'SMART_LIMIT' || b.entryMode === 'MARKET') out.entryMode = b.entryMode;
     return out;

@@ -257,7 +257,7 @@ class PaperExchange {
     const px = await this._px(o.symbol).catch(() => null), lim = finite(o.price);
     if (!(px && (o.side === 'BUY' ? px.ask <= lim : px.bid >= lim))) return;
     try {
-      const f = await this._fill({ symbol:o.symbol, side:o.side, qty:o.origQty, clientOrderId:o.clientOrderId, type:'LIMIT', atPrice:lim, maker:true, orderIdOverride:o.orderId, endpoint:p });
+      const f = await this._fill({ symbol:o.symbol, side:o.side, qty:o.origQty, reduceOnly:o.reduceOnly === true, clientOrderId:o.clientOrderId, type:'LIMIT', atPrice:lim, maker:true, orderIdOverride:o.orderId, endpoint:p });
       Object.assign(o, { status:'FILLED', executedQty:f.executedQty, avgPrice:f.avgPrice, cumQuote:f.cumQuote, updateTime:this.clock(), resting:false });
     } catch { Object.assign(o, { status:'EXPIRED', resting:false, updateTime:this.clock() }); }
     this._save();
@@ -416,12 +416,13 @@ class PaperExchange {
           if (side === 'BUY' ? lim >= px.ask : lim <= px.bid) throw paperError(400, -5022, 'Due to the order could not be executed as maker, the Post Only order will be rejected.', p);
           { // canlıdaki gibi marj emir anında ayrılır: yetmiyorsa -2019
             const pos = this._pos(sym), q = finite(P.quantity), sgn = side === 'BUY' ? 1 : -1;
+            if (String(P.reduceOnly) === 'true' && (!pos.amt || Math.sign(pos.amt) === sgn)) throw paperError(400, -2022, 'ReduceOnly Order is rejected.', p);
             const closing = pos.amt && Math.sign(pos.amt) !== sgn ? Math.min(q, Math.abs(pos.amt)) : 0, opening = q - closing;
             if (opening > 0 && opening * lim / this._lev(sym) + q * lim * PAPER_MAKER_FEE > this._available() + closing * Math.abs(pos.entry) / this._lev(sym)) throw paperError(400, -2019, 'Margin is insufficient.', p);
           }
           const orderId = this.state.nextOrderId++, now = this.clock();
           const o = { orderId, symbol:sym, status:'NEW', clientOrderId:P.newClientOrderId || ('paper' + orderId), price:s8(lim), avgPrice:'0', origQty:s8(P.quantity),
-            executedQty:'0', cumQuote:'0', type, timeInForce:'GTX', side, positionSide:'BOTH', time:now, updateTime:now, paper:true, resting:true };
+            executedQty:'0', cumQuote:'0', type, timeInForce:'GTX', side, positionSide:'BOTH', time:now, updateTime:now, paper:true, resting:true, reduceOnly:String(P.reduceOnly) === 'true' }; // R2544.366: azaltan emir TEST'te de yalnız azaltır
           this.state.orders.push(o); this._save(); return o;
         }
         let fillPrice = null, limitPrice = null;
