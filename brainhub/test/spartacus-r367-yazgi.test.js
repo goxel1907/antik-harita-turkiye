@@ -86,7 +86,7 @@ const kur=(F,o={})=>{let t=T0,px={};const iste=[],y=createYazgi({clock:()=>t,bek
   const L=()=>Object.entries(F).map(([s,f])=>{const p=px[s]??100,d=Math.max(0,Math.floor(t/DK)-m0);return{symbol:s,lastPrice:p,priceChangePercent:(p/f(d)-1)*100,quoteVolume:9e7}});
   return{y,iste,px,git:async ms=>{t+=ms;y.isle(t,L());for(let i=0;i<80;i++)await new Promise(r=>setImmediate(r))},saat:()=>t}};
 test('R367-4: dünün fiyatı toplanmadan takvim yayınlanmaz; coin başına tek istek; bitmeden tazelenir; akış durursa takvim boşalır',async()=>{
-  const z=kur(alan({HUSDT:d=>d>=20?78:95}).F);await z.git(0);assert.equal(z.y.durum().hazir,false);assert.deepEqual(z.y.olaylar(),[]);assert.equal(z.iste.length,8);await z.git(10e3);assert.equal(z.y.durum().hazir,true);assert.equal(z.y.olaylar()[0].tur,'CIKAR');assert.equal(z.iste.length,8);
+  const z=kur(alan({HUSDT:d=>d>=20?78:95}).F);await z.git(0);assert.equal(z.y.durum().hazir,false);assert.deepEqual(z.y.olaylar(),[]);assert.equal(z.iste.length,8);await z.git(10e3);assert.equal(z.y.durum().hazir,true);assert.equal(z.y.olaylar()[0].tur,'CIKAR');assert.equal(z.iste.length,8);assert.ok(Number(/startTime=(\d+)/.exec(z.iste[0])[1])<=T0-864e5-10*DK,'yakın olayın dünkü hareketi okunabilir');
   for(let i=0;i<54;i++)await z.git(DK);assert.equal(z.iste.length,8,'55 dakika yeni istek yok');await z.git(3*DK);assert.equal(z.iste.length,16);assert.equal(z.y.durum().hazir,true,'tazelenirken takvim sürer');const d=z.y.durum(z.saat()+31e3);assert.equal(d.hazir,false);assert.deepEqual(d.olaylar,[]);
 });
 test('R367-5: borsa "çok istek" derse 5 dakika hiç istek gitmez',async()=>{

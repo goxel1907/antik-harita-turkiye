@@ -11,7 +11,7 @@
 // tutarlı değilse yön yoktur (Zirve iki yönde bekler). 23.12'de ilk 10 olayın 9'u "listeye giren yükselir" varsayımının tersine gitti.
 // Bu dosya emir vermez; yalnız takvimi ve karneyi tutar.
 const YAZGI = Object.freeze({ surum: 'R2544.367', ufukDk: 90, ilkN: 6, kalDk: 3, puan: 5, puanDk: 15, enAzHacim: 15e6,
-  hesapMs: 10e3, tabanAra: 250, tabanMum: 160, tazelePay: 15, hataBekleMs: 60e3, sinirBekleMs: 5 * 60e3,
+  hesapMs: 10e3, tabanAra: 250, tabanMum: 175, tabanOnce: 15, tazelePay: 15, hataBekleMs: 60e3, sinirBekleMs: 5 * 60e3,
   isinmaDk: 20, mevziDk: 12, gecDk: 3, takim: 3, giris: 1, enCokTutMs: 15 * 60e3,
   karneOnceDk: 10, karneSonraDk: 3, tekrarDk: 30, keep: 400, yonEnAz: 10, yonPencere: 40, tazeMs: 30e3,
   yankiDk: 10, yankiCoin: 10, yankiEnAzCoin: 20, yankiEnAz: 6, yankiPencere: 36, yankiT: 2, yankiKeep: 144, yankiHedef: 3, yankiErkenDk: 7 });
@@ -78,7 +78,7 @@ function createYazgi({ clock = () => Date.now(), fetchImpl = null, bekle = ms =>
   const yeter = (sym, now, pay = 0) => { const t = taban.get(sym), m = Math.floor(now / DK) - GUN_DK; return !!t && t.has(m + 1) && t.has(m + YAZGI.ufukDk + pay); };
   // Dünkü dakikalar (borsa istek ağırlığı coin başına 2): coin başına ~55 dakikada bir, sırayla ve aralıklı; bitmeden 15 dk önce tazelenir.
   async function tabanAl(sym) {
-    const now = clock(), bas = (Math.floor(now / DK) - GUN_DK) * DK; istek++;
+    const now = clock(), bas = (Math.floor(now / DK) - GUN_DK - YAZGI.tabanOnce) * DK; istek++; // 15 dk öncesi: yakın olayın dünkü hareketi baştan görülür
     const r = await fetchImpl(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=1m&startTime=${bas}&limit=${YAZGI.tabanMum}`, { signal: AbortSignal.timeout(8000) });
     if (!r?.ok) { if (r?.status === 429 || r?.status === 418) bekleKadar = clock() + YAZGI.sinirBekleMs; throw new Error('HTTP ' + (r?.status ?? '?')); }
     const a = await r.json(); if (!Array.isArray(a)) throw new Error('MUM_YOK'); const t = new Map(); for (const k of a) { const p = Number(k?.[1]); if (p > 0) t.set(Math.floor(k[0] / DK), p); } taban.set(sym, t);
