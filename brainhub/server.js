@@ -2414,6 +2414,8 @@ function spartacusLiquidations(sym,px){
     };
   }catch{return null;}
 }
+// R2544.370: Kırılım gibi kurallarda sabit hedef yoktur; kayıtta %50 uzakta bir yer tutucu durur. Ekranda hedef diye gösterilmez.
+const spSabitHedef=l=>Number(l?.entry)>0&&Number(l?.target)>0&&Math.abs(l.target/l.entry-1)<0.4?l.target:null;
 async function spartacusDerivatives(sym){
   try{
     const d=await market.derivativesContext(sym);
@@ -2704,7 +2706,7 @@ const server=http.createServer(async(req,res)=>{
         const chart=await market.chartContext(symbol,tf,bars);
         const spOpen=(spartacus.status()?.open||[]).find(p=>String(p?.sym||'').toUpperCase()===symbol)||null;
         const pos=spOpen?{
-          side:spOpen.side,entryPrice:spOpen.entry,stopPrice:spOpen.stop,takeProfit1:spOpen.target,markPrice:spOpen.curPx,
+          side:spOpen.side,entryPrice:spOpen.entry,stopPrice:spOpen.stop,takeProfit1:spSabitHedef(spOpen),markPrice:spOpen.curPx,
           liquidationPrice:(spOpen.liquidation?.available===true&&spOpen.liquidation?.current===true&&spOpen.liquidation?.source==='BINANCE_POSITION_RISK_V3'&&Number(spOpen.liquidation?.liquidationPrice)>0)?spOpen.liquidation.liquidationPrice:null
         }:{};
         const model=market.buildPositionChartModel(chart,pos,bars);
@@ -3438,7 +3440,7 @@ const server=http.createServer(async(req,res)=>{
         if((mode==='annotated'||mode==='sade')&&u.searchParams.get('pos')!=='0'){
           try{
             const spOpen=isSpartacusChart?(spartacus.status()?.open||[]).find(p=>String(p?.sym||'').toUpperCase()===symbol):null;
-            if(spOpen){position={side:spOpen.side,entryPrice:spOpen.entry,stopPrice:spOpen.stop,takeProfit1:spOpen.target,markPrice:spOpen.curPx,openedAt:new Date(spOpen.openedAt).toISOString(),liquidationPrice:spOpen.liquidation?.current&&spOpen.liquidation?.source==='BINANCE_POSITION_RISK_V3'?spOpen.liquidation.liquidationPrice:null};}
+            if(spOpen){position={side:spOpen.side,entryPrice:spOpen.entry,stopPrice:spOpen.stop,takeProfit1:spSabitHedef(spOpen),markPrice:spOpen.curPx,openedAt:new Date(spOpen.openedAt).toISOString(),liquidationPrice:spOpen.liquidation?.current&&spOpen.liquidation?.source==='BINANCE_POSITION_RISK_V3'?spOpen.liquidation.liquidationPrice:null};}
             else if(!positionView){position=(live.positionsStatus({closedLimit:0})?.open||[]).find(p=>String(p?.symbol||'').toUpperCase()===symbol)||null;}
           }catch{position=null;}
         }

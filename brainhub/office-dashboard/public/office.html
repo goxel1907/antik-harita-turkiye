@@ -2627,6 +2627,8 @@ const SP_WHY_TR={KIRILIM_SURE:'süre doldu (kırılım kontrolü)',KIRILIM_MALIY
 const SP_SKIP_TR={SPARTACUS_SPREAD_TOO_WIDE:'spread geniş',SPARTACUS_THIN_BOOK:'ince defter',SPARTACUS_LOW_VOLUME:'düşük hacim',TREND_YATAY:'trend yatay',KURULUM_BEKLENIYOR:'15 dk kurulum bekleniyor',JEV_RET:'JEV ret',JEV_YOK:'JEV yanıtı yok',NEGATIF_EV:'EV / güven eşiği',FIYAT_KAYDI:'fiyat kaydı',FIYAT_YOK:'taze fiyat yok',YAPISAL_STOP_SINIR:'15 dk yapısal stop sınır dışında',ACIK_POZ:'açık poz',BEKLEME_SURESI:'soğuma',RET_SOGUMA:'aynı 15 dk kurulum JEV tarafından reddedildi',TOP3_AJAN_BEKLENIYOR:'Top-3 canlı ajan tetiği bekleniyor',MIKRO_TUZAK_RISKI:'L2 tuzak riski engellendi',BALINA_AKISINA_KARSI:'balina/trend akışına karşı engellendi',MM_DAGITIM_TUZAGI:'MM dağıtım tuzağı engellendi',ZIRVE_YORULMA_TUZAGI:'24s zirve yorulma / tavan direnci engellendi',LIKIDITE_YEMI_TUZAGI:'stop altında yakın likidite yemi (Avcı Avcısı bekliyor)',TERS_DUVAR_YAKIN:'karşı OB/FVG duvarı çok yakın',GOXEL_KARSI:'Goxel ekranları karşı yönde',KURUL_KARSI:'ücretsiz model kurulu karşı yönde',YAPISIZ_YATAY_TUZAK:'yapısız yatay testere tuzağı',GUN_KAPANISI_GECIS_KALKANI:'03:00 gün kapanışı geçiş kalkanı',FONLAMA_KESINTI_KALKANI:'fonlama kesintisi kalkanı',ASIRI_FONLAMA_SIKISMA_TUZAGI:'aşırı ters fonlama sıkışma engeli',FONLAMA_SONRASI_BOSALTMA_TUZAGI:'fonlama sonrası boşaltma tuzağı engellendi',GENIS_MAKAS_TICK_ENGELI:'geniş makas / kademe (tick) sürtünme engeli',TERS_TREND_ZAYIF_DONUS:'üst trende karşı teyitsiz dönüş engellendi',KARSI_VAKUM_TUZAGI:'3-TF roket vakumuna karşı zayıf dönüş engellendi',EARLY_IGNITION_LONG_ONLY:'erken patlama adayı yalnız LONG',TOP3_ARENA_TRIGGER_OPPOSITE_SIDE:'Top-3 tetik yönüyle zıt',TOP3_POST_BLOWOFF_DISTRIBUTION_NO_KNIFE_LONG:'tepeden düşen bıçak LONG engellendi',STOP_OUT_OF_LIMITS:'stop mesafesi sınır dışı',TESTERE_SOGUMA:'testere soğuma kilidi (3-6 sa)',SPARTACUS_CHOP_COOLDOWN:'testere soğuma kilidi (3-6 sa)',IGNITION_DEVRE_DISI:'tepe kovalaması kapalı',SIRALAMA_DISI_ADAY:'Top-6 / aday sıralaması dışı'};
 function spSkipTr(s){if(!s)return '';const k=String(s);if(k.startsWith('DUVAR_YAKIN'))return k.replace('DUVAR_YAKIN','duvar yakın');return SP_SKIP_TR[k]||k;}
 function spDurTr(sec){const s=Math.max(0,Math.round(Number(sec)||0));if(s<60)return s+' sn';const m=Math.floor(s/60),r=s%60;if(m<60)return m+' dk'+(r?' '+r+' sn':'');return Math.floor(m/60)+' sa '+(m%60)+' dk';}
+// R2544.370: sabit hedefi olmayan kuralda kayıtta %50 uzakta yer tutucu durur; hedef diye gösterilmez.
+function spHedefVar(l){const e=Number(l?.entry),t=Number(l?.target);return e>0&&t>0&&Math.abs(t/e-1)<0.4;}
 function spFmtPx(v){const n=Number(v);if(!Number.isFinite(n)||n===0)return '—';const a=Math.abs(n);const d=a<0.01?6:a<1?5:a<10?4:a<1000?3:2;return Number(n.toFixed(d)).toString();}
 function formatConfidencePct(value){if(value==null||value==='')return '—';const n=Number(value);return Number.isFinite(n)?String(Math.round(n*100)):'—';}
 const SP_TV={sym:'',tf:'15m',mode:'annotated',z:1,x:0,y:0,lastUrl:'',loadedUrl:'',lastAt:0,loading:false,seq:0,userPicked:false};
@@ -2667,7 +2669,7 @@ function spBuildLevelLadderHtml(sp,recArg){
   if(openPos){
     addL(openPos.entry,'AÇIK GİRİŞ ('+openPos.side+')','#f8fafc');
     addL(openPos.stop,'GÜNCEL STOP','#f43f5e');
-    addL(openPos.target,'POZİSYON HEDEFİ','#10b981');
+    if(spHedefVar(openPos))addL(openPos.target,'POZİSYON HEDEFİ','#10b981');
   }
   for(const ob of (hc.orderBlocks||[]).filter(o=>!o.broken).slice(0,6)){
     const mid=((Number(ob.low)||0)+(Number(ob.high)||0))/2||Number(ob.high)||Number(ob.low);
@@ -3075,7 +3077,7 @@ function spBuildVisualTheater(sp,binWallet){
         `<span class="${phaseNow!=='KORUMA'?'hit':''}">🟡 Yarı Koruma<br>(%60 Risk Azalt)</span>`+
         `<span class="${(phaseNow==='BASABAS'||phaseNow==='IZ_SUREN')?'hit':''}">🟢 Başabaş<br>${esc(spFmtPx(o.entry))}</span>`+
         `<span class="${phaseNow==='IZ_SUREN'||(Number.isFinite(mfeR)&&mfeR>=1.05)?'hit':''}">🔒 +1.05R Kilit<br>${esc(spFmtPx(o.stop))}</span>`+
-        `<span class="${o.partialDone?'hit':''}">🚀 İz Süren Hedef<br>${esc(spFmtPx(o.target))}</span>`+
+        `<span class="${o.partialDone?'hit':''}">🚀 ${spHedefVar(o)?'İz Süren Hedef<br>'+esc(spFmtPx(o.target)):'Hedef<br>sabit değil'}</span>`+
       `</div></div></div>`;
   }).join('')+`</div>`:'';
   return `<section class="sp-theater ${running?'':'sp-paused'}" id="spVisualTheater" aria-label="SPARTACUS görsel strateji anlatımı">`+
@@ -3213,7 +3215,7 @@ function spCreatePositionCharts(env={}){
       st.node.querySelector('.sp-pc-levels').textContent=
         'Giriş: '+price(position.entry)+'   |   Son takip fiyatı: '+price(position.curPx)+'\n'+
         'Başlangıç riski (brüt): '+money([position.entry,position.initialStop,position.origQty].every(known)?Math.abs(Number(position.entry)-Number(position.initialStop))*Number(position.origQty):null)+'   |   Marj: '+money(position.marginQuote)+'   |   Kaldıraç: '+(known(position.leverage)?Number(position.leverage)+'x':'alınamadı')+(known(position.marginQuote)&&known(position.leverage)?' (Büyüklük: '+(Number(position.marginQuote)*Number(position.leverage)).toFixed(0)+' USDT)':'')+'\n'+
-        'İlk SL: '+price(position.initialStop)+' → Güncel SL: '+price(position.stop)+'   |   Hedef: '+price(position.target)+'\n'+
+        'İlk SL: '+price(position.initialStop)+' → Güncel SL: '+price(position.stop)+'   |   Hedef: '+(!(Number(position.entry)>0&&Math.abs(Number(position.target)/Number(position.entry)-1)>=0.4)?price(position.target):'sabit hedef yok, robot tartıyla kapatır')+'\n'+
         'Açık miktar K/Z: '+money(gross)+'   |   '+(known(position.pnlR)?Number(position.pnlR).toFixed(2)+'R':'R alınamadı')+' (brüt; komisyon/fonlama hariç)\n'+
         'Stop: '+phase+' · '+(known(position.stopMoves)?position.stopMoves+' kez taşındı':'taşıma kaydı alınamadı')+' · '+(position.stopOnExchange===true?'Borsa stop kaydı var':position.stopOnExchange===false?'Borsa stop kaydı yok':'Borsa stop kaydı alınamadı')+'\n'+
         (position.partialDone===true?(position.partialRealized?.verified?'Kısmi gerçekleşen net: '+money(position.partialRealized.netUsd)+' (giriş payı + çıkış komisyonu düşüldü; fonlama hariç)':'Kısmi satış yapıldı · net sonuç doğrulanamadı: '+(position.partialRealized?.reason||'dolum kaydı bekleniyor')):position.partialDone===false?'Kısmi satış yapılmadı':'Kısmi satış durumu alınamadı')+'\n'+

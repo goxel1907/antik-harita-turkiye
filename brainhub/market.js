@@ -2195,6 +2195,15 @@ function renderChartPng(chart, mode = 'clean', options = {}) {
   return encodePng(outWidth,outHeight,scaled);
 }
 
+// R2544.370: ölçek mumlardan, girişten, stoptan ve son fiyattan kurulur. Hedef ya da borsa likidasyonu çok uzaktaysa ölçeğe katılmaz (mumlar bir şeride ezilmesin); okla etiketlenir.
+function positionRange(candles, levels, last) {
+  const uzakOlabilir = l => l.name === 'HEDEF' || l.name === 'BORSA LİKİDASYON', yakin = levels.filter(l => !uzakOlabilir(l)).map(l => l.price);
+  let lo = Math.min(...candles.map(c => Number(c.low)), ...yakin), hi = Math.max(...candles.map(c => Number(c.high)), ...yakin);
+  const pay = Math.max(hi - lo, Math.abs(last) * 0.001) * 0.6, alt = lo - pay, ust = hi + pay;
+  for (const l of levels) if (uzakOlabilir(l)) { if (l.price < alt) l.uzak = -1; else if (l.price > ust) l.uzak = 1; else { lo = Math.min(lo, l.price); hi = Math.max(hi, l.price); } }
+  return { lo, hi };
+}
+
 // Display-only Office chart model (candles + OB zones + liquidity + position levels) for native APK & SVG parity.
 function buildPositionChartModel(chart, position = {}, maxBars = 64) {
   const good = v => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
@@ -2209,8 +2218,7 @@ function buildPositionChartModel(chart, position = {}, maxBars = 64) {
   const last = Number(candles.at(-1).close);
   add(last, 'SON MUM FİYATI', '#ffd66b', 'primary');
   add(position.liquidationPrice, 'BORSA LİKİDASYON', '#ff8af0', 'primary');
-  const lo = Math.min(...candles.map(c => Number(c.low)), ...levels.map(l => l.price));
-  const hi = Math.max(...candles.map(c => Number(c.high)), ...levels.map(l => l.price));
+  const { lo, hi } = positionRange(candles, levels, last);
   const pad = Math.max(hi - lo, Math.abs(last) * 0.001) * 0.09, min = lo - pad, max = hi + pad;
   const ob = chart?.analysis?.orderBlocks || {};
   const zones = [];
@@ -2238,7 +2246,7 @@ function buildPositionChartModel(chart, position = {}, maxBars = 64) {
       v: Number(c.volume) || 0, f: c.forming === true
     })),
     zones,
-    levels
+    levels: levels.filter(l => !l.uzak) // telefon ölçeği bu listeden kurar
   };
 }
 
@@ -2257,8 +2265,7 @@ function renderPositionChartSvg(chart, position = {}) {
   const last=Number(candles.at(-1).close);
   add(last,'SON MUM FİYATI','#ffd66b');
   add(position.liquidationPrice,'BORSA LİKİDASYON','#ff8af0');
-  // Price range always includes the open position's SL/target, even outside recent candles.
-  const lo=Math.min(...candles.map(c=>Number(c.low)),...levels.map(l=>l.price)),hi=Math.max(...candles.map(c=>Number(c.high)),...levels.map(l=>l.price));
+  const {lo,hi}=positionRange(candles,levels,last);
   const pad=Math.max(hi-lo,Math.abs(last)*.001)*.09,min=lo-pad,max=hi+pad;
   const y=p=>T+(max-p)/(max-min)*(B-T),step=(R-L)/candles.length,x=i=>L+(i+.5)*step;
   const ob=chart?.analysis?.orderBlocks||{};
@@ -2293,7 +2300,7 @@ function renderPositionChartSvg(chart, position = {}) {
   let next=T;
   levels.forEach(l=>{l.labelY=Math.max(y(l.price)-21,next);next=l.labelY+58;});
   for(let i=levels.length-1;i>=0;i--)levels[i].labelY=Math.min(levels[i].labelY,i===levels.length-1?B-48:levels[i+1].labelY-58);
-  for(const l of levels){const yy=y(l.price),ly=l.labelY;line(L,yy,R,yy,l.color,`stroke-width="${l.kind==='primary'?1.5:1}" stroke-dasharray="${l.kind==='primary'?'6 4':'2 7'}" opacity=".65"`);line(R,yy,R+23,ly+25,l.color);svg.push(`<rect x="${R+23}" y="${ly}" width="365" height="51" rx="6" fill="#172334"/><rect x="${R+23}" y="${ly}" width="4" height="51" fill="${l.color}"/><text data-level-label="${esc(l.name)}" x="${R+37}" y="${ly+22}" font-size="22" font-weight="700" fill="${l.color}">${esc(l.name)}</text><text x="${R+37}" y="${ly+47}" font-size="27" font-weight="700" fill="#f3f7ff">${fmt(l.price)}</text>`);}
+  for(const l of levels){const yy=Math.max(T,Math.min(B,y(l.price))),ly=l.labelY;if(!l.uzak)line(L,yy,R,yy,l.color,`stroke-width="${l.kind==='primary'?1.5:1}" stroke-dasharray="${l.kind==='primary'?'6 4':'2 7'}" opacity=".65"`);line(R,yy,R+23,ly+25,l.color);svg.push(`<rect x="${R+23}" y="${ly}" width="365" height="51" rx="6" fill="#172334"/><rect x="${R+23}" y="${ly}" width="4" height="51" fill="${l.color}"/><text data-level-label="${esc(l.name)}" x="${R+37}" y="${ly+22}" font-size="22" font-weight="700" fill="${l.color}">${esc(l.name)}${l.uzak?(l.uzak>0?' ↑':' ↓'):''}</text><text x="${R+37}" y="${ly+47}" font-size="27" font-weight="700" fill="#f3f7ff">${fmt(l.price)}</text>`);}
   svg.push(`<text x="${L}" y="${V-9}" font-size="15" fill="#96a9bf">HACİM</text><text x="${L}" y="739" font-size="17" fill="#a8bbd1">Binance USDT-M · Son mum henüz kapanmamış olabilir · Likidite ≠ likidasyon</text></svg>`);
   const tail=svg.pop().replace('</svg>','');svg.push(tail);
   svg.push('<text x="'+L+'" y="775" font-size="18" fill="#c5d2e3">Piyasa tasfiyeleri: Binance + Bybit · sınırlı kapsam · tüm borsalar değil</text>');

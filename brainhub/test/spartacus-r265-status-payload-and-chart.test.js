@@ -112,7 +112,7 @@ test('R2544.265 (2) /live/spartacus-chart builds exact Office callout levels and
     res: {},
     URL
   };
-  vm.runInNewContext('this.run=async function(req,u){' + srvSrc.slice(start, end) + '}', scope);
+  vm.runInNewContext(srvSrc.match(/const spSabitHedef=.*;/)[0] + 'this.run=async function(req,u){' + srvSrc.slice(start, end) + '}', scope);
 
   const okRes = await scope.run({ method: 'GET' }, new URL('http://local/live/spartacus-chart?symbol=ERAUSDT&tf=15m&bars=64'));
   assert.equal(okRes.status, 200);
