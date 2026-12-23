@@ -38,14 +38,14 @@ function borsa(ayar={}){
   return b;
 }
 const sahne=(cfg={},ayar={},eski=null)=>{
-  const root=eski?.root??fs.mkdtempSync(path.join(os.tmpdir(),'r368-')),b=eski?.b??borsa(ayar);let t=eski?eski.saat():T0,silah=true,secim=null,turev=null,ince=false;b.saat=()=>t;
+  const root=eski?.root??fs.mkdtempSync(path.join(os.tmpdir(),'r368-')),b=eski?.b??borsa(ayar);let t=eski?eski.saat():T0,silah=true,secim=null,turev=null,ince=false,kip=false,turevSoran=null;b.saat=()=>t;
   const tf={'1m':6e4,'3m':18e4,'5m':3e5,'15m':9e5,'30m':18e5,'1h':36e5,'4h':144e5},f=Object.fromEntries(Object.entries(tf).map(([k,v])=>{const son=Math.floor(T0/v)*v-1;return[k,mum(60).map((x,i)=>({...x,openTime:son-(60-i)*v+1,closeTime:son-(59-i)*v}))]}));
-  const S=sp.createSpartacus({root,dataDir:path.join(root,'data'),clock:()=>t,autoTimers:false,testMode:()=>false,armed:()=>silah,credentials:()=>({apiKey:'UYDURMA',apiSecret:'UYDURMA'}),transport:b.transport,warmSymbol:()=>{},agYuku:()=>.2,
-    bekle:ms=>new Promise(r=>setImmediate(()=>{t+=ms;r()})),liveTop3Of:()=>({source:'X',ageMs:10,top3:['AUSDT','BUSDT','CUSDT'].map((s,i)=>({symbol:s,rank:i+1,priceChangePercent:40-i,quoteVolume:9e7,lastPrice:100})),sizma:{hedefler:[]},geriDonus:{surum:GERI.surum,hazir:true,coin:3,secim}}),fetchUniverse:async()=>[],fetchFrames:async()=>f,fetchBook:async()=>null,derivativesOf:async()=>turev?{available:true,asOf:t,...turev(t)}:null,
+  const S=sp.createSpartacus({root,dataDir:path.join(root,'data'),clock:()=>t,autoTimers:false,testMode:()=>kip,armed:()=>silah,credentials:()=>({apiKey:'UYDURMA',apiSecret:'UYDURMA'}),transport:b.transport,warmSymbol:()=>{},agYuku:()=>.2,
+    bekle:ms=>new Promise(r=>setImmediate(()=>{t+=ms;r()})),liveTop3Of:()=>({source:'X',ageMs:10,top3:['AUSDT','BUSDT','CUSDT'].map((s,i)=>({symbol:s,rank:i+1,priceChangePercent:40-i,quoteVolume:9e7,lastPrice:100})),sizma:{hedefler:[]},geriDonus:{surum:GERI.surum,hazir:true,coin:3,secim}}),fetchUniverse:async()=>[],fetchFrames:async()=>f,fetchBook:async()=>null,derivativesOf:async()=>(turevSoran?.(),turev)?{available:true,asOf:t,...turev(t)}:null,
     kirilim:ayar.kirilim||null,streamSnapshotOf:s=>{const w={buyRatio:.5,buyPct:50,trades:60,moveBps:0,priceMoveBps:0,signedQuote:0},p=s==='CUSDT'?b.px:100;return{symbol:s,available:true,bid:p-.005,ask:p+.005,bidQty:ince?.01:500,askQty:ince?.01:500,ageMs:20,bookAgeMs:20,asOf:t-20,bookAsOf:t-20,cvdAsOf:t-20,cvdAgeMs:20,ofi:0,cvdTrades120s:200,_recentTrades30s:[],orderFlow:{windows:{'30s':w,'5s':w,'120s':w,'10s':w}}}}});
   if(!eski)S.setConfig({live:true,test:true,commanderScan:true,jevEnabled:false,committeeEnabled:false,hilalSaldiri:true,marginQuote:50,leverage:10,maxPositions:1,maxSpreadBps:12,zirveOdak:true,yazgi:false,geriDonus:true,...cfg});
   const bosalt=async()=>{for(let i=0;i<90;i++)await new Promise(r=>setImmediate(r))};
-  const z={root,S,b,saat:()=>t,ilerle:ms=>{t+=ms},silah:x=>{silah=x},ince:x=>{ince=x},turev:x=>{turev=x},bosalt,sec:(yon='SHORT',o={})=>{secim=yon?{sym:'CUSDT',g:6.4,gitti:yon==='SHORT'?'LONG':'SHORT',yon,px:100,dk:21,at:t,mumAt:Math.floor(t/18e4)*18e4,...o}:null},
+  const z={root,S,b,saat:()=>t,ilerle:ms=>{t+=ms},silah:x=>{silah=x},kip:x=>{kip=x},turevDinle:f=>{turevSoran=f;turev??=()=>({})},ince:x=>{ince=x},turev:x=>{turev=x},bosalt,sec:(yon='SHORT',o={})=>{secim=yon?{sym:'CUSDT',g:6.4,gitti:yon==='SHORT'?'LONG':'SHORT',yon,px:100,dk:21,at:t,mumAt:Math.floor(t/18e4)*18e4,...o}:null},
     tur:async()=>{await S.top3ArenaTick();await bosalt()},tik:async()=>{await S._test.superTik();await bosalt()},q:()=>S.status().geriDonus,lot:()=>S._test.acikLot('CUSDT'),
     piyasa:()=>b.cagri.filter(c=>c.ep==='/fapi/v1/order'&&c.method==='POST'&&c.P.timeInForce==='IOC'),fiyatla:p=>{b.px=p;S.onPrice('CUSDT',p-.005,p+.005,t,{source:'WS_BOOK',symbol:'CUSDT',exchangeAt:t-5,receivedAt:t,updateId:t})}};
   return z;
@@ -191,4 +191,25 @@ test('R369-13: uçtan uca, sahte tartı yok: delinme → 15 sn → giriş → pa
   await vur(100.25,100,false);z.ilerle(8000);await vur(100.5,100,false);assert.equal(z.lot(),null);z.ilerle(7001);await vur(100.5,1,false);const l=z.lot();assert.equal(l?.side,'LONG',JSON.stringify(kq(z)));assert.equal(l.superpoz.kirilim.karar,'BIRAKTI');
   z.ilerle(100);await vur(100.5,.01,false);for(let i=0;i<8;i++){z.ilerle(2000);await vur(100.5+i*.02,.01,i%2===0);z.fiyatla(z.b.px);await z.tik()}assert.ok(z.lot());
   for(let i=0;i<9&&z.lot();i++){z.ilerle(2000);await vur(100.5-i*.04,40,true);z.fiyatla(z.b.px);await z.tik()}assert.equal(z.lot(),null);assert.equal(neden(z),'KIRILIM_KARSI_ITIS');assert.equal(z.b.poz.CUSDT,0);assert.equal(z.piyasa().length>=1,true);
+});
+// ---- R2544.370: girişin hazırlığı 15 saniyelik tartı sürerken biter ----
+const sayi=(z,ep,m)=>z.b.cagri.filter(c=>c.ep===ep&&(!m||c.method===m)).length,del=async(z,sym='CUSDT')=>{const p=z.S._test.kirilimDelindi(sym);await z.bosalt();return p};
+test('R370-1: delinince coin bilgisi, fonlama, kaldıraç tavanı ve kaldıraç önceden sorulur; karar gelince yalnız pozisyon kontrolü ve emir gider',async()=>{
+  const z=sahne({geriDonus:false});let sorulan=0;z.turevDinle(()=>sorulan++);assert.equal(await del(z),true);assert.equal(z.piyasa().length,0,'hazırlık emir göndermez');assert.equal(z.b.stoplar.length,0);
+  assert.deepEqual([sayi(z,'/fapi/v1/exchangeInfo'),sayi(z,'/fapi/v1/leverageBracket'),sayi(z,'/fapi/v1/leverage','POST'),sorulan],[1,1,1,1]);assert.equal(z.b.cagri.find(c=>c.ep==='/fapi/v1/leverage').P.leverage,'10');
+  z.ilerle(15e3);const once=z.b.cagri.length;await ver(z,kr(z));assert.ok(z.lot(),JSON.stringify(kq(z)));const sira=z.b.cagri.slice(once),e=sira.findIndex(c=>c.ep==='/fapi/v1/order'&&c.method==='POST');
+  assert.deepEqual(sira.slice(0,e).map(c=>c.method+' '+c.ep),['GET /fapi/v3/positionRisk']);assert.equal(sorulan,1);assert.equal(z.lot().leverage,10);assert.equal(typeof kq(z).sonDeneme.emreMs,'number');
+});
+test('R370-2: hazırlık olmadan da girilir; coinde pozisyon varsa, robot duruyorsa, yer yoksa ya da kural kapalıysa kaldıraca dokunulmaz',async()=>{
+  const z=sahne({geriDonus:false});await ver(z,kr(z));assert.ok(z.lot());assert.equal(sayi(z,'/fapi/v1/leverage','POST'),1);await del(z,'AUSDT');assert.equal(sayi(z,'/fapi/v1/leverage','POST'),1,'yer yok');assert.equal(z.piyasa().length,1);
+  const p=sahne({geriDonus:false});p.b.poz.CUSDT=3;assert.equal(await del(p),false);assert.equal(sayi(p,'/fapi/v1/leverage','POST'),0,'kullanıcının elle açtığı işlem');
+  const s=sahne({geriDonus:false});s.silah(false);assert.equal(await del(s),null);assert.equal(s.b.cagri.length,0);const k=sahne({geriDonus:false,kirilimKontrolu:false});assert.equal(await del(k),null);assert.equal(k.b.cagri.length,0);
+});
+test('R370-3: TEST kipinde onaylanan kaldıraç CANLI kipte onaylanmış sayılmaz; borsaya yeniden sorulur',async()=>{
+  const z=sahne({geriDonus:false});z.kip(true);assert.equal(await del(z),true);assert.equal(sayi(z,'/fapi/v1/leverage','POST'),1);assert.equal(await del(z),true);assert.equal(sayi(z,'/fapi/v1/leverage','POST'),1,'aynı kipte 10 dakika geçerli');
+  z.kip(false);z.ilerle(5e3);await ver(z,kr(z));assert.ok(z.lot(),JSON.stringify([kq(z),z.S.status().lastError]));assert.equal(sayi(z,'/fapi/v1/leverage','POST'),2);
+});
+test('R370-4: hazırlık hata verirse ya da borsa kaldıracı onaylamazsa hiçbir şey bozulmaz; giriş kendisi sorar, onay yoksa girmez',async()=>{
+  const z=sahne({geriDonus:false},{once:(m,ep)=>ep==='/fapi/v1/leverage'&&z?.kapali?'AG_YOK':null});z.kapali=true;assert.equal(await del(z),false);z.ilerle(15e3);await ver(z,kr(z));assert.equal(z.lot(),null);assert.equal(kq(z).sonDeneme.neden,'KALDIRAC_ONAYLANMADI');assert.equal(z.piyasa().length,0);
+  z.kapali=false;await ver(z,kr(z));assert.ok(z.lot());
 });
