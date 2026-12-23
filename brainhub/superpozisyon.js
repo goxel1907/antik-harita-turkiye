@@ -9,14 +9,14 @@
 const SUPER = Object.freeze({ surum: 'R2544.365', kat: 4, yenileMs: 10000, enAzDalgaBps: 10, enCokStopPct: 0.012, enAzStopDalga: 2, stopTasiyiciPay: 1, hedefPay: 0.5, sureMs: 120000,
   olumMs: 30000, tutDalga: 0.35, tutOran: 0.2, yoklaMs: 2000, kontrolMs: 150, hataBekleMs: 60000, degisOran: 1.25, isinmaSn: 60 });
 // Fiyat ve dalgadan çiftin planı. Uygun değilse { neden }.
-function planla({ px, dalga, minStopPct = 0.0055 } = {}) {
+function planla({ px, dalga, minStopPct = 0.0055, kat = SUPER.kat } = {}) { // kat: emrin kaç dalga uzakta bekleyeceği (R2544.367 YAZGI 1 dalga); stop ve hedef değişmez
   const s = typeof dalga === 'number' && Number.isFinite(dalga) ? dalga : null;
   if (!(typeof px === 'number' && px > 0) || !(s > 0)) return { neden: 'VERI_YOK' };
   if (s * 1e4 < SUPER.enAzDalgaBps) return { neden: 'DALGA_KUCUK' };
   if (s * SUPER.enAzStopDalga > SUPER.enCokStopPct + 1e-12) return { neden: 'DALGA_BUYUK' }; // stop 2 dalgadan yakın kalırdı: gürültüde kesilir
   // En oynak Top 3 coini dışarıda kalmaz: emir yine 4 dalga uzakta bekler, stop en çok %1,2 (50 $ × 10x'te ~6 $).
-  const uzak = SUPER.kat * s, stopPct = Math.min(SUPER.enCokStopPct, Math.max(minStopPct, uzak * SUPER.stopTasiyiciPay));
-  return { ref: px, dalga: s, uzak, LONG: px * (1 - uzak), SHORT: px * (1 + uzak), stopPct, hedefPct: uzak * SUPER.hedefPay };
+  const uzak = kat * s, tam = SUPER.kat * s, stopPct = Math.min(SUPER.enCokStopPct, Math.max(minStopPct, tam * SUPER.stopTasiyiciPay));
+  return { ref: px, dalga: s, uzak, LONG: px * (1 - uzak), SHORT: px * (1 + uzak), stopPct, hedefPct: tam * SUPER.hedefPay };
 }
 function createSuperpozisyon({ clock = () => Date.now(), io } = {}) {
   let faz = 'BOS', cift = null, neden = null, bekle = 0, sonPx = null, sonTemas = -Infinity, sonYokla = 0, bekleyen = 0, zincir = Promise.resolve();
@@ -52,7 +52,7 @@ function createSuperpozisyon({ clock = () => Date.now(), io } = {}) {
       h = await io.hazirla(a); if (!h?.emir) { neden = h?.neden || 'HAZIRLANAMADI'; if (h?.bekle) bekle = clock() + SUPER.hataBekleMs; return; }
       const engel = io.engel(); if (engel) { io.birak(Object.values(h.emir)); neden = engel; return; }
       if (!await io.sayac(a.sym, SUPER.olumMs).catch(() => false)) { io.birak(Object.values(h.emir)); neden = 'OLU_ADAM_SAYACI_KURULAMADI'; bekle = clock() + SUPER.hataBekleMs; return; }
-      cift = { sym: a.sym, ...h.plan, emir: { ...h.emir }, at: clock(), sayacAt: clock() }; const y = yonler(), r = await Promise.all(y.map(x => io.gonder(cift.emir[x])));
+      cift = { sym: a.sym, oncelik: a.oncelik || 0, ...h.plan, emir: { ...h.emir }, at: clock(), sayacAt: clock() }; const y = yonler(), r = await Promise.all(y.map(x => io.gonder(cift.emir[x])));
       faz = 'BEKLIYOR'; sonYokla = clock(); neden = null; say.dizildi++;
       const red = r.findIndex(x => x?.red); if (red >= 0) { const n = r[red].neden || 'EMIR_REDDEDILDI'; for (let i = 0; i < y.length; i++) if (r[i]?.red) { io.birak([cift.emir[y[i]]]); delete cift.emir[y[i]]; } await topla(n); if (!r[red].hemen) bekle = clock() + SUPER.hataBekleMs; return; }
     } finally { if (faz === 'DIZILIYOR') { faz = 'BOS'; cift = null; } }
@@ -70,7 +70,8 @@ function createSuperpozisyon({ clock = () => Date.now(), io } = {}) {
       if (engel) return topla(engel); if (now - sonYokla >= SUPER.yoklaMs) { const k = await kontrol(); if (k || faz !== 'BEKLIYOR') return k; }
       if (now - cift.at < SUPER.yenileMs) return null;
       const L = io.adaylar(), b = L.find(x => x.sym === cift.sym), en = L[0];
-      if (b && !(en.sym !== b.sym && en.dalga > b.dalga * SUPER.degisOran) && Math.abs(b.px / cift.ref - 1) < SUPER.tutDalga * cift.dalga && Math.abs(b.dalga / cift.dalga - 1) < SUPER.tutOran && yonler().every(x => b.yon.includes(x)) && b.yon.length === yonler().length) {
+      const onc = x => x?.oncelik || 0, dahaIyi = b && en.sym !== b.sym && (onc(en) > onc(b) || (onc(en) === onc(b) && !onc(b) && en.dalga > b.dalga * SUPER.degisOran)); // R2544.367: yazılı olay öne geçer
+      if (b && !dahaIyi && onc(b) === (cift.oncelik || 0) && Math.abs(b.px / cift.ref - 1) < SUPER.tutDalga * cift.dalga && Math.abs(b.dalga / cift.dalga - 1) < SUPER.tutOran && yonler().every(x => b.yon.includes(x)) && b.yon.length === yonler().length) {
         if (await io.sayac(cift.sym, SUPER.olumMs).catch(() => false)) { cift.at = clock(); return null; } return topla('OLU_ADAM_SAYACI_KURULAMADI'); }
       const t = await topla('TASINIYOR'); if (t.coktu || t.belirsiz) return t; say.tasindi++; if (io.engel()) return t; const a = io.adaylar()[0]; return a ? diz(a) : null;
     }

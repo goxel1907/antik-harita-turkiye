@@ -23,6 +23,7 @@ const ateslemeLib = require('./atesleme-ajanlari'); // R2544.325 ATEŞLEME AJANL
 const sizmaLib = require('./sizma'); // R2544.362
 const superpozLib = require('./superpozisyon'); // R2544.365
 const zirveLib = require('./zirve-emri'); // R2544.366
+const yazgiLib = require('./yazgi'); // R2544.367
 const hayaletLib = require('./hayalet'); // R2544.364
 const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL ajanı (eğitilen model, saatlik tek seçim)
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
@@ -30,7 +31,7 @@ const bekciLib = require('./zirve-bekcisi'); // R2544.358 ZİRVE VE ZARAR BEKÇ�
 const hilalLib = require('./hilal-saldiri'); // R2544.351 TOP-3 HİLAL SALDIRI TİMİ (3.556 savaşçı ajan, < 5 ms yerel karar)
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.366-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.367-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -1367,6 +1368,7 @@ const DEFAULT_CFG = {
   // R2544.351 TOP-3 HİLAL SALDIRI TİMİ: kod varsayılanı false (eski testler korunur), R350->R351 ilk açılış göçünde canlıda otomatik true olur
   hilalSaldiri: false,
   zirveOdak: false, zirve366: false, // R2544.366 ZİRVE ODAĞI: kod varsayılanı false (eski testler korunur), R2544.366 ilk açılış göçünde Hilal açıksa bir kez true yazılır
+  yazgi: true, // R2544.367 YAZGI: 24 saatlik listenin önümüzdeki 90 dakikası bellidir; olay gelmeden mevzi alınır
   superpozisyon: true, // R2544.365 SÜPERPOZİSYON: iki yönde bekleyen emir; yönü fiyat seçer
   hayaletBirligi: true, // R2544.364 HAYALET BİRLİĞİ: fiyat gelmeden dizilen hayaletler; çarpıp dönen fiyat karar turunu anında uyandırır
   sizmaBirligi: true, // R2544.362 SIZMA BİRLİĞİ: ilk 3'e tırmanan coin listeye girmeden görevli takıma bağlanır
@@ -2154,6 +2156,7 @@ function normalizeConfig(raw = {}) {
     hilalSaldiri: c.hilalSaldiri === true,
     sizmaBirligi: c.sizmaBirligi !== false, // R2544.362
     superpozisyon: c.superpozisyon !== false, // R2544.365
+    yazgi: c.yazgi !== false, // R2544.367
     zirveOdak: c.zirveOdak === true, zirve366: true, // R2544.366
     hayaletBirligi: c.hayaletBirligi !== false, // R2544.364
     orduKomutan: c.orduKomutan !== false, // R2544.361
@@ -4219,13 +4222,19 @@ function computeAdaptiveProfitGuard({ lot = null, runtime = null, snap = null, n
   return { volUnitPct, pullbackRegime, minRetainFrac, effectiveGapPct, pullbackFromPeakPct, bestR: r2(bestR), curR: r2(curR), bestRoi: r4(bestRoi), curRoi: r4(curRoi), adversePulse, velocityDecayStall, pulseRegime: pulse?.regime ?? null };
 }
 
-function createLiveTop3Feed({ WebSocketImpl = (typeof WebSocket === 'function' ? WebSocket : null), wsUrl = 'wss://fstream.binance.com/market/ws/!ticker@arr', fetchImpl = (typeof fetch === 'function' ? fetch : null), minQuoteVolume = DEFAULT_CFG.minQuoteVolume, clock = () => Date.now(), onLeaderChange = null, ateslemeKayit = null, sizmaKayit = null } = {}) {
+function createLiveTop3Feed({ WebSocketImpl = (typeof WebSocket === 'function' ? WebSocket : null), wsUrl = 'wss://fstream.binance.com/market/ws/!ticker@arr', fetchImpl = (typeof fetch === 'function' ? fetch : null), minQuoteVolume = DEFAULT_CFG.minQuoteVolume, clock = () => Date.now(), onLeaderChange = null, ateslemeKayit = null, sizmaKayit = null, yazgiKayit = null } = {}) {
   const rows = new Map();
   const ates = ateslemeLib.createAteslemeDedektoru({ clock }); // R2544.325 ATEŞLEME AJANLARI: 15 M hacim sınırı olmadan bütün coinler
   // R2544.326 TOP 10 karnesi: canlı sıralama (24 sa yükselen, hacim ≥ minQuoteVolume) 10 sn'de bir dedektöre; istatistik dosyada kalıcı
   let lastSiraAt = 0, lastKayitAt = 0, lastSizmaKayitAt = 0;
   const sizma = sizmaLib.createSizma({ clock }); // R2544.362
   if (sizmaKayit) { try { sizma.iceri(JSON.parse(fs.readFileSync(sizmaKayit, 'utf8'))); } catch {} }
+  const yazgi = yazgiKayit ? yazgiLib.createYazgi({ clock, fetchImpl }) : null; let lastYazgiKayitAt = 0; // R2544.367
+  if (yazgi) { try { yazgi.iceri(JSON.parse(fs.readFileSync(yazgiKayit, 'utf8'))); } catch {} }
+  function yazgiKaydet(now, zorla = false) {
+    if (!yazgi || !yazgi.kirli() || (!zorla && now - lastYazgiKayitAt < 60e3)) return false; lastYazgiKayitAt = now;
+    try { fs.mkdirSync(path.dirname(yazgiKayit), { recursive: true }); fs.writeFileSync(yazgiKayit + '.tmp', JSON.stringify(yazgi.disari())); fs.renameSync(yazgiKayit + '.tmp', yazgiKayit); return true; } catch { return false; }
+  }
   function sizmaKaydet(now, zorla = false) {
     if (!sizmaKayit || !sizma.kirli() || (!zorla && now - lastSizmaKayitAt < 60e3)) return false;
     lastSizmaKayitAt = now;
@@ -4251,6 +4260,7 @@ function createLiveTop3Feed({ WebSocketImpl = (typeof WebSocket === 'function' ?
       .map(x => ({ sym: x.symbol, px: x.lastPrice }));
     try { ates.siraIsle(now, liste); } catch {}
     try { sizma.isle(now, [...rows.values()], computeTop3(minQuoteVolume), ates.durum(now).aktif); sizmaKaydet(now); } catch {} // R2544.362
+    if (yazgi) try { yazgi.isle(now, [...rows.values()].filter(x => now - x.updatedAt <= 300e3)); yazgiKaydet(now); } catch {} // R2544.367: 5 dk'dır yayında olmayan coin listede sayılmaz
     ateslemeKaydet(now);
   }
   let ws = null, stopped = false, running = false, connecting = false, retryMs = 1000;
@@ -4397,7 +4407,8 @@ function createLiveTop3Feed({ WebSocketImpl = (typeof WebSocket === 'function' ?
       trackedCount: rows.size,
       top3: computeTop3(minVol),
       atesleme: ates.durum(now), // R2544.325
-      sizma: sizma.durum(now) // R2544.362
+      sizma: sizma.durum(now), // R2544.362
+      yazgi: yazgi ? yazgi.durum(now) : null // R2544.367
     };
   }
 
@@ -4419,7 +4430,7 @@ function createLiveTop3Feed({ WebSocketImpl = (typeof WebSocket === 'function' ?
 
   function stop() {
     stopped = true; running = false; connecting = false;
-    ateslemeKaydet(clock(), true); sizmaKaydet(clock(), true); // R2544.326 // R2544.362
+    ateslemeKaydet(clock(), true); sizmaKaydet(clock(), true); yazgiKaydet(clock(), true); yazgi?.dur(); // R2544.326 // R2544.362 // R2544.367
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     if (fallbackTimer) { clearInterval(fallbackTimer); fallbackTimer = null; }
     if (ws) { try { ws.onclose = null; ws.close(); } catch {} ws = null; }
@@ -5496,6 +5507,7 @@ function createSpartacus({
     if (at) o.atesleme = t ? t.side : null; const s = top6Durum(now)?.son; if (s?.durum === 'HAZIR' && now - s.at <= 4500000) o.top6 = s.adaylar?.find(x => x.sym === sym)?.side ?? null; return o; };
   let top6Son = { at: 0, v: null }; const top6Durum = now => { if (now - top6Son.at > 30000) { let v = null; try { v = typeof top6Model?.durum === 'function' ? top6Model.durum(now) : null; } catch {} top6Son = { at: now, v }; } return top6Son.v; };
   let hayaletSaha = new Set(), hayaletUyanAt = -Infinity; // R2544.364
+  let yazgiOlay = new Map(); // R2544.367 sym → yazılı olay (en çok 20 dk ileride)
   const hilalStore = hilalLib.createHilalStore({ dataDir, clock, derinOku: orduDerin, sistemOku: orduSistem, hayaletUyandir: s => hayaletUyan(s) }); // R2544.351 TOP-3 HİLAL SALDIRI TİMİ
   // R2544.289 STOP karnesi (kullanıcı onayı 09.12): planın stop türüyle açılmış GERÇEK CANLI işlemler, canlı çıkışla (kural 00). Kanıttır, süzgeç değildir.
   let stopKarneCache = null;
@@ -6794,7 +6806,7 @@ function createSpartacus({
   }
 
   // R2544.312: makerGiris / gelecekCanli anahtarını açıp kapamak uçuştaki girişi (JEV kararı, maker beklemesi) iptal etmez.
-  const izinOzu = c => { const { makerGiris, gelecekCanli, kovalamaFreni, roiAvci, atesleme: _ates, top6Model: _t6, top6ModelMarj: _t6m, ilk20Kural: _i20, erkenKismi: _ek, zirveBekcisi: _zb, zararBekcisi: _zrb, sizmaBirligi: _szb, hayaletBirligi: _hyb, superpozisyon: _spz, ...r } = c || {}; return JSON.stringify(r); }; // R2544.315 roiAvci // R2544.313: fren anahtarı da
+  const izinOzu = c => { const { yazgi: _yzg, makerGiris, gelecekCanli, kovalamaFreni, roiAvci, atesleme: _ates, top6Model: _t6, top6ModelMarj: _t6m, ilk20Kural: _i20, erkenKismi: _ek, zirveBekcisi: _zb, zararBekcisi: _zrb, sizmaBirligi: _szb, hayaletBirligi: _hyb, superpozisyon: _spz, ...r } = c || {}; return JSON.stringify(r); }; // R2544.315 roiAvci // R2544.313: fren anahtarı da
   // R341: the review, maker and IOC all own the SAME trigger deadline.
   // A fresh bid after a pullback does not grant a fresh JEV authorization.
   function arenaExpired(permit,now=clock()){
@@ -11754,20 +11766,23 @@ function createSpartacus({
   // Emirler var olan kurtarma dosyasına yazılır: süreç ölürse açılışta iptal edilir, dolmuşsa stopu konur. Marj kullanıcının, kaldıraç 10x taban.
   const superYon = sym => ['LONG', 'SHORT'].filter(y => cfg[y === 'LONG' ? 'longEnabled' : 'shortEnabled'] !== false && !evaluateSettlementAndRolloverRegime({ now: clock(), side: y, deriv: recentDeriv(sym, clock()), slPct: superpozLib.SUPER.enCokStopPct }).blockEntry);
   const superBekler = sym => ['LONG', 'SHORT'].some(y => { const c = symbolCooldownInfo(sym, y, true, clock()); return c.lastAt > 0 && clock() - c.lastAt < c.cdMs; });
+  const yazgiSoz = o => { const s = new Date(o.at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }), y = `(%${o.simdi} → %${o.olacak})`; return o.tur === 'GIRER' ? `coin ${s} dakikasında ilk 6'ya girecek ${y}.` : o.tur === 'PARLAR' ? `coinin listedeki yüzdesi ${s} dakikasında kendiliğinden büyüyecek ${y}.` : o.tur === 'CIKAR' ? `coin ${s} dakikasında ilk 6'dan düşecek ${y}.` : `coinin listedeki yüzdesi ${s} dakikasında kendiliğinden eriyecek ${y}.`; };
   function superDefter(sym) { const s = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(sym) : null, yas = finite(s?.bookAgeMs) ?? finite(s?.ageMs); return s && s.available !== false && isNum(s.bid) && isNum(s.ask) && s.bid > 0 && s.ask >= s.bid && (yas === null || yas <= 3000) ? s : null; }
   function superEngel() {
-    if (cfg.superpozisyon === false && !cfg.zirveOdak) return 'KAPALI'; if (!cfg.hilalSaldiri || !cfg.commanderScan) return 'HILAL_KAPALI'; if (cfg.hayaletBirligi === false) return 'HAYALET_KAPALI';
+    if (cfg.superpozisyon === false && !cfg.zirveOdak && !(cfg.yazgi !== false && yazgiOlay.size)) return 'KAPALI'; if (!cfg.hilalSaldiri || !cfg.commanderScan) return 'HILAL_KAPALI'; if (cfg.hayaletBirligi === false) return 'HAYALET_KAPALI';
     if (!enabledNow(cfg) || !armed()) return 'KIP_KAPALI'; if (!commanderEntryAllowed() || entryLicenseBlock()) return 'IZIN_YOK'; if (!credentialsReady(credentials())) return 'ANAHTAR_YOK';
     if (hasCommanderPending() || inflight.size > 0) return 'ORDU_GIRIYOR'; return canUsePositionSlot(true).ok ? null : 'LOT_DOLU';
   }
+  // R2544.367: olaya 12 dakikadan az kaldıysa mevzi. Yön olay türünün yönüdür (karne tutarlı biçimde aksini gösterirse ters döner).
+  function yazgiMevzi(sym) { const o = cfg.yazgi !== false ? yazgiOlay.get(sym) : null, dk = o ? (o.at - clock()) / 60e3 : null; return o && dk > 0 && dk <= yazgiLib.YAZGI.mevziDk && (o.yon === 'LONG' || o.yon === 'SHORT') ? { tur: o.tur, yon: o.yon, at: o.at, simdi: o.simdi, olacak: o.olacak } : null; }
   function superAdaylar() {
     const L = [];
     for (const sym of hayaletSaha) {
-      if (hasOpen(sym) || symbolBusy(sym)) continue; const d = hilalStore.hayaletDalga(sym), b = superDefter(sym); if (!d || !b) continue; const px = (b.bid + b.ask) / 2, plan = superpozLib.planla({ px, dalga: d.dalga, minStopPct: cfg.minStopPct }); if (plan.neden) continue;
+      if (hasOpen(sym) || symbolBusy(sym)) continue; const d = hilalStore.hayaletDalga(sym), b = superDefter(sym); if (!d || !b) continue; const px = (b.bid + b.ask) / 2, yz = yazgiMevzi(sym); if (!yz && cfg.superpozisyon === false && !cfg.zirveOdak) continue; const plan = superpozLib.planla({ px, dalga: d.dalga, minStopPct: cfg.minStopPct, ...(yz ? { kat: yazgiLib.YAZGI.giris } : {}) }); if (plan.neden) continue;
       const liq = liquidityCheck({ bid: b.bid, ask: b.ask, bq: b.bidQty ?? null, aq: b.askQty ?? null, notional: cfg.marginQuote * TOP3_LEV_FLOOR, cfg }); if (!liq.ok || liq.spreadBps > d.dalga * 5e3) continue; // makas yarım dalgadan genişse dalga yalnız alış-satış zıplamasıdır
-      const yon = superYon(sym); if (!yon.length || superBekler(sym)) continue; L.push({ sym, px, dalga: d.dalga, plan, yon, liq });
+      const yon = superYon(sym).filter(y => !yz || y === yz.yon); if (!yon.length || superBekler(sym)) continue; L.push({ sym, px, dalga: d.dalga, plan, yon, liq, ...(yz ? { yazgi: yz, oncelik: 1 } : {}) });
     }
-    return L.sort((a, b) => b.dalga - a.dalga);
+    return L.sort((a, b) => (b.oncelik || 0) - (a.oncelik || 0) || (a.yazgi && b.yazgi ? a.yazgi.at - b.yazgi.at : b.dalga - a.dalga)); // R2544.367: önce olayı en yakın olan
   }
   async function superHazirla(a) {
     const creds = credentials(), mode = modeNow(), marj = cfg.marginQuote, { sym } = a;
@@ -11780,14 +11795,14 @@ function createSpartacus({
     const k = appliedLevBySym.get(sym); if (!(k && k.lev === lev && clock() - k.at < 600e3)) { const ack = await call('POST', '/fapi/v1/leverage', { symbol: sym, leverage: String(lev) }).catch(() => null); if (finite(ack?.leverage) !== lev) return { neden: 'KALDIRAC_ONAYLANMADI', bekle: true }; appliedLevBySym.set(sym, { lev, at: clock() }); }
     if (mode === 'TEST') { try { await topUp(marj); } catch {} }
     // Hazırlık sürerken fiyat oynadıysa çift taze fiyatın çevresine kurulur.
-    const b = superDefter(sym), plan = b ? superpozLib.planla({ px: (b.bid + b.ask) / 2, dalga: a.dalga, minStopPct: cfg.minStopPct }) : { neden: 'DEFTER_ESKI' }; if (plan.neden) return { neden: plan.neden };
-    const emir = {}, now = clock(), row = lastUniverse.find(u => u.sym === sym) || null, zirveMi = cfg.zirveOdak === true;
+    const b = superDefter(sym), plan = b ? superpozLib.planla({ px: (b.bid + b.ask) / 2, dalga: a.dalga, minStopPct: cfg.minStopPct, ...(a.yazgi ? { kat: yazgiLib.YAZGI.giris } : {}) }) : { neden: 'DEFTER_ESKI' }; if (plan.neden) return { neden: plan.neden };
+    const emir = {}, now = clock(), row = lastUniverse.find(u => u.sym === sym) || null, yz = a.yazgi || null, zirveMi = cfg.zirveOdak === true || !!yz, ajan = yz ? 'YAZGI' : zirveMi ? 'ZIRVE' : 'SUPERPOZISYON'; // R2544.367
     for (const side of a.yon) {
       const L = side === 'LONG', P = tickPx(plan[side], f.tickSize, L ? 'down' : 'up'), qty = floorStep(marj * lev / P, f.lotStep), id = 'sp' + crypto.randomBytes(6).toString('hex'); plan[side] = P;
       if (!(P > 0) || !(qty > 0) || qty < f.minQty || (f.maxQty && qty > f.maxQty) || qty * P < f.minNotional) return { neden: 'MIKTAR_UYGUN_DEGIL', bekle: true };
-      const cand = { sym, side, setup: 'JEV_COMMANDER_15M', lane: 'TOP3_ARENA', top3Arena: true, px: P, stopPct: plan.stopPct, targetPct: plan.hedefPct, stopPx: P * (1 - (L ? 1 : -1) * plan.stopPct), targetPx: P * (1 + (L ? 1 : -1) * plan.hedefPct), stopBasis: 'SUPER_DALGA', top3Agent: zirveMi ? 'ZIRVE' : 'SUPERPOZISYON', top3Trigger: (zirveMi ? 'ZIRVE_' : 'SUPERPOZISYON_') + side, safeLev: lev,
-        superpoz: { surum: superpozLib.SUPER.surum, ref: plan.ref, dalgaBps: r2(plan.dalga * 1e4), kat: superpozLib.SUPER.kat, sureSonu: null, tekYon: a.yon.length < 2, ...(zirveMi ? { zirve: true } : {}) }, ...(row?.sizma ? { sizma: { ...row.sizma } } : {}),
-        entryReasonTr: zirveMi ? `🏔 Zirve: ${side === 'SHORT' ? 'tepede bekleyen satış' : 'dipte bekleyen alış'} emri doldu (${superpozLib.SUPER.kat} dalga = %${r2(plan.uzak * 100)} uzakta bekliyordu). Satış emri zirvede bekler, bekçiler taşır.` : `⚛️ Süperpozisyon: iki yönde bekleyen emirden ${side} doldu (${superpozLib.SUPER.kat} dalga = %${r2(plan.uzak * 100)} uzakta bekliyordu; yön tahmini yok, fiyat seçti)` };
+      const cand = { sym, side, setup: 'JEV_COMMANDER_15M', lane: 'TOP3_ARENA', top3Arena: true, px: P, stopPct: plan.stopPct, targetPct: plan.hedefPct, stopPx: P * (1 - (L ? 1 : -1) * plan.stopPct), targetPx: P * (1 + (L ? 1 : -1) * plan.hedefPct), stopBasis: 'SUPER_DALGA', top3Agent: ajan, top3Trigger: ajan + '_' + side, safeLev: lev,
+        superpoz: { surum: superpozLib.SUPER.surum, ref: plan.ref, dalgaBps: r2(plan.dalga * 1e4), kat: yz ? yazgiLib.YAZGI.giris : superpozLib.SUPER.kat, sureSonu: null, tekYon: a.yon.length < 2, ...(zirveMi ? { zirve: true } : {}), ...(yz ? { yazgi: { ...yz } } : {}) }, ...(row?.sizma ? { sizma: { ...row.sizma } } : {}),
+        entryReasonTr: yz ? `📜 Yazgı: ${yazgiSoz(yz)} Bu dakika dünden belli; kalabalık görmeden ${side} mevzisi alındı. Fiyatın tepkisi kesin değildir.` : zirveMi ? `🏔 Zirve: ${side === 'SHORT' ? 'tepede bekleyen satış' : 'dipte bekleyen alış'} emri doldu (${superpozLib.SUPER.kat} dalga = %${r2(plan.uzak * 100)} uzakta bekliyordu). Satış emri zirvede bekler, bekçiler taşır.` : `⚛️ Süperpozisyon: iki yönde bekleyen emirden ${side} doldu (${superpozLib.SUPER.kat} dalga = %${r2(plan.uzak * 100)} uzakta bekliyordu; yön tahmini yok, fiyat seçti)` };
       emir[side] = { cand, refPx: P, t0: now, dispatchAt: now, hm: false, id, mode, lev, f, liqOk: a.liq, committee: null, driftBps: null, evInfo: null, jev: null, micro: null, derivatives: null, goxel: null, fillType: 'LIMIT', qty, planQty: qty, clientOrderId: 'SPL' + id, marginQuote: marj, super: true,
         levMeta: { planLeverage: lev, requestedLeverage: lev, ackLev: lev, ackConfirmed: true }, maker: { clientOrderId: 'SPK' + id, state: 'SENT', at: now, price: P, qty } };
     }
@@ -11830,7 +11845,8 @@ function createSpartacus({
     coktu: async (p, r) => {
       const ex = Math.min(p.qty, finite(r.executedQty) || 0); superSahip.delete(p.id); if (!(ex > 0)) { superBirak([p]); return null; }
       p.maker = { ...p.maker, state: 'DONE', executedQty: ex, avgPrice: makerOrt(r) ?? p.maker.price, exchangeUpdate347: r347.exchangeTime(r), orderId: r.orderId == null ? null : String(r.orderId), status: r.status };
-      p.cand.superpoz.sureSonu = clock() + superpozLib.SUPER.sureMs; persistPending(p); const s = await makerTekKayit(p, credentials()); if (!s?.ok && timers.length) setImmediate(() => { manageTick().catch(() => {}); }); return s;
+      p.cand.superpoz.sureSonu = clock() + superpozLib.SUPER.sureMs; { const o = p.cand.superpoz.yazgi; if (o) p.cand.superpoz.sureSonu = Math.max(p.cand.superpoz.sureSonu, Math.min(o.at + yazgiLib.YAZGI.gecDk * 60e3, clock() + yazgiLib.YAZGI.enCokTutMs)); } // R2544.367: işlem olay dakikasını görür
+      persistPending(p); const s = await makerTekKayit(p, credentials()); if (!s?.ok && timers.length) setImmediate(() => { manageTick().catch(() => {}); }); return s;
     }
   } });
   // R2544.366 ZİRVE EMRİ: satış emri zirvede bekler, bekçiler ileri taşır, stop arkadan kârı kilitler. Durum makinesi zirve-emri.js.
@@ -11865,7 +11881,7 @@ function createSpartacus({
     const z = l.zirve, ilk = zirveLib.ZIRVE.ilkKat * z.dalga, hacim = (finite(l.origQty) || finite(l.qty) || 0) * l.entryPrice;
     return { surum: z.surum, dalgaBps: r2(z.dalga * 1e4), kat: z.kat, pay: z.pay, ilk: z.ilk, tasima: z.tasima, emir: z.no, alNeden: z.alNeden, vazgec: z.vazgec, tasimaFarkUsd: tamam && z.ilk ? r2(net - hacim * (ilk - 0.0004)) : null };
   }
-  // Açık süperpozisyon işlemi yalnız üç yolla kapanır: borsadaki stop, yarı yol hedefi, 2 dakikalık süre. Zirve işleminde (R2544.366) çıkışı Zirve Emri yönetir.
+  // Açık süperpozisyon işlemi yalnız üç yolla kapanır: borsadaki stop, yarı yol hedefi, 2 dakikalık süre. Zirve işleminde (R2544.367) çıkışı Zirve Emri yönetir.
   async function superYonet(l) {
     if (!stillOpen(l) || l._closingInFlight || tamMarjCalisan.has(l.id) || l.entryBasisVerified === false || (l.closeError && clock() - (l.lastTry || 0) < 1500)) return null;
     if (zirveEmri.yonetiyor(l)) return zirveEmri.yonet(l); // R2544.366
@@ -12151,7 +12167,10 @@ function createSpartacus({
       const top3Set = new Set(top3Rows.map(u => u.sym));
       const sizmaRows = cfg.hilalSaldiri && cfg.sizmaBirligi !== false ? (Array.isArray(liveSnap?.sizma?.hedefler) ? liveSnap.sizma.hedefler : []).filter(h => !top3Set.has(h.sym)).slice(0, sizmaLib.SIZMA.takim).map(sizmaLib.sizmaSatiri).filter(isSizmaRow) : [];
       const savasRows = [...top3Rows, ...sizmaRows];
-      hayaletSaha = new Set(cfg.hilalSaldiri && cfg.hayaletBirligi !== false ? [...savasRows.map(u => u.sym), ...[...lots.values()].filter(stillOpen).map(l => l.sym)] : []); // R2544.364
+      // R2544.367 YAZGI: önümüzdeki 20 dakikanın yazılı olayları. Coinin akışı önceden açılır; ordu bu satırları okumaz, yalnız mevzi ve bekçiler kullanır.
+      yazgiOlay = new Map((cfg.hilalSaldiri && cfg.yazgi !== false && Array.isArray(liveSnap?.yazgi?.olaylar) ? liveSnap.yazgi.olaylar : []).filter(o => o.dk <= yazgiLib.YAZGI.isinmaDk && /^[A-Z0-9]{1,28}USDT$/.test(o.sym)).reverse().map(o => [o.sym, o])); // ters sıra: coinin en yakın olayı kalır
+      const yazgiRows = [...yazgiOlay.values()].reverse().filter(o => !savasRows.some(u => u.sym === o.sym)).slice(0, yazgiLib.YAZGI.takim);
+      hayaletSaha = new Set(cfg.hilalSaldiri && cfg.hayaletBirligi !== false ? [...savasRows.map(u => u.sym), ...yazgiRows.map(o => o.sym), ...[...lots.values()].filter(stillOpen).map(l => l.sym)] : []); // R2544.364
       // Varışı yakın sızana hemen vurulur; uzaktaki takım önce 2 dk'lık akışı yayından toplar (borsaya ek istek yok). Borsa istek payı %70'i geçerse Top 3'e yol verilir.
       const agDolu = (() => { try { const y = typeof agYuku === 'function' ? agYuku() : null; return isNum(y) && y > 0.7; } catch { return false; } })();
       const akisHazir = s => { const w = izlemeSnap(s)?.orderFlow?.windows?.['120s']; return isNum(w?.coverageMs) && w.coverageMs >= 96000 && w.trades >= 5; };
@@ -12160,7 +12179,7 @@ function createSpartacus({
       if (typeof warmSymbol === 'function') {
         const atesWarmSyms = (Array.isArray(liveSnap?.atesleme?.aktif) ? liveSnap.atesleme.aktif : [])
           .slice(0, 10).map(x => String(x?.sym || '').toUpperCase()).filter(s => /^[A-Z0-9]{1,28}USDT$/.test(s));
-        const allRadarSyms = [...new Set([...sizmaRows.map(u => u.sym), ...lastUniverse.map(u => u.sym).filter(s => /^[A-Z0-9]{1,28}USDT$/.test(s)), ...atesWarmSyms])];
+        const allRadarSyms = [...new Set([...yazgiRows.map(o => o.sym), ...sizmaRows.map(u => u.sym), ...lastUniverse.map(u => u.sym).filter(s => /^[A-Z0-9]{1,28}USDT$/.test(s)), ...atesWarmSyms])];
         const openSyms = [...lots.values()].filter(stillOpen).map(l => l.sym);
         const protSyms = [...new Set([...openSyms, ...allRadarSyms])];
         if (top3Rows.length) {
@@ -12169,6 +12188,7 @@ function createSpartacus({
           });
         }
         sizmaRows.forEach((u, i) => { try { warmSymbol(u.sym, i === 0 ? { localL2: true, activeCandidate: true, top3Arena: true } : { localL2: false }); } catch {} }); // R2544.362: derin defter en yakın sızana
+        yazgiRows.forEach(o => { try { warmSymbol(o.sym, { localL2: false }); } catch {} }); // R2544.367
         if (!top3Rows.length && allRadarSyms.length) {
           try { warmSymbol(allRadarSyms[0], { localL2: false, batchSymbols: allRadarSyms, protectedSymbols: protSyms }); } catch {}
         }
@@ -12181,7 +12201,7 @@ function createSpartacus({
       let hilalWarmedBg = false;
       if (cfg.hilalSaldiri && enabledNow(cfg) && armed()) { turevIsit(okunanRows.map(u => u.sym)); if (canDispatch) goxelIsit([...top3Rows, ...sizmaRows.filter(u => u.sizma.sicak && !agDolu)].map(u => u.sym)); } // R2544.357: beklemez
 
-      if (cfg.hilalSaldiri && typeof streamSnapshotOf === 'function') for (const u of savasRows) { // R2544.353 akıncılar her turda oy yazar, eski oyları canlı fiyatla sonuçlanır
+      if (cfg.hilalSaldiri && typeof streamSnapshotOf === 'function') for (const u of [...savasRows, ...yazgiRows]) { // R2544.367 bekçiler yazgı coinini de tanır // R2544.353 akıncılar her turda oy yazar, eski oyları canlı fiyatla sonuçlanır
         if (typeof mumIste === 'function') try { mumIste(u.sym); } catch {} // R2544.361: Top 3'ün mumu canlı yayından akar
         try { const sn = izlemeSnap(u.sym); if (sn) hilalStore.akinciIzle({ sym: u.sym, snap: sn, frames: chartsBySym.get(u.sym)?.frames || null, chart: chartsBySym.get(u.sym)?.humanChart || null, deriv: derivCache.get(u.sym)?.val || null, kartalGoz: kartalGoz({ symbol: u.sym, now: clock(), stream: sn }) }); } catch {}
       }
@@ -12279,6 +12299,7 @@ function createSpartacus({
       }
       top3ArenaState.sizma = sizmaRows.map(u => { const o = hilalStore.orduOku(u.sym); return { sym: u.sym, rank: u.rank, chg24: u.chg24, ...u.sizma, ordu: o ? { side: o.side ?? null, net: o.net ?? null, n: o.n ?? 0, guclu: o.guclu === true } : null, sinyal: arenaSummaries.find(x => x.sym === u.sym && x.triggered)?.side ?? null, neden: u.skipReason }; }); // R2544.362
       top3ArenaState.sizmaKarne = liveSnap?.sizma?.karne ?? null;
+      top3ArenaState.yazgi = liveSnap?.yazgi ?? null; // R2544.367
       top3ArenaState.activeTop3 = arenaSummaries.filter(x => !sizmaRows.some(u => u.sym === x.sym)).sort((a, b) => (a.rank ?? 99) - (b.rank ?? 99));
       try {
         hilalStore.updateTop3Battle({
@@ -12611,6 +12632,7 @@ function createSpartacus({
       evCalibration: { winR: EV_WIN_R, minEvR: cfg.evMinR, minConfidence: cfg.jevConfMin, shadowCalibration: alphaStore.calibrationSummary(), exitAlternatives:brain.exitSummary(modeNow()),studyStatus:brain.studyStatus() },
       superpozisyon: { ...superpoz.durum(), acik: cfg.superpozisyon !== false, engel: superEngel(), sonuc: superSonuc() }, // R2544.365
       zirve: { ...zirveEmri.durum(), acik: cfg.zirveOdak === true, engel: superEngel(), artik: zirveArtik.size, sonuc: superSonuc('ZIRVE'), tasima: zirveTasimaSonuc(), islemler: [...lots.values()].filter(l => l.zirve && l.status === 'OPEN').map(l => ({ sym: l.sym, side: l.side, kat: l.zirve.kat, ilk: l.zirve.ilk, pay: l.zirve.pay, tasima: l.zirve.tasima, emirFiyat: l.zirve.emir?.fiyat ?? null, stop: l.stopPx, stopPhase: l.stopPhase, soz: zirveBekcisi.oku(l.id)?.durum ?? null })) }, // R2544.366
+      yazgi: { surum: yazgiLib.YAZGI.surum, acik: cfg.yazgi !== false, takvim: top3ArenaState.yazgi ?? null, mevziDk: yazgiLib.YAZGI.mevziDk, sonuc: superSonuc('YAZGI') }, // R2544.367
       hilal: hilalStore.status({ cfg, activeTop3: top3ArenaState.activeTop3, openLots: [...lots.values()] }),
       sizma: { surum: sizmaLib.SIZMA.surum, acik: cfg.sizmaBirligi !== false, takim: sizmaLib.SIZMA.takim, hedefler: cfg.hilalSaldiri && cfg.sizmaBirligi !== false ? (top3ArenaState.sizma || []) : [], karne: top3ArenaState.sizmaKarne ?? null, inceleme: telemetry.sizmaInceleme || 0, mevzi: telemetry.sizmaMevzi || 0, yolVerdi: telemetry.sizmaAgYolVerdi || 0, onay: telemetry.sizmaOnay || 0 }, // R2544.362
       mumYayini: (() => { try { return typeof mumDurum === 'function' ? mumDurum() : null; } catch { return null; } })(), // R2544.361
