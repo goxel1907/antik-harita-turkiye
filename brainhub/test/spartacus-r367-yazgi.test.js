@@ -123,5 +123,5 @@ test('R367-10: Zirve odağı ve Süperpozisyon kapalıyken yalnız yazılı olay
 });
 test('R367-11: dosya listeleri, izinler, kayıt yolu ve Office düğmesi; Yazgı dosyası emir vermez',()=>{
   for(const l of ['manage.ps1','jev-brain/JEV-DEPLOY.ps1'])assert.ok(oku(l).includes("'yazgi.js'"),l);const s=oku('server.js');assert.equal(s.split("'yazgi'").length-1,2);assert.ok(s.includes('yazgi-karne.json'));assert.ok(oku('office-dashboard/office-server.js').includes("'yazgi'"));const h=oku('office-dashboard/public/office.html');for(const x of ['id="spBtnYazgi"',"wire('spBtnYazgi'",'id="spYazgi"'])assert.ok(h.includes(x),x);
-  assert.doesNotMatch(oku('yazgi.js'),/openLot|closeLot|WebSocket|require\(|\/order|credentials/);assert.equal(sp.DEFAULT_CFG?.yazgi??true,true);assert.equal(sp.SPARTACUS_VERSION,'R2544.368-SPARTACUS');
+  assert.doesNotMatch(oku('yazgi.js'),/openLot|closeLot|WebSocket|require\(|\/order|credentials/);assert.equal(sp.DEFAULT_CFG?.yazgi??true,true);assert.equal(sp.SPARTACUS_VERSION,'R2544.369-SPARTACUS');
 });

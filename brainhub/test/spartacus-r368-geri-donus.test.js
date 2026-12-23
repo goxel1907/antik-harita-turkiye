@@ -128,3 +128,32 @@ test('R368-13: dosya listeleri, izinler, kayıt yolu ve Office; kural dosyası e
   for(const f of ['manage.ps1','jev-brain/JEV-DEPLOY.ps1'])assert.ok(oku(f).includes("'geri-donus.js'"),f);const s=oku('server.js');assert.equal(s.split("'geriDonus','yazgi'").length-1,2);assert.ok(s.includes("'geri-donus-karne.json'"));assert.ok(oku('office-dashboard/office-server.js').includes("'geriDonus'"));
   const h=oku('office-dashboard/public/office.html');for(const x of ['id="spBtnGeri"',"wire('spBtnGeri'",'id="spGeri"','GERI_DONUS_SURE:'])assert.ok(h.includes(x),x);assert.doesNotMatch(oku('geri-donus.js'),/\/fapi\/v1\/(order|leverage)|apiKey|signed/);
 });
+// ---- R2544.369 KIRILIM KONTROLÜ, robot tarafı (aynı sahte borsa) ----
+const kr=(z,yon='LONG',o={})=>({sym:'CUSDT',yon,karar:'BIRAKTI',delindi:yon==='LONG'?'TEPE':'DIP',seviye:99.9,px:100,para:42000,beklenen:12.5,olan:18.2,at:z.saat()-50,gelis:z.saat(),...o});
+const ver=async(z,s)=>{const r=z.S._test.kirilimGeldi(s);await z.bosalt();return r},kq=z=>z.S.status().kirilim;
+for(const side of ['LONG','SHORT'])test('R369-1: '+side+': karar gelir gelmez 50 $ × 10x girer, stop %0,6, 5 dakikada kapanır',async()=>{
+  const z=sahne({geriDonus:false}),L=side==='LONG';await ver(z,kr(z,side));const l=z.lot();assert.ok(l,JSON.stringify([kq(z),z.S.status().lastError]));assert.equal(z.piyasa().length,1);assert.equal(z.piyasa()[0].P.side,L?'BUY':'SELL');assert.ok(Math.abs(Number(z.piyasa()[0].P.quantity)*100-500)<.2);
+  assert.equal(l.side,side);assert.equal(l.leverage,10);assert.equal(l.marginQuote,50);assert.equal(l.top3Agent,'KIRILIM');assert.equal(l.superpoz.kirilim.karar,'BIRAKTI');assert.equal(z.b.stoplar.length,1);assert.ok(Math.abs(Math.abs(z.b.stoplar[0].triggerPrice/l.entryPrice-1)-.006)<2e-4);assert.match(l.entryReasonTr||l.entryReason||JSON.stringify(l),/Kırılım kontrolü/);
+  z.ilerle(280e3);z.fiyatla(L?102:98);await z.tik();assert.ok(z.lot(),'süre dolmadan kapanmaz');z.ilerle(21e3);z.fiyatla(L?102:98);await z.tik();assert.equal(z.lot(),null);assert.equal(z.b.poz.CUSDT,0);const s=kq(z).sonuc;assert.equal(s.n,1);assert.ok(s.netUsd>5);
+  const x=sp.spartacusExitAttribution({why:'KIRILIM_SURE',netUsd:5,fillsVerified:true});assert.deepEqual([x.authority,x.category],['SYSTEM','BOT_TP']);
+});
+test('R369-2: açık işlem varken girilmez ve sonradan denenmez; 3 saniyeden eski karar düşer',async()=>{
+  const z=sahne({geriDonus:false});await ver(z,kr(z));assert.ok(z.lot());await ver(z,kr(z,'SHORT',{sym:'AUSDT'}));assert.equal(kq(z).sonDeneme.neden,'LOT_DOLU');assert.equal(z.piyasa().length,1);
+  const y=sahne({geriDonus:false});await ver(y,kr(y,'LONG',{gelis:y.saat()-3500}));assert.equal(y.lot(),null);assert.equal(kq(y).sonDeneme.neden,'SINYAL_ESKIDI');assert.equal(y.piyasa().length,0);
+});
+test('R369-3: düğme, yön, silah ya da kip kapalıysa emir gitmez; Zirve odağı ve öbür kuralın düğmesi engellemez',async()=>{
+  for(const c of [{kirilimKontrolu:false},{longEnabled:false},{live:false}]){const z=sahne(c);await ver(z,kr(z));assert.equal(z.piyasa().length,0,JSON.stringify(c));assert.equal(z.lot(),null)}
+  const s=sahne();s.silah(false);await ver(s,kr(s));assert.equal(s.piyasa().length,0);const z=sahne({geriDonus:false});await ver(z,kr(z));assert.ok(z.lot());assert.equal(z.S.status().config.zirveOdak,true);assert.equal(z.S.status().config.geriDonus,false);
+});
+for(const karar of ['EXIT_NOW','PARTIAL_TP','LOCK_FEE_BE','TIGHTEN'])test('R369-4: ordu "'+karar+'" dese bile bu işleme dokunamaz',async()=>{
+  const H=require('../hilal-saldiri'),eski=H.evaluateHilalPosition;H.evaluateHilalPosition=()=>({action:karar,wantStopPx:100.5,reason:'DENEME'});
+  try{const z=sahne({geriDonus:false});await ver(z,kr(z));const q=z.lot().qty,st=z.lot().stopPx;for(let i=0;i<5;i++){z.ilerle(40e3);z.fiyatla(101.5);await z.S.manageTick();await z.bosalt();await z.tik()}const l=z.lot();assert.ok(l);assert.equal(l.qty,q);assert.equal(l.stopPx,st)}finally{H.evaluateHilalPosition=eski}
+});
+test('R369-5: bekleyen Zirve çifti önce çekilir; emir dolmazsa peşinden koşulmaz',async()=>{
+  const z=sahne({geriDonus:false});await z.S.top3ArenaTick();for(let i=0;i<72;i++){z.ilerle(1000);const p=100*(1+(i%2?1:-1)*.0004);z.b.fiyat(p);z.S.islemGeldi('CUSDT',p,z.saat(),i%2?1:-1,1000)}z.b.fiyat(100);await z.tik();assert.equal(z.b.acik().length,2);await ver(z,kr(z));assert.ok(z.lot(),JSON.stringify(kq(z)));assert.equal(z.b.acik().length,0);assert.equal(z.lot().top3Agent,'KIRILIM');
+  const y=sahne({geriDonus:false},{iocDolmaz:1});await ver(y,kr(y));assert.equal(y.lot(),null);assert.equal(kq(y).sonDeneme.neden,'SPARTACUS_LIMIT_UNFILLED');y.ilerle(6000);await y.tur();assert.equal(y.piyasa().length,1);assert.equal(y.S._test.commanderPending.size,0);
+});
+test('R369-6: listeler, izinler, Office; kural dosyası emir vermez',()=>{
+  for(const f of ['manage.ps1','jev-brain/JEV-DEPLOY.ps1'])assert.ok(oku(f).includes("'kirilim-kontrolu.js'"),f);assert.equal(oku('server.js').split("'kirilimKontrolu',").length-1,2);assert.ok(oku('office-dashboard/office-server.js').includes("'kirilimKontrolu'"));
+  const h=oku('office-dashboard/public/office.html');for(const x of ['id="spBtnKirilim"',"wire('spBtnKirilim'",'id="spKirilim"','KIRILIM_SURE:'])assert.ok(h.includes(x),x);assert.doesNotMatch(oku('kirilim-kontrolu.js'),/\/fapi\/v1\/(order|leverage)|apiKey|signed/);
+});
