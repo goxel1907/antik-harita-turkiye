@@ -142,10 +142,10 @@ const s8 = v => String(Number(Number(v).toPrecision(12)));
 class PaperExchange {
   // candlesOf(symbol, startMs, endMs) -> 1m candles [openTime, open, high, low, close]: lets the paper exchange catch up on
   // the stops/targets the real exchange would have filled while the PC was off (R2544.58, 15.10 Windows Update restart).
-  constructor({ root, clock = () => Date.now(), priceOf, candlesOf = null, defaultMode = 'LIVE', startBalance = 100, autoTick = true } = {}) {
+  constructor({ root, clock = () => Date.now(), priceOf, candlesOf = null, fundingOf = null, defaultMode = 'LIVE', startBalance = 100, autoTick = true } = {}) {
     if (!root) throw new Error('paper exchange root required');
     if (typeof priceOf !== 'function') throw new Error('paper exchange price source required');
-    this.root = root; this.clock = clock; this.priceOf = priceOf; this.candlesOf = typeof candlesOf === 'function' ? candlesOf : null; this.defaultMode = defaultMode;
+    this.root = root; this.clock = clock; this.priceOf = priceOf; this.candlesOf = typeof candlesOf === 'function' ? candlesOf : null; this.fundingOf = typeof fundingOf === 'function' ? fundingOf : null; this.fundingBusy = new Set(); this.defaultMode = defaultMode;
     this.file = path.join(String(root), 'data', 'paper-exchange.json');
     this.modeCache = { at:0, value:null };
     this.lastPx = new Map();
@@ -214,10 +214,32 @@ class PaperExchange {
     if (!amount) return;
     this.state.income.push({ symbol, incomeType:type, income:s8(amount), asset:'USDT', info:'', time, tranId:this.state.nextTranId++, tradeId:String(tradeId || '') });
   }
+  // R2544.368 TEST = CANLI: fonlama ödemesi. Ödeme saatinde açık olan miktar × işaret fiyatı × oran; oran artıysa LONG öder, eksiyse SHORT öder.
+  // Oran ve saat borsanın genel yayınından açık pozisyon için önceden okunur; saat geçince ilk işlemde ya da ilk saniyede, miktar değişmeden ÖNCE deftere yazılır.
+  _settleFunding(symbol, at) {
+    const f = this.state.funding?.[symbol]; if (!f || !(at >= f.next)) return 0;
+    delete this.state.funding[symbol]; const amt = this._pos(symbol).amt, usd = -amt * f.mark * f.rate; if (!amt || !Number.isFinite(usd) || !usd) return 0;
+    this.state.wallet += usd; this._income(symbol, 'FUNDING_FEE', usd, f.next, null); return usd;
+  }
+  _refreshFunding(now) {
+    if (!this.fundingOf) return;
+    for (const symbol of Object.keys(this.state.positions)) {
+      const f = this.state.funding?.[symbol], left = f ? f.next - now : 0; // son iki dakikada 5 sn'de bir, öncesinde dakikada bir tazelenir
+      if (this.fundingBusy.has(symbol) || (f && (left <= 0 || now - f.at < (left < 120000 ? 5000 : 60000)))) continue;
+      this.fundingBusy.add(symbol);
+      Promise.resolve().then(() => this.fundingOf(symbol)).then(x => {
+        const rate = typeof x?.rate === 'number' ? x.rate : NaN, next = finite(x?.next), mark = finite(x?.mark), t = this.clock();
+        if (!Number.isFinite(rate) || !(mark > 0) || !(next > t) || !this._pos(symbol).amt) return; const eski = this.state.funding?.[symbol];
+        if (eski && eski.next < next && t >= eski.next) return; // saati gelmiş ödeme deftere yazılmadan üstüne yazılmaz
+        this.state.funding = { ...(this.state.funding || {}), [symbol]: { rate, next, mark, at:t } };
+      }).catch(() => {}).finally(() => this.fundingBusy.delete(symbol));
+    }
+  }
   async _fill({ symbol, side, qty, reduceOnly = false, clientOrderId = null, type = 'MARKET', closePosition = false, endpoint = '/fapi/v1/order', atPrice = null, atTime = null, maker = false, orderIdOverride = null }) {
     // atPrice/atTime: a catch-up fill at the price and minute the exchange would have filled it
     const px = finite(atPrice) > 0 ? { bid:finite(atPrice), ask:finite(atPrice) } : await this._px(symbol), now = finite(atTime) ?? this.clock();
     const price = side === 'BUY' ? px.ask : px.bid, sgn = side === 'BUY' ? 1 : -1;
+    this._settleFunding(symbol, now); // R2544.368
     const pos = this._pos(symbol);
     let q = Math.abs(finite(qty) || 0);
     if (closePosition) q = Math.abs(pos.amt);
@@ -341,6 +363,8 @@ class PaperExchange {
     this.startTicked = true;
     if (lastT === null || nowT - lastT >= 0) this.state.lastTickAt = nowT;
     if (nowT - (this.lastTickSave || 0) > 30000) { this.lastTickSave = nowT; try { this._save(); } catch {} }
+    this._refreshFunding(nowT); // R2544.368
+    if (Object.values(this.state.funding || {}).some(f => nowT >= f.next)) await this._serial(async () => { let n = 0; for (const s of Object.keys(this.state.funding || {})) if (this._settleFunding(s, this.clock())) n++; if (n) this._save(); });
     const open = this.state.algos.filter(a => a.algoStatus === 'NEW');
     if (!open.length) return { ok:true, triggered:0 };
     // R2544.57 (14.10 live: a STOP waited 3 min): one tick at a time - with REST prices a tick of 8 orders took longer than

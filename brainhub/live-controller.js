@@ -376,7 +376,9 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     }
     return out;
   };
-  const paper=new PaperExchange({root,clock,priceOf:paperPrice,candlesOf:paperAutoTick?paperCandles:null,defaultMode:defaultTradingMode,startBalance:paperStartBalance,autoTick:paperAutoTick});
+  // R2544.368: ödeme oranı ve saati borsanın genel yayınından (anahtarsız, yalnız TEST'te açık pozisyon için).
+  const paperFunding=async symbol=>{const r=await transport._fetchJsonReal('GET','/fapi/v1/premiumIndex',{params:{symbol}});return r?.symbol===symbol?{rate:Number(r.lastFundingRate),next:Number(r.nextFundingTime),mark:Number(r.markPrice)}:null;};
+  const paper=new PaperExchange({root,clock,priceOf:paperPrice,candlesOf:paperAutoTick?paperCandles:null,fundingOf:paperAutoTick?paperFunding:null,defaultMode:defaultTradingMode,startBalance:paperStartBalance,autoTick:paperAutoTick});
   transport.attachPaper(paper);
   const testModeNow=()=>paper.active();
   // Every journal/learning row written while TEST mode is active carries tradingMode:'TEST' (reports keep it apart).
