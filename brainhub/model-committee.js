@@ -212,10 +212,9 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
   }
   // R2544.131: tmo = this call's time limit; soft = a quick vote's time-out does not make the member sick (slow but good members keep their desk seat)
   // R2544.141: a member may carry its own time (a thinking model: m.timeoutMs); the quick vote passes its own short limit
-  async function ask(m, system, prompt, validate, parse, tmo = Math.max(timeoutMs, Number(m?.timeoutMs) || 0), soft = false, noHealth = false, fastReview = false, reviewSignal = null) {
+  async function ask(m, system, prompt, validate, parse, tmo = Math.max(timeoutMs, Number(m?.timeoutMs) || 0), soft = false, noHealth = false, fastReview = false) {
     const t0 = clock(); let r;
-    try { r = await withTimeout(m.call({ system, prompt, validate, role:'TRADER', ...(fastReview?{fastReview:true,reviewTimeoutMs:Math.max(1,tmo-100),...(reviewSignal?{reviewSignal}:{})}:{}) }), tmo); } catch (e) { r = { ok:false, reason:String(e?.message || e).slice(0, 160) }; }
-    if(fastReview&&reviewSignal?.aborted&&!/429|RATE|QUOTA|403|404|503/i.test(r?.reason||''))return {member:m.id,ok:false,vote:null,ms:clock()-t0,error:'CANDIDATE_WITHDRAWN'};
+    try { r = await withTimeout(m.call({ system, prompt, validate, role:'TRADER', ...(fastReview?{fastReview:true,reviewTimeoutMs:Math.max(1,tmo-100)}:{}) }), tmo); } catch (e) { r = { ok:false, reason:String(e?.message || e).slice(0, 160) }; }
     const p = r?.ok ? parse(r.text) : null, ok = !!p?.ok;
     // R2544.148: a KEŞİF forecast never touches the desk's health record (neither a bad answer nor a quota answer benches a desk member)
     if (noHealth) return { member:m.id, model:r?.model || null, ok, vote:ok ? p : null, ms:clock() - t0, error:ok ? null : String(r?.reason || p?.reason || 'FAILED').slice(0, 160), img:r?.img === true, compact:r?.compact === true, imgError:r?.imgError || null };
@@ -248,7 +247,7 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
     const h = health[m.id];
     return Boolean(h && (h.quickTimeouts || 0) >= 2 && Number.isFinite(h.lastQuickTimeoutAt) && clock() >= h.lastQuickTimeoutAt && clock() - h.lastQuickTimeoutAt < QUICK_TIMEOUT_COOL_MS);
   };
-  let recoveryAt=-Infinity;const providerProbe349=new Map();
+  let recoveryAt=-Infinity;
   const quickBusy=new Set(),reviewHistory=new Map(),seatWaiters=new Set();
   function waitForSeat(signal,delay){
     return new Promise(resolve=>{
@@ -264,9 +263,7 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
     if(!x||clock()<x.at||clock()-x.at>10*60000)return 1;
     return x.ok&&x.ms<=3000?0:x.ok?1:2;
   }
-  const lastFastSeat=new Map();
-  async function poll({ system, prompt, validate, parse, size:n = 99, filter = null, callTimeoutMs = null, onProgress = null, fastReview = false, waitSignal = null, reviewSignal = null }) {
-    if(fastReview&&reviewSignal?.aborted)return {ok:false,reason:'CANDIDATE_WITHDRAWN',votes:[],asked:0};
+  async function poll({ system, prompt, validate, parse, size:n = 99, filter = null, callTimeoutMs = null, onProgress = null, fastReview = false, waitSignal = null }) {
     const fastBounded = Number(callTimeoutMs) > 0;
     const shortFastPoll = fastBounded && Number(callTimeoutMs) <= 8000;
     const ready=healthy().filter(m=>(!fastReview||!quickBusy.has(m.id))&&(!fastBounded||!benched(m))&&paceOk(m)&&(typeof filter!=='function'||filter(m.id)===true));
@@ -280,24 +277,19 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
     const vacant=fastReview&&eligible.length===1&&Number(n)>1;
     const cooling=ready.filter(x=>!eligible.includes(x)&&!chronicallySlow(x));
     if(progressive&&(!eligible.length||vacant)&&cooling.length&&clock()-recoveryAt>=(fastReview?5000:recoveryMs)){
-      const dueAt=m=>health[m.id].lastQuickTimeoutAt+memberRecoveryMs(m);
-      const last=m=>providerProbe349.get(provider(m.id))??-Infinity;
-      const readyAt=m=>fastReview?Math.max(dueAt(m),last(m)+(provider(m.id).startsWith("ROUTER:")?10000:5000)):dueAt(m);
-      const m=cooling.sort((a,b)=>Number(readyAt(a)>clock())-Number(readyAt(b)>clock())||
-        (fastReview?last(a)-last(b):0)||dueAt(a)-dueAt(b))[0];
-      if(clock()>=readyAt(m)){eligible.push(m);recoveryAt=clock();if(fastReview)providerProbe349.set(provider(m.id),recoveryAt);}
+      const m=cooling.sort((a,b)=>health[a.id].lastQuickTimeoutAt-health[b.id].lastQuickTimeoutAt)[0];
+      if(clock()-health[m.id].lastQuickTimeoutAt>=memberRecoveryMs(m)){eligible.push(m);recoveryAt=clock();}
     }
     if(progressive&&!eligible.length&&fastReview&&waitSignal&&!waitSignal.aborted){
       // No request has started. A free seat may appear while Goxel builds this SAME review.
       // Never share a vote. One recheck, with all health, pace, busy and cooldown gates intact.
       const start=clock();
       const fastBusy=[...quickBusy].some(id=>(health[id]?.quickTimeouts||0)<2);
-      const due=cooling.length?Math.max(recoveryAt+5000,Math.min(...cooling.map(m=>Math.max(health[m.id].lastQuickTimeoutAt+memberRecoveryMs(m),
-        (providerProbe349.get(provider(m.id))??-Infinity)+(provider(m.id).startsWith("ROUTER:")?10000:5000)))))-start:Infinity;
+      const due=cooling.length?Math.max(recoveryAt+5000,Math.min(...cooling.map(m=>health[m.id].lastQuickTimeoutAt+memberRecoveryMs(m))))-start:Infinity;
       if(fastBusy||due>0&&due<=1200){
         await waitForSeat(waitSignal,Math.min(1200,due>0?due:1200));
         if(!waitSignal.aborted&&clock()>=start&&clock()-start<=1200)
-          return poll({system,prompt,validate,parse,size:n,filter,callTimeoutMs,onProgress,fastReview,reviewSignal});
+          return poll({system,prompt,validate,parse,size:n,filter,callTimeoutMs,onProgress,fastReview});
       }
     }
     if(progressive&&!eligible.length)return {ok:false,reason:ready.length?'QUICK_COOLING':'NO_ELIGIBLE_MEMBER',votes:[],asked:0};
@@ -315,15 +307,8 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
         ranks.set(m,{rank,ms:rank===0?reviewHistory.get(m.id).ms:lat(m)});
       }
       eligible.sort((a,b)=>ranks.size?
-        ranks.get(a).rank-ranks.get(b).rank||
-        Math.floor(ranks.get(a).ms/100)-Math.floor(ranks.get(b).ms/100)||
-        (lastFastSeat.get(a.id)||0)-(lastFastSeat.get(b.id)||0)||
-        ranks.get(a).ms-ranks.get(b).ms||lat(a)-lat(b):lat(a)-lat(b));
-      // Reserve unproven members for subsequent symbols. Retain every proven fast voter up to the existing limit.
-      const requested=Math.max(1,Number(n)||99);
-      const proven=eligible.filter(m=>ranks.get(m)?.rank===0).length;
-      const target=fastReview&&progressive&&requested>=4&&eligible.length>=4
-        ?Math.min(requested,Math.max(3,proven+1)):requested;
+        ranks.get(a).rank-ranks.get(b).rank||ranks.get(a).ms-ranks.get(b).ms||lat(a)-lat(b):lat(a)-lat(b));
+      const target = Math.max(1, Number(n) || 99);
       // R303: preserve fastest-first order while preventing one rate-limited provider from taking every seat.
       team = [];
       for (const capPerProv of [1, 2, target]) {
@@ -351,10 +336,10 @@ function createCommittee({ members: membersIn = [], healthFile = null, clock = (
     // R303: in fastBounded advisory polls, timeouts stay soft (QUICK_TIMEOUT) while 429/404/503 bench immediately; KEŞİF keeps noHealth=true.
     const tasks = team.map(async m => {
       const quick=fastReview&&progressive;
-      if(quick){quickBusy.add(m.id);if(fastReview)lastFastSeat.set(m.id,clock());}
+      if(quick)quickBusy.add(m.id);
       try{
-        const result=await ask(m, system, promptOf(m), validate, parse, tmo || Math.max(timeoutMs, Number(m?.timeoutMs) || 0), true, !fastBounded,quick,reviewSignal);
-        if(quick&&result.error!=='CANDIDATE_WITHDRAWN')reviewHistory.set(m.id,{at:clock(),ok:result.ok,ms:result.ms});
+        const result=await ask(m, system, promptOf(m), validate, parse, tmo || Math.max(timeoutMs, Number(m?.timeoutMs) || 0), true, !fastBounded,quick);
+        if(quick)reviewHistory.set(m.id,{at:clock(),ok:result.ok,ms:result.ms});
         return result;
       }
       finally{if(quick){quickBusy.delete(m.id);for(const done of [...seatWaiters])done()}}

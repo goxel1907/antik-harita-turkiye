@@ -879,54 +879,6 @@ body.sp-compact-tables #spVisualTheater{display:none!important}
 @media(max-width:720px){.sp-vault-grid{grid-template-columns:1fr}}
 .sp-vault-card{padding:9px 11px;border-radius:9px;background:#0d1526;border:1px solid #233454;font-size:11.5px}
 .sp-vault-card b{color:#f8fafc}
-/* R2544.351 TOP-3 HİLAL SALDIRI TİMİ — CANLI ANİMASYONLU SAVAŞ MEYDANI KARTI */
-.sp-hilal-card{margin:10px 0;padding:14px 16px;border-radius:14px;background:radial-gradient(120% 100% at 12% 0%,rgba(16,185,129,.12),rgba(11,18,34,.96) 55%,#09101f 100%);border:1px solid #1e3a5f;box-shadow:0 12px 32px rgba(2,6,23,.45)}
-.sp-hilal-card.on{border-color:#16a34a}
-.sp-hilal-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding-bottom:10px;border-bottom:1px solid rgba(51,65,85,.6)}
-.sp-hilal-title{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:800;color:#f8fafc;letter-spacing:.2px}
-.sp-hilal-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;background:#0f172a;border:1px solid #334155;color:#cbd5e1}
-.sp-hilal-pill.live{background:rgba(22,163,74,.18);border-color:#22c55e;color:#4ade80}
-.sp-hilal-pill.nojev{background:rgba(239,68,68,.14);border-color:#ef4444;color:#fca5a5}
-.sp-hilal-body{display:grid;grid-template-columns:286px minmax(0,1fr);gap:14px;margin-top:12px;align-items:stretch}
-@media(max-width:1080px){.sp-hilal-body{grid-template-columns:1fr}}
-.sp-hilal-stage{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:10px;border-radius:12px;background:#070d19;border:1px solid #1e293b;overflow:hidden}
-.sp-hilal-stage svg{width:100%;max-width:264px;height:auto;display:block}
-.hilal-sweep{transform-origin:140px 132px;animation:hilalSweep 4.8s linear infinite}
-.hilal-beam{stroke-dasharray:6 6;animation:hilalBeam 1.2s linear infinite}
-.hilal-ant{animation:hilalSweep 14s linear infinite}
-.hilal-pulse{transform-box:fill-box;transform-origin:center;animation:hilalPulse 2.2s ease-in-out infinite}
-@keyframes hilalSweep{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
-@keyframes hilalBeam{from{stroke-dashoffset:24}to{stroke-dashoffset:0}}
-@keyframes hilalPulse{0%,100%{opacity:.92;transform:scale(1)}50%{opacity:.48;transform:scale(1.14)}}
-@media(prefers-reduced-motion:reduce){.hilal-sweep,.hilal-beam,.hilal-pulse,.hilal-ant{animation:none!important}}
-.sp-hilal-coins{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-@media(max-width:860px){.sp-hilal-coins{grid-template-columns:1fr}}
-.sp-hilal-coin{display:flex;flex-direction:column;gap:7px;padding:11px 12px;border-radius:11px;background:#0c1425;border:1px solid #22324f;font-size:11.5px;line-height:1.4}
-.sp-hilal-coin.attack{border-color:#22c55e;box-shadow:0 0 0 1px rgba(34,197,94,.25) inset}
-.sp-hilal-coin.open{border-color:#38bdf8;box-shadow:0 0 0 1px rgba(56,189,248,.3) inset}
-.sp-hilal-coin.veto{border-color:#f59e0b}
-.sp-hilal-ch{display:flex;justify-content:space-between;align-items:flex-start;gap:6px}
-.sp-hilal-sym{font-size:13.5px;font-weight:800;color:#f8fafc}
-.sp-hilal-phase{padding:2px 7px;border-radius:6px;font-size:10.5px;font-weight:700;white-space:nowrap}
-.sp-hilal-phase.open{background:rgba(56,189,248,.18);color:#7dd3fc}
-.sp-hilal-phase.attack{background:rgba(34,197,94,.18);color:#4ade80}
-.sp-hilal-phase.veto{background:rgba(245,158,11,.18);color:#fcd34d}
-.sp-hilal-phase.stalk{background:rgba(148,163,184,.14);color:#cbd5e1}
-.sp-hilal-tug{height:8px;border-radius:99px;background:#1e293b;overflow:hidden;display:flex}
-.sp-hilal-tug-l{background:linear-gradient(90deg,#16a34a,#4ade80);height:100%;transition:width .35s ease}
-.sp-hilal-tug-s{background:linear-gradient(90deg,#f87171,#dc2626);height:100%;transition:width .35s ease}
-.sp-hilal-tfs{display:flex;gap:3px;flex-wrap:wrap}
-.sp-hilal-tf{padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;background:#131d33;color:#94a3b8;border:1px solid #243352}
-.sp-hilal-tf.up{background:rgba(22,163,74,.2);color:#4ade80;border-color:rgba(34,197,94,.4)}
-.sp-hilal-tf.dn{background:rgba(220,38,38,.2);color:#f87171;border-color:rgba(239,68,68,.4)}
-.sp-hilal-wings{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;font-size:10.8px;color:#cbd5e1;padding:6px 8px;border-radius:7px;background:#08101f;border:1px solid #1a2742}
-.sp-hilal-act{padding:6px 8px;border-radius:7px;background:rgba(15,23,42,.85);border-left:3px solid #38bdf8;color:#e2e8f0;font-size:11px}
-.sp-hilal-coin.attack .sp-hilal-act{border-left-color:#22c55e}
-.sp-hilal-coin.veto .sp-hilal-act{border-left-color:#f59e0b}
-.sp-hilal-feed{margin-top:10px;padding-top:9px;border-top:1px solid rgba(51,65,85,.55);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;font-size:11px}
-@media(max-width:860px){.sp-hilal-feed{grid-template-columns:1fr}}
-.sp-hilal-log{display:flex;flex-wrap:wrap;gap:6px}
-.sp-hilal-ev{padding:3px 8px;border-radius:6px;background:#0b1324;border:1px solid #1f2f4d;color:#cbd5e1}
 
 </style>
 </head>
@@ -1875,13 +1827,13 @@ function renderSpartacusBrainSection(sp,el,sub){
   const gStop=grpExit(t=>t.why==='STOP');
   const pbRows=[
     ['🔒 Kâr Stopu & İz-Süren Kilit (+0,58R Başabaş → İz-Süren)',gKar,'AKTİF ANA KURAL','ok'],
-    ['💰 Kısmi Kâr (+0,60R, yarısı) + Kalan Taşıyıcı Lot',gPart,'AKTİF KÂR HASADI','ok'],
+    ['💰 Kısmi Kâr (+1,20R) + Kalan Taşıyıcı Lot',gPart,'AKTİF KÂR HASADI','ok'],
     ['🛡️ Erken İptal (+0,2R Görmeden -0,5R Kesim)',gErken,`AKTİF KORUMA (${ei.kesilen??0} toplam)`,'cur'],
     ['⚖️ JEV Acil Hakem Çıkışı (1dk/5dk Bariyersiz Anında Çıkış)',gJev,'ACİL HAKEM HİBRİT','cur'],
     ['🛑 İlk Yapısal Stop (-1,0R Tam Stop)',gStop,'SON SİGORTA','wait']
   ];
   const pbSection=`<div class="br-sum"><h5>📘 SPARTACUS OYUN KİTABI — Aktif Çıkış &amp; Kâr Koruma Yönetimleri (${all.n??0} toplam ders • son ${rTrades.length} canlı işlem kırılımı + karşı-olgu ölçümü)</h5>`
-    +`<p><b>Nasıl çalışır:</b> Eski Kasım 97-işlem sanal tablosu yerine doğrudan aktif SPARTACUS kâr koruma katmanlarını ölçer. +0,58R ölü bölgesinde Başabaş kilidi devreye girer, +0,60R'de yarım kâr alınır, hiç +0,20R görmeden -0,50R'ye sarkan ters işlemler tam stop beklenmeden kesilir ve sadece tehlike anında JEV Acil Hakem çağrılır (%96 kredi tasarrufu).</p>`
+    +`<p><b>Nasıl çalışır:</b> Eski Kasım 97-işlem sanal tablosu yerine doğrudan aktif SPARTACUS kâr koruma katmanlarını ölçer. +0,58R ölü bölgesinde Başabaş kilidi devreye girer, +1,20R'de kısmi kâr cebinize alınır, hiç +0,20R görmeden -0,50R'ye sarkan ters işlemler tam stop beklenmeden kesilir ve sadece tehlike anında JEV Acil Hakem çağrılır (%96 kredi tasarrufu).</p>`
     +`<table class="pb-t"><tr><th>SPARTACUS çıkış / koruma katmanı</th><th>son örnek (n)</th><th>kazanan</th><th>ort. sonuç (R)</th><th>ort. zirve (MFE)</th><th>net dolar</th><th>durum</th></tr>`
     +pbRows.map(([tr,g,stTxt,cls])=>`<tr><td><b>${esc(tr)}</b></td><td>${g.n}</td><td>${g.n?'%'+g.win:'—'}</td><td>${g.avgR!==null?pbR(g.avgR):'—'}</td><td>${g.mfe!==null?'+'+g.mfe.toFixed(2).replace('.',',')+'R':'—'}</td><td style="color:${g.net>0?'#4ade80':g.net<0?'#fb7185':'#cbd5e1'};font-weight:700">${g.n?(g.net>=0?'+':'')+g.net.toFixed(2)+' $':'—'}</td><td><span class="pb-v ${cls}">${esc(stTxt)}</span></td></tr>`).join('')
     +`</table>`
@@ -2087,7 +2039,7 @@ function renderSpartacusCC(s,sp){
       +row('DURUM',`${isLive?'<b class="bad">CANLI — gerçek para</b>':'<b>TEST — sanal</b>'} • ${armed?'<b class="ok">aktif tarıyor</b>':'<b class="bad">durduruldu</b>'} • Binance cüzdan <b>${binEq!=null?Number(binEq).toFixed(2)+' $':'—'}</b> • boyut <b>${esc(cfg.marginQuote??40)}$ × ${esc(cfg.leverage??17)}x</b>`)
       +row('AÇIK POZİSYON',open.length?open.map(o=>`<b>${esc(String(o.sym||'').replace(/USDT$/,''))} ${esc(o.side)}</b> (${esc(SP_WHY_TR[o.stopPhase]||o.stopPhase||'KORUMA')} • ${Number.isFinite(Number(o.pnlR))?(Number(o.pnlR)>=0?'+':'')+Number(o.pnlR).toFixed(2)+'R':'—'})`).join(' • '):`Açık pozisyon yok • 16 coin (Top-6 + Aday + Anlık Volatil) 1 sn WebSocket ile izleniyor${t3?' • Top-3: <b>'+esc(t3)+'</b>':''}.`)
       +row('KARAR & HIZ',`Girişte tüm ajanların (İnsan Gözü OB/FVG/Fibo, Kartal Göz L2/OFI, Goxel 9-Ekran, SEPET 458-Alfa, LİDER, ~8ms Hızlı Kurul) kanıtı <b>JEV Komutanına</b> gider; son kararı JEV verir. Açık pozisyonda yerel kalkanlar 1 sn'de korur, tehlikede JEV Acil Hakem devreye girer.`)
-      +row('KORUMA ZIRHI',`<b>-${esc(cfg.liveLossLimitUsd??30)} $</b> canlı zarar sınırı • Goxel ≥ 2 karşı ekranda sıkı EV/güven kalkanı • +0,58R Başabaş kilidi • +0,60R yarım kâr • +0,20R görmeden -0,50R'de Erken İptal.`);
+      +row('KORUMA ZIRHI',`<b>-${esc(cfg.liveLossLimitUsd??30)} $</b> canlı zarar sınırı • Goxel ≥ 2 karşı ekranda sıkı EV/güven kalkanı • +0,58R Başabaş kilidi • +1,20R kısmi kâr • +0,20R görmeden -0,50R'de Erken İptal.`);
   }
   const tr=$('ccTotR');if(tr){tr.textContent=ccR(stObj.sumR??0);tr.style.color=ccCol(stObj.sumR??0);}
   if($('ccPnlSub'))$('ccPnlSub').textContent=`${isLive&&(ls.n||0)>0?'CANLI SPARTACUS karnesi':'Tüm SPARTACUS hafızası'} (${stObj.n??0} işlem)`;
@@ -2623,12 +2575,10 @@ async function anToggle(a){
 }
 // R2544.221 SPARTACUS V2 STUDIO — en üst tek ana komuta merkezi (Kanıtlı Kırılım-Test + Gerçek SFP + L2 Tuzak + JEV EV Kapısı + Ayrıntılı Giriş/Çıkış Defteri)
 const SP_SETUP_TR={BREAK_RETEST_15M:'15m Kırılım + Geri Test',BREAK_RETEST_5M:'5m Kırılım + Geri Test (15m Hizalı)',SWEEP_RECLAIM:'Gerçek Fraktal SFP Süpürme',FIBO_OB_SFP_CONFLUENCE:'OB / FVG / Fibo + Red Fitili',FIBO_OTE_PULLBACK:'Fibo OTE (Eski)',OB_FVG_FORMATION:'OB/FVG (Eski)',SQUEEZE_EXPANSION:'Sıkışma (Eski)'};
-const SP_WHY_TR={KIRILIM_SURE:'süre doldu (kırılım kontrolü)',KIRILIM_MALIYET:'kâr eridi, maliyette çıkıldı',KIRILIM_EMILDI:'para giriyor ama fiyat gitmiyor',KIRILIM_KARSI_ITIS:'para ters yöne itmeye başladı',GERI_DONUS_SURE:'15 dakika doldu (en çok gidenin dönüşü)',ZIRVE_EMRI:'zirvede bekleyen satış emri doldu',ZIRVE_BEKCISI:'zirve bekçisi (zirve döndü)',ZARAR_BEKCISI:'zarar bekçisi (ordu karşı)',YARIM_HAMLE:'yarım hamle (+0,2R görüp −0,5R)',ILK20_ARTI_YOK:'ilk 20 sn artı yok',HILAL_CIKIS:'Hilal çıkışı',FONLAMA_CIKISI:'fonlama ödemesinden önce çıkış',HILAL_KARSI_DARBE:'karşı darbe (ordu yön değiştirdi)',EXTERNAL_UNKNOWN:'dış kapanış · nedeni doğrulanmadı',STOP:'stop',KAR_STOPU:'kâr stopu',BORSA:'borsa kapanışı',JEV_CIK:'JEV çıkışı',NO_STOP_CLOSE:'stop kurulamadı',BASABAS:'başabaş',IZ_SUREN:'iz süren',JEV_SIKI:'JEV sıkı stop',OTO_KISMI_KAR:'oto kısmi kâr',HIZ_TUKENISI_KISMI_KAR:'hız tükenişi kısmi kâr',ERKEN_IPTAL:'erken iptal (+0,2R görmeden −0,5R)'};
+const SP_WHY_TR={EXTERNAL_UNKNOWN:'dış kapanış · nedeni doğrulanmadı',STOP:'stop',KAR_STOPU:'kâr stopu',BORSA:'borsa kapanışı',JEV_CIK:'JEV çıkışı',NO_STOP_CLOSE:'stop kurulamadı',BASABAS:'başabaş',IZ_SUREN:'iz süren',JEV_SIKI:'JEV sıkı stop',OTO_KISMI_KAR:'oto kısmi kâr',HIZ_TUKENISI_KISMI_KAR:'hız tükenişi kısmi kâr',ERKEN_IPTAL:'erken iptal (+0,2R görmeden −0,5R)'};
 const SP_SKIP_TR={SPARTACUS_SPREAD_TOO_WIDE:'spread geniş',SPARTACUS_THIN_BOOK:'ince defter',SPARTACUS_LOW_VOLUME:'düşük hacim',TREND_YATAY:'trend yatay',KURULUM_BEKLENIYOR:'15 dk kurulum bekleniyor',JEV_RET:'JEV ret',JEV_YOK:'JEV yanıtı yok',NEGATIF_EV:'EV / güven eşiği',FIYAT_KAYDI:'fiyat kaydı',FIYAT_YOK:'taze fiyat yok',YAPISAL_STOP_SINIR:'15 dk yapısal stop sınır dışında',ACIK_POZ:'açık poz',BEKLEME_SURESI:'soğuma',RET_SOGUMA:'aynı 15 dk kurulum JEV tarafından reddedildi',TOP3_AJAN_BEKLENIYOR:'Top-3 canlı ajan tetiği bekleniyor',MIKRO_TUZAK_RISKI:'L2 tuzak riski engellendi',BALINA_AKISINA_KARSI:'balina/trend akışına karşı engellendi',MM_DAGITIM_TUZAGI:'MM dağıtım tuzağı engellendi',ZIRVE_YORULMA_TUZAGI:'24s zirve yorulma / tavan direnci engellendi',LIKIDITE_YEMI_TUZAGI:'stop altında yakın likidite yemi (Avcı Avcısı bekliyor)',TERS_DUVAR_YAKIN:'karşı OB/FVG duvarı çok yakın',GOXEL_KARSI:'Goxel ekranları karşı yönde',KURUL_KARSI:'ücretsiz model kurulu karşı yönde',YAPISIZ_YATAY_TUZAK:'yapısız yatay testere tuzağı',GUN_KAPANISI_GECIS_KALKANI:'03:00 gün kapanışı geçiş kalkanı',FONLAMA_KESINTI_KALKANI:'fonlama kesintisi kalkanı',ASIRI_FONLAMA_SIKISMA_TUZAGI:'aşırı ters fonlama sıkışma engeli',FONLAMA_SONRASI_BOSALTMA_TUZAGI:'fonlama sonrası boşaltma tuzağı engellendi',GENIS_MAKAS_TICK_ENGELI:'geniş makas / kademe (tick) sürtünme engeli',TERS_TREND_ZAYIF_DONUS:'üst trende karşı teyitsiz dönüş engellendi',KARSI_VAKUM_TUZAGI:'3-TF roket vakumuna karşı zayıf dönüş engellendi',EARLY_IGNITION_LONG_ONLY:'erken patlama adayı yalnız LONG',TOP3_ARENA_TRIGGER_OPPOSITE_SIDE:'Top-3 tetik yönüyle zıt',TOP3_POST_BLOWOFF_DISTRIBUTION_NO_KNIFE_LONG:'tepeden düşen bıçak LONG engellendi',STOP_OUT_OF_LIMITS:'stop mesafesi sınır dışı',TESTERE_SOGUMA:'testere soğuma kilidi (3-6 sa)',SPARTACUS_CHOP_COOLDOWN:'testere soğuma kilidi (3-6 sa)',IGNITION_DEVRE_DISI:'tepe kovalaması kapalı',SIRALAMA_DISI_ADAY:'Top-6 / aday sıralaması dışı'};
 function spSkipTr(s){if(!s)return '';const k=String(s);if(k.startsWith('DUVAR_YAKIN'))return k.replace('DUVAR_YAKIN','duvar yakın');return SP_SKIP_TR[k]||k;}
 function spDurTr(sec){const s=Math.max(0,Math.round(Number(sec)||0));if(s<60)return s+' sn';const m=Math.floor(s/60),r=s%60;if(m<60)return m+' dk'+(r?' '+r+' sn':'');return Math.floor(m/60)+' sa '+(m%60)+' dk';}
-// R2544.370: sabit hedefi olmayan kuralda kayıtta %50 uzakta yer tutucu durur; hedef diye gösterilmez.
-function spHedefVar(l){const e=Number(l?.entry),t=Number(l?.target);return e>0&&t>0&&Math.abs(t/e-1)<0.4;}
 function spFmtPx(v){const n=Number(v);if(!Number.isFinite(n)||n===0)return '—';const a=Math.abs(n);const d=a<0.01?6:a<1?5:a<10?4:a<1000?3:2;return Number(n.toFixed(d)).toString();}
 function formatConfidencePct(value){if(value==null||value==='')return '—';const n=Number(value);return Number.isFinite(n)?String(Math.round(n*100)):'—';}
 const SP_TV={sym:'',tf:'15m',mode:'annotated',z:1,x:0,y:0,lastUrl:'',loadedUrl:'',lastAt:0,loading:false,seq:0,userPicked:false};
@@ -2669,7 +2619,7 @@ function spBuildLevelLadderHtml(sp,recArg){
   if(openPos){
     addL(openPos.entry,'AÇIK GİRİŞ ('+openPos.side+')','#f8fafc');
     addL(openPos.stop,'GÜNCEL STOP','#f43f5e');
-    if(spHedefVar(openPos))addL(openPos.target,'POZİSYON HEDEFİ','#10b981');
+    addL(openPos.target,'POZİSYON HEDEFİ','#10b981');
   }
   for(const ob of (hc.orderBlocks||[]).filter(o=>!o.broken).slice(0,6)){
     const mid=((Number(ob.low)||0)+(Number(ob.high)||0))/2||Number(ob.high)||Number(ob.low);
@@ -2951,7 +2901,7 @@ function spBuildAutopsyCardsHtml(sp){
     const entryNar=t.entryReasonTr
       ?`${t.entryReasonTr}${t.p1R!=null?' • p(+1R): %'+Math.round(Number(t.p1R)*100):''}${t.evR!=null?' • EV: '+(Number(t.evR)>=0?'+':'')+Number(t.evR).toFixed(2)+'R':''}${t.microState?' • L2: '+t.microState:''}.`
       :`${setupTr} kurulumu ile ${t.leverage?t.leverage+'x kaldıraç ve ':''}${spFmtPx(t.entry)} fiyatından giriş yapıldı.`;
-    const trackNar=`Pozisyon içinde en kötü ${mae.toFixed(2)}R (MAE), en iyi +${mfe.toFixed(2)}R (MFE) görüldü. Stop ${t.stopMoves??0} kez taşındı${t.partialDone?', kısmi kâr alındı':''}${t.slippageBps!=null?', giriş kayması '+Number(t.slippageBps).toFixed(1)+' bps oldu':''}.`;
+    const trackNar=`Pozisyon içinde en kötü ${mae.toFixed(2)}R (MAE), en iyi +${mfe.toFixed(2)}R (MFE) görüldü. Stop ${t.stopMoves??0} kez taşındı${t.partialDone?', +1,20R kısmi kâr cebinize alındı':''}${t.slippageBps!=null?', giriş kayması '+Number(t.slippageBps).toFixed(1)+' bps oldu':''}.`;
     const lessonNar=a.autopsyTr||t.diagnosis||t.autopsyTr||'Sonuç birleşik beyin matrisine doğrulanan ders olarak kaydedildi.';
     const svg=`<svg viewBox="0 0 380 58" style="width:100%;height:auto;display:block;background:#080d18;border-radius:8px;border:1px solid #1b2945" aria-label="İşlem MAE MFE ve Çıkış Grafiği">`
       +`<line x1="14" y1="28" x2="366" y2="28" stroke="#243454" stroke-width="4" stroke-linecap="round"/>`
@@ -3077,7 +3027,7 @@ function spBuildVisualTheater(sp,binWallet){
         `<span class="${phaseNow!=='KORUMA'?'hit':''}">🟡 Yarı Koruma<br>(%60 Risk Azalt)</span>`+
         `<span class="${(phaseNow==='BASABAS'||phaseNow==='IZ_SUREN')?'hit':''}">🟢 Başabaş<br>${esc(spFmtPx(o.entry))}</span>`+
         `<span class="${phaseNow==='IZ_SUREN'||(Number.isFinite(mfeR)&&mfeR>=1.05)?'hit':''}">🔒 +1.05R Kilit<br>${esc(spFmtPx(o.stop))}</span>`+
-        `<span class="${o.partialDone?'hit':''}">🚀 ${spHedefVar(o)?'İz Süren Hedef<br>'+esc(spFmtPx(o.target)):'Hedef<br>sabit değil'}</span>`+
+        `<span class="${o.partialDone?'hit':''}">🚀 İz Süren Hedef<br>${esc(spFmtPx(o.target))}</span>`+
       `</div></div></div>`;
   }).join('')+`</div>`:'';
   return `<section class="sp-theater ${running?'':'sp-paused'}" id="spVisualTheater" aria-label="SPARTACUS görsel strateji anlatımı">`+
@@ -3215,7 +3165,7 @@ function spCreatePositionCharts(env={}){
       st.node.querySelector('.sp-pc-levels').textContent=
         'Giriş: '+price(position.entry)+'   |   Son takip fiyatı: '+price(position.curPx)+'\n'+
         'Başlangıç riski (brüt): '+money([position.entry,position.initialStop,position.origQty].every(known)?Math.abs(Number(position.entry)-Number(position.initialStop))*Number(position.origQty):null)+'   |   Marj: '+money(position.marginQuote)+'   |   Kaldıraç: '+(known(position.leverage)?Number(position.leverage)+'x':'alınamadı')+(known(position.marginQuote)&&known(position.leverage)?' (Büyüklük: '+(Number(position.marginQuote)*Number(position.leverage)).toFixed(0)+' USDT)':'')+'\n'+
-        'İlk SL: '+price(position.initialStop)+' → Güncel SL: '+price(position.stop)+'   |   Hedef: '+(!(Number(position.entry)>0&&Math.abs(Number(position.target)/Number(position.entry)-1)>=0.4)?price(position.target):'sabit hedef yok, robot tartıyla kapatır')+'\n'+
+        'İlk SL: '+price(position.initialStop)+' → Güncel SL: '+price(position.stop)+'   |   Hedef: '+price(position.target)+'\n'+
         'Açık miktar K/Z: '+money(gross)+'   |   '+(known(position.pnlR)?Number(position.pnlR).toFixed(2)+'R':'R alınamadı')+' (brüt; komisyon/fonlama hariç)\n'+
         'Stop: '+phase+' · '+(known(position.stopMoves)?position.stopMoves+' kez taşındı':'taşıma kaydı alınamadı')+' · '+(position.stopOnExchange===true?'Borsa stop kaydı var':position.stopOnExchange===false?'Borsa stop kaydı yok':'Borsa stop kaydı alınamadı')+'\n'+
         (position.partialDone===true?(position.partialRealized?.verified?'Kısmi gerçekleşen net: '+money(position.partialRealized.netUsd)+' (giriş payı + çıkış komisyonu düşüldü; fonlama hariç)':'Kısmi satış yapıldı · net sonuç doğrulanamadı: '+(position.partialRealized?.reason||'dolum kaydı bekleniyor')):position.partialDone===false?'Kısmi satış yapılmadı':'Kısmi satış durumu alınamadı')+'\n'+
@@ -3370,144 +3320,6 @@ function jevFinanceView(s,now=Date.now()){
   }else if(b.calls>0)html+=badge('Ayrıntı','önceki çağrılar ayrıştırılmadı');
   return html;
 }
-function spBuildHilalSvgStage(){
-  return `<div class="sp-hilal-stage" id="spHilalSvgStage">`+
-    `<svg viewBox="0 0 280 264" role="img" aria-label="Hilal Ordusu Top-3 Kuşatma Haritası">`+
-      `<defs>`+
-        `<radialGradient id="hRad" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#10b981" stop-opacity=".22"/><stop offset="70%" stop-color="#0f172a" stop-opacity=".06"/><stop offset="100%" stop-color="#020617" stop-opacity="0"/></radialGradient>`+
-        `<linearGradient id="hArc" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#38bdf8"/><stop offset="50%" stop-color="#22c55e"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient>`+
-      `</defs>`+
-      `<circle cx="140" cy="132" r="112" fill="url(#hRad)" stroke="#1e293b" stroke-width="1"/>`+
-      `<circle cx="140" cy="132" r="76" fill="none" stroke="#1e293b" stroke-dasharray="3 4" stroke-width="1"/>`+
-      `<circle cx="140" cy="132" r="40" fill="none" stroke="#1e293b" stroke-width="1"/>`+
-      `<g class="hilal-sweep"><path d="M140,132 L140,22 A110,110 0 0,1 218,54 Z" fill="rgba(34,197,94,.11)"/></g>`+
-      `<path d="M36,166 A108,108 0 1,1 244,166" fill="none" stroke="url(#hArc)" stroke-width="4" stroke-linecap="round" opacity=".88"/>`+
-      `<line id="hBeam1" class="hilal-beam" x1="140" y1="24" x2="140" y2="96" stroke="#38bdf8" stroke-width="2"/>`+
-      `<line id="hBeam2" class="hilal-beam" x1="38" y1="158" x2="98" y2="152" stroke="#38bdf8" stroke-width="2"/>`+
-      `<line id="hBeam3" class="hilal-beam" x1="242" y1="158" x2="182" y2="152" stroke="#38bdf8" stroke-width="2"/>`+
-      `<line class="hilal-beam" x1="140" y1="234" x2="140" y2="162" stroke="#a855f7" stroke-width="1.5" opacity=".7"/>`+
-      `<g><circle cx="140" cy="24" r="15" fill="#0f172a" stroke="#22c55e" stroke-width="2"/><text x="140" y="22" text-anchor="middle" fill="#4ade80" font-size="8.5" font-weight="800">MERKEZ</text><text x="140" y="32" text-anchor="middle" fill="#e2e8f0" font-size="8">3078</text></g>`+
-      `<g><circle cx="38" cy="158" r="15" fill="#0f172a" stroke="#38bdf8" stroke-width="2"/><text x="38" y="156" text-anchor="middle" fill="#7dd3fc" font-size="8" font-weight="800">7-TF</text><text x="38" y="166" text-anchor="middle" fill="#e2e8f0" font-size="8">168</text></g>`+
-      `<g><circle cx="242" cy="158" r="15" fill="#0f172a" stroke="#f59e0b" stroke-width="2"/><text x="242" y="156" text-anchor="middle" fill="#fcd34d" font-size="8" font-weight="800">L2/OFI</text><text x="242" y="166" text-anchor="middle" fill="#e2e8f0" font-size="8">180</text></g>`+
-      [[140,100,29],[98,154,27],[182,154,27]].map(([x,y,q],n)=>`<g id="hAnt${n+1}" class="hilal-ant" style="transform-origin:${x}px ${y}px" fill="#94a3b8">${Array.from({length:10},(_,i)=>`<circle cx="${(x+q*Math.cos(i*Math.PI/5)).toFixed(1)}" cy="${(y+q*Math.sin(i*Math.PI/5)).toFixed(1)}" r="1.8"/>`).join('')}</g>`).join('')+
-      `<g><circle cx="140" cy="234" r="14" fill="#0f172a" stroke="#a855f7" stroke-width="2"/><text x="140" y="232" text-anchor="middle" fill="#d8b4fe" font-size="7.5" font-weight="800">ALFA</text><text x="140" y="242" text-anchor="middle" fill="#e2e8f0" font-size="8">130</text></g>`+
-      `<g id="hNode1"><circle id="hRing1" class="hilal-pulse" cx="140" cy="100" r="21" fill="rgba(56,189,248,.14)" stroke="#38bdf8" stroke-width="2"/><text id="hSym1" x="140" y="98" text-anchor="middle" fill="#f8fafc" font-size="9.5" font-weight="800">#1</text><text id="hSub1" x="140" y="110" text-anchor="middle" fill="#94a3b8" font-size="8">bekliyor</text></g>`+
-      `<g id="hNode2"><circle id="hRing2" class="hilal-pulse" cx="98" cy="154" r="19" fill="rgba(56,189,248,.14)" stroke="#38bdf8" stroke-width="2"/><text id="hSym2" x="98" y="152" text-anchor="middle" fill="#f8fafc" font-size="9" font-weight="800">#2</text><text id="hSub2" x="98" y="163" text-anchor="middle" fill="#94a3b8" font-size="7.5">bekliyor</text></g>`+
-      `<g id="hNode3"><circle id="hRing3" class="hilal-pulse" cx="182" cy="154" r="19" fill="rgba(56,189,248,.14)" stroke="#38bdf8" stroke-width="2"/><text id="hSym3" x="182" y="152" text-anchor="middle" fill="#f8fafc" font-size="9" font-weight="800">#3</text><text id="hSub3" x="182" y="163" text-anchor="middle" fill="#94a3b8" font-size="7.5">bekliyor</text></g>`+
-    `</svg>`+
-    `<div style="font-size:11px;color:#94a3b8;text-align:center;margin-top:4px" id="spHilalStageCap">🌙 3.556 Savaşçı • 4 Kanat Hilal Kuşatması</div>`+
-  `</div>`;
-}
-function spSyncHilalStage(sp){
-  const h=sp?.hilal,list=Array.isArray(h?.top3Battle)?h.top3Battle:[];
-  const colorOf=it=>!it?'#38bdf8':it.phase==='SAVASTA_POZ_ACIK'?'#38bdf8':it.phase==='KALKAN_VETO'?'#f59e0b':it.leanSide==='LONG'?'#22c55e':it.leanSide==='SHORT'?'#ef4444':'#38bdf8';
-  for(let i=0;i<3;i++){
-    const idx=i+1,it=list[i]||null,c=colorOf(it);
-    const ring=document.getElementById('hRing'+idx),beam=document.getElementById('hBeam'+idx),sym=document.getElementById('hSym'+idx),sub=document.getElementById('hSub'+idx);
-    if(ring){ring.setAttribute('stroke',c);ring.setAttribute('fill',c+'24');}
-    if(beam){beam.setAttribute('stroke',c);}
-    const ant=document.getElementById('hAnt'+idx),ce=it?.cember;if(ant){ant.setAttribute('fill',ce?.sinyal?(ce.sinyal.side==='LONG'?'#22c55e':'#ef4444'):ce?.darbe?'#fbbf24':'#94a3b8');ant.style.animationDuration=ce?.sinyal?'2s':ce?.darbe?'5s':'14s';}
-    if(sym){sym.textContent=it?('#'+idx+' '+String(it.sym||'').replace(/USDT$/,'')):'#'+idx;}
-    if(sub){sub.textContent=it?(it.openPos?(it.openPos.side+' '+(it.openPos.pnlR!=null?(it.openPos.pnlR>=0?'+':'')+it.openPos.pnlR+'R':'')):(it.leanSide+' %'+(it.warriors?.consensusPct??50))):'bekliyor';}
-  }
-  const cap=document.getElementById('spHilalStageCap');
-  if(cap&&h){cap.innerHTML=h.active?`<b style="color:#4ade80">● SAVAŞTA</b> • ${h.totalWarriors||3556} savaşçı • hız <b>${h.lastDecisionMs!=null?h.lastDecisionMs+' ms':'<1 ms'}</b>`:'Hilal Ordusu hazır (kapalı)';}
-}
-function spCemberSatir(c){
-  if(!c)return '';const p=v=>(v>=0?'+':'')+v+'%',tip={KARSI:'karşı taarruz',SUPURME:'süpürüp dönme',RICAT:'sahte geri çekilme',KISKAC:'kıskaç'};
-  const ust=(c.karakol||[]).filter(k=>k.uzakPct>=0).sort((a,b)=>a.uzakPct-b.uzakPct)[0],alt=(c.karakol||[]).filter(k=>k.uzakPct<0).sort((a,b)=>b.uzakPct-a.uzakPct)[0];
-  const hal=c.sinyal?`<b style="color:${c.sinyal.side==='LONG'?'#4ade80':'#f87171'}">${esc(tip[c.sinyal.tip]||c.sinyal.tip)} → ${esc(c.sinyal.side)}</b>`:c.darbe?`<b style="color:#fbbf24">darbe ${c.darbe.yon==='YUKARI'?'▲':'▼'} ${esc(p(c.darbe.pct))}</b> • geri dönüş %${esc(c.darbe.geriPct)} • uç izleniyor`:c.faz==='CEMBERDE'?'çember kapalı, darbe bekleniyor':'çember kuruluyor';
-  return `<div class="an-mut" style="font-size:10.5px">🐜 ${hal}<br>${(c.karakol||[]).length} karakol${ust?' • üst '+esc(ust.ad)+' '+esc(p(ust.uzakPct)):''}${alt?' • alt '+esc(alt.ad)+' '+esc(p(alt.uzakPct)):''}</div>`;
-}
-function spBuildHilalBattleCard(sp,keepStage){
-  const h=sp?.hilal;if(!h)return '';
-  const cfg=sp?.config||{},on=h.active===true,list=Array.isArray(h.top3Battle)?h.top3Battle:[],feed=Array.isArray(h.combatFeed)?h.combatFeed:[];
-  const cl=h.closed?.LIVE||{n:0,netUsd:0,winPct:null};
-  const coinHtml=(list.length?list:[1,2,3].map(r=>({rank:r,sym:'TOP#'+r,phase:'VERI_ISINIYOR',phaseLabelTr:'Top-3 Bekleniyor',leanSide:'DENGE',alignedWings:0,warriors:{total:3556,long:0,short:0,active:0,consensusPct:50},p1R:{LONG:0.5,SHORT:0.5},evR:{LONG:null,SHORT:null},wings:{merkez:{L:0,S:0,signals:[]},mikro:{buy30Pct:null,flow3s:null,l1Ofi:null},smc7tf:{trends:{}},avci:{oi5m:null,fundPct:null}},actionTr:'Top-3 canlı akışı bekleniyor…'}))).map(it=>{
-    const cls=it.phase==='SAVASTA_POZ_ACIK'?'open':it.phase==='SALDIRI_ONAY'?'attack':it.phase==='KALKAN_VETO'?'veto':'stalk';
-    const wL=it.warriors?.long||0,wS=it.warriors?.short||0,tot=Math.max(1,wL+wS),pctL=wL+wS>0?Math.round((wL/tot)*100):50,pctS=100-pctL;
-    const tfs=['1m','3m','5m','15m','30m','1h','4h'].map(tf=>{
-      const d=it.wings?.smc7tf?.trends?.[tf]||'FLAT';
-      return `<span class="sp-hilal-tf ${d==='UP'?'up':d==='DOWN'?'dn':''}">${tf}${d==='UP'?'▲':d==='DOWN'?'▼':'•'}</span>`;
-    }).join('');
-    const sigs=(it.wings?.merkez?.signals||[]).map(s=>`<span style="padding:1px 5px;border-radius:4px;background:#14223b;color:#93c5fd;font-size:10px">${esc(s)}</span>`).join(' ');
-    const mk=it.wings?.mikro||{},av=it.wings?.avci||{};
-    return `<div class="sp-hilal-coin ${cls}">`+
-      `<div class="sp-hilal-ch">`+
-        `<div><span class="sp-hilal-sym">#${esc(it.rank)} ${esc(String(it.sym||'').replace(/USDT$/,''))}</span> ${it.chg24!=null?`<b style="color:${it.chg24>=0?'#4ade80':'#f87171'}">${it.chg24>=0?'+':''}${esc(it.chg24)}%</b>`:''}<br><span class="an-mut">${it.midPx!=null?esc(spFmtPx(it.midPx)):'—'} • spr ${it.spreadBps!=null?esc(it.spreadBps)+' bps':'—'} • ${it.computeMs!=null?esc(it.computeMs)+' ms':'—'}</span></div>`+
-        `<span class="sp-hilal-phase ${cls}">${esc(it.phaseLabelTr||it.phase)}</span>`+
-      `</div>`+
-      `<div>`+
-        `<div style="display:flex;justify-content:space-between;font-size:10.5px;margin-bottom:3px"><span style="color:#4ade80">LONG ${wL} savaşçı (%${pctL})</span><span style="color:#f87171">SHORT ${wS} (%${pctS})</span></div>`+
-        `<div class="sp-hilal-tug"><div class="sp-hilal-tug-l" style="width:${pctL}%"></div><div class="sp-hilal-tug-s" style="width:${pctS}%"></div></div>`+
-        `<div class="an-mut" style="margin-top:3px;font-size:10.5px">Kanat: <b>${esc(it.alignedWings??0)}/${esc(it.wingCount??4)}</b> • p1R L:${it.p1R?.LONG!=null?Math.round(it.p1R.LONG*100)+'%':'—'} / S:${it.p1R?.SHORT!=null?Math.round(it.p1R.SHORT*100)+'%':'—'} • EV L:${it.evR?.LONG!=null?(it.evR.LONG>=0?'+':'')+it.evR.LONG+'R':'—'} / S:${it.evR?.SHORT!=null?(it.evR.SHORT>=0?'+':'')+it.evR.SHORT+'R':'—'}</div>`+
-      `</div>`+
-      `<div class="sp-hilal-tfs">${tfs}</div>`+
-      `<div class="sp-hilal-wings">`+
-        `<div><b>Merkez 3078:</b> L:${it.wings?.merkez?.L??0} / S:${it.wings?.merkez?.S??0}</div>`+
-        `<div><b>Mikro L2:</b> 30s ${mk.buy30Pct!=null?'%'+mk.buy30Pct:'—'} • 3s ${mk.flow3s!=null?(mk.flow3s>=0?'+':'')+mk.flow3s:'—'}</div>`+
-        `<div><b>OFI:</b> ${mk.l1Ofi!=null?(mk.l1Ofi>=0?'+':'')+Number(mk.l1Ofi).toFixed(2):'—'} • <b>İşlem:</b> ${mk.trades30??0}</div>`+
-        `<div><b>Türev:</b> OI ${av.oi5m!=null?(av.oi5m>=0?'+':'')+av.oi5m+'%':'—'} • F ${av.fundPct!=null?av.fundPct+'%':'—'}</div>`+
-      `</div>`+
-      (sigs?`<div style="display:flex;flex-wrap:wrap;gap:4px">${sigs}</div>`:'')+
-      spCemberSatir(it.cember)+
-      `<div class="sp-hilal-act">${esc(it.actionTr||'—')}</div>`+
-    `</div>`;
-  }).join('');
-  const feedHtml=feed.length?feed.slice(0,5).map(e=>`<span class="sp-hilal-ev"><b>${esc(fmtTime(e.at))}</b> ${esc(e.msgTr)}</span>`).join(''):'<span class="an-mut">Canlı savaş günlüğü hazır — Top-3 hareketleri anlık burada akar.</span>';
-  return `<section class="sp-hilal-card ${on?'on':''}" id="spHilalBattleCard" aria-label="Hilal Ordusu Top-3 Savaş Meydanı">`+
-    `<div class="sp-hilal-head">`+
-      `<div class="sp-hilal-title">🌙 HİLAL ORDUSU SAVAŞ MEYDANI — TOP-3 TAM KUŞATMA <span class="sp-hilal-pill ${on?'live':''}">${on?(cfg.yalnizKirilim===true?'⚖️ YALNIZ KIRILIM KONTROLÜ İŞLEM AÇAR':cfg.zirveOdak===true?'🏔 YALNIZ ZİRVE'+(cfg.geriDonus===true?' VE DÖNÜŞ':'')+(cfg.kirilimKontrolu!==false?' VE KIRILIM':'')+' İŞLEM AÇAR':'● YALNIZ HİLAL SAVAŞTA'):'○ KAPALI'}</span>${on?'<span class="sp-hilal-pill nojev">🚫 JEV DEVRE DIŞI ($0 • 0 ms)</span>':''}</div>`+
-      `<div style="display:flex;flex-wrap:wrap;gap:6px;font-size:11px">`+
-        `<span class="sp-hilal-pill">Savaşçı: <b>${h.totalWarriors||3556}</b></span>`+
-        `<span class="sp-hilal-pill">Tarama/Onay/Veto: <b>${h.evaluations||0}/${h.approvals||0}/${h.vetoes||0}</b></span>`+
-        `<span class="sp-hilal-pill" title="${esc(Object.entries(h.sonuc?.neden||{}).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([k,v])=>k+': '+v).join(' • ')||'Açılmayan onay yok')}">Onay → işlem: <b>${h.sonuc?.acilan||0}</b> açıldı / <b>${h.sonuc?.acilmayan||0}</b> açılmadı</span>`+
-        `<span class="sp-hilal-pill">Koçbaşı: <b>${h.kocbasi||0}</b></span>`+
-        `<span class="sp-hilal-pill">Tetik → karar: <b>${sp?.telemetry?.sonTetikGonderimMs!=null?(sp.telemetry.sonTetikGonderimMs/1000).toFixed(1)+' sn':'—'}</b></span>`+
-        `<span class="sp-hilal-pill" title="Açık işleme ters darbe gelip ordu ters yönde birleşince işlem kapanır. İsabet: 5 dk sonra fiyat yeni yöne gitti mi?">Karşı darbe çıkışı: <b>${esc(h.karsi?.cikis??0)}</b>${h.karsi?.n?` (isabet ${esc(h.karsi.isabet)}/${esc(h.karsi.n)})`:''}</span>`+
-        `<span class="sp-hilal-pill">Kâr Kalkanı/Hasat/Çıkış: <b>${h.manage?.karKalkaniBe||0}/${h.manage?.zirveHasat||0}/${h.manage?.hilalCikis||0}</b></span>`+
-        `<span class="sp-hilal-pill">CANLI: <b style="color:${(cl.netUsd||0)>=0?'#4ade80':'#f87171'}">${cl.n||0} işl (${(cl.netUsd||0)>=0?'+':''}${cl.netUsd||0} $)</b></span>`+
-      `</div>`+
-    `</div>`+
-    (sp.zirve?.acik?((z,q)=>{const u=v=>esc(Number(v).toPrecision(6)),bek={HILAL_KAPALI:'Hilal Ordusu kapalı',HAYALET_KAPALI:'Hayalet birliği kapalı',KIP_KAPALI:'CANLI/TEST kapalı',LOT_DOLU:'açık işlem var',UYGUN_COIN_YOK:'uygun coin yok',BAKIYE_YETMIYOR:'bakiye yetmiyor',HEDGE_KIPI:'Binance iki yönlü (hedge) kipte',OLU_ADAM_SAYACI_KURULAMADI:'güvenlik sayacı kurulamadı, emir dizilmedi',ZIRVE_ARTIGI:'önceki satış emrinin silindiği doğrulanıyor'};
-      return `<div class="sp-hilal-feed" id="spZirve" style="grid-template-columns:1fr"><div><b>🏔 Zirve odağı</b> <span class="an-mut">${cfg.yalnizKirilim===true?'yeni işlem açmaz: Yalnız Kırılım açık':`yalnız Zirve${cfg.geriDonus===true?' ve En çok gidenin dönüşü':''}${cfg.kirilimKontrolu!==false?' ve Kırılım kontrolü':''} işlem açar, diğer girişler kapalı`} • giriş dolumu ${esc(q?.coktu??0)} • ilk zirvede satılan <b>${esc(z.ilkZirve??0)}</b> • kalanı zirvede satılan <b>${esc(z.doldu??0)}</b> • emir ileri taşındı ${esc(z.tasindi??0)} • tepede alındı ${esc(z.tepedeAlindi??0)} • piyasadan kapanan ${esc(z.piyasadan??0)}${z.artik?' • silinmesi beklenen emir '+esc(z.artik):''}${z.belirsiz?' • belirsiz '+esc(z.belirsiz):''}</span></div><div class="sp-hilal-log">${(z.islemler||[]).map(i=>`<span class="sp-hilal-ev"><b>${esc(String(i.sym||'').replace(/USDT$/,''))}</b> ${esc(i.side)} • satış emri ${i.emirFiyat?u(i.emirFiyat):'konuyor'} (${esc(i.kat)} dalga${i.ilk?', ilk zirve satıldı, kalan bekçilerde':''}${i.tasima?', '+esc(i.tasima)+' kez taşındı':''}) • stop ${u(i.stop)}${i.stopPhase==='IZ_SUREN'?' <b>kâr kilitli</b>':''} • bekçiler: ${esc({NEFES:'sürüyor',TEPE:'zirve döndü'}[i.soz]||'izliyor')}</span>`).join('')}${q?.cift?`<span class="sp-hilal-ev"><b>${esc(String(q.cift.sym||'').replace(/USDT$/,''))}</b> dipte alış ${q.cift.LONG?u(q.cift.LONG):'—'} ⟵ ${u(q.cift.ref)} ⟶ tepede satış ${q.cift.SHORT?u(q.cift.SHORT):'—'}</span>`:z.islemler?.length?'':`<span class="sp-hilal-ev">${esc(bek[z.engel||q?.neden]||z.engel||q?.neden||'hazırlanıyor')}</span>`}${z.sonuc?.n?`<span class="sp-hilal-ev">biten ${esc(z.sonuc.n)} • kârda ${esc(z.sonuc.kazanc)} • net <b>${esc(z.sonuc.netUsd)} $</b> • ortanca ${esc(z.sonuc.ortancaUsd)} $${z.sonuc.enIyiHaricUsd!=null?' • en iyi hariç '+esc(z.sonuc.enIyiHaricUsd)+' $':''}</span>`:''}<span class="sp-hilal-ev" title="Bekçilerin payı yarımla başlar. Kalanı taşımak, hepsini ilk zirvede satmaktan çok kazandırırsa dörtte üçe çıkar; kaybettirirse dörtte bire iner. En az 10 işlem gerekir.">bekçilerin payı <b>%${esc(Math.round((z.tasima?.pay??.5)*100))}</b>${z.tasima?.n?` • taşımanın farkı <b>${esc(z.tasima.farkUsd)} $</b> (${esc(z.tasima.n)} işlem, ortanca ${esc(z.tasima.ortancaUsd)} $)`:''}</span></div></div>`;})(sp.zirve,sp.superpozisyon):'')+
-    (sp.kirilim?.acik?((g)=>{const c=x=>esc(String(x||'').replace('USDT','')),s=g.sonuc||{},u=g.sonDeneme,yuz=v=>v==null?'—':(v<0?'−':'')+'%'+Math.abs(Number(v)).toLocaleString('tr-TR',{maximumFractionDigits:2}),n3=v=>v==null?'—':(v>0?'+':'')+esc(v)+' $',kr=k=>k?.n?`${esc(k.n)} karar, ortalama ${yuz(k.ortPct)}, ortanca ${yuz(k.ortancaPct)}, artıda ${esc(k.arti)}, ${c(k.enIyiCoin)} hariç ${yuz(k.enIyiCoinHaricPct)}`:'henüz yok',ned={TERS_KAPALI:'fiyat gitmedi; ters giriş kapalı, kâğıtta izleniyor',LOT_DOLU:'açık işlem var',BASKA_GIRIS_SURUYOR:'başka bir giriş sürüyor',COIN_MESGUL:'coin meşgul',IZIN_YOK:'giriş izni yok',YON_KAPALI:'bu yön kapalı',SINYAL_ESKIDI:'karar 3 saniyede eskidi, peşinden koşulmadı',SPARTACUS_LIMIT_UNFILLED:'fiyat kaçtı, emir dolmadı',SPARTACUS_THIN_BOOK:'en üst fiyatta çok az emir var',SPARTACUS_SPREAD_TOO_WIDE:'alış satış arası çok açık',FONLAMA_ODEMESI_YAKIN:'ağır fonlama ödemesi yakın',DEFTER_ESKI:'fiyat verisi taze değil'};
-      return `<div class="sp-hilal-feed" id="spKirilim" style="grid-template-columns:1fr"><div><b>⚖️ Kırılım kontrolü</b> <span class="an-mut">1 saatlik tepe ya da dip delinince 15 saniye tartar. Giren para fiyatı itiyorsa o yönde girer; itemiyorsa ${cfg.kirilimTers===true?'ters yönde girer':'girmez, ters yönü kâğıtta izler'}. Tartı işlem açıkken de 15 saniyede bir sürer: para ters iterse hemen çıkar. Stop %0,6, en çok 30 dakika. • ${esc(g.coin??0)} coin dinleniyor • delinme ${esc(g.delinme??0)} • itti ${esc(g.birakti??0)} • karşıdan verildi ${esc(g.emiyor??0)}${g.hata?' • '+esc(g.hata):''}</span></div>`+
-        `<div class="sp-hilal-log">${u?`<span class="sp-hilal-ev">Son deneme: <b>${c(u.sym)}</b> ${esc(u.yon)} • ${u.ok?'<b>açıldı</b>':esc(ned[u.neden]||u.neden)}${typeof u.emreMs==='number'?` • karardan emre ${esc((u.emreMs/1000).toLocaleString('tr-TR',{maximumFractionDigits:1}))} sn`:''}</span>`:'<span class="sp-hilal-ev">karar bekleniyor</span>'}</div>`+
-        `<div class="an-mut">Gerçek işlemler: <b>${esc(s.n??0)}</b>${s.n?`, net ${n3(s.netUsd)}, ortanca ${n3(s.ortancaUsd)}, en iyi hariç ${n3(s.enIyiHaricUsd)}`:''} • Kâğıt karnesi (5 dakikada kapansaydı, ücret düşülmüş) — itti: ${kr(g.karne?.BIRAKTI)}; karşıdan verildi: ${kr(g.karne?.EMIYOR)}</div>`+
-        `<div class="an-mut">Robotun alabildiği (yeni çıkışla) — aynı anda 1 işlem: ${kr(g.karne?.cikis?.[g.cikisAdi||'TARTI']?.lot1)}; aynı anda 2 işlem: ${kr(g.karne?.cikis?.[g.cikisAdi||'TARTI']?.lot2)}</div></div>`;})(sp.kirilim):'')+
-    (sp.geriDonus?.acik?((g)=>{const c=x=>esc(String(x||'').replace('USDT','')),k=g.karne||{},s=g.sonuc||{},u=g.sonDeneme,yuz=v=>v==null?'—':(v<0?'−':'')+'%'+Math.abs(Number(v)).toLocaleString('tr-TR',{maximumFractionDigits:2}),n3=v=>v==null?'—':(v>0?'+':'')+esc(v)+' $',ned={LOT_DOLU:'açık işlem var, yer açılınca girer',BASKA_GIRIS_SURUYOR:'başka bir giriş sürüyor',COIN_MESGUL:'bu coin şu an meşgul',KIP_KAPALI:'CANLI/TEST kapalı',IZIN_YOK:'giriş izni yok',YON_KAPALI:'bu yön kapalı',ANAHTAR_YOK:'Binance anahtarı yok',FONLAMA_ODEMESI_YAKIN:'ağır fonlama ödemesi 2 dakikadan yakın',SPARTACUS_LIMIT_UNFILLED:'fiyat kaçtı, emir dolmadı',SPARTACUS_THIN_BOOK:'en üst fiyatta çok az emir var, yeniden denenir',SPARTACUS_SPREAD_TOO_WIDE:'alış satış arası çok açık, yeniden denenir',TASFIYE_STOPA_YAKIN:'tasfiye stopa çok yakın',DEFTER_ESKI:'fiyat verisi taze değil',COIN_BILGISI_YOK:'coin bilgisi yok ya da sürekli sözleşme değil',POZISYON_DOGRULANAMADI:'borsadaki pozisyon doğrulanamadı',KALDIRAC_ONAYLANMADI:'kaldıraç onaylanmadı',MIKTAR_UYGUN_DEGIL:'miktar borsa kuralına uymuyor'};
-      return `<div class="sp-hilal-feed" id="spGeri" style="grid-template-columns:1fr"><div><b>↩️ En çok gidenin dönüşü</b> <span class="an-mut">Son işaretten beri en çok giden coinin tersine girer; stop %1,8, 15 dakikada kapanır. Dönüş kesin değildir. • ${g.hazir?esc(g.coin)+' coin izleniyor':'mumlar toplanıyor ('+esc(g.coin??0)+'/'+esc(g.uygun??0)+' coin)'}${g.hata?' • '+esc(g.hata):''}</span></div>`+
-        `<div class="sp-hilal-log">${(g.ilk||[]).map((o,i)=>`<span class="sp-hilal-ev">${i?'':'<b>1.</b> '}<b>${c(o.sym)}</b> ${esc(o.dk)} dakikada ${yuz(o.g)} ${o.gitti==='LONG'?'yükseldi':'düştü'}${i?'':' → girilecek yön <b>'+esc(o.yon)+'</b>'}</span>`).join('')||'<span class="an-mut">sıralama 3 dakikada bir yenilenir</span>'}</div>`+
-        `<div class="an-mut">${u?`Son deneme ${esc(new Date(u.at).toLocaleTimeString('tr-TR'))}: ${c(u.sym)} ${esc(u.yon)} ${u.ok?'<b>işlem açıldı</b>':'açılmadı, '+esc(ned[u.neden]||u.neden)}`:g.engel?'Şu an girmez: '+esc(ned[g.engel]||g.engel):'Henüz deneme yok'}</div>`+
-        `<div class="an-mut">Gerçek işlemler: <b>${esc(s.n??0)}</b>${s.n?`, net ${n3(s.netUsd)}, ortanca ${n3(s.ortancaUsd)}, en iyi hariç ${n3(s.enIyiHaricUsd)}`:''} • Kâğıt karnesi (3 dakikada bir seçim, ücret düşülmüş; seçimler birbirine biner, işlem sayısı değildir): ${k.n?`${esc(k.n)} seçim, ortalama ${yuz(k.ortPct)}, ortanca ${yuz(k.ortancaPct)}, artıda biten ${esc(k.arti)}, stop ${esc(k.stop)}, ${c(k.enIyiCoin)} hariç ortalama ${yuz(k.enIyiCoinHaricPct)}`:'henüz ölçülen yok'}</div></div>`;})(sp.geriDonus):'')+
-    (sp.yazgi?.acik&&sp.yazgi.takvim?((y,t)=>{const ad={GIRER:"ilk 6'ya girecek",PARLAR:'yüzdesi kendiliğinden büyüyecek',CIKAR:"ilk 6'dan düşecek",SONER:'yüzdesi kendiliğinden eriyecek',YANKI:'dün bu 10 dakikada sert oynadı'},kad={GIRER:'giren',PARLAR:'büyüyen',CIKAR:'düşen',SONER:'eriyen'},c=s=>esc(String(s||'').replace(/USDT$/,'')),k=t.karne||{},s=y.sonuc||{},e=t.yanki||{};
-      return `<div class="sp-hilal-feed" id="spYazgi" style="grid-template-columns:1fr"><div><b>📜 Yazgı (listenin yarını bugünden belli)</b> <span class="an-mut">24 saatlik yüzde dünkü fiyata bölünür, dün ise yaşandı. Aşağıdaki dakikalar fiyat oynamasa bile gelir; fiyatın tepkisi ise kesin değildir • ${t.hazir?'takvim hazır, '+esc(t.coin)+' coin':'dünün fiyatları toplanıyor'}${t.hata?' • '+esc(t.hata):''}</span></div>`+
-        `<div class="sp-hilal-log">${(t.olaylar||[]).slice(0,8).map(o=>`<span class="sp-hilal-ev"><b>${esc(new Date(o.at).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'}))}</b> ${c(o.sym)} ${esc(ad[o.tur]||o.tur)} • ${o.tur==='YANKI'?'dün piyasadan %'+esc(o.dun)+' ayrıldı':'%'+esc(o.simdi)+' → %'+esc(o.olacak)}${o.sira?' • '+esc(o.sira)+'. sıra':''} • ${esc(o.dk)} dk sonra • ${o.yon?'mevzi '+esc(o.yon)+(o.dk<=y.mevziDk?' <b>⚔️ şimdi</b>':''):'yön ölçülüyor'}</span>`).join('')||'<span class="an-mut">önümüzdeki 90 dakikada yazılı olay yok</span>'}</div>`+
-        `<div class="an-mut">Yön ölçümü (10 dakikada bir, dün en çok oynayan 10 coin): <b>${e.yon>0?'dün bugün TEKRARLANIYOR':e.yon<0?'dünün TERSİ oluyor':'henüz belirsiz, yön iddia edilmiyor'}</b> • ${esc(e.n??0)} dilim${e.n?`, ortalama %${esc(e.ortPct)}, ortanca %${esc(e.ortancaPct)}, dünkü yönde biten ${esc(e.arti)}`:''}</div>`+
-        `<div class="an-mut">Karne (olaydan 10 dk önce yazılır, 3 dk sonra ölçülür, piyasa etkisi düşülür): ${Object.keys(kad).map(x=>{const q=k[x]||{};return `${kad[x]} ${q.n?`<b>%${esc(q.ortPct)}</b> ortalama, %${esc(q.ortancaPct)} ortanca (${esc(q.n)})${q.yon?' → '+esc(q.yon):''}`:'—'}`}).join(' • ')} • Yazgı işlemi ${esc(s.n??0)}${s.n?`, net ${esc(s.netUsd)} $, en iyi hariç ${esc(s.enIyiHaricUsd??'—')} $`:''}</div></div>`;})(sp.yazgi,sp.yazgi.takvim):'')+
-    `<div class="sp-hilal-body">`+
-      (keepStage?'<div id="spHilalSvgSlot"></div>':spBuildHilalSvgStage())+
-      `<div class="sp-hilal-coins">${coinHtml}</div>`+
-    `</div>`+
-    (sp.sizma?(()=>{const z=sp.sizma,k=z.karne||{},hd=z.hedefler||[];
-      return `<div class="sp-hilal-feed" style="grid-template-columns:1fr" id="spSizma"><div><b>🥷 Sızma birliği (ilk 3'e tırmananlar)</b> <span class="an-mut">${z.acik?'AÇIK':'KAPALI'} • görevli takım <b>${esc(hd.length)}/${esc(z.takim)}</b> • yalnız LONG • karne: ölçülen ${esc(k.n??0)}, 60 dk içinde ilk 3'e giren <b>${k.girenPct!=null?'%'+esc(k.girenPct):'—'}</b>${k.onceDk!=null?', ortanca '+esc(k.onceDk)+' dk önce görüldü, girene kadar fiyat %'+esc(k.girisFiyatPct):''}</span></div>`+
-        `<div class="sp-hilal-log">${hd.map(x=>`<span class="sp-hilal-ev">T${esc(x.takim)} <b>${esc(String(x.sym).replace(/USDT$/,''))}</b> #${esc(x.rank)} • %${esc(x.chg24)} • ilk 3'e ${esc(x.fark)} puan • varış ≈${esc(x.etaDk)} dk${x.ates?' • 🔥':''}${x.ordu?.side?' • ordu '+esc(x.ordu.side)+(x.ordu.guclu?' GÜÇLÜ':''):''}${x.sinyal==='LONG'?' • ⚔️ HÜCUM':''}</span>`).join('')||'<span class="an-mut">şu an ilk 3\'e yaklaşan coin yok</span>'}</div></div>`;})():'')+
-    (h.ordu?.askerler?.length?(()=>{const o=h.ordu,k=o.komutan||{},y=sp.mumYayini,gec=Object.entries(o.gecilen||{}),as=a=>`<span class="sp-hilal-ev" style="${a.dolu===false?'opacity:.4':''}">${esc(a.ad)} <b>${a.isabetPct!=null?'%'+esc(a.isabetPct):'—'}</b> (${esc(a.n)})${Number(a.soz)<0?' ↺':''}</span>`;
-      return `<div class="sp-hilal-feed" style="grid-template-columns:1fr" id="spOrdu"><div><b>⚔️ Büyük ordu (sistemde kurulan her şey)</b> <span class="an-mut">komutan ${cfg.orduKomutan!==false?'AÇIK':'KAPALI (yalnız ölçer)'} • verisi gelen <b>${esc(o.dolu??0)}/${esc(o.toplam??0)}</b> • komutanın canlı isabeti <b>${k.olculen!=null?'%'+esc(Math.round(k.olculen*100)):'—'}</b> (${esc(k.n??0)} hüküm) • hücum hakkı ${k.yetki?'VAR':'YOK'} • eski kapıları aşma hakkı ${k.kapi?'VAR':'YOK (en az 30 hüküm ve %52 isabet ister)'} • hüküm süresi ${esc(o.ms?.son??'—')} ms • ordunun başlattığı işlem ${esc(o.acilan??0)}${y?` • mum yayını ${y.bagli?'BAĞLI':'KOPUK'}`:''}</span></div>`+
-        `<div class="an-mut">${(o.hukum||[]).map(x=>`<b>${esc(x.sym)}</b> ${x.guclu?'GÜÇLÜ':x.hafif?'hafif':'kararsız'} ${x.guclu||x.hafif?esc(x.side):''} (${esc(x.n)} asker, mutabakat %${esc(Math.round(Math.abs(x.net||0)*100))})`).join(' • ')||'henüz hüküm yok'}${gec.length?' • aşılan eski kapılar: '+gec.map(([a,n])=>esc(a)+' '+esc(n)).join(', '):''}</div>`+
-        `<div class="sp-hilal-log">${o.askerler.map(as).join('')}${(o.kapilar||[]).map(a=>as({...a,ad:'🚪 '+a.ad})).join('')}</div><div class="an-mut">↺ = sık yanıldığı için tersi okunur • soluk = verisi yok</div></div>`;})():'')+
-    (h.donanim?.askerler?.length?`<div class="sp-hilal-feed" style="grid-template-columns:1fr" id="spDonanim"><div><b>🛡 Tam donanım</b> <span class="an-mut">son 5 dakikada verisi gelen araç <b>${esc(h.donanim.dolu??0)}/${esc(h.donanim.toplam??0)}</b> • canlı isabet • söz hakkı • soluk = verisi yok • bekleyen tahmin ${esc(h.donanim.bekleyen??0)}</span></div><div class="sp-hilal-log">${h.donanim.askerler.map(a=>`<span class="sp-hilal-ev" style="${a.dolu?'':'opacity:.4'}">${esc(a.ad)} <b>${a.isabetPct!=null?'%'+esc(a.isabetPct):'—'}</b> (${esc(a.n)}) • söz ${esc(a.soz)}</span>`).join('')}</div></div>`:'')+
-    (h.akinci?.askerler?.length?`<div class="sp-hilal-feed" style="grid-template-columns:1fr"><div><b>🐎 Akıncı birliği</b> <span class="an-mut">canlı isabet • söz hakkı (1 = eşit, 0 = uyuyor) • bekleyen tahmin ${esc(h.akinci.bekleyen??0)}</span></div><div class="sp-hilal-log">${h.akinci.askerler.map(a=>`<span class="sp-hilal-ev" style="${a.soz===0?'opacity:.5':''}">${esc(a.ad)} <b>${a.isabetPct!=null?'%'+esc(a.isabetPct):'—'}</b> (${esc(a.n)}) • söz ${esc(a.soz)}</span>`).join('')}</div></div>`:'')+
-    (h.serden?.askerler?.length?`<div class="sp-hilal-feed" style="grid-template-columns:1fr"><div><b>⚔ Serdengeçti birliği (en taze an)</b> <span class="an-mut">canlı isabet • söz hakkı (1 = eşit, 0 = uyuyor) • bekleyen tahmin ${esc(h.serden.bekleyen??0)}</span></div><div class="sp-hilal-log">${h.serden.askerler.map(a=>`<span class="sp-hilal-ev" style="${a.soz===0?'opacity:.5':''}">${esc(a.ad)} <b>${a.isabetPct!=null?'%'+esc(a.isabetPct):'—'}</b> (${esc(a.n)}) • söz ${esc(a.soz)}</span>`).join('')}</div></div>`:'')+
-    (sp.superpozisyon&&!sp.zirve?.acik?(q=>`<div class="sp-hilal-feed" id="spSuper" style="grid-template-columns:1fr"><div><b>⚛️ Süperpozisyon</b> <span class="an-mut">iki yönde bekleyen emir; yönü fiyat seçer • dizildi ${esc(q.dizildi??0)} • taşındı ${esc(q.tasindi??0)} • doldu <b>${esc(q.coktu??0)}</b> • orduya yol verdi ${esc(q.orduyaYol??0)}${q.ciftDolum?' • iki yön birden '+esc(q.ciftDolum):''}${q.belirsiz?' • kurtarma '+esc(q.belirsiz):''}</span></div><div class="sp-hilal-log">${q.cift?`<span class="sp-hilal-ev"><b>${esc(String(q.cift.sym||'').replace(/USDT$/,''))}</b> LONG ${esc(q.cift.LONG??'—')} ⟵ ${esc(Number(q.cift.ref).toPrecision(6))} ⟶ SHORT ${esc(q.cift.SHORT??'—')}</span><span class="sp-hilal-ev">1 dalga %${esc((q.cift.dalgaBps/100).toFixed(2))} • stop %${esc((q.cift.stopPct*100).toFixed(2))} • hedef %${esc((q.cift.hedefPct*100).toFixed(2))}</span>`:`<span class="sp-hilal-ev">${esc({KAPALI:'kapalı',HILAL_KAPALI:'Hilal Ordusu kapalı',HAYALET_KAPALI:'Hayalet birliği kapalı',KIP_KAPALI:'CANLI/TEST kapalı',LOT_DOLU:'açık işlem var, sıra bekliyor',ORDU_GIRIYOR:'ordu giriyor, yol verdi',UYGUN_COIN_YOK:'uygun coin yok',BAKIYE_YETMIYOR:'bakiye yetmiyor',HEDGE_KIPI:'Binance iki yönlü (hedge) kipte',OLU_ADAM_SAYACI_KURULAMADI:'güvenlik sayacı kurulamadı, emir dizilmedi'}[q.engel||q.neden]||q.engel||q.neden||'hazırlanıyor')}</span>`}${q.sonuc?.n?`<span class="sp-hilal-ev">biten ${esc(q.sonuc.n)} • kârda ${esc(q.sonuc.kazanc)} • net <b>${esc(q.sonuc.netUsd)} $</b> • ortanca ${esc(q.sonuc.ortancaUsd)} $${q.sonuc.enIyiHaricUsd!=null?' • en iyi hariç '+esc(q.sonuc.enIyiHaricUsd)+' $':''}</span>`:''}</div></div>`)(sp.superpozisyon):'')+
-    (h.hayalet?.askerler?.length?`<div class="sp-hilal-feed" id="spHayalet" style="grid-template-columns:1fr"><div><b>👻 Hayalet birliği</b> <span class="an-mut">fiyat gelmeden dizilen dalga ${esc(h.hayalet.dalga??0)} • çarpma ${esc(h.hayalet.temas??0)} → geri tepme <b>${esc(h.hayalet.geri??0)}</b> • kırılma ${esc(h.hayalet.kirilma??0)} • bekleyen tahmin ${esc(h.hayalet.bekleyen??0)}</span></div><div class="sp-hilal-log">${(h.hayalet.coin||[]).map(c=>`<span class="sp-hilal-ev"><b>${esc(String(c.sym||'').replace(/USDT$/,''))}</b> ${esc({PUSUDA:'pusuda',TEMAS:'çarpma var',DONDU:'dönüş görüldü',KIRILDI:'kırılma',SALDIRI:'saldırı',ISINIYOR:'ölçüyor'}[c.faz]||c.faz)}${c.side?' '+esc(c.side):''}${c.dalgaBps!=null?' • 1 dalga %'+esc((c.dalgaBps/100).toFixed(2)):''}</span>`).join('')}${h.hayalet.askerler.filter(a=>a.n>0).map(a=>`<span class="sp-hilal-ev" style="${a.soz===0?'opacity:.5':''}">${esc(a.ad)} <b>${a.isabetPct!=null?'%'+esc(a.isabetPct):'—'}</b> (${esc(a.n)}) • söz ${esc(a.soz)}</span>`).join('')}</div></div>`:'')+
-    (h.karinca?.askerler?.length?`<div class="sp-hilal-feed" style="grid-template-columns:1fr"><div><b>🐜 Karınca birliği (çember)</b> <span class="an-mut">canlı isabet • söz hakkı (1 = eşit, 0 = uyuyor) • bekleyen tahmin ${esc(h.karinca.bekleyen??0)} • görülen darbe <b>${esc(h.karinca.cember?.darbe??0)}</b> → karşı taarruz ${esc((h.karinca.cember?.KARSI??0)+(h.karinca.cember?.SUPURME??0))} • ricat ${esc(h.karinca.cember?.RICAT??0)} • kıskaç ${esc(h.karinca.cember?.KISKAC??0)}</span></div><div class="sp-hilal-log">${h.karinca.askerler.map(a=>`<span class="sp-hilal-ev" style="${a.soz===0?'opacity:.5':''}">${esc(a.ad)} <b>${a.isabetPct!=null?'%'+esc(a.isabetPct):'—'}</b> (${esc(a.n)}) • söz ${esc(a.soz)}</span>`).join('')}</div></div>`:'')+
-    (sp.bekci?.askerler?.length?(()=>{const b=sp.bekci,g=sp.cikisGolge||{},hk=(a,k)=>`${a} <b>${k?.isabetPct!=null?'%'+esc(k.isabetPct):'—'}</b> (${esc(k?.n??0)})`,ka=(a,k)=>`${a} ${esc(k?.cikis??0)} çıkış, ölçülen ${esc(k?.cozulen??0)}, fark <b>${esc(k?.netEtkiUsd??0)} $</b>`;
-      return `<div class="sp-hilal-feed" style="grid-template-columns:1fr" id="spBekci"><div><b>🏔 Zirve ve zarar bekçileri</b> <span class="an-mut">zirve ${b.acikZirve?'AÇIK':'KAPALI'} • zarar ${b.acikZarar?'AÇIK':'KAPALI'} • 60 sn sonra doğru çıkan hüküm: ${hk('tepe',b.hukum?.TEPE)} • ${hk('nefes',b.hukum?.NEFES)} • ${hk('çöküş (yalnız ölçüm, kapatmaz)',b.hukum?.COKUS)} • ${ka('zirve',g.zirveBekcisi)} • ${ka('yarım hamle',g.yarimHamle)}</span></div><div class="an-mut">✂ Yarı satış karnesi (satılan yarı − kalan yarı; eksi ise beklemek daha iyiydi): ${[['askerler sürüyor derken','SURUYOR'],['kararsızken','KARARSIZ'],['dönüyor derken','DONUYOR']].map(([a,k])=>{const y=g.erkenKismi?.bekci?.[k];return `${a} <b>${esc(y?.farkUsd??0)} $</b> (${esc(y?.n??0)} işlem)`;}).join(' • ')}</div>${(b.acik||[]).map(a=>`<div class="an-mut"><b>${esc(a.sym)}</b> ${a.durum==='TEPE'?'🔴 zirve döndü':a.durum==='COKUS'?'🟠 çöküyor diyorlar (yalnız ölçüm)':a.durum==='NEFES'?'🟢 nefes alıyor, sürüyor':'⚪ izliyor'} • şimdi ${esc(a.curR)}R • zirve ${esc(a.bestR)}R (${esc(a.tepeYasiSn)} sn önce, ${esc(a.deneme)} deneme) • dönüyor ${esc(a.donen?.length??0)} / sürüyor ${esc(a.suren?.length??0)}</div>`).join('')}<div class="sp-hilal-log">${b.askerler.map(a=>`<span class="sp-hilal-ev" style="${a.soz===0?'opacity:.5':''}">${esc(a.ad)} <b>${a.isabetPct!=null?'%'+esc(a.isabetPct):'—'}</b> (${esc(a.n)}) • söz ${esc(a.soz)}</span>`).join('')}</div></div>`;})():'')+
-    `<div class="sp-hilal-feed" id="spHilalFeed"><div class="sp-hilal-log">${feedHtml}</div><div class="an-mut" style="white-space:nowrap">Marj: <b>${esc(cfg.marginQuote??30)} $</b> (değişmez) • Kaldıraç: <b>${esc(cfg.leverage??12)}x</b></div></div>`+
-  `</section>`;
-}
 function renderSpartacus(s){
   const el=document.getElementById('spartacusHost'),badge=document.getElementById('spBadge');if(!el)return;
   const sp=s?.spartacus;
@@ -3524,9 +3336,8 @@ function renderSpartacus(s){
   }
   const margin=Number(cfg.marginQuote)||15,lev=Number(cfg.leverage)||10,notional=margin*lev,estRisk=(notional*0.0065).toFixed(2),estFee=(notional*0.0005).toFixed(2);
 
-  // 1) KOMUTA MERKEZİ HERO PANELİ (HİLAL ORDUSU AKTİFKEN JEV DEVRE DIŞI, HİLAL KOMUTADA!)
-  const hilalOn=cfg.hilalSaldiri===true;
-  const jevStateTxt=hilalOn?'JEV DEVRE DIŞI ($0)':!cfg.jevEnabled?'KAPALI':jl.budgetBlocked?'BÜTÇE SINIRDA':jl.configured===false?'ANAHTAR YOK':jl.ok?'KOMUTA AKTİF':'HAZIR';
+  // 1) JEV KOMUTANI HERO PANELİ
+  const jevStateTxt=!cfg.jevEnabled?'KAPALI':jl.budgetBlocked?'BÜTÇE SINIRDA':jl.configured===false?'ANAHTAR YOK':jl.ok?'KOMUTA AKTİF':'HAZIR';
   const review=jl.lastVerdict?.snapshotId?jl.lastVerdict:null;
   const unavailableReason={OFFICE_DIRECTION_DISABLED:'panelde yön kapalı',INVALID_STOP_SIDE:'geçerli stop yok',
     STOP_OUT_OF_LIMITS:'stop mesafesi sınır dışında',PANEL_LEVERAGE_UNSAFE_FOR_STOP:'kaldıraç bu stop için fazla',
@@ -3535,12 +3346,14 @@ function renderSpartacus(s){
   const heroHtml=`<div class="sp-hero">`+
     `<div>${spCommanderSvg()}</div>`+
     `<div>`+
-      `<div class="sp-hero-k">${hilalOn?'🌙 HİLAL ORDUSU KOMUTA MERKEZİ • 3.556 SAVAŞÇI AJAN • TOP-3 TAM KUŞATMA':'⚔️ SPARTACUS KOMUTA MERKEZİ • TEK ANA BEYİN'}</div>`+
-      `<div class="sp-hero-t">${hilalOn?'HİLAL ORDUSU (OTONOM)':'JEV KOMUTANI'} <span class="sp-badge ${hilalOn?'test':(jl.ok&&cfg.jevEnabled?'test':'live')}">${esc(hilalOn?'● YALNIZ HİLAL AKTİF • '+jevStateTxt:jevStateTxt)}</span></div>`+
+      `<div class="sp-hero-k">⚔️ SPARTACUS KOMUTA MERKEZİ • TEK ANA BEYİN</div>`+
+      `<div class="sp-hero-t">JEV KOMUTANI <span class="sp-badge ${jl.ok&&cfg.jevEnabled?'test':'live'}">${esc(jevStateTxt)}</span></div>`+
       `<div class="sp-hero-q">“${esc(jl.quote||'Top 6 + Top 1-2-3 adayları taranıyor — tam teyit olmadan tek kuruş riske atmam.')}”</div>`+
       `<div class="sp-hero-m">`+
-        (hilalOn?`<span>Komuta: <b style="color:#4ade80">3.556 Savaşçı Ajan (4 Kanat)</b></span><span>Uzak JEV: <b style="color:#fca5a5">DEVRE DIŞI (0 çağrı • 0 ms • $0)</b></span>`:`<span>JEV model: <b>${esc(String(jl.model||'OpenRouter').split('/').pop())}</b></span>`+jevFinanceView(s)+`<span>Karar: <b>${jl.okCalls??0}/${jl.calls??0}</b> • Ret: <b>${jl.rejects??0}</b>${sp.telemetry?.commanderPreflightBlocks?' • Gönderilmedi: '+esc(sp.telemetry.commanderPreflightBlocks):''}</span>`)+
-        `<span>Kurul masası: <b>${hilalOn?'Devre Dışı (Hilal)':(ct.healthy??0)+'/'+(ct.total??0)+' sağlıklı'}</b></span>`+
+        `<span>JEV model: <b>${esc(String(jl.model||'OpenRouter').split('/').pop())}</b></span>`+
+        jevFinanceView(s)+
+        `<span>Karar: <b>${jl.okCalls??0}/${jl.calls??0}</b> • Ret: <b>${jl.rejects??0}</b>${sp.telemetry?.commanderPreflightBlocks?' • Gönderilmedi: '+esc(sp.telemetry.commanderPreflightBlocks):''}</span>`+
+        `<span>Kurul masası: <b>${ct.healthy??0}/${ct.total??0}</b> sağlıklı</span>`+
         `<span>Beyin dersi: <b>${allSt.n??0}</b> (+${legTotal} arşiv)</span>`+
         `<span>GitHub kural: <b>${sp.knowledge?.usable??0}</b> aktif</span>`+
         (review?`<span>Son komutan isteği <b>${esc(review.sym)} ${esc(review.decision==='WAIT'?'BEKLE':review.side||(review.preflightBlocked?'GÖNDERİLMEDİ':'YANIT YOK'))}</b>${review.traceId?' • istek kaydedildi':''}</span>`:'')+
@@ -3566,8 +3379,7 @@ function renderSpartacus(s){
     `<button type="button" id="spBtnStop" class="go-stop">⏹ DURDUR</button>`+
     `<button type="button" id="spBtnLong" class="${cfg.longEnabled?'on':''}">LONG: ${cfg.longEnabled?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnShort" class="${cfg.shortEnabled?'on':''}">SHORT: ${cfg.shortEnabled?'AÇIK':'KAPALI'}</button>`+
-    `<button type="button" id="spBtnJev" class="${!hilalOn&&cfg.jevEnabled?'on':''}">${hilalOn?'JEV: DEVRE DIŞI (HİLAL)':'JEV: '+(cfg.jevEnabled?'AÇIK':'KAPALI')}</button>`+
-    `<button type="button" id="spBtnHilal" class="${cfg.hilalSaldiri?'on':''}" title="R2544.351 TOP-3 HİLAL SALDIRI TİMİ: Sadece Hilal Ordusu (3.556 savaşçı ajan + 4 kanat) çalışır, JEV devre dışıdır ($0 API, 0 ms bekleme, marj değişmez).">🌙 HİLAL ORDUSU (TOP-3): ${cfg.hilalSaldiri?'AÇIK':'KAPALI'}</button>`+
+    `<button type="button" id="spBtnJev" class="${cfg.jevEnabled?'on':''}">JEV: ${cfg.jevEnabled?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnCommander" aria-pressed="${cfg.commanderScan===true}" class="${cfg.commanderScan?'on':''}">JEV YÖN SEÇİMİ ${cfg.commanderScan?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnCm" class="${cfg.committeeEnabled?'on':''}">Kurul: ${cfg.committeeEnabled?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnMaker" class="${cfg.makerGiris!==false?'on':''}" title="R2544.311: önce yalnız-bekleyen emir (en çok 3 sn), kalan taker">Maker giriş: ${cfg.makerGiris!==false?'AÇIK':'KAPALI'}</button>`+
@@ -3575,18 +3387,6 @@ function renderSpartacus(s){
     `<button type="button" id="spBtnRoi" class="${cfg.roiAvci!==false?'on':''}" title="R2544.315 ROI AVCI: Top 6'da süpürme + geri yutma dönüşü; kaldıraç 10–20x (stop ROI ≤ %45), çıkış 3 kademeli ROI merdiveni. SPARTACUS'un TEST/CANLI moduyla çalışır.">ROI AVCI: ${cfg.roiAvci!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnTop6" class="${cfg.top6Model!==false?'on':''}" title="R329 TOP6 saatlik aday önerir. JEV iki yönü inceler ve bekleyebilir. Yeni işlemlerde ortak pozisyon sınırı, dinamik stop ve kâr takibi geçerli.">TOP6-MODEL: ${cfg.top6Model!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnIlk20" class="${cfg.ilk20Kural!==false?'on':''}" title="R2544.321/327 İLK 20 SN: girişten sonraki ilk 20 sn'de en az +0,05R lehte hareket görülmediyse lot kapanır (TOP6-MODEL, ROI AVCI ve yapısal stoplar hariç).">İlk 20 sn: ${cfg.ilk20Kural!==false?'AÇIK':'KAPALI'}</button>`+
-    `<button type="button" id="spBtnSizma" class="${cfg.sizmaBirligi!==false?'on':''}" title="R2544.362 SIZMA BİRLİĞİ: ilk 3'e hızla tırmanan coin listeye girmeden görevli takıma bağlanır; en çok 4 coin, yalnız LONG, aynı marj, stop ve lot sınırı.">Sızma birliği: ${cfg.sizmaBirligi!==false?'AÇIK':'KAPALI'}</button>`+
-    `<button type="button" id="spBtnZirve" class="${cfg.zirveOdak===true?'on':''}" title="R2544.366 ZİRVE ODAĞI: yalnız Zirve işlem açar. Alış emri dipte, satış emri tepede bekler. İşlem açılınca pozisyonun bir kısmı ilk zirvede kesin satılır; kalanı bekçiler 'sürüyor' dedikçe ileri taşır, stop arkadan kârı kilitler. Açıkken ordunun, sızmanın ve diğer ajanların girişleri kapalıdır. KAPALI yapınca hepsi eskisi gibi çalışır.">Zirve odağı: ${cfg.zirveOdak===true?'AÇIK':'KAPALI'}</button>`+
-    `<button type="button" id="spBtnYalnizKirilim" class="${cfg.yalnizKirilim===true?'on':''}" title="R2544.369: açıkken yalnız Kırılım kontrolü işlem açar; Zirve, Yazgı, ordu, sızma ve En çok gidenin dönüşü yeni işlem açmaz. KAPALI yapınca hepsi kendi düğmesine göre çalışır.">Yalnız Kırılım: ${cfg.yalnizKirilim===true?'AÇIK':'KAPALI'}</button>`+
-    `<button type="button" id="spBtnKirilimTers" class="${cfg.kirilimTers===true?'on':''}" title="R2544.369: para girdiği hâlde fiyat gitmiyorsa ters yönde girer. 23.12 canlı sınavında ekside kaldığı için kapalı gelir; kapalıyken kâğıtta izlenir.">Kırılımda ters giriş: ${cfg.kirilimTers===true?'AÇIK':'KAPALI'}</button>`+
-    `<button type="button" id="spBtnKirilim" class="${cfg.kirilimKontrolu!==false?'on':''}" title="R2544.369 KIRILIM KONTROLÜ: son 60 dakikanın tepesi ya da dibi delinince hemen girilmez, 15 saniye gerçek işlemler tartılır. Giren para fiyatı beklendiği kadar ittiyse kırılım yönünde girilir. Tartı işlem açıkken de sürer: para ters yöne iterse ya da girip fiyatı götüremezse hemen çıkılır. Stop %0,6, en çok 30 dakika. Senin marjın, 10x kaldıraç ve ortak lot sınırı geçerlidir.">Kırılım kontrolü: ${cfg.kirilimKontrolu!==false?'AÇIK':'KAPALI'}</button>`+
-    `<button type="button" id="spBtnGeri" class="${cfg.geriDonus===true?'on':''}" title="R2544.368 EN ÇOK GİDENİN DÖNÜŞÜ: 3 dakikalık mumda RSI tek mumda %20 sıçrarsa işaret sayılır. İşaretten beri en çok giden coinin TERSİNE girilir. Stop %1,8; hedef yok; 15 dakika sonra kapanır. Senin marjın, 10x kaldıraç ve ortak lot sınırı geçerlidir. Zirve odağı açıkken de çalışır.">En çok gidenin dönüşü: ${cfg.geriDonus===true?'AÇIK':'KAPALI'}</button>`+
-    `<button type="button" id="spBtnYazgi" class="${cfg.yazgi!==false?'on':''}" title="R2544.367 YAZGI: 24 saatlik yükselenler listesinin önümüzdeki 90 dakikası dünkü fiyatlardan hesaplanır. Yön varsayılmaz: dünün hareketi bugün tekrarlanıyor mu, 10 dakikada bir bütün coinlerde ölçülür. Yön ölçülmüşse yazılı olaya 12 dakikadan az kalınca o coinde tek yönlü bekleyen emir konur. Marj, stop ve lot sınırı değişmez. Kapanınca Zirve eskisi gibi iki yönde bekler.">Yazgı: ${cfg.yazgi!==false?'AÇIK':'KAPALI'}</button>`+
-    `<button type="button" id="spBtnSuper" class="${cfg.superpozisyon!==false?'on':''}" title="R2544.365 SÜPERPOZİSYON: yön tahmini yok. Aynı coinde 4 dalga aşağıda LONG, 4 dalga yukarıda SHORT emri aynı anda bekler. Fiyat hangisine çarparsa o işlem olur, öbürü silinir. Ordu girecekse çift çekilir. Hayalet birliği açık olmalıdır.">Süperpozisyon: ${cfg.superpozisyon!==false?'AÇIK':'KAPALI'}</button>`+
-    `<button type="button" id="spBtnHayalet" class="${cfg.hayaletBirligi!==false?'on':''}" title="R2544.364 HAYALET BİRLİĞİ: fiyat gelmeden 2, 3, 4 ve 6 dalga uzağa hayalet dizilir. Fiyat hayalete çarpıp dönünce karar turu anında uyanır. Son sözü bütün ordu verir.">Hayalet birliği: ${cfg.hayaletBirligi!==false?'AÇIK':'KAPALI'}</button>`+
-    `<button type="button" id="spBtnOrdu" class="${cfg.orduKomutan!==false?'on':''}" title="R2544.361 ORDU KOMUTANI: bütün askerlerin canlı isabetle tartılmış ortak hükmü saldırıyı başlatır. İsabeti %52'nin altına inerse hakkı kendiliğinden düşer. KAPALI iken askerler yalnız ölçülür, eski karar yolu çalışır.">Ordu komutanı: ${cfg.orduKomutan!==false?'AÇIK':'KAPALI'}</button>`+
-    `<button type="button" id="spBtnZirveBekci" class="${cfg.zirveBekcisi!==false?'on':''}" title="R2544.358 ZİRVE BEKÇİSİ: 9 asker açık işlemi yarım saniyede bir izler; zirve döndü derlerse kalan kâr hemen alınır, sürüyor derlerse stop en çok 60 sn girişin dibine çekilmez.">Zirve bekçisi: ${cfg.zirveBekcisi!==false?'AÇIK':'KAPALI'}</button>`+
-    `<button type="button" id="spBtnZararBekci" class="${cfg.zararBekcisi!==false?'on':''}" title="R2544.358 ZARAR BEKÇİSİ: bir kez +0,20R görüp −0,50R'ye dönen işlem tam stopu beklemeden kapanır. Askerlerin çoğunluğuyla kesme yalnız ölçülür, işlem kapatmaz.">Zarar bekçisi: ${cfg.zararBekcisi!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnErkenKismi" class="${cfg.erkenKismi!==false?'on':''}" title="R2544.327/328 ERKEN KISMİ KÂR: zirve ≥ +0,60R ve anlık ≥ +0,40R olduğunda pozisyonun %50'si kârla alınır, kalan başabaş stopla iz sürer (son 20 çıkışta net eksiyse kendiliğinden kapanır; marj asla değişmez).">Erken kısmi: ${cfg.erkenKismi!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnAtes" class="${cfg.atesleme!==false?'on':''}" title="R2544.325 ATEŞLEME AJANLARI: bütün coinlerin canlı akışı (15 M hacim sınırı yok). KIVILCIM hacim uyanışı = takip; ATEŞ (10 dk ≥%8 + 1,5 M $) ve İKİNCİ DALGA (geri çekilme sonrası yeniden hızlanma) JEV'e gerekçeli aday. JEV onaylarsa başka işlem açıkken de boşta bakiyeyle 1 lot açılır. Eşikler kanıt değil.">ATEŞLEME: ${cfg.atesleme!==false?'AÇIK':'KAPALI'}</button>`+
     `<button type="button" id="spBtnGelecek" class="${cfg.gelecekCanli!==false?'on':''}" title="R2544.311: GELECEK JEV'e kanıt + LİDER (kapalı: 30 sonuç kuralı)">GELECEK: ${cfg.gelecekCanli!==false?'CANLI':'GÖLGE'}</button>`+
@@ -3624,8 +3424,8 @@ function renderSpartacus(s){
   const openRows=open.map(l=>{
     const pct=Number(l.pnlPct),notl=(Number(l.marginQuote)||0)*(Number(l.leverage)||0),uUsd=Number.isFinite(pct)&&notl>0?(pct/100)*notl:null;
     const stopMoveTxt=Array.isArray(l.stopHistory)&&l.stopHistory.length?l.stopHistory.map(h=>`${fmtTime(h.at)} ${h.phase||''}→${h.to}`).join(' | '):'ilk koruma stopunda';
-    const jevLogTxt=(hilalOn||l.hilalSaldiri)?(l.lastHilalManage?`${fmtTime(l.lastHilalManage.at)} ${l.lastHilalManage.action} (${l.lastHilalManage.reason||'1sn koruma'})`:'Hilal 3556 1sn otonom koruma'):(Array.isArray(l.jevManageLog)&&l.jevManageLog.length?l.jevManageLog.map(j=>`${fmtTime(j.at)} ${j.action}(${j.pnlR!=null?j.pnlR+'R':''})`).join(' • '):(l.lastJev?.action||'bekliyor'));
-    const mainTr=`<tr><td><b>${esc(String(l.sym||'').replace(/USDT$/,''))}</b> <span class="sp-lev-pill">${esc(l.leverage??'—')}x</span><br><span class="an-mut">${esc(l.marginQuote??'—')}$×${esc(l.leverage??'—')}x${notl>0?' = '+notl.toFixed(0)+'$':''} • ${l.hilalSaldiri?'🌙Hilal 3556':(l.top3Arena?'⚡Top-3':'Standart')}</span></td><td><span class="pill ${esc(l.side)}">${esc(l.side)}</span></td><td>${esc(l.mode||'')}</td><td>${esc(SP_SETUP_TR[l.setup]||l.setup||'—')}</td><td>${l.openedAt?esc(fmtTime(l.openedAt)):'—'}<br><span class="an-mut">${esc(spDurTr(l.sec))}</span></td><td>${esc(spFmtPx(l.entry))} → <b>${esc(spFmtPx(l.curPx))}</b></td><td>${esc(spFmtPx(l.initialStop??l.stop))} → <b>${esc(spFmtPx(l.stop))}</b><br><span class="an-mut">hedef ${esc(spFmtPx(l.target))}</span></td><td>${spFmtUsd(uUsd)}<br>(${spFmtR(l.pnlR)})</td><td>${l.mfeR!=null?'+'+Number(l.mfeR).toFixed(2)+'R':'—'} / ${l.maeR!=null?Number(l.maeR).toFixed(2)+'R':'—'}</td><td>${l.slippageBps!=null?Number(l.slippageBps).toFixed(1)+' bps':'—'}${l.driftBps!=null?'<br><span class="an-mut">drift '+Number(l.driftBps).toFixed(1)+'</span>':''}</td><td>${esc(SP_WHY_TR[l.stopPhase]||l.stopPhase||'KORUMA')}${l.partialDone?' • <b>Kısmi✓</b>':''}</td><td><b>${esc((hilalOn||l.hilalSaldiri)?(l.lastHilalManage?.action||'HİLAL'):(l.lastJev?.action||'—'))}</b></td></tr>`;
+    const jevLogTxt=Array.isArray(l.jevManageLog)&&l.jevManageLog.length?l.jevManageLog.map(j=>`${fmtTime(j.at)} ${j.action}(${j.pnlR!=null?j.pnlR+'R':''})`).join(' • '):(l.lastJev?.action||'bekliyor');
+    const mainTr=`<tr><td><b>${esc(String(l.sym||'').replace(/USDT$/,''))}</b> <span class="sp-lev-pill">${esc(l.leverage??'—')}x</span><br><span class="an-mut">${esc(l.marginQuote??'—')}$×${esc(l.leverage??'—')}x${notl>0?' = '+notl.toFixed(0)+'$':''} • ${l.top3Arena?'⚡Top-3':'Standart'}</span></td><td><span class="pill ${esc(l.side)}">${esc(l.side)}</span></td><td>${esc(l.mode||'')}</td><td>${esc(SP_SETUP_TR[l.setup]||l.setup||'—')}</td><td>${l.openedAt?esc(fmtTime(l.openedAt)):'—'}<br><span class="an-mut">${esc(spDurTr(l.sec))}</span></td><td>${esc(spFmtPx(l.entry))} → <b>${esc(spFmtPx(l.curPx))}</b></td><td>${esc(spFmtPx(l.initialStop??l.stop))} → <b>${esc(spFmtPx(l.stop))}</b><br><span class="an-mut">hedef ${esc(spFmtPx(l.target))}</span></td><td>${spFmtUsd(uUsd)}<br>(${spFmtR(l.pnlR)})</td><td>${l.mfeR!=null?'+'+Number(l.mfeR).toFixed(2)+'R':'—'} / ${l.maeR!=null?Number(l.maeR).toFixed(2)+'R':'—'}</td><td>${l.slippageBps!=null?Number(l.slippageBps).toFixed(1)+' bps':'—'}${l.driftBps!=null?'<br><span class="an-mut">drift '+Number(l.driftBps).toFixed(1)+'</span>':''}</td><td>${esc(SP_WHY_TR[l.stopPhase]||l.stopPhase||'KORUMA')}${l.partialDone?' • <b>Kısmi✓</b>':''}</td><td><b>${esc(l.lastJev?.action||'—')}</b></td></tr>`;
     const detTr=`<tr class="sp-det-sub"><td colspan="12">`+
       `<b>Giriş Gerekçesi:</b> ${esc(l.entryReasonTr||'—')} • `+
       `<b>JEV Olasılık:</b> ${l.p1R!=null?'p(+1R) %'+Math.round(Number(l.p1R)*100):'—'}${l.evR!=null?' • EV '+(Number(l.evR)>=0?'+':'')+Number(l.evR).toFixed(2)+'R':''}${l.jevConf!=null?' • güven %'+Math.round(Number(l.jevConf)*100):''} • `+
@@ -3797,20 +3597,16 @@ function renderSpartacus(s){
   const positionChartsBox=oldPositionCharts?'<div id="spPositionChartsSlot" class="sp-full"></div>':
     '<section id="spPositionCharts" class="an-box sp-full" aria-label="Açık pozisyonların canlı grafikleri"><div class="sp-pc-section-head"><h4>Açık Pozisyonlar · Binance 15 Dakika</h4><span>15 sn otomatik yenileme · son mum henüz kapanmamış olabilir</span></div><div id="spPositionChartsGrid" class="sp-position-chart-grid"></div></section>';
   const oldBar=document.getElementById('spBar'),keepBar=!!(oldBar&&(oldBar.dataset.dirty==='1'||oldBar.contains(document.activeElement)));
-  const oldHilalStage=document.getElementById('spHilalSvgStage'),keepHilal=!!oldHilalStage;
   const oldTv=document.getElementById('spTvBox'),keepTv=!!oldTv;
   const diag=sp.diagnostics,df=diag?.lastFailure,activeIssues=diag?.activeFailures||[];
   const diagTime=v=>new Date(v).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'});
   const diagnosticBox=df?'<div class="an-box sp-full" role="status" style="margin:10px 0;border-color:'+(activeIssues.length?'#b97637':'#326b5a')+'"><b>'+esc(activeIssues.length?'Yeniden başarısı henüz doğrulanmamış kaynak · '+activeIssues.length+' kaynak':'Son bağlantı / veri hatası · düzeldi')+'</b><div style="margin-top:6px">'+esc(df.stage)+(df.symbol?' · '+esc(df.symbol):'')+' · '+esc(df.errorType)+' · '+esc(diagTime(df.at))+' · '+esc((df.durationMs/1000).toFixed(2))+' sn'+(df.code?' · '+esc(df.code):'')+(df.httpStatus?' · HTTP '+esc(df.httpStatus):'')+(df.recoveredAt?' · aynı kaynak yeniden başarılı: '+esc(diagTime(df.recoveredAt)):'')+'</div>'+(activeIssues.length?'<div style="margin-top:5px">Son denemesi başarısız kaynaklar: '+activeIssues.slice(0,5).map(e=>esc(e.stage)+(e.symbol?' '+esc(e.symbol):'')+' ('+esc(diagTime(e.at))+')').join(' · ')+'</div>':'')+'</div>':sp.lastError?'<div class="an-box sp-full">Önceki hata kaydı (kaynak/saat ayrıntısı yok): '+esc(sp.lastError)+'</div>':'';
   const liveFloorHtml=spBuildLiveOfficeFloor(sp,binWallet);
   const theaterHtml=`<details class="sp-full" style="margin:4px 0"><summary style="cursor:pointer;padding:8px 12px;border-radius:10px;background:#0c1324;border:1px solid #233354;font-weight:700;font-size:12.5px;color:#fde68a">⚙️ 7 Dişli Mekanizma Özeti &amp; Ayrıntılı Giriş/Çıkış Tablo Defteri (açmak için tıklayın — sayfa uzamasın diye kompakt)</summary><div style="margin-top:8px">${spBuildVisualTheater(sp,binWallet)}${gearHtml}${tradesLedgerBox}</div></details>`;
-  const hilalBattleHtml=spBuildHilalBattleCard(sp,keepHilal);
-  el.innerHTML=heroHtml+spAteslemeKart(sp)+walletStrip+(keepBar?'<div id="spBarSlot"></div>':barHtml)+hilalBattleHtml+liveFloorHtml+diagnosticBox+
+  el.innerHTML=heroHtml+spAteslemeKart(sp)+walletStrip+(keepBar?'<div id="spBarSlot"></div>':barHtml)+liveFloorHtml+diagnosticBox+
     (recoveryWarning?`<div class="sp-action-msg show err" role="alert">${esc(recoveryWarning)}</div>`:'')+
     `<div class="sp-grid">`+openBox+positionChartsBox+(keepTv?'<div id="spTvSlot" class="sp-full"></div>':tvBox)+radarBox+agentsBox+cardStat('CANLI Karnesi (Binance)',ls,'gerçek para • gerçek dolum & kayma')+cardStat('TEST Karnesi (kâğıt)',ts,'gerçek fiyat • %0,02/%0,05 ücret')+yeniKarneBox+matrixBox+decBox+autoBox+theaterHtml+`</div>`;
   if(keepBar){const sl=document.getElementById('spBarSlot');if(sl)sl.replaceWith(oldBar);}
-  if(keepHilal){const hs=document.getElementById('spHilalSvgSlot');if(hs)hs.replaceWith(oldHilalStage);}
-  spSyncHilalStage(sp);
   if(oldPositionCharts)document.getElementById('spPositionChartsSlot')?.replaceWith(oldPositionCharts);
   SP_POSITION_CHARTS.sync(open);
   if(keepTv){
@@ -3829,7 +3625,6 @@ function renderSpartacus(s){
   wire('spBtnLong',()=>spSave({longEnabled:!cfg.longEnabled}));
   wire('spBtnShort',()=>spSave({shortEnabled:!cfg.shortEnabled}));
   wire('spBtnJev',()=>spSave({jevEnabled:!cfg.jevEnabled}));
-  wire('spBtnHilal',()=>spSave({hilalSaldiri:!cfg.hilalSaldiri})); // R2544.351 TOP-3 HİLAL SALDIRI TİMİ
   wire('spBtnCommander',()=>spSave({commanderScan:!cfg.commanderScan}));
   wire('spBtnCm',()=>spSave({committeeEnabled:!cfg.committeeEnabled}));
   wire('spBtnMaker',()=>spSave({makerGiris:cfg.makerGiris===false}));
@@ -3837,18 +3632,6 @@ function renderSpartacus(s){
   wire('spBtnRoi',()=>spSave({roiAvci:cfg.roiAvci===false})); // R2544.315
   wire('spBtnTop6',()=>spSave({top6Model:cfg.top6Model===false})); // R2544.320
   wire('spBtnIlk20',()=>spSave({ilk20Kural:cfg.ilk20Kural===false})); // R2544.321
-  wire('spBtnYalnizKirilim',()=>spSave({yalnizKirilim:cfg.yalnizKirilim!==true})); // R2544.369
-  wire('spBtnKirilimTers',()=>spSave({kirilimTers:cfg.kirilimTers!==true})); // R2544.369
-  wire('spBtnKirilim',()=>spSave({kirilimKontrolu:cfg.kirilimKontrolu===false})); // R2544.369
-  wire('spBtnGeri',()=>spSave({geriDonus:cfg.geriDonus!==true})); // R2544.368
-  wire('spBtnYazgi',()=>spSave({yazgi:cfg.yazgi===false})); // R2544.367
-  wire('spBtnZirve',()=>spSave({zirveOdak:cfg.zirveOdak!==true})); // R2544.366
-  wire('spBtnSuper',()=>spSave({superpozisyon:cfg.superpozisyon===false})); // R2544.365
-  wire('spBtnHayalet',()=>spSave({hayaletBirligi:cfg.hayaletBirligi===false})); // R2544.364
-  wire('spBtnSizma',()=>spSave({sizmaBirligi:cfg.sizmaBirligi===false})); // R2544.362
-  wire('spBtnOrdu',()=>spSave({orduKomutan:cfg.orduKomutan===false})); // R2544.361
-  wire('spBtnZirveBekci',()=>spSave({zirveBekcisi:cfg.zirveBekcisi===false})); // R2544.358
-  wire('spBtnZararBekci',()=>spSave({zararBekcisi:cfg.zararBekcisi===false}));
   wire('spBtnErkenKismi',()=>spSave({erkenKismi:cfg.erkenKismi===false})); // R2544.328
   wire('spBtnAtes',()=>spSave({atesleme:cfg.atesleme===false})); // R2544.325
   wire('spBtnGelecek',()=>spSave({gelecekCanli:cfg.gelecekCanli===false}));
@@ -3942,12 +3725,12 @@ async function spDirectStart(targetMode){
     if(targetMode==='LIVE'){
       const r=await runAction({action:'GO_LIVE',confirm:'LIVE'});
       if(!r.ok){spShowMsg('CANLI başlatılamadı: '+r.text,true);await tick();return;}
-      spShowMsg(cfg.hilalSaldiri?'🌙 HİLAL ORDUSU CANLI AKTİF — JEV ve yan stratejiler devre dışı, 3.556 savaşçı ajan Top-3 coinleri milisaniyede kuşatıyor.':'⚔️ SPARTACUS CANLI AKTİF — diğer hatlar kapalı, Top 6 + Aday taraması devrede.');
+      spShowMsg('⚔️ SPARTACUS CANLI AKTİF — diğer hatlar kapalı, Top 6 + Aday taraması devrede.');
     }else{
       if(last?.spartacus?.mode==='LIVE')await runAction({action:'GO_TEST'});
       const r=await runAction({action:'START_TEST'});
       if(!r.ok){spShowMsg('TEST başlatılamadı: '+r.text,true);await tick();return;}
-      spShowMsg(cfg.hilalSaldiri?'🌙 HİLAL ORDUSU TEST AKTİF — JEV devre dışı, 3.556 savaşçı ajan kâğıt borsada Top-3 kuşatmasında.':'⚔️ SPARTACUS TEST AKTİF — diğer hatlar kapalı, kâğıt borsada çalışıyor.');
+      spShowMsg('⚔️ SPARTACUS TEST AKTİF — diğer hatlar kapalı, kâğıt borsada çalışıyor.');
     }
     const b=document.getElementById('spBar');if(b)delete b.dataset.dirty;
     await tick();

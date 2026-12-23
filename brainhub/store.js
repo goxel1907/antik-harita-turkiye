@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { DatabaseSync } = require('node:sqlite');
-const { reconcileCloses,enrichCloses,createEventIndex } = require('./office-performance');
+const { reconcileCloses,enrichCloses } = require('./office-performance');
 const tradeLessonsLib = require('./trade-lessons');
 const caseMemoryLib = require('./case-memory');
 const {learningQuality}=require('./learning-quality');
@@ -96,23 +96,19 @@ function openStore(root) {
   // parsed rows are kept and only rows added since the last call are read. Rows are shared: callers read, never mutate.
   const officeMaxRowid = db.prepare('SELECT MAX(rowid) AS m FROM journal');
   const officeSince = db.prepare("SELECT id,ts,kind,symbol,payload FROM journal WHERE rowid>? AND rowid<=? AND kind IN ('POSITION_CLOSED','R2542_OFFICE_EVENT','LIVE_EXECUTION','JEV_POSITION_EXECUTION','CLOSE_EXIT_EVIDENCE') ORDER BY rowid");
-  let officeCache = { lastRowid:0, rows:[], islem:[], olaylar:createEventIndex() };
-  const defterTazele = () => {
+  let officeCache = { lastRowid:0, rows:[] };
+  function officeRecords() {
     const top = Number(officeMaxRowid.get().m) || 0;
-    if (top < officeCache.lastRowid) officeCache = { lastRowid:0, rows:[], islem:[], olaylar:createEventIndex() };
+    if (top < officeCache.lastRowid) officeCache = { lastRowid:0, rows:[] };
     if (top > officeCache.lastRowid) {
       const fresh = officeSince.all(officeCache.lastRowid, top).map(x => ({ ...x, payload:JSON.parse(x.payload) }));
       // R2544.142: never push(...fresh) - the first call after a restart reads the whole ledger (126 439 rows on 10.11) and a spread
       // of that size overflows the call stack (RangeError on every call: /live/positions 500, closes not booked)
-      if (fresh.length) { for (const r of fresh) officeCache.rows.push(r); officeCache.rows.sort((a, b) => b.ts - a.ts);
-        officeCache.olaylar.add(fresh.filter(x => x.kind === 'R2542_OFFICE_EVENT'));
-        const islem = fresh.filter(x => x.kind !== 'R2542_OFFICE_EVENT'); if (islem.length) officeCache.islem = officeCache.islem.concat(islem).sort((a, b) => b.ts - a.ts); }
+      if (fresh.length) { for (const r of fresh) officeCache.rows.push(r); officeCache.rows.sort((a, b) => b.ts - a.ts); }
       officeCache.lastRowid = top;
     }
-  };
-  function officeRecords() { defterTazele(); return officeCache.rows.slice(); }
-  // R2544.354: emir/kapanış satırları (olaysız, küçük liste) + bir kez gruplanmış karar olayları. Ekran okumaları çekirdeği dondurmaz.
-  function officeLedger() { defterTazele(); return { records:officeCache.islem.slice(), events:officeCache.olaylar }; }
+    return officeCache.rows.slice();
+  }
   function getJournal(limit = 50) {
     return list.all(Math.max(1, Math.min(200, Number(limit) || 50))).map(x => ({ ...x, payload: JSON.parse(x.payload) }));
   }
@@ -431,6 +427,6 @@ function openStore(root) {
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
 
-  return { db, officeRecords, officeLedger, journal, getJournal, latestJournal, recentJournal, label, learning, recordLearning, learningContext, tradeLessons, caseMemory, lease, claim, releaseClaim };
+  return { db, officeRecords, journal, getJournal, latestJournal, recentJournal, label, learning, recordLearning, learningContext, tradeLessons, caseMemory, lease, claim, releaseClaim };
 }
 module.exports = { openStore };

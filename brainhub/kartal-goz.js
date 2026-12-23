@@ -3,8 +3,6 @@
 const TF = { '1m': 60000, '3m': 180000, '5m': 300000 };
 const num = v => typeof v === 'number' && Number.isFinite(v) ? v : null;
 const age = (at, now) => num(at) !== null && at > 0 && at <= now ? now - at : null;
-const FLOW_WINDOW_MAX_AGE_MS = 3000;
-const FLOW_WINDOW_MIN_TRADES = 5;
 const fresh = (at, now, max) => age(at, now) !== null && age(at, now) <= max;
 
 function structure(frames, now) {
@@ -61,33 +59,23 @@ function createKartalGoz() {
     const quoteAt = fallback ? (fallback === dq ? dq.at : fallback.exchangeAt) : num(stream?.bookAsOf);
     const spread = fallback ? (fallback.ask-fallback.bid)*20000/(fallback.ask+fallback.bid) : num(stream?.spreadBps);
     const tradeFresh = identityValid && fresh(tradeAt, now, 5000);
-    const flowWindowTradeFresh = identityValid && fresh(tradeAt, now, FLOW_WINDOW_MAX_AGE_MS);
     const windows = {};
     for (const [key, ms] of [['30s', 30000], ['120s', 120000]]) {
       const w = stream?.orderFlow?.windows?.[key];
-      const rawBuyRatio = num(w?.buyRatio), moveBps = num(w?.priceMoveBps), trades = num(w?.trades), coverageMs = num(w?.coverageMs);
-      const valid = quoteFresh && flowWindowTradeFresh && spread !== null && spread >= 0 &&
-        rawBuyRatio !== null && rawBuyRatio >= 0 && rawBuyRatio <= 1 && moveBps !== null &&
-        trades !== null && trades >= FLOW_WINDOW_MIN_TRADES && coverageMs !== null && coverageMs >= ms * .8 && coverageMs <= ms;
-      const buyRatio = valid ? rawBuyRatio : null;
-      const reason = valid ? null
-        : (!identityValid ? 'SYMBOL_MISMATCH'
-          : (!quoteFresh ? 'QUOTE_STALE'
-            : (!flowWindowTradeFresh ? 'STALE_OR_MISSING_LAST_TRADE_GT_3S'
-              : (!(trades !== null && trades >= FLOW_WINDOW_MIN_TRADES) ? 'INSUFFICIENT_TRADES_LT_5'
-                : (!(coverageMs !== null && coverageMs >= ms * .8 && coverageMs <= ms) ? 'INSUFFICIENT_COVERAGE'
-                  : 'MISSING_STALE_OR_PARTIAL_FLOW')))));
+      const buyRatio = num(w?.buyRatio), moveBps = num(w?.priceMoveBps), trades = num(w?.trades), coverageMs = num(w?.coverageMs);
+      const valid = quoteFresh && tradeFresh && spread !== null && spread >= 0 &&
+        buyRatio !== null && buyRatio >= 0 && buyRatio <= 1 && moveBps !== null &&
+        trades > 0 && coverageMs >= ms * .8 && coverageMs <= ms;
       let state = 'UNKNOWN';
       if (valid) {
         if (buyRatio >= .6) state = moveBps > spread ? 'BUY_PRICE_PROGRESS' : moveBps < -spread ? 'BUY_PRESSURE_PRICE_DOWN' : 'BUY_PRESSURE_WITHOUT_PROGRESS';
         else if (buyRatio <= .4) state = moveBps < -spread ? 'SELL_PRICE_PROGRESS' : moveBps > spread ? 'SELL_PRESSURE_PRICE_UP' : 'SELL_PRESSURE_WITHOUT_PROGRESS';
         else state = 'BALANCED_PRESSURE';
-        if(state==='BUY_PRICE_PROGRESS')add('LONG',key+':'+state);
-        if(state==='SELL_PRICE_PROGRESS')add('SHORT',key+':'+state);
-        // Pressure without progress stays in windows. A price divergence alone is not executed absorption.
+        if (['BUY_PRICE_PROGRESS', 'SELL_PRESSURE_PRICE_UP', 'SELL_PRESSURE_WITHOUT_PROGRESS'].includes(state)) add('LONG', key + ':' + state);
+        if (['SELL_PRICE_PROGRESS', 'BUY_PRESSURE_PRICE_DOWN', 'BUY_PRESSURE_WITHOUT_PROGRESS'].includes(state)) add('SHORT', key + ':' + state);
       }
-      windows[key] = { valid, state, reason, tradeAt, sourceAt: tradeAt, ageMs: age(tradeAt, now), quoteAt, quoteAgeMs: age(quoteAt, now), quoteSource,
-        buyRatio, rawBuyRatio, countsAsConfirmation: valid, moveBps, trades, coverageMs, spreadBps: spread, buyQuote: num(w?.buyQuote), sellQuote: num(w?.sellQuote) };
+      windows[key] = { valid, state, reason: valid ? null : 'MISSING_STALE_OR_PARTIAL_FLOW', tradeAt, sourceAt: tradeAt, ageMs: age(tradeAt, now), quoteAt, quoteAgeMs: age(quoteAt, now), quoteSource,
+        buyRatio, moveBps, trades, coverageMs, spreadBps: spread, buyQuote: num(w?.buyQuote), sellQuote: num(w?.sellQuote) };
     }
     // R2544.345 Item 2: separate executed trade tape vs book mid-price response E = dir * deltaMidBps / max(spreadBps, tickBps)
     const midNow = nativeFresh
@@ -104,7 +92,7 @@ function createKartalGoz() {
       const bq = num(ww?.buyQuote), sq = num(ww?.sellQuote);
       const grossQ = bq !== null && sq !== null && bq >= 0 && sq >= 0 ? Math.round((bq + sq) * 100) / 100 : null;
       const covOk = num(ww?.coverageMs) !== null && ww.coverageMs >= ms * 0.8 && ww.coverageMs <= ms;
-      const imbalanceF = flowWindowTradeFresh && num(ww?.trades) >= FLOW_WINDOW_MIN_TRADES && covOk && grossQ !== null && grossQ > 0
+      const imbalanceF = tradeFresh && num(ww?.trades) > 0 && covOk && grossQ !== null && grossQ > 0
         ? Math.round(((bq - sq) / grossQ) * 10000) / 10000 : null;
       const ofiWin = stream?.level1Ofi?.windows?.[key];
       const expMidWin = stream?.midWindows?.[key];
@@ -117,10 +105,10 @@ function createKartalGoz() {
         : { LONG: null, SHORT: null };
       const minTr = key === '30s' ? 10 : 25;
       const minGross = key === '30s' ? 1000 : 2500;
-      const reliable = Boolean(flowWindowTradeFresh && imbalanceF !== null && num(ww?.trades) >= minTr && grossQ !== null && grossQ >= minGross && quoteFresh && deltaMidBps !== null && denomBps !== null);
+      const reliable = Boolean(imbalanceF !== null && num(ww?.trades) >= minTr && grossQ !== null && grossQ >= minGross && quoteFresh && deltaMidBps !== null && denomBps !== null);
       absWindows[key] = {
         buyQuote: bq, sellQuote: sq, grossQuote: grossQ, imbalanceF,
-        executedPriceMoveBps: flowWindowTradeFresh && covOk ? num(rawW?.priceMoveBps) : null,
+        executedPriceMoveBps: tradeFresh && covOk ? num(rawW?.priceMoveBps) : null,
         deltaMidBps, midSource, midPriceNow: midNow,
         spreadBps: quoteFresh ? spread : null, tickBps, denomBps,
         responseE, coverageMs: num(ww?.coverageMs), trades: num(ww?.trades),
@@ -138,59 +126,17 @@ function createKartalGoz() {
       else if (s120 === 'SELL_PRESSURE_WITHOUT_PROGRESS' && s30 === 'SELL_PRESSURE_WITHOUT_PROGRESS') absRegime = 'PASSIVE_SELL_ABSORPTION_BOTH_WINDOWS';
       else if (s120 === 'BUY_PRESSURE_WITHOUT_PROGRESS' && s30 === 'BUY_PRESSURE_WITHOUT_PROGRESS') absRegime = 'PASSIVE_BUY_ABSORPTION_BOTH_WINDOWS';
       else if (s120 === 'BALANCED_PRESSURE' && s30 === 'BALANCED_PRESSURE') absRegime = 'GENUINELY_NEUTRAL_FLOW';
-      else if ((s120 === 'SELL_PRESSURE_PRICE_UP' || s30 === 'SELL_PRESSURE_PRICE_UP') && s120 !== 'SELL_PRICE_PROGRESS' && s30 !== 'SELL_PRICE_PROGRESS') absRegime = 'AGGRESSIVE_SELL_ABSORBED_PRICE_UP';
-      else if ((s120 === 'BUY_PRESSURE_PRICE_DOWN' || s30 === 'BUY_PRESSURE_PRICE_DOWN') && s120 !== 'BUY_PRICE_PROGRESS' && s30 !== 'BUY_PRICE_PROGRESS') absRegime = 'AGGRESSIVE_BUY_ABSORBED_PRICE_DOWN';
       else absRegime = 'MIXED_HORIZONS';
     }
-    const l2Pre = stream?.localL2, l2AgePre = num(l2Pre?.ageMs);
-    const l2FreshRefill = quoteFresh && l2Pre?.available === true && l2Pre?.sequenceHealthy === true && l2AgePre !== null && l2AgePre >= 0 && l2AgePre <= 1000;
-    const l2BidRefill = Boolean(l2FreshRefill && l2Pre?.replenishment?.side === 'BID');
-    const l2AskRefill = Boolean(l2FreshRefill && l2Pre?.replenishment?.side === 'ASK');
-    const shortTrapWins = [], longTrapWins = [];
-    for (const k of ['30s', '120s']) {
-      const wk = windows[k];
-      if (!wk?.valid) continue;
-      if (wk.state === 'SELL_PRESSURE_PRICE_UP' || (wk.state === 'SELL_PRESSURE_WITHOUT_PROGRESS' && l2BidRefill)) shortTrapWins.push(k);
-      if (wk.state === 'BUY_PRESSURE_PRICE_DOWN' || (wk.state === 'BUY_PRESSURE_WITHOUT_PROGRESS' && l2AskRefill)) longTrapWins.push(k);
-    }
-    const shortRebound = ['30s', '120s'].some(k => windows[k]?.valid && windows[k].state === 'SELL_PRESSURE_PRICE_UP');
-    const longDrop = ['30s', '120s'].some(k => windows[k]?.valid && windows[k].state === 'BUY_PRESSURE_PRICE_DOWN');
-    const advisoryTrap = {
-      advisoryOnly: true,
-      canVeto: false,
-      canExecute: false,
-      SHORT: {
-        active: shortTrapWins.length > 0,
-        windows: shortTrapWins,
-        priceReboundAgainstSell: shortRebound,
-        l2BidReplenished: l2BidRefill,
-        classification: shortRebound
-          ? (l2BidRefill ? 'SELL_ABSORPTION_REBOUND_WITH_BID_REFILL' : 'SELL_PRESSURE_PRICE_UP_HYPOTHESIS')
-          : (shortTrapWins.length ? 'STALLED_SELL_WITH_BID_REFILL' : 'NONE')
-      },
-      LONG: {
-        active: longTrapWins.length > 0,
-        windows: longTrapWins,
-        priceDropAgainstBuy: longDrop,
-        l2AskReplenished: l2AskRefill,
-        classification: longDrop
-          ? (l2AskRefill ? 'BUY_ABSORPTION_DROP_WITH_ASK_REFILL' : 'BUY_PRESSURE_PRICE_DOWN_HYPOTHESIS')
-          : (longTrapWins.length ? 'STALLED_BUY_WITH_ASK_REFILL' : 'NONE')
-      }
-    };
     const passiveAbsorption = {
       windows: absWindows,
-      advisoryTrap,
       horizonComparison: {
         long120sState: s120,
         short30sState: s30,
         regime: absRegime,
         hypotheses: {
           continuation: s120 === 'SELL_PRICE_PROGRESS' ? '120s sell pressure achieved downward displacement' : (s120 === 'BUY_PRICE_PROGRESS' ? '120s buy pressure achieved upward displacement' : null),
-          absorption: s30 === 'SELL_PRESSURE_WITHOUT_PROGRESS' ? '30s sell imbalance (F<0) produced <1 spread progress (possible passive bid absorption or pause)' : (s30 === 'BUY_PRESSURE_WITHOUT_PROGRESS' ? '30s buy imbalance (F>0) produced <1 spread progress (possible passive ask absorption or pause)' : null),
-          adverseAbsorption: shortRebound
-            ? 'Aggressive sell flow coincided with upward price move (possible passive bid absorption / short trap; intent unprovable)'
-            : (longDrop ? 'Aggressive buy flow coincided with downward price move (possible passive ask absorption / long trap; intent unprovable)' : null)
+          absorption: s30 === 'SELL_PRESSURE_WITHOUT_PROGRESS' ? '30s sell imbalance (F<0) produced <1 spread progress (possible passive bid absorption or pause)' : (s30 === 'BUY_PRESSURE_WITHOUT_PROGRESS' ? '30s buy imbalance (F>0) produced <1 spread progress (possible passive ask absorption or pause)' : null)
         },
         participantIntent: 'UNKNOWN_UNPROVABLE'
       },
@@ -220,15 +166,6 @@ function createKartalGoz() {
     }
     const l2 = stream?.localL2, l2Age = num(l2?.ageMs);
     const l2Valid = quoteFresh && l2?.available === true && l2?.sequenceHealthy === true && l2Age !== null && l2Age >= 0 && l2Age <= 5000;
-    if(l2Valid&&l2Age<=1000){
-      const refill=l2?.replenishment?.side;
-      for(const key of ['30s','120s']){
-        const w=windows[key];
-        if(!w?.valid)continue;
-        if(w.state==='SELL_PRESSURE_PRICE_UP'&&refill==='BID')add('LONG',key+':'+w.state+':BID_REFILL');
-        if(w.state==='BUY_PRESSURE_PRICE_DOWN'&&refill==='ASK')add('SHORT',key+':'+w.state+':ASK_REFILL');
-      }
-    }
     const liq = stream?.observedLiquidations;
     // Sub-minute (second-level) flow + Cont-Kukanov-Stoikov (2014) Level-1 OFI
     const readSubFlow = (k, ms) => {

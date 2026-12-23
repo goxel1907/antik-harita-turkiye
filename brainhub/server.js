@@ -351,7 +351,7 @@ async function callModel(model,messages,timeoutMs=12000,requestOptions={}){
   if(Number.isInteger(Number(requestOptions.maxTokens))&&Number(requestOptions.maxTokens)>0){
     request.max_tokens=Math.max(64,Math.min(8192,Number(requestOptions.maxTokens)));
   }
-  const r=await fetch(url,{method:'POST',headers,body:JSON.stringify(request),signal:requestOptions.reviewSignal?AbortSignal.any([requestOptions.reviewSignal,AbortSignal.timeout(timeoutMs)]):AbortSignal.timeout(timeoutMs)});
+  const r=await fetch(url,{method:'POST',headers,body:JSON.stringify(request),signal:AbortSignal.timeout(timeoutMs)});
   const raw=await r.text();
   if(!r.ok){
     if(r.status===429||r.status===401||r.status===403){
@@ -1598,11 +1598,11 @@ function traderRouterMembers(){
 // committee call goes through here (routerCall too - the real members). A model that reads an image (9Router catalog "vision") also gets the
 // entry screen's candles as 5m / 15m / 1h charts (same scale, entry / stop / target lines); an image error retries text-only. Groq gets the
 // compact screen with a 1500-token answer budget (its 8K/min counts both); any 413 retries compact.
-async function routerAsk(m,{system,prompt,validate,fastReview=false,reviewTimeoutMs=6900,reviewSignal=null}={}){
+async function routerAsk(m,{system,prompt,validate,fastReview=false,reviewTimeoutMs=6900}={}){
   if(fastReview){
     try{
       const ms=Math.max(1,Math.min(6900,Math.trunc(Number(reviewTimeoutMs)||6900)));
-      const r=await callModel(m,[{role:'system',content:String(system||'')},{role:'user',content:String(prompt||'')}],ms,{maxTokens:512,validate,...(reviewSignal?{reviewSignal}:{})});
+      const r=await callModel(m,[{role:'system',content:String(system||'')},{role:'user',content:String(prompt||'')}],ms,{maxTokens:512,validate});
       return {ok:true,text:r.text,model:m};
     }catch(e){return {ok:false,reason:e?.name==='TimeoutError'?'TIMEOUT':String(e?.message||e).slice(0,160),model:m}}
   }
@@ -1719,10 +1719,10 @@ const DIRECT_FREE=[
 // super-vl, dots-3-note - 10.11'de 0/49 toplantıda grafik aldı, çünkü bu yol yalnız yazı gönderiyordu): a keyless seat marked vision gets the
 // same charts as the 9Router / OpenRouter image seats (5m / 15m / 1h, entry / stop / target lines). An image error retries text-only once
 // (a timeout or rate limit does not). Verified 11.11: all three read a test image through the Kilo gateway.
-async function directAsk(d,{system,prompt,fastReview=false,reviewTimeoutMs=6900,reviewSignal=null}={},fetchImpl=fetch){
+async function directAsk(d,{system,prompt,fastReview=false,reviewTimeoutMs=6900}={},fetchImpl=fetch){
   const budget=fastReview?Math.max(1,Math.min(6900,Math.trunc(Number(reviewTimeoutMs)||6900))):null;
   const user=String(prompt||'');let parts=null;if(!fastReview){if(d.vision){try{parts=committeeChartContent(user);}catch{parts=null;}}}
-  const once=async content=>{const r=await fetchImpl(d.base+'/chat/completions',{method:'POST',headers:{'Content-Type':'application/json'},signal:fastReview?(reviewSignal?AbortSignal.any([reviewSignal,AbortSignal.timeout(budget)]):AbortSignal.timeout(budget)):AbortSignal.timeout((d.timeoutMs||100000)+10000),
+  const once=async content=>{const r=await fetchImpl(d.base+'/chat/completions',{method:'POST',headers:{'Content-Type':'application/json'},signal:fastReview?AbortSignal.timeout(budget):AbortSignal.timeout((d.timeoutMs||100000)+10000),
       body:JSON.stringify({...(d.extra||{}),model:d.model,max_tokens:fastReview?512:d.maxTokens,temperature:0.2,messages:[{role:'system',content:String(system||'')},{role:'user',content}]})});
     const t=await r.text();if(!r.ok)throw new Error(('HTTP '+r.status+' '+t).slice(0,160));
     let j=null;try{j=JSON.parse(t);}catch{}const text=String(j?.choices?.[0]?.message?.content||'').trim();
@@ -1795,7 +1795,7 @@ async function anlikCommitteePreauth({coins=[],permitSec=150,karne=null}={}){
 }
 const anlik=createAnlikLane({root:ROOT,jevPreauth:jev.sovereignAnlikPreauth,goxelCheck:s=>live.anlikGoxel(s),committeePreauth:anlikCommitteePreauth,executor:live.anlikExec,jevDuayen:jev.sovereignAnlikDuayen,journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data')});
 // R2544.221 SPARTACUS V2 — Top 6 + Aday + Volatil (16 coin) + Kanıtlı Kırılım-GeriTest & Gerçek Fraktal SFP + pa-core Likidite Duvarı (>=1.5R) + buildMarketMakerEvidence L2 Tuzak + Binance OI/Funding + JEV TypeSafe p(+1R) EV Kapısı + Taze Fiyat Kayma Kalkanı
-async function spartacusCommitteeVote({sym,cand,gx,micro,liq,derivatives=null,reviewPlans=null,onPartial,onUnavailable,waitSignal,reviewSignal}={}){
+async function spartacusCommitteeVote({sym,cand,gx,micro,liq,derivatives=null,reviewPlans=null,onPartial,onUnavailable,waitSignal}={}){
   const review=Array.isArray(reviewPlans);
   const allowedVotes=review?['WAIT',...reviewPlans.map(p=>p.side)]:['APPROVE','REJECT'];
   const system=review
@@ -1843,7 +1843,7 @@ async function spartacusCommitteeVote({sym,cand,gx,micro,liq,derivatives=null,re
   const tableSize=Math.max(3,Math.min(7,healthyCnt||5));
   const snapshot=r=>require('./spartacus').committeeSnapshot(r,allowedVotes,tableSize,true);
   const onProgress=review&&typeof onPartial==='function'?r=>{const v=snapshot(r);if(v)onPartial(v)}:null;
-  const r=await deskCommittee.poll({system,prompt,validate:t=>parse(t).ok,parse,size:tableSize,callTimeoutMs:review?(onProgress?7000:4500):15000,fastReview:!!review,onProgress,waitSignal,reviewSignal});
+  const r=await deskCommittee.poll({system,prompt,validate:t=>parse(t).ok,parse,size:tableSize,callTimeoutMs:review?(onProgress?7000:4500):15000,fastReview:!!review,onProgress,waitSignal});
   if(review){
     const v=r?.votes?.length?require('./spartacus').committeeSnapshot(r,allowedVotes,tableSize,false):null;
     if(!v&&typeof onUnavailable==='function')onUnavailable(r?.reason||(r?.votes?.some(x=>x?.error==='QUICK_TIMEOUT')?'TIMEOUT':'NO_VALID_VOTE'));
@@ -2062,9 +2062,7 @@ async function spartacusFetchBook(sym,{fresh=false,position=false,bboFallback=fa
 }
 // Only simultaneous non-forced readers may share the same candle fetch.
 // A final evidence refresh must always perform its own fresh request.
-async function spartacusFetchFrames(sym, { fresh = false, eksik = false, kisaYasMs = 9000 } = {}){
-  // R2544.359: yalnız eksik / eskimiş mum okunur; kapanışı güncel olan mum tekrar istenmez. Tazelik kuralları karar kodunda aynen denetlenir.
-  if(eksik)return uyumluKareler(sym,await readSpartacusFrames(sym,false,kisaYasMs));
+async function spartacusFetchFrames(sym, { fresh = false } = {}){
   if(fresh)return readSpartacusFrames(sym,true);
   const close=expectedFrameClose('1m',Date.now()),pending=spPendingFrames.get(sym);
   if(pending&&pending.close===close)return pending.task;
@@ -2075,85 +2073,35 @@ async function spartacusFetchFrames(sym, { fresh = false, eksik = false, kisaYas
   return task;
 }
 const spPendingFrames=new Map();
-// R2544.360: Binance kapanan mumu birkaç saniye daha düzeltir (22.12 ölçümü: MIRA 0,02855 -> 0,02849; 7-10 sn'de kesinleşti).
-// İlk 10 sn'de okunan kapanış geçicidir: süre dolunca bir kez daha okunur. Yoksa 5/15 dk eski kapanışta kalır, karar CLOSE_CONFLICT ile düşer.
-const KAPANIS_KESIN_MS=10000;
-function geciciKapanis(tf,okundu,now){
-  const son=expectedFrameClose(tf,now);
-  return typeof okundu==='number'&&Number.isFinite(okundu)&&okundu-son<KAPANIS_KESIN_MS&&now-son>=KAPANIS_KESIN_MS;
-}
-// Aynı anda kapanan dilimlerin kapanışı aynı olmalı; tutmuyorsa yalnız o dilimler ve 1 dk bir kez daha okunur.
-function uyumsuzDilimler(f){
-  const bir=new Map((f?.['1m']||[]).map(b=>[b?.closeTime,b?.close])),out=[];
-  for(const tf of ['3m','5m','15m','30m','1h','4h']){const b=f?.[tf]?.at(-1);if(b&&bir.has(b.closeTime)&&bir.get(b.closeTime)!==b.close)out.push(tf);}
-  return out;
-}
-async function uyumluKareler(sym,f){
-  const u=uyumsuzDilimler(f);
-  return u.length?readSpartacusFrames(sym,false,null,new Set(['1m',...u])):f;
-}
 const SPARTACUS_KLINE_LIMITS=Object.freeze({'1m':121,'3m':151,'5m':121,'15m':121,'30m':97,'1h':97,'4h':85});
-// R2544.361: borsanın canlı mum yayını eldeki dizinin ucuna eklenir, indirme beklenmez. Boşluk ya da kesinleşmemiş kapanış varsa null döner, eski okuma aynen çalışır.
-function yayinKare(sym,tf,now){
-  if(typeof mumYayini==='undefined'||!mumYayini)return null;
-  const e=spRawTfCache.get(sym)?.get(tf);if(!e||e.contiguous!==true)return null;
-  const y=mumYayini.birlestir(sym,tf,e,now);if(!y)return null;
-  const frame=parseSpartacusFrame(y.raw,y.at,y.at);if(frame.candles?.at(-1)?.closeTime!==expectedFrameClose(tf,now))return null;
-  frame.observation.yayin=true;if(tf==='1m'||tf==='3m')frame.observation.confirmation347='STREAM_CLOSED';
-  saveSpRawTf(sym,tf,y.raw,frame.candles,frame.observation);return frame;
-}
-async function readSpartacusFrames(sym,fresh,kisaYasMs=null,zorla=null){
+async function readSpartacusFrames(sym,fresh){
   const now=Date.now(),c=spFrameCache.get(sym);
   const upper=['30m','1h','4h'];
   const current=(set,tf)=>{const arr=set?.[tf],st={'1m':60000,'3m':180000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'4h':14400000}[tf];if(!Array.isArray(arr)||!arr.length||arr.at(-1)?.closeTime!==expectedFrameClose(tf,now))return false;const cl=arr.filter(b=>Number.isFinite(b?.closeTime)&&b.closeTime<now);return cl.length>=1&&cl.every((b,i)=>i===0||b.closeTime-cl[i-1].closeTime===st);};
-  const kisa=tf=>kisaYasMs!==null&&(tf==='1m'||tf==='3m');
-  const yenile=(tf,obs)=>Boolean(zorla?.has(tf)||(kisaYasMs!==null&&obs?.yayin!==true&&geciciKapanis(tf,obs?.requestAt,now))); // R2544.360 (yayının kapanışı borsanın kesin işaretiyle gelir)
-  if(!fresh&&!zorla&&c&&now-c.at<12000&&['1m','3m','5m','15m',...upper].every(tf=>current(c.frames,tf))
-    &&(kisaYasMs===null||['1m','3m'].every(tf=>now-c.frames.observations?.[tf]?.observedAt<=kisaYasMs))
-    &&!['1m','3m','5m','15m',...upper].some(tf=>yenile(tf,c.frames.observations?.[tf])))return c.frames;
-  const out={observations:{},requireShortFrames:true,candleSource:'BINANCE_USDM'},htf=spHtfCache.get(sym);let ustYayin=false;
+  if(!fresh&&c&&now-c.at<12000&&['1m','3m','5m','15m',...upper].every(tf=>current(c.frames,tf)))return c.frames;
+  const out={observations:{},requireShortFrames:true,candleSource:'BINANCE_USDM'},htf=spHtfCache.get(sym);
   const wantTfs=['1m','3m','5m','15m'].filter(tf=>{
-    if(!fresh&&!zorla?.has(tf))yayinKare(sym,tf,now); // R2544.361
-    const hit=!fresh&&typeof fastSpRawOf==='function'?fastSpRawOf(sym,tf,now,kisa(tf)?kisaYasMs:null):null;
-    if(hit&&!yenile(tf,hit.observation)){out[tf]=hit.candles;out.observations[tf]=hit.observation;return false;}
+    const hit=!fresh&&typeof fastSpRawOf==='function'?fastSpRawOf(sym,tf,now):null;
+    if(hit){out[tf]=hit.candles;out.observations[tf]=hit.observation;return false;}
     return true;
   });
   for(const tf of upper){
-    if(!fresh&&htf&&now-htf.at<180000&&current(htf,tf)&&!yenile(tf,htf.observations?.[tf])){
+    if(!fresh&&htf&&now-htf.at<180000&&current(htf,tf)){
       out[tf]=htf[tf];out.observations[tf]=htf.observations[tf];
-    }else{const y=!fresh&&!zorla?.has(tf)?yayinKare(sym,tf,now):null;if(y){out[tf]=y.candles;out.observations[tf]=y.observation;ustYayin=true;}else wantTfs.push(tf);}
+    }else wantTfs.push(tf);
   }
   await Promise.all(wantTfs.map(async tf=>{
     const requestAt=Date.now(),lim=SPARTACUS_KLINE_LIMITS[tf]||96;
     try{const r=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=${tf}&limit=${lim}`,{signal:AbortSignal.timeout(8000)});
       if(r.ok){
         const raw=await r.json();
-        let sampleAt=requestAt,confirmation=null;
-        if(tf==='1m'||tf==='3m'){
-          const {r347}=require('./spartacus'),end=expectedFrameClose(tf,requestAt);
-          // Never promote a still-forming last row. Confirm boundary snapshots independently.
-          if(!r347.confirmed(raw,tf,requestAt))return;
-          confirmation='SUCCESSOR';
-          if(requestAt-end<4500){
-            const verifyAt=Date.now();
-            const verify=await fetch('https://fapi.binance.com/fapi/v1/klines?symbol='+encodeURIComponent(sym)+'&interval='+tf+'&limit=2',{signal:AbortSignal.timeout(1500)});
-            if(!verify.ok)return;
-            const pair=await verify.json();
-            if(!r347.confirmed(pair,tf,verifyAt)||Number(pair[0][6])!==end)return;
-            confirmation=Number(pair[0][4])===Number(raw.at(-2)[4])?'RECHECKED':'CORRECTED';
-            raw.splice(-2,2,...pair);
-            sampleAt=verifyAt;
-          }
-        }
-        const frame=parseSpartacusFrame(raw,Date.now(),sampleAt);
-        if(confirmation)frame.observation.confirmation347=confirmation;
+        const frame=parseSpartacusFrame(raw,Date.now(),requestAt);
         out[tf]=frame.candles;
         out.observations[tf]=frame.observation;
         if(typeof saveSpRawTf==='function')saveSpRawTf(sym,tf,raw,frame.candles,frame.observation);
       }}catch{}
-    if(!out[tf]&&(zorla||kisaYasMs!==null)){const son=fastSpRawOf(sym,tf,Date.now());if(son){out[tf]=son.candles;out.observations[tf]=son.observation;}} // okunamazsa eldeki güncel kapanış kalır
   }));
-  if(ustYayin||wantTfs.some(tf=>upper.includes(tf))){
+  if(wantTfs.some(tf=>upper.includes(tf))){
     const saved={at:now,observations:{}};
     for(const tf of upper){
       if(!current(out,tf)){delete out[tf];delete out.observations[tf];continue;}
@@ -2166,8 +2114,6 @@ async function readSpartacusFrames(sym,fresh,kisaYasMs=null,zorla=null){
   return out;
 }
 const {buildMarketMakerEvidence}=require('./market-maker-evidence');
-const mumYayini=require('./mum-yayini').createMumYayini(); // R2544.361 MUM YAYINI
-{const z=setInterval(()=>{try{mumYayini.bakim();}catch{}},5000);z.unref?.();}
 const spRawTfCache=new Map(),spEngine=require('./engine'),spIz=require('./iz');
 const SP_RAW_STEP_MS=Object.freeze({'1m':60000,'3m':180000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'4h':14400000,'1d':86400000});
 const strictSpNum=v=>(v!==null&&v!==undefined&&v!==''&&typeof v!=='boolean'&&Number.isFinite(Number(v)))?Number(v):null;
@@ -2200,26 +2146,6 @@ function fastSpRawOf(sym,tf,now=Date.now(),maxAgeMs=null){
   if(e.closeAt!==exp||!(e.requestAt>exp))return null;
   if(maxAgeMs!==null&&now-e.observedAt>maxAgeMs)return null;
   return e;
-}
-async function fetchSp1d(sym){
-  const reqAt=Date.now();
-  try{
-    const r=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=1d&limit=73`,{signal:AbortSignal.timeout(5000)});
-    const raw=r.ok?await r.json():null;
-    if(Array.isArray(raw)&&raw.length)saveSpRawTf(sym,'1d',raw,null,{requestAt:reqAt,observedAt:Date.now()});
-  }catch{}
-}
-// R2544.353: dakika/5 dk kapanışında tek mum eksik kalınca inceleme 1-3,5 sn'lik yavaş yola düşüyordu. Önce yalnız eksik mumlar yan yana istenir;
-// en çok 1,2 sn beklenir, yine eksikse eski yol aynen çalışır. Bayat mum kullanılmaz (fastSpRawOf kapanış saatini denetler).
-async function completeFastFrameSnapshot(sym,{maxWaitMs=1200}={}){
-  let timer=null;
-  try{
-    await Promise.race([
-      Promise.all([spartacusFetchFrames(sym).catch(()=>null),fastSpRawOf(sym,'1d',Date.now(),900000)?null:fetchSp1d(sym)]),
-      new Promise(r=>{timer=setTimeout(r,maxWaitMs);})
-    ]);
-  }finally{clearTimeout(timer);}
-  return buildFastFrameSnapshot(sym,Date.now());
 }
 function buildFastFrameSnapshot(sym,now=Date.now()){
   const req=['1m','3m','5m','15m','30m','1h','4h'],rawFrames={},requestedAtByFrame={};
@@ -2414,8 +2340,6 @@ function spartacusLiquidations(sym,px){
     };
   }catch{return null;}
 }
-// R2544.370: Kırılım gibi kurallarda sabit hedef yoktur; kayıtta %50 uzakta bir yer tutucu durur. Ekranda hedef diye gösterilmez.
-const spSabitHedef=l=>Number(l?.entry)>0&&Number(l?.target)>0&&Math.abs(l.target/l.entry-1)<0.4?l.target:null;
 async function spartacusDerivatives(sym){
   try{
     const d=await market.derivativesContext(sym);
@@ -2426,8 +2350,8 @@ async function spartacusDerivatives(sym){
       available:true,symbol:sym,asOf:d.asOf??null,source:d.source??null,
       bucketAgeMin:d.taker?.timestamp!=null?(d.asOf-(d.taker.timestamp+300000))/60000:null,
       bucketTimes:{taker:d.taker?.timestamp??null,oiDelta5m:d.openInterest?.lastBucketAt??null,topTraderPosition:d.topTraderPosition?.timestamp??null,topTraderAccount:d.topTraderAccount?.timestamp??null,globalAccount:d.globalAccount?.timestamp??null},
-      oi:{current:d.openInterest?.current??null,sampleAt:d.openInterest?.lastBucketAt??null,fetchedAt:d.asOf??null,delta5mPct:d.openInterest?.delta5mPct??null,valueUsd:d.openInterest?.valueLast??null},
-      funding:{ratePct:d.funding?.lastFundingRate!=null?Number((d.funding.lastFundingRate*100).toFixed(4)):null,basisBps,markPrice:d.funding?.markPrice??null,indexPrice:d.funding?.indexPrice??null,time:d.funding?.time??null,nextFundingTime:d.funding?.nextFundingTime??null}, // R2544.357: gerçek ödeme saati (4 saatlik coinler)
+      oi:{current:d.openInterest?.current??null,delta5mPct:d.openInterest?.delta5mPct??null,valueUsd:d.openInterest?.valueLast??null},
+      funding:{ratePct:d.funding?.lastFundingRate!=null?Number((d.funding.lastFundingRate*100).toFixed(4)):null,basisBps,markPrice:d.funding?.markPrice??null,indexPrice:d.funding?.indexPrice??null,time:d.funding?.time??null},
       takerBuySellRatio:d.taker?.buySellRatio??null,
       topTraderPosLS:d.topTraderPosition?.longShortRatio??null,
       topTraderAccLS:d.topTraderAccount?.longShortRatio??null,
@@ -2436,7 +2360,7 @@ async function spartacusDerivatives(sym){
     };
   }catch{return null;}
 }
-const spLiveTop3=createLiveTop3Feed({minQuoteVolume:15e6,ateslemeKayit:require('path').join(ROOT,'data','spartacus','atesleme-top10.json'),sizmaKayit:require('path').join(ROOT,'data','spartacus','sizma-karne.json'),yazgiKayit:require('path').join(ROOT,'data','spartacus','yazgi-karne.json'),geriKayit:require('path').join(ROOT,'data','spartacus','geri-donus-karne.json')}); // R2544.326 TOP 10 karnesi kalıcı
+const spLiveTop3=createLiveTop3Feed({minQuoteVolume:15e6,ateslemeKayit:require('path').join(ROOT,'data','spartacus','atesleme-top10.json')}); // R2544.326 TOP 10 karnesi kalıcı
 const mmObserver=require('./microstructure-state').createObserver({
   backupSocket:globalThis.WebSocket,spotDepth:market.spotDepth,
   spotCatalog:async()=>{
@@ -2448,7 +2372,6 @@ const mmObserver=require('./microstructure-state').createObserver({
 });
 const _spLiveDeps=live.spartacusDeps();
 const spartacus=createSpartacus({
-  kirilim:require('./kirilim-kontrolu').createKirilim({fetchImpl:(...a)=>fetch(...a)}), // R2544.369 KIRILIM KONTROLÜ: bütün hacimli coinlerin canlı işlem yayını
   mmObserver,
   root:ROOT,dataDir:require('path').join(ROOT,'data'),..._spLiveDeps,
   goxelCheck:(sym,batch)=>{if(batch&&!batch.freshFor&&batch.fastScreen===true)batch.fastScreenFn=buildFastGxScreen;return _spLiveDeps.goxelCheck(sym,batch);},
@@ -2470,14 +2393,6 @@ const spartacus=createSpartacus({
       spRadarStream?.ensureSymbols?.(opts.batchSymbols);
       if(Array.isArray(opts.l2Symbols)&&opts.l2Symbols.length)spRadarStream?.ensureLocalL2Batch?.(opts.l2Symbols,{priority:'ANALYSIS',leaseMs:90000});
     }
-    if(opts?.position===true&&spRadarStream?.setWatchedPositions){
-      if(Array.isArray(opts?.batchSymbols)){
-        spRadarStream.setWatchedPositions(opts.batchSymbols,ev=>{try{spartacus?.onPositionStreamEvent?.(ev);}catch{}});
-      }else if(sym){
-        const nextSet=[...(spRadarStream.watchedPositions||[]),sym];
-        spRadarStream.setWatchedPositions(nextSet,ev=>{try{spartacus?.onPositionStreamEvent?.(ev);}catch{}});
-      }
-    }
     if(!sym)return;
     if(spRadarStream)spRadarStream.ensureSymbol?.(sym);
     else market.marketStream?.ensureSymbol?.(sym);
@@ -2496,13 +2411,9 @@ const spartacus=createSpartacus({
     return market.marketStream?.snapshot?.(sym,Date.now())||s;
   }catch{return null;}},
   microstructureOf:spartacusMicrostructure,
-  syncWatchedPositions:syms=>{try{spRadarStream?.setWatchedPositions?.(syms,ev=>{try{spartacus?.onPositionStreamEvent?.(ev);}catch{}});}catch{}},
   commanderTradeFlow:(sym,now)=>market.commanderTradeFlow(sym,now,spRadarStream||market.marketStream),
   liquidationsOf:spartacusLiquidations,
   derivativesOf:spartacusDerivatives,
-  derivIsit:sym=>market.derivativesContext(sym,false,18000), // R2544.357
-  agYuku:()=>{const r=binanceRate.status();return Math.max(Number(r.estimatedWeight1m)||0,r.usedWeightAgeMs!==null&&r.usedWeightAgeMs<20000?Number(r.usedWeight1m)||0:0)/(Number(r.publicSoftWeight1m)||1800);}, // R2544.362
-  recoverEvidence348:require('./spartacus-recovery').createRecovery(),
   commanderMarket:async (sym, opts = {})=>{
     spRadarStream?.ensureSymbol?.(sym);
     spRadarStream?.ensureLocalL2?.(sym,{priority:'BURST',leaseMs:45000});
@@ -2512,8 +2423,7 @@ const spartacus=createSpartacus({
     if(opts?.batch&&!opts.batch.freshFor&&opts.batch.fastScreen===true){
       opts.batch.fastScreenFn=buildFastGxScreen;
     }
-    let fastSnap=opts?.fresh!==true?buildFastFrameSnapshot(sym,nowCm):null;
-    if(!fastSnap&&opts?.fresh!==true&&opts?.batch?.fastScreen===true)fastSnap=await completeFastFrameSnapshot(sym); // R2544.353
+    const fastSnap=opts?.fresh!==true?buildFastFrameSnapshot(sym,nowCm):null;
     // R2544.284 (kullanıcı 09.12: "Top 3, Top 6 ve adaylar BTC'nin durumuna bakmaz"): SPARTACUS paketine BTC/ETH/hakimiyet bağlamı girmez
     const [symbol,global]=await Promise.all([
       market.symbolContext(sym, { ...(fastSnap?{frameSnapshot:fastSnap}:{}), forceFreshFrames: opts?.fresh === true, commander:true, batch:opts?.batch }),
@@ -2536,11 +2446,8 @@ const spartacus=createSpartacus({
   jevCommander:jev.sovereignSpartacusCommander,jevManage:jev.sovereignSpartacusManage,jevStatus:spartacusJevStatus,licenseGuard,log,
   kronosAjan:createKronosAjan(), // R2544.287 KRONOS yerel yan servis (C:\JEV-Brain\kronos kurulu değilse susar)
   top6Model:createTop6Model({dataDir:require('path').join(ROOT,'data'),tickerRows:()=>spLiveTop3.tumu(),log,journal:(t,s,d)=>{try{store.journal(t,s,d);}catch{}}}), // R2544.320 (C:\JEV-Brain\top6-model)
-  mumIste:s=>{mumYayini.iste(s);market.marketStream?.ensureSymbol?.(s);}, // Top 3'ün mumu ve akışı hep sıcak
-  mumDurum:()=>mumYayini.durum(),sepetAlfa:s=>{try{return sepet.alfaOku(s);}catch{return null;}}, // R2544.361
   sepetAgent:()=>{try{return sepet.agentView();}catch{return null;}} // R2544.284 SEPET = SPARTACUS ajanı (sepet aşağıda tanımlanır; çağrı çalışma anında)
 });
-if(spRadarStream)spRadarStream.onTradeTick=(sym,px,at,isaret,quote)=>spartacus.islemGeldi(sym,px,at,isaret,quote); // R2544.364 hayaletler
 live.registerSpartacus(spartacus);
 // R2544.345: lightweight background pre-warmer keeps active Top-3 & ATEŞLEME
 // candles/derivatives warm in RAM so commander reviews run in milliseconds.
@@ -2554,7 +2461,11 @@ const spWarmTimer=setInterval(()=>{try{
   for(const sym of uniq){
     if(!fastSpRawOf(sym,'1m',now)||!fastSpRawOf(sym,'15m',now))readSpartacusFrames(sym,false).catch(()=>{});
     if(!fastSpRawOf(sym,'1d',now,900000)){
-      fetchSp1d(sym);
+      const reqAt=Date.now();
+      fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(sym)}&interval=1d&limit=73`,{signal:AbortSignal.timeout(5000)})
+        .then(r=>r.ok?r.json():null)
+        .then(raw=>{if(Array.isArray(raw)&&raw.length)saveSpRawTf(sym,'1d',raw,null,{requestAt:reqAt,observedAt:Date.now()});})
+        .catch(()=>{});
     }
     if(typeof market.cachedDerivatives==='function'&&!market.cachedDerivatives(sym,25000)){
       market.derivativesContext(sym,false).catch(()=>{});
@@ -2570,8 +2481,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.370',
-  currentOfficeVersion:'2.5.312-R2544.370-JEV-Brain',
+  currentRelease:'R2544.346',
+  currentOfficeVersion:'2.5.296-R2544.346-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -2582,10 +2493,6 @@ const clientUpdater=createClientUpdater({
   },
   log
 });
-
-// R2544.354: güncelleme kartı her durum okumasında bütün SPARTACUS durumunu ikinci kez kuruyordu; kart 10 sn tutulur. Güncelleme uygulanırken güvenlik yine taze okunur.
-let guncelleme354=null;
-function guncellemeOzeti(){const t=Date.now();if(!guncelleme354||t-guncelleme354.t>=10000||t<guncelleme354.t)guncelleme354={t,v:clientUpdater.compactAppUpdate()};return guncelleme354.v;}
 
 const server=http.createServer(async(req,res)=>{
   try{
@@ -2625,7 +2532,7 @@ const server=http.createServer(async(req,res)=>{
       return send(res,out?.ok?200:409,out);
     }
     if(req.method==='GET'&&u.pathname==='/live/status'){
-      const report={...live.status(),license:licenseGuard.status(),appUpdate:guncellemeOzeti(),jevSovereign:{packageVersion:'9.5.114-R2.5.3.2-JEV-SOVEREIGN-5M15M',releaseVersion:'R2542-JEV-TRADER-OFFICE',enabled:true,decisionOwner:'JEV',primaryLanes:['5m','15m'],passLimit:2,workerMode:'JEV_DIRECTED_EVIDENCE_ONLY',experienceMemory:'LIFETIME_AGGREGATE_PLUS_RECENT24_PLUS_JEV_LESSONS_PLUS_CASE_MEMORY',traderCortex:{version:'R2.5.3.4',mode:'LIVE_REASONING_REFERENCE_READ_ONLY'},dynamicKnowledge:{version:'R2.5.3.6',mode:'JEV_VERIFIED_RESILIENT_FREE_RESEARCH_OSS_REFERENCE'},marketContext:{version:'R2.5.3.7',mode:'COMPLETE_CORE_5M15M_PLUS_CONTEXT',entryTiming:'JEV_EXPLICIT',learningTaxonomy:'SETUP_FAMILY_TIMING_EDGE'},liveMirror:{version:'R2.5.4.0',mode:'READ_ONLY_FULL_OVERLAY_PACKET_PARITY'},positionManagement:{exitNow:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',partial:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',reduceRisk:'BINDING_REDUCE_ONLY_WHEN_ADVERSE_AND_LIVE_ARMED',protectProfit:'RUNNER_MANAGED',jevProfiles:'PARTIAL_BREAKEVEN_TRAIL_EXECUTABLE',externalPositions:'ADVISORY_ONLY'}},runtimeRelease:RUNTIME_RELEASE,runtimePatch:'R2544.200_ANLIK_OFFICE_CARD',runtimeBuiltBy:RUNTIME_BUILT_BY,binanceRateLimit:binanceRate.status(),featureVersion:claudeV112.featureVersion,builtBy:claudeV112.builtBy,claudeV112Marker:claudeV112.marker,claudeV111Marker:claudeV111.marker,claudeV111Config:claudeV111.readConfig(),claudeRunner:live.runnerStatus(),claudeFastLane:live.fastLaneStatus(),v110FeatureVersion:v110.featureVersion,v110Marker:v110.marker,tradeLanePolicy:v110.tradeLanePolicy,visionProfile:v110.visionProfile,claudeMarker:claudeV109.marker,claudeV109Config:claudeV109.readConfig(),sizingAuthority:'USER_PANEL_EXACT',userSizing:live.userSizingStatus(),visionAvailability:visionAvailability(),visionProgress:{...localVisionProgress,queueDepth:localVisionQueueDepth,pipelineActive:decisionPipelineActive},jev:jev.localStatus(),openRouterFreeWorker:freeWorker.status(),knowledgeResearch:knowledgeResearch.status(),openRouterBilling:jev.billingSnapshot()};
+      const report={...live.status(),license:licenseGuard.status(),appUpdate:clientUpdater.compactAppUpdate(),jevSovereign:{packageVersion:'9.5.114-R2.5.3.2-JEV-SOVEREIGN-5M15M',releaseVersion:'R2542-JEV-TRADER-OFFICE',enabled:true,decisionOwner:'JEV',primaryLanes:['5m','15m'],passLimit:2,workerMode:'JEV_DIRECTED_EVIDENCE_ONLY',experienceMemory:'LIFETIME_AGGREGATE_PLUS_RECENT24_PLUS_JEV_LESSONS_PLUS_CASE_MEMORY',traderCortex:{version:'R2.5.3.4',mode:'LIVE_REASONING_REFERENCE_READ_ONLY'},dynamicKnowledge:{version:'R2.5.3.6',mode:'JEV_VERIFIED_RESILIENT_FREE_RESEARCH_OSS_REFERENCE'},marketContext:{version:'R2.5.3.7',mode:'COMPLETE_CORE_5M15M_PLUS_CONTEXT',entryTiming:'JEV_EXPLICIT',learningTaxonomy:'SETUP_FAMILY_TIMING_EDGE'},liveMirror:{version:'R2.5.4.0',mode:'READ_ONLY_FULL_OVERLAY_PACKET_PARITY'},positionManagement:{exitNow:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',partial:'BINDING_REDUCE_ONLY_WHEN_LIVE_ARMED',reduceRisk:'BINDING_REDUCE_ONLY_WHEN_ADVERSE_AND_LIVE_ARMED',protectProfit:'RUNNER_MANAGED',jevProfiles:'PARTIAL_BREAKEVEN_TRAIL_EXECUTABLE',externalPositions:'ADVISORY_ONLY'}},runtimeRelease:RUNTIME_RELEASE,runtimePatch:'R2544.200_ANLIK_OFFICE_CARD',runtimeBuiltBy:RUNTIME_BUILT_BY,binanceRateLimit:binanceRate.status(),featureVersion:claudeV112.featureVersion,builtBy:claudeV112.builtBy,claudeV112Marker:claudeV112.marker,claudeV111Marker:claudeV111.marker,claudeV111Config:claudeV111.readConfig(),claudeRunner:live.runnerStatus(),claudeFastLane:live.fastLaneStatus(),v110FeatureVersion:v110.featureVersion,v110Marker:v110.marker,tradeLanePolicy:v110.tradeLanePolicy,visionProfile:v110.visionProfile,claudeMarker:claudeV109.marker,claudeV109Config:claudeV109.readConfig(),sizingAuthority:'USER_PANEL_EXACT',userSizing:live.userSizingStatus(),visionAvailability:visionAvailability(),visionProgress:{...localVisionProgress,queueDepth:localVisionQueueDepth,pipelineActive:decisionPipelineActive},jev:jev.localStatus(),openRouterFreeWorker:freeWorker.status(),knowledgeResearch:knowledgeResearch.status(),openRouterBilling:jev.billingSnapshot()};
       // R2544.57: the APK also gets the lanes (in tradingMode.run) and a compact İlk 3 summary
       // R2544.78: the phone also gets the balance (15 s cache: the phone's polling adds at most one account read per 15 s)
       if(u.searchParams.get('compact')==='1'){let account=null;try{account=await live.accountSummary({maxAgeMs:15000});}catch(e){account={ok:false,reasons:[String(e?.message||e)]};}
@@ -2679,7 +2586,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&u.pathname==='/live/spartacus'){return send(res,200,spartacus.status());}
     if(req.method==='POST'&&u.pathname==='/live/spartacus'){
       let body;try{body=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
-      const allow=['enabled','test','live','longEnabled','shortEnabled','jevEnabled','commanderScan','hilalSaldiri','orduKomutan','sizmaBirligi','hayaletBirligi','superpozisyon','yalnizKirilim','kirilimTers','kirilimKontrolu','geriDonus','yazgi','zirveOdak','zirveBekcisi','zararBekcisi','committeeEnabled','marginQuote','leverage','maxPositions','entryMode','maxSpreadBps','liveLossLimitUsd','makerGiris','gelecekCanli','kovalamaFreni','roiAvci','top6Model','top6ModelMarj','ilk20Kural','atesleme','erkenKismi'];
+      const allow=['enabled','test','live','longEnabled','shortEnabled','jevEnabled','commanderScan','committeeEnabled','marginQuote','leverage','maxPositions','entryMode','maxSpreadBps','liveLossLimitUsd','makerGiris','gelecekCanli','kovalamaFreni','roiAvci','top6Model','top6ModelMarj','ilk20Kural','atesleme','erkenKismi'];
       const p=body&&typeof body==='object'?Object.fromEntries(Object.entries(body).filter(([k])=>allow.includes(k))):{};
       if(!Object.keys(p).length)return send(res,400,{ok:false,error:'spartacus patch required'});
       const bad=[];
@@ -2687,7 +2594,7 @@ const server=http.createServer(async(req,res)=>{
       if('leverage' in p&&!(Number.isInteger(Number(p.leverage))&&Number(p.leverage)>=1&&Number(p.leverage)<=50))bad.push('kaldıraç 1-50x');
       if('maxPositions' in p&&!(Number.isInteger(Number(p.maxPositions))&&Number(p.maxPositions)>=1&&Number(p.maxPositions)<=20))bad.push('en çok lot 1-20');
       if('entryMode' in p&&!['SMART_LIMIT','MARKET'].includes(String(p.entryMode)))bad.push('giriş tipi');
-      for(const k of ['hilalSaldiri','orduKomutan','sizmaBirligi','hayaletBirligi','superpozisyon','yalnizKirilim','kirilimTers','kirilimKontrolu','geriDonus','yazgi','zirveOdak','zirveBekcisi','zararBekcisi','makerGiris','gelecekCanli','kovalamaFreni','roiAvci','top6Model','ilk20Kural','atesleme','erkenKismi'])if(k in p&&typeof p[k]!=='boolean')bad.push(k+' açık/kapalı'); // R2544.351 hilalSaldiri // R2544.311 / R2544.313 / R2544.315 / R2544.320 / R2544.321 / R2544.345
+      for(const k of ['makerGiris','gelecekCanli','kovalamaFreni','roiAvci','top6Model','ilk20Kural','atesleme','erkenKismi'])if(k in p&&typeof p[k]!=='boolean')bad.push(k+' açık/kapalı'); // R2544.311 / R2544.313 / R2544.315 / R2544.320 / R2544.321 / R2544.345
       if('top6ModelMarj' in p&&!(Number(p.top6ModelMarj)>=1&&Number(p.top6ModelMarj)<=100000))bad.push('TOP6 marj 1-100000 $'); // R2544.320
       if('liveLossLimitUsd' in p&&!(Number(p.liveLossLimitUsd)>=5&&Number(p.liveLossLimitUsd)<=1000))bad.push('CANLI zarar sınırı 5-1000 $'); // R2544.284
       if(bad.length)return send(res,400,{ok:false,error:'SPARTACUS_INVALID: '+bad.join(', ')});
@@ -2706,7 +2613,7 @@ const server=http.createServer(async(req,res)=>{
         const chart=await market.chartContext(symbol,tf,bars);
         const spOpen=(spartacus.status()?.open||[]).find(p=>String(p?.sym||'').toUpperCase()===symbol)||null;
         const pos=spOpen?{
-          side:spOpen.side,entryPrice:spOpen.entry,stopPrice:spOpen.stop,takeProfit1:spSabitHedef(spOpen),markPrice:spOpen.curPx,
+          side:spOpen.side,entryPrice:spOpen.entry,stopPrice:spOpen.stop,takeProfit1:spOpen.target,markPrice:spOpen.curPx,
           liquidationPrice:(spOpen.liquidation?.available===true&&spOpen.liquidation?.current===true&&spOpen.liquidation?.source==='BINANCE_POSITION_RISK_V3'&&Number(spOpen.liquidation?.liquidationPrice)>0)?spOpen.liquidation.liquidationPrice:null
         }:{};
         const model=market.buildPositionChartModel(chart,pos,bars);
@@ -3440,7 +3347,7 @@ const server=http.createServer(async(req,res)=>{
         if((mode==='annotated'||mode==='sade')&&u.searchParams.get('pos')!=='0'){
           try{
             const spOpen=isSpartacusChart?(spartacus.status()?.open||[]).find(p=>String(p?.sym||'').toUpperCase()===symbol):null;
-            if(spOpen){position={side:spOpen.side,entryPrice:spOpen.entry,stopPrice:spOpen.stop,takeProfit1:spSabitHedef(spOpen),markPrice:spOpen.curPx,openedAt:new Date(spOpen.openedAt).toISOString(),liquidationPrice:spOpen.liquidation?.current&&spOpen.liquidation?.source==='BINANCE_POSITION_RISK_V3'?spOpen.liquidation.liquidationPrice:null};}
+            if(spOpen){position={side:spOpen.side,entryPrice:spOpen.entry,stopPrice:spOpen.stop,takeProfit1:spOpen.target,markPrice:spOpen.curPx,openedAt:new Date(spOpen.openedAt).toISOString(),liquidationPrice:spOpen.liquidation?.current&&spOpen.liquidation?.source==='BINANCE_POSITION_RISK_V3'?spOpen.liquidation.liquidationPrice:null};}
             else if(!positionView){position=(live.positionsStatus({closedLimit:0})?.open||[]).find(p=>String(p?.symbol||'').toUpperCase()===symbol)||null;}
           }catch{position=null;}
         }
@@ -3737,7 +3644,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.370';
+const RUNTIME_RELEASE='R2544.346';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

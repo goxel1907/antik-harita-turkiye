@@ -34,7 +34,7 @@ function makeCandles(now, tfMs, count, startPx, step) {
 }
 
 test('R2544.265 (1) spartacus.status() strips raw frames from chartsBySym/lastChart while keeping top3Arena cache warm', async () => {
-  assert.equal(SPARTACUS_VERSION, 'R2544.370-SPARTACUS');
+  assert.equal(SPARTACUS_VERSION, 'R2544.346-SPARTACUS');
   const now = Date.parse('2026-12-06T23:10:00Z');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-r265-payload-'));
   try {
@@ -112,7 +112,7 @@ test('R2544.265 (2) /live/spartacus-chart builds exact Office callout levels and
     res: {},
     URL
   };
-  vm.runInNewContext(srvSrc.match(/const spSabitHedef=.*;/)[0] + 'this.run=async function(req,u){' + srvSrc.slice(start, end) + '}', scope);
+  vm.runInNewContext('this.run=async function(req,u){' + srvSrc.slice(start, end) + '}', scope);
 
   const okRes = await scope.run({ method: 'GET' }, new URL('http://local/live/spartacus-chart?symbol=ERAUSDT&tf=15m&bars=64'));
   assert.equal(okRes.status, 200);

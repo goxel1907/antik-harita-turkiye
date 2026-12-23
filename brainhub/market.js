@@ -5,7 +5,6 @@ const { FRAMES, NATIVE_FRAMES, analyzeFrames, microstructure, parseKlines, aggre
 const { combinePreMove } = require('./premove');
 const { LocalL2Manager } = require('./local-l2');
 const binanceRate = require('./binance-rate-limit');
-const { HafifSoket } = require('./hafif-soket');
 const { fiboZones } = require('./fibo-zones');
 const z5Lib = require('./zirve5');
 const PA = require('./pa-core'); // R2544.70 chart: SFP sweeps + untaken liquidity (same core as the lanes) // R2544.68: 15m chart shows the ZİRVE-5 video-rule state of each zone
@@ -154,28 +153,18 @@ function parseDepthLevels(rows,limit=12) {
     return {price,qty,quote:price&&qty?price*qty:null};
   }).filter(x=>x.price>0&&x.qty>0&&x.quote>0);
 }
-// R2544.363: tek geçiş. ZEC gibi saniyede 120+ işlemli coinde her görüntü 14 bin işlemi 8 pencerede defalarca süzüp sıralıyordu. Çıktı eskisiyle birebir aynı (test R363-5).
 function flowWindowStats(trades, now, windowMs) {
-  const rows=[], src=Array.isArray(trades)?trades:[];
-  let buyQuote=0, sellQuote=0, nQ=0;
-  for(let i=0;i<src.length;i++){
-    const x=src[i];
-    if(!(now>=x.at&&now-x.at<=windowMs))continue;
-    rows.push(x);
-    const q=Number(x.quote)||0;
-    if(x.sign>0)buyQuote+=q; else if(x.sign<0)sellQuote+=q;
-    if(q>0)nQ++;
-  }
-  const totalQuote=buyQuote+sellQuote;
+  const rows=(Array.isArray(trades)?trades:[]).filter(x=>now>=x.at&&now-x.at<=windowMs);
+  const buy=rows.filter(x=>x.sign>0), sell=rows.filter(x=>x.sign<0);
+  const sum=a=>a.reduce((s,x)=>s+(Number(x.quote)||0),0);
+  const buyQuote=sum(buy), sellQuote=sum(sell), totalQuote=buyQuote+sellQuote;
   const first=rows[0], last=rows.at(-1);
   const priceMoveBps=first?.price>0&&last?.price>0 ? (last.price-first.price)/first.price*10000 : null;
-  const quotes=new Float64Array(nQ);
-  for(let i=0,m=0;i<rows.length;i++){const q=Number(rows[i].quote)||0;if(q>0)quotes[m++]=q;}
-  quotes.sort();
+  const quotes=rows.map(x=>Number(x.quote)||0).filter(x=>x>0).sort((a,b)=>a-b);
   const p90=quotes.length?quotes[Math.min(quotes.length-1,Math.floor(quotes.length*0.90))]:0;
   const threshold=Math.max(p90, totalQuote>0?totalQuote*0.03:0);
-  const largeBuy=[], largeSell=[];
-  if(threshold>0)for(const x of rows)if((Number(x.quote)||0)>=threshold){if(x.sign>0)largeBuy.push(x);else if(x.sign<0)largeSell.push(x);}
+  const large=rows.filter(x=>(Number(x.quote)||0)>=threshold&&threshold>0);
+  const largeBuy=large.filter(x=>x.sign>0), largeSell=large.filter(x=>x.sign<0);
   const regularity = sideRows => {
     if(sideRows.length<4)return null;
     const ints=[];
@@ -340,9 +329,8 @@ function depthDynamics(history, trades, now, mid) {
   const currentBid=last.bids,currentAsk=last.asks, peakBid=peakMap('bids'),peakAsk=peakMap('asks');
   const nearbyTradeQuote=(price)=>{
     if(!(price>0))return 0;
-    let top=0; const L=Array.isArray(trades)?trades:[];
-    for(let i=0;i<L.length;i++){const t=L[i];if(now>=t.at&&now-t.at<=45000&&t.price>0&&Math.abs(t.price-price)/price<=0.0006)top+=Number(t.quote)||0;}
-    return top;
+    return (Array.isArray(trades)?trades:[]).filter(t=>now>=t.at&&now-t.at<=45000&&t.price>0&&Math.abs(t.price-price)/price<=0.0006)
+      .reduce((s,t)=>s+(Number(t.quote)||0),0);
   };
   const pulls=[];
   const scanPull=(side,peaks,current)=>{
@@ -501,9 +489,6 @@ class StreamingMarket {
     this.maxSymbols = Math.max(8, Math.floor(Number(maxSymbols) || 80));
     this.evictions = 0;
     this.protectedSymbols = new Set();
-    this.watchedPositions = new Set();
-    this.onPositionEvent = null;
-    this.onTradeTick = null; // R2544.364
     this.tradeWindowMs = 120000;
     this.liquidationWindowMs = 15 * 60 * 1000;
     this.staleMs = 15000;
@@ -658,9 +643,7 @@ class StreamingMarket {
     if (this.stopped || !this.WebSocketImpl || channel.ws || channel.connecting || !this.subscribed.size || (channel.symbols && !channel.symbols.size)) return;
     channel.connecting = true;
     let ws;
-    // R2544.363: yalnız işlem akışı düz metin okunur; sıkıştırmada tur başına 1 mesaj açılıyor, ZEC akışı CANLI'da 30 sn geriye düşmüştü. Defter bağlantıları değişmedi.
-    const Soket = channel.kind === 'trade' && this.WebSocketImpl === globalThis.WebSocket ? HafifSoket : this.WebSocketImpl;
-    try { ws = new Soket(channel.endpoint); }
+    try { ws = new this.WebSocketImpl(channel.endpoint); }
     catch { channel.connecting = false; this.scheduleReconnect(channel); return; }
     channel.ws = ws;
     const on = (name, fn) => {
@@ -803,7 +786,6 @@ class StreamingMarket {
           state.trades.push({ at, id:data.a,price,qty,quote:price*qty,sign:data.m?-1:1 });
         } else state.trades.push({ at, price, qty, quote:price * qty, sign:data.m ? -1 : 1 });
         state.tradeAt = Math.max(state.tradeAt, at);
-        if (this.onTradeTick) try { this.onTradeTick(symbol, price, at, data.m ? -1 : 1, price * qty); } catch {} // R2544.364: hayaletler işlemi anında görür
       }
     } else if (eventType === 'markPriceUpdate') {
       const mp = finite(data.p);
@@ -824,28 +806,7 @@ class StreamingMarket {
       }
     } else return false;
     this.cleanup(state, this.alignedNow(now),true);
-    if (this.onPositionEvent && this.watchedPositions.size && this.watchedPositions.has(symbol) &&
-        ['bookTicker','depthUpdate','markPriceUpdate','aggTrade'].includes(eventType) &&
-        state.book && state.book.bid > 0 && state.book.ask > state.book.bid) {
-      try {
-        const lastTr = state.trades.length ? state.trades[state.trades.length - 1] : null;
-        this.onPositionEvent({
-          symbol, eventType, now,
-          bid: state.book.bid, ask: state.book.ask,
-          bidQty: state.book.bidQty ?? null, askQty: state.book.askQty ?? null,
-          exchangeAt: state.book.at, receivedAt: state.book.receivedAt ?? now,
-          updateId: state.book.updateId ?? null,
-          source: state.book.src === 'DEPTH20' ? 'WS_DEPTH20' : 'WS_BOOK',
-          markPrice: state.mark?.price ?? null, markAt: state.mark?.at ?? null,
-          lastTradePx: lastTr?.price ?? null, lastTradeAt: lastTr?.at ?? null
-        });
-      } catch {}
-    }
     return true;
-  }
-  setWatchedPositions(symbols = [], listener = undefined) {
-    this.watchedPositions = new Set((Array.isArray(symbols) ? symbols : []).map(s => String(s || '').toUpperCase()).filter(Boolean));
-    if (typeof listener === 'function' || listener === null) this.onPositionEvent = listener;
   }
   recentMinuteVolumes(symbol, at = this.now()) {
     const state=this.states.get(symbol), channel=this.tradeChannel(symbol), now=this.alignedNow(at);
@@ -957,13 +918,6 @@ class StreamingMarket {
       ]
     };
     Object.defineProperty(outSnap, '_recentTrades30s', { value: state.trades.filter(x => x.at > now - 30000 && x.at <= now), enumerable: false });
-    const l2DepthLevels = this.localL2.bookLevels(symbol, now, 60);
-    const depthLevelsOut = l2DepthLevels || (depthFresh && state.depth
-      ? { bids: parseDepthLevels(state.depth.bids, 20), asks: parseDepthLevels(state.depth.asks, 20), at: state.depthAt, source: 'WS_DEPTH20' }
-      : null);
-    Object.defineProperty(outSnap, '_orderBookLevels', { value: depthLevelsOut, enumerable: false });
-    Object.defineProperty(outSnap, '_markSample', { value: state.mark ? { price: state.mark.price, at: state.mark.at } : null, enumerable: false });
-    Object.defineProperty(outSnap, '_lastTradeSample', { value: state.trades.length ? state.trades[state.trades.length - 1] : null, enumerable: false });
     return outSnap;
   }
   health() {
@@ -1275,11 +1229,11 @@ function modeledLiquidationDensityFromOi(rows, markPrice){
 }
 
 const oiModelHistCache=new Map();
-async function derivativesContext(symbol,review=false,enEskiMs=30000) { // R2544.357: ısıtma 18 sn'de tazeler; okuyan yeni veri gelene dek 30 sn'lik önbelleği kullanır
+async function derivativesContext(symbol,review=false) {
   if(!validSymbol(symbol))throw new Error('invalid USDT perpetual symbol');
   const now=Date.now();
   const cached=derivativesCache.get(symbol);
-  if(cached&&now-cached.at<Math.min(30000,enEskiMs))return cached.result;
+  if(cached&&now-cached.at<30000)return cached.result;
   const bucket15m=Math.floor(now/900000);
   const cachedModelHist=oiModelHistCache.get(symbol);
   const reuseModelHist=cachedModelHist&&cachedModelHist.bucket15m===bucket15m&&Array.isArray(cachedModelHist.rows)&&cachedModelHist.rows.length>0;
@@ -2195,15 +2149,6 @@ function renderChartPng(chart, mode = 'clean', options = {}) {
   return encodePng(outWidth,outHeight,scaled);
 }
 
-// R2544.370: ölçek mumlardan, girişten, stoptan ve son fiyattan kurulur. Hedef ya da borsa likidasyonu çok uzaktaysa ölçeğe katılmaz (mumlar bir şeride ezilmesin); okla etiketlenir.
-function positionRange(candles, levels, last) {
-  const uzakOlabilir = l => l.name === 'HEDEF' || l.name === 'BORSA LİKİDASYON', yakin = levels.filter(l => !uzakOlabilir(l)).map(l => l.price);
-  let lo = Math.min(...candles.map(c => Number(c.low)), ...yakin), hi = Math.max(...candles.map(c => Number(c.high)), ...yakin);
-  const pay = Math.max(hi - lo, Math.abs(last) * 0.001) * 0.6, alt = lo - pay, ust = hi + pay;
-  for (const l of levels) if (uzakOlabilir(l)) { if (l.price < alt) l.uzak = -1; else if (l.price > ust) l.uzak = 1; else { lo = Math.min(lo, l.price); hi = Math.max(hi, l.price); } }
-  return { lo, hi };
-}
-
 // Display-only Office chart model (candles + OB zones + liquidity + position levels) for native APK & SVG parity.
 function buildPositionChartModel(chart, position = {}, maxBars = 64) {
   const good = v => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
@@ -2218,7 +2163,8 @@ function buildPositionChartModel(chart, position = {}, maxBars = 64) {
   const last = Number(candles.at(-1).close);
   add(last, 'SON MUM FİYATI', '#ffd66b', 'primary');
   add(position.liquidationPrice, 'BORSA LİKİDASYON', '#ff8af0', 'primary');
-  const { lo, hi } = positionRange(candles, levels, last);
+  const lo = Math.min(...candles.map(c => Number(c.low)), ...levels.map(l => l.price));
+  const hi = Math.max(...candles.map(c => Number(c.high)), ...levels.map(l => l.price));
   const pad = Math.max(hi - lo, Math.abs(last) * 0.001) * 0.09, min = lo - pad, max = hi + pad;
   const ob = chart?.analysis?.orderBlocks || {};
   const zones = [];
@@ -2246,7 +2192,7 @@ function buildPositionChartModel(chart, position = {}, maxBars = 64) {
       v: Number(c.volume) || 0, f: c.forming === true
     })),
     zones,
-    levels: levels.filter(l => !l.uzak) // telefon ölçeği bu listeden kurar
+    levels
   };
 }
 
@@ -2265,7 +2211,8 @@ function renderPositionChartSvg(chart, position = {}) {
   const last=Number(candles.at(-1).close);
   add(last,'SON MUM FİYATI','#ffd66b');
   add(position.liquidationPrice,'BORSA LİKİDASYON','#ff8af0');
-  const {lo,hi}=positionRange(candles,levels,last);
+  // Price range always includes the open position's SL/target, even outside recent candles.
+  const lo=Math.min(...candles.map(c=>Number(c.low)),...levels.map(l=>l.price)),hi=Math.max(...candles.map(c=>Number(c.high)),...levels.map(l=>l.price));
   const pad=Math.max(hi-lo,Math.abs(last)*.001)*.09,min=lo-pad,max=hi+pad;
   const y=p=>T+(max-p)/(max-min)*(B-T),step=(R-L)/candles.length,x=i=>L+(i+.5)*step;
   const ob=chart?.analysis?.orderBlocks||{};
@@ -2300,7 +2247,7 @@ function renderPositionChartSvg(chart, position = {}) {
   let next=T;
   levels.forEach(l=>{l.labelY=Math.max(y(l.price)-21,next);next=l.labelY+58;});
   for(let i=levels.length-1;i>=0;i--)levels[i].labelY=Math.min(levels[i].labelY,i===levels.length-1?B-48:levels[i+1].labelY-58);
-  for(const l of levels){const yy=Math.max(T,Math.min(B,y(l.price))),ly=l.labelY;if(!l.uzak)line(L,yy,R,yy,l.color,`stroke-width="${l.kind==='primary'?1.5:1}" stroke-dasharray="${l.kind==='primary'?'6 4':'2 7'}" opacity=".65"`);line(R,yy,R+23,ly+25,l.color);svg.push(`<rect x="${R+23}" y="${ly}" width="365" height="51" rx="6" fill="#172334"/><rect x="${R+23}" y="${ly}" width="4" height="51" fill="${l.color}"/><text data-level-label="${esc(l.name)}" x="${R+37}" y="${ly+22}" font-size="22" font-weight="700" fill="${l.color}">${esc(l.name)}${l.uzak?(l.uzak>0?' ↑':' ↓'):''}</text><text x="${R+37}" y="${ly+47}" font-size="27" font-weight="700" fill="#f3f7ff">${fmt(l.price)}</text>`);}
+  for(const l of levels){const yy=y(l.price),ly=l.labelY;line(L,yy,R,yy,l.color,`stroke-width="${l.kind==='primary'?1.5:1}" stroke-dasharray="${l.kind==='primary'?'6 4':'2 7'}" opacity=".65"`);line(R,yy,R+23,ly+25,l.color);svg.push(`<rect x="${R+23}" y="${ly}" width="365" height="51" rx="6" fill="#172334"/><rect x="${R+23}" y="${ly}" width="4" height="51" fill="${l.color}"/><text data-level-label="${esc(l.name)}" x="${R+37}" y="${ly+22}" font-size="22" font-weight="700" fill="${l.color}">${esc(l.name)}</text><text x="${R+37}" y="${ly+47}" font-size="27" font-weight="700" fill="#f3f7ff">${fmt(l.price)}</text>`);}
   svg.push(`<text x="${L}" y="${V-9}" font-size="15" fill="#96a9bf">HACİM</text><text x="${L}" y="739" font-size="17" fill="#a8bbd1">Binance USDT-M · Son mum henüz kapanmamış olabilir · Likidite ≠ likidasyon</text></svg>`);
   const tail=svg.pop().replace('</svg>','');svg.push(tail);
   svg.push('<text x="'+L+'" y="775" font-size="18" fill="#c5d2e3">Piyasa tasfiyeleri: Binance + Bybit · sınırlı kapsam · tüm borsalar değil</text>');

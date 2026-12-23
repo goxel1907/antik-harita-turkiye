@@ -142,10 +142,10 @@ const s8 = v => String(Number(Number(v).toPrecision(12)));
 class PaperExchange {
   // candlesOf(symbol, startMs, endMs) -> 1m candles [openTime, open, high, low, close]: lets the paper exchange catch up on
   // the stops/targets the real exchange would have filled while the PC was off (R2544.58, 15.10 Windows Update restart).
-  constructor({ root, clock = () => Date.now(), priceOf, candlesOf = null, fundingOf = null, defaultMode = 'LIVE', startBalance = 100, autoTick = true } = {}) {
+  constructor({ root, clock = () => Date.now(), priceOf, candlesOf = null, defaultMode = 'LIVE', startBalance = 100, autoTick = true } = {}) {
     if (!root) throw new Error('paper exchange root required');
     if (typeof priceOf !== 'function') throw new Error('paper exchange price source required');
-    this.root = root; this.clock = clock; this.priceOf = priceOf; this.candlesOf = typeof candlesOf === 'function' ? candlesOf : null; this.fundingOf = typeof fundingOf === 'function' ? fundingOf : null; this.fundingBusy = new Set(); this.defaultMode = defaultMode;
+    this.root = root; this.clock = clock; this.priceOf = priceOf; this.candlesOf = typeof candlesOf === 'function' ? candlesOf : null; this.defaultMode = defaultMode;
     this.file = path.join(String(root), 'data', 'paper-exchange.json');
     this.modeCache = { at:0, value:null };
     this.lastPx = new Map();
@@ -214,32 +214,10 @@ class PaperExchange {
     if (!amount) return;
     this.state.income.push({ symbol, incomeType:type, income:s8(amount), asset:'USDT', info:'', time, tranId:this.state.nextTranId++, tradeId:String(tradeId || '') });
   }
-  // R2544.368 TEST = CANLI: fonlama ödemesi. Ödeme saatinde açık olan miktar × işaret fiyatı × oran; oran artıysa LONG öder, eksiyse SHORT öder.
-  // Oran ve saat borsanın genel yayınından açık pozisyon için önceden okunur; saat geçince ilk işlemde ya da ilk saniyede, miktar değişmeden ÖNCE deftere yazılır.
-  _settleFunding(symbol, at) {
-    const f = this.state.funding?.[symbol]; if (!f || !(at >= f.next)) return 0;
-    delete this.state.funding[symbol]; const amt = this._pos(symbol).amt, usd = -amt * f.mark * f.rate; if (!amt || !Number.isFinite(usd) || !usd) return 0;
-    this.state.wallet += usd; this._income(symbol, 'FUNDING_FEE', usd, f.next, null); return usd;
-  }
-  _refreshFunding(now) {
-    if (!this.fundingOf) return;
-    for (const symbol of Object.keys(this.state.positions)) {
-      const f = this.state.funding?.[symbol], left = f ? f.next - now : 0; // son iki dakikada 5 sn'de bir, öncesinde dakikada bir tazelenir
-      if (this.fundingBusy.has(symbol) || (f && (left <= 0 || now - f.at < (left < 120000 ? 5000 : 60000)))) continue;
-      this.fundingBusy.add(symbol);
-      Promise.resolve().then(() => this.fundingOf(symbol)).then(x => {
-        const rate = typeof x?.rate === 'number' ? x.rate : NaN, next = finite(x?.next), mark = finite(x?.mark), t = this.clock();
-        if (!Number.isFinite(rate) || !(mark > 0) || !(next > t) || !this._pos(symbol).amt) return; const eski = this.state.funding?.[symbol];
-        if (eski && eski.next < next && t >= eski.next) return; // saati gelmiş ödeme deftere yazılmadan üstüne yazılmaz
-        this.state.funding = { ...(this.state.funding || {}), [symbol]: { rate, next, mark, at:t } };
-      }).catch(() => {}).finally(() => this.fundingBusy.delete(symbol));
-    }
-  }
   async _fill({ symbol, side, qty, reduceOnly = false, clientOrderId = null, type = 'MARKET', closePosition = false, endpoint = '/fapi/v1/order', atPrice = null, atTime = null, maker = false, orderIdOverride = null }) {
     // atPrice/atTime: a catch-up fill at the price and minute the exchange would have filled it
     const px = finite(atPrice) > 0 ? { bid:finite(atPrice), ask:finite(atPrice) } : await this._px(symbol), now = finite(atTime) ?? this.clock();
     const price = side === 'BUY' ? px.ask : px.bid, sgn = side === 'BUY' ? 1 : -1;
-    this._settleFunding(symbol, now); // R2544.368
     const pos = this._pos(symbol);
     let q = Math.abs(finite(qty) || 0);
     if (closePosition) q = Math.abs(pos.amt);
@@ -279,7 +257,7 @@ class PaperExchange {
     const px = await this._px(o.symbol).catch(() => null), lim = finite(o.price);
     if (!(px && (o.side === 'BUY' ? px.ask <= lim : px.bid >= lim))) return;
     try {
-      const f = await this._fill({ symbol:o.symbol, side:o.side, qty:o.origQty, reduceOnly:o.reduceOnly === true, clientOrderId:o.clientOrderId, type:'LIMIT', atPrice:lim, maker:true, orderIdOverride:o.orderId, endpoint:p });
+      const f = await this._fill({ symbol:o.symbol, side:o.side, qty:o.origQty, clientOrderId:o.clientOrderId, type:'LIMIT', atPrice:lim, maker:true, orderIdOverride:o.orderId, endpoint:p });
       Object.assign(o, { status:'FILLED', executedQty:f.executedQty, avgPrice:f.avgPrice, cumQuote:f.cumQuote, updateTime:this.clock(), resting:false });
     } catch { Object.assign(o, { status:'EXPIRED', resting:false, updateTime:this.clock() }); }
     this._save();
@@ -363,8 +341,6 @@ class PaperExchange {
     this.startTicked = true;
     if (lastT === null || nowT - lastT >= 0) this.state.lastTickAt = nowT;
     if (nowT - (this.lastTickSave || 0) > 30000) { this.lastTickSave = nowT; try { this._save(); } catch {} }
-    this._refreshFunding(nowT); // R2544.368
-    if (Object.values(this.state.funding || {}).some(f => nowT >= f.next)) await this._serial(async () => { let n = 0; for (const s of Object.keys(this.state.funding || {})) if (this._settleFunding(s, this.clock())) n++; if (n) this._save(); });
     const open = this.state.algos.filter(a => a.algoStatus === 'NEW');
     if (!open.length) return { ok:true, triggered:0 };
     // R2544.57 (14.10 live: a STOP waited 3 min): one tick at a time - with REST prices a tick of 8 orders took longer than
@@ -440,13 +416,12 @@ class PaperExchange {
           if (side === 'BUY' ? lim >= px.ask : lim <= px.bid) throw paperError(400, -5022, 'Due to the order could not be executed as maker, the Post Only order will be rejected.', p);
           { // canlıdaki gibi marj emir anında ayrılır: yetmiyorsa -2019
             const pos = this._pos(sym), q = finite(P.quantity), sgn = side === 'BUY' ? 1 : -1;
-            if (String(P.reduceOnly) === 'true' && (!pos.amt || Math.sign(pos.amt) === sgn)) throw paperError(400, -2022, 'ReduceOnly Order is rejected.', p);
             const closing = pos.amt && Math.sign(pos.amt) !== sgn ? Math.min(q, Math.abs(pos.amt)) : 0, opening = q - closing;
             if (opening > 0 && opening * lim / this._lev(sym) + q * lim * PAPER_MAKER_FEE > this._available() + closing * Math.abs(pos.entry) / this._lev(sym)) throw paperError(400, -2019, 'Margin is insufficient.', p);
           }
           const orderId = this.state.nextOrderId++, now = this.clock();
           const o = { orderId, symbol:sym, status:'NEW', clientOrderId:P.newClientOrderId || ('paper' + orderId), price:s8(lim), avgPrice:'0', origQty:s8(P.quantity),
-            executedQty:'0', cumQuote:'0', type, timeInForce:'GTX', side, positionSide:'BOTH', time:now, updateTime:now, paper:true, resting:true, reduceOnly:String(P.reduceOnly) === 'true' }; // R2544.366: azaltan emir TEST'te de yalnız azaltır
+            executedQty:'0', cumQuote:'0', type, timeInForce:'GTX', side, positionSide:'BOTH', time:now, updateTime:now, paper:true, resting:true };
           this.state.orders.push(o); this._save(); return o;
         }
         let fillPrice = null, limitPrice = null;

@@ -561,22 +561,3 @@ test('R312 tur-3 bulgu 3: yavaş borsada iptal döngüsü sınırı iptalin baş
   assert.equal(posts(f).length, 1, 'taker yok');
   assert.equal(f.calls.filter(c => c.method === 'DELETE').length, 2, 'ilk iptal + sınır dolmadan ikinci iptal; üçüncüsü sınırı aşacağı için yok');
 });
-for(const missing of [true,false])test('R349 maker + taker price missing: full protection then exact review '+missing,async()=>{
- const f=fixture({maker:'partial'}),tr=f.opts.transport,orig=tr._fetchJson.bind(tr);
- let stops=0;const queried=[];
- tr._fetchJson=async(method,path,opt)=>{
-   if(path==='/fapi/v1/userTrades'&&opt.params.orderId){
-     stops=f.stops.length;const id=String(opt.params.orderId);queried.push(id);
-     if(missing)return [];
-     return [{orderId:id,symbol:opt.params.symbol,id:5,side:'BUY',qty:id==='901'?1:.999,price:id==='901'?99.97:100.02}];
-   }
-   const x=await orig(method,path,opt);
-   if(path==='/fapi/v1/order'&&x?.executedQty>0)return {...x,avgPrice:'0',cumQuote:'0'};
-   return x;
- };
- const sp=createSpartacus(f.opts);await f.open(sp);
- assert.equal(stops,1);assert.equal(f.stops[0].quantity,1.999);
- const l=f.lotRow();assert.equal(l.entryBasisVerified,!missing);
- if(!missing){assert.deepEqual(queried.sort(),['901','902']);assert.ok(Math.abs(l.entryPrice-(99.97+100.02*.999)/1.999)<1e-9)}
- else{assert.equal(sp.status().open[0].pnlR,null);assert.ok(l.pendingBasis349)}
-});

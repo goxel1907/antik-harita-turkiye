@@ -15,12 +15,7 @@ function facts(x){
  const last=filled.reduce((a,f)=>Math.max(a,f.time),0);
  if((x.exitTiming?.lastExitFillAt!=null&&x.exitTiming.lastExitFillAt!==last)||
     Math.abs(filled.reduce((a,f)=>a+f.qty,0)-orig)>orig*1e-7)return null;
- // A locally executed profit close may carry a stop label but has no exchange algo.
- const localClose=x.exitTiming?.detectionSource==='BOT_CLOSE_ORDER'&&x.exitAttribution?.authority==='SYSTEM'&&
-   x.exitAttribution.exitLearningEligible===true&&x.closeOrder?.status==='FILLED'&&x.closeOrder.orderId!=null&&x.exitEvidence?.matched!==true&&
-   String(x.closeOrder.orderId)===String(filled.find(f=>f.time===last).orderId)&&
-   positive(Number(x.closeOrder.executedQty))&&Math.abs(Number(x.closeOrder.executedQty)-filled.filter(f=>String(f.orderId)===String(x.closeOrder.orderId)).reduce((a,f)=>a+f.qty,0))<=orig*1e-7;
- const isStop=!localClose&&['STOP','KAR_STOPU','STOP_LOSS','TRAILING_STOP','BASABAS','IZ_SUREN','JEV_SIKI'].includes(x.why);
+ const isStop=['STOP','KAR_STOPU','STOP_LOSS','TRAILING_STOP','BASABAS','IZ_SUREN','JEV_SIKI'].includes(x.why);
  const lastIds=new Set(filled.filter(f=>f.time===last).map(f=>String(f.orderId)));
  const id=isStop?String(x.exitEvidence?.actualOrderId):[...lastIds][0];
  if(lastIds.size!==1||!lastIds.has(id)||(isStop&&(x.exitEvidence?.matched!==true||!positive(x.finalStop))))return null;
@@ -160,7 +155,7 @@ function simulate(f,{tail,minutes,archive=false},now){
    return result('TIME',60,minutes[59][4]);
  }
  return {version:1,canExecute:false,source:archive?'BINANCE_UM_DAILY_SHA256_1M':'BINANCE_PERP_AGG_1M',from:f.last,until:f.readyAt,tailTrades:tail.length,
-  baseNetUsd:f.net,finalQty:f.qty,horizonClosePx:minutes[59][4],horizonCloseAt:minutes[59][0]+59999,exitVWAP:round(f.price),gapUsd:f.gapUsd,afterFill:f.afterFill,
+  baseNetUsd:f.net,finalQty:f.qty,exitVWAP:round(f.price),gapUsd:f.gapUsd,afterFill:f.afterFill,
   half:trial(.5),one:trial(1),stretch:trial(1.5),hold:trial(Infinity)};
 }
 function create(dir,clock,eligible){
@@ -229,18 +224,6 @@ function create(dir,clock,eligible){
    const all=rows.filter(x=>x.mode===mode&&(!side||x.side===side)&&x.exitStudy);
    const out={canExecute:false,n:all.length,wins:0,losses:0,better:0,worse:0,tied:0,unknown:0,examples:[]};
    if(!all.length)return out;
-   // Never pool forced exits with a direct JEV exit. Counterfactuals are not rewards.
-   const byMechanism={};
-   for(const x of all){
-     const m=x.managementAttribution?.finalExitMechanism??x.why;
-     if(!['ERKEN_IPTAL','LEGACY_GROUP_EXIT','JEV_CIK','JEV_EXIT_NOW'].includes(m))continue;
-     const k=m==='JEV_EXIT_NOW'?'JEV_CIK':m;
-     const t=byMechanism[k]??={waitBetter:0,waitWorse:0,tie:0,unknown:0,holdDeltaUsd:0};
-     const d=x.exitStudy.hold?.deltaUsd;
-     if(!Number.isFinite(d)){t.unknown++;continue;}
-     t[d>0?'waitBetter':d<0?'waitWorse':'tie']++;t.holdDeltaUsd=round(t.holdDeltaUsd+d);
-   }
-   if(Object.keys(byMechanism).length)out.simulatedByExit=byMechanism;
    out.assumption='Hypothetical last qty, same costs, original stop or target at level, else close after 60 full min. [status,USD vs actual], positive favors waiting. hold=no target. stopGapUsd>0 adverse. JEV decides.';
    for(const x of all){
      if(x.netUsd>0)out.wins++;if(x.netUsd<0)out.losses++;
@@ -264,9 +247,6 @@ function create(dir,clock,eligible){
      if(!x)continue;
      const r=x.exitStudy;
      out.examples.push({sym:x.sym,side:x.side,why:x.why,at:r.from,actualUsd:x.netUsd,stopGapUsd:r.gapUsd,
-       hypothetical:true,originRequestId:x.entryJevSummary?.requestId??x.entryContext?.entryRequestId??null,
-       finalQty:r.finalQty,partialFlow:x.earlyEvidence347?.valid?x.earlyEvidence347.aligned:null,
-       mechanism:x.managementAttribution?.finalExitMechanism??x.why,exitActor:x.managementAttribution?.finalExitActor??null,uncertainOnly:x.managementAttribution?.uncertainHoldOnly??null,
        afterFillDecisions:r.afterFill,deltaByTargetR:Object.fromEntries([[0.5,r.half],[1,r.one],[1.5,r.stretch],['hold',r.hold]].map(([k,v])=>[k,[v.status,v.deltaUsd]]))});
    }
    return out;

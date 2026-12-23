@@ -376,9 +376,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     }
     return out;
   };
-  // R2544.368: ödeme oranı ve saati borsanın genel yayınından (anahtarsız, yalnız TEST'te açık pozisyon için).
-  const paperFunding=async symbol=>{const r=await transport._fetchJsonReal('GET','/fapi/v1/premiumIndex',{params:{symbol}});return r?.symbol===symbol?{rate:Number(r.lastFundingRate),next:Number(r.nextFundingTime),mark:Number(r.markPrice)}:null;};
-  const paper=new PaperExchange({root,clock,priceOf:paperPrice,candlesOf:paperAutoTick?paperCandles:null,fundingOf:paperAutoTick?paperFunding:null,defaultMode:defaultTradingMode,startBalance:paperStartBalance,autoTick:paperAutoTick});
+  const paper=new PaperExchange({root,clock,priceOf:paperPrice,candlesOf:paperAutoTick?paperCandles:null,defaultMode:defaultTradingMode,startBalance:paperStartBalance,autoTick:paperAutoTick});
   transport.attachPaper(paper);
   const testModeNow=()=>paper.active();
   // Every journal/learning row written while TEST mode is active carries tradingMode:'TEST' (reports keep it apart).
@@ -2111,8 +2109,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     }
     let closed=[];
     try{closed=typeof store?.recentJournal==='function'?store.recentJournal('POSITION_CLOSED',{limit:closedLimit}):[];}catch{closed=[];}
-    const defter=typeof store.officeLedger==='function'?store.officeLedger():null; // R2544.354
-    const allOfficeRecords=(defter?defter.records:typeof store.officeRecords==='function'?store.officeRecords():closed).map(x=>x.kind==='POSITION_CLOSED'&&x.payload?.tradeLane==='TOP3_HUNTER'?{...x,payload:top3TfView(x.payload)}:x);
+    const allOfficeRecords=(typeof store.officeRecords==='function'?store.officeRecords():closed).map(x=>x.kind==='POSITION_CLOSED'&&x.payload?.tradeLane==='TOP3_HUNTER'?{...x,payload:top3TfView(x.payload)}:x);
     const allRows=reconcileCloses(enrichCloses(allOfficeRecords.filter(x=>x.kind==='POSITION_CLOSED').map(x=>top3TfView({symbol:x.symbol,id:x.id,ts:new Date(x.ts).toISOString(),...x.payload})),allOfficeRecords)).trades
       .filter(x=>x.incomeAvailable!==undefined||Number.isFinite(Number(x.netPnl)))
       .sort((a,b)=>Date.parse(b.closedAt||b.ts)-Date.parse(a.closedAt||a.ts));
@@ -2161,7 +2158,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
         const deskOf=x=>[x.lane,x.tradeLane,x.tradeLaneName,x.entryContext?.lane].some(v=>String(v||'').toUpperCase()==='BURST_SCALP')?'BURST_SCALP':laneOf(x);
         return {mode:testModeNow()?'TEST':'LIVE',...sum(measuredTest),desks:['5M_SCALP','15M_TRADE','BURST_SCALP','UNSPECIFIED'].map(desk=>({desk,...sum(measuredTest.filter(x=>deskOf(x)===desk))}))};
       })(),
-      performance:performanceReport(allOfficeRecords,open,clock(),defter?.events||null),
+      performance:performanceReport(allOfficeRecords,open,clock()),
       execution:'READ_ONLY'
     };
   }
@@ -3715,10 +3712,6 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
       nextRenewAt:liveAutoRun&&armed?new Date(armState.expiresAt-LIVE_RENEW_BEFORE_MS).toISOString():null,liveWindDown:m.mode==='LIVE'&&!!m.liveWindDownAt,
       armSource:armed?armSource:null,switch:sw?{...sw}:null,lastError:runState.lastError,supervisorAt:runState.lastTickAt?new Date(runState.lastTickAt).toISOString():null};
   }
-  // R2544.354: ekran özeti her 4 sn'de ~90 ms'lik öğrenme hesabını yeniden yapıyordu; ekranda 15 sn tutulur. Karar yolları store.learningContext'i taze okur.
-  let ogrenme354=null;
-  function ogrenmeOzeti(){if(typeof store?.learningContext!=='function')return null;const t=Date.now();
-    if(!ogrenme354||t-ogrenme354.t>=15000||t<ogrenme354.t)ogrenme354={t,v:store.learningContext({})};return ogrenme354.v;}
   function status() {
     const policy = readPolicy(root);
     const creds = currentCredentials();
@@ -3737,7 +3730,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
       lastDisarmReason,
       leaderAuto:leaderAutoStatus(),
       positionManager:positionManagerStatus(),
-      learning:ogrenmeOzeti()
+      learning:typeof store?.learningContext==='function'?store.learningContext({}):null
     };
   }
 

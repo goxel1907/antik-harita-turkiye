@@ -25,7 +25,7 @@ function atesle(d, sym, now, siraFn) {
 }
 
 test('R2544.326 sürüm ve sabit tanım (Top 10 = 24 sa yükselen, hacim ≥ 15 M, 24 sa izleme)', () => {
-  assert.match(SPARTACUS_VERSION, /^R2544\.370-SPARTACUS$/);
+  assert.match(SPARTACUS_VERSION, /^R2544\.346-SPARTACUS$/);
   assert.equal(A.ATESLEME.surum, 'R2544.326');
   assert.deepEqual(A.ATESLEME.top10, { n: 10, izleMs: 86400000, siraMs: 10000, keep: 400, girenKeep: 300 });
   const o = A.top10Karne([], [], T0);
@@ -154,7 +154,7 @@ test('R2544.326 SPARTACUS durumu Office\'e top10 taşır; sunucu kalıcı dosyay
   const st = sp._test.ateslemeStatus();
   assert.equal(st.top10.genel.girdi, 1); assert.equal(st.top10.son[0].sym, 'NOTUSDT');
   const srv = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
-  assert.match(srv, /createLiveTop3Feed\(\{minQuoteVolume:15e6,ateslemeKayit:require\('path'\)\.join\(ROOT,'data','spartacus','atesleme-top10\.json'\)(?:,sizmaKayit:[^\n]*?)?\}\)/);
+  assert.match(srv, /createLiveTop3Feed\(\{minQuoteVolume:15e6,ateslemeKayit:require\('path'\)\.join\(ROOT,'data','spartacus','atesleme-top10\.json'\)\}\)/);
 });
 
 test('R2544.326 Office: ATEŞLEME kartında TOP 10 KARNESİ (özet, ajan, ters yön, son coinler tablosu); tespit yokken de görünür; kaçışlı', () => {

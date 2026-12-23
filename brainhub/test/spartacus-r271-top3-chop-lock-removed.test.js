@@ -45,7 +45,7 @@ const book = { bid: 99.99, ask: 100.01, bq: 500, aq: 500 };
 const top3 = side => ({ sym: 'STRKUSDT', side, setup: 'JEV_COMMANDER_15M', lane: 'TOP3_ARENA', top3Arena: true, px: 100, stopPct: 0.015, targetPct: 0.06 });
 const std = side => ({ sym: 'STRKUSDT', side, setup: 'JEV_COMMANDER_15M', px: 100, stopPct: 0.015, targetPct: 0.06 });
 
-test('R2544.271 sürüm etiketi', () => { assert.equal(SPARTACUS_VERSION, 'R2544.370-SPARTACUS'); });
+test('R2544.271 sürüm etiketi', () => { assert.equal(SPARTACUS_VERSION, 'R2544.346-SPARTACUS'); });
 
 test('R2544.271 Top-3: 3 saatte 2 stop sonrası 3 saatlik kilit YOK; giriş açılır ve "eskiKilit" ölçüm etiketi lota ve derse yazılır', async () => {
   const { sp, orders } = harness({ stopsAgoMin: [80, 20] });
@@ -89,6 +89,6 @@ test('R2544.271 değişmeyenler: Top-3 aynı yön 30 dk stop soğuması durur; k
 test('R2544.271 tarama: Top-3 satırı testere soğumasıyla atlanmaz, Top-3 dışı satır atlanır (kaynak sözleşmesi)', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'spartacus.js'), 'utf8');
   assert.match(src, /if \(oldChop && !isTop3Cand\) return \{ lastAt, cdMs: oldChop\.cdMs, chop: true/);
-  assert.match(src, /return \{ lastAt, cdMs, chop: false, stops: stops3h, eskiKilit, eskiBekleme \};/);
-  assert.match(src, /const eskiCdMs = sameSideStop \? 1800e3 : \(oppSideStop \? 720e3 : \(hilalKarli \? HILAL_HIZ\.karliSogumaMs : \(isTop3Cand \? 180e3 : \(cfg\.cooldownMin \* 60e3\)\)\)\);/, 'stop soğumaları önce gelir; R2544.354 yalnız Hilal + kârlı kapanışta 180 sn yerine 20 sn');
+  assert.match(src, /return \{ lastAt, cdMs, chop: false, stops: stops3h, eskiKilit \};/);
+  assert.match(src, /const cdMs = sameSideStop \? 1800e3 : \(oppSideStop \? 720e3 : \(isTop3Cand \? 180e3 : \(cfg\.cooldownMin \* 60e3\)\)\);/, 'kısa soğumalar değişmedi');
 });

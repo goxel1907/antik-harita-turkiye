@@ -246,7 +246,7 @@ test('E/G: kesilen işlem 1 dk mumlarla (imzasız) çözülür; hedef önce → 
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('F uçtan uca: HOLD_UNCERTAIN seçilip ÇIK toplamı büyük ve lot −0,45R → R348 danışma kaydı, çıkış yok (taze fiyatla); bayat fiyatla dokunulmaz', async () => {
+test('F uçtan uca: HOLD_UNCERTAIN seçilip ÇIK toplamı büyük ve lot −0,45R → çıkış (taze fiyatla); bayat fiyatla dokunulmaz', async () => {
   const mk = (now, ms, count = 64) => Array.from({ length: count }, (_, i) => {
     const ot = Math.floor(now / ms) * ms - (count - i) * ms;
     return { openTime: ot, closeTime: ot + ms - 1, open: 100, high: 100.35, low: 99.65, close: 100, volume: 1200, quoteVolume: 120000 };
@@ -287,13 +287,13 @@ test('F uçtan uca: HOLD_UNCERTAIN seçilip ÇIK toplamı büyük ve lot −0,45
     now += 61000;
     s._test.lots.get('lotF').priceAt = fresh ? now - 500 : now - 10000;
     await s.manageTick();
-    const out = { tel: s.status().telemetry.cikisCogunlugu || 0, open: s.status().open.length,group:s._test.lots.get('lotF')?.groupReview348,closedOnExchange };
+    const out = { tel: s.status().telemetry.cikisCogunlugu || 0, open: s.status().open.length };
     fs.rmSync(root, { recursive: true, force: true });
     return out;
   };
   const a = await run(true);
-  assert.equal(a.tel, 1, 'taze fiyat: bölünmüş ÇIK kaydedilir');
-  assert.equal(a.open,1);assert.equal(a.group.effective,'HOLD');assert.equal(a.group.applied,false);assert.equal(a.closedOnExchange,false);
+  assert.equal(a.tel, 1, 'taze fiyat: bölünmüş ÇIK uygulanır');
+  assert.equal(a.open, 0, 'lot kapandı');
   const b = await run(false);
   assert.equal(b.tel, 0, 'bayat fiyat (10 sn): JEV kararı olduğu gibi kalır');
   assert.equal(b.open, 1);
