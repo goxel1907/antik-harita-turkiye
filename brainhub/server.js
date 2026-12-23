@@ -2677,7 +2677,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&u.pathname==='/live/spartacus'){return send(res,200,spartacus.status());}
     if(req.method==='POST'&&u.pathname==='/live/spartacus'){
       let body;try{body=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
-      const allow=['enabled','test','live','longEnabled','shortEnabled','jevEnabled','commanderScan','hilalSaldiri','orduKomutan','sizmaBirligi','hayaletBirligi','superpozisyon','kirilimKontrolu','geriDonus','yazgi','zirveOdak','zirveBekcisi','zararBekcisi','committeeEnabled','marginQuote','leverage','maxPositions','entryMode','maxSpreadBps','liveLossLimitUsd','makerGiris','gelecekCanli','kovalamaFreni','roiAvci','top6Model','top6ModelMarj','ilk20Kural','atesleme','erkenKismi'];
+      const allow=['enabled','test','live','longEnabled','shortEnabled','jevEnabled','commanderScan','hilalSaldiri','orduKomutan','sizmaBirligi','hayaletBirligi','superpozisyon','yalnizKirilim','kirilimTers','kirilimKontrolu','geriDonus','yazgi','zirveOdak','zirveBekcisi','zararBekcisi','committeeEnabled','marginQuote','leverage','maxPositions','entryMode','maxSpreadBps','liveLossLimitUsd','makerGiris','gelecekCanli','kovalamaFreni','roiAvci','top6Model','top6ModelMarj','ilk20Kural','atesleme','erkenKismi'];
       const p=body&&typeof body==='object'?Object.fromEntries(Object.entries(body).filter(([k])=>allow.includes(k))):{};
       if(!Object.keys(p).length)return send(res,400,{ok:false,error:'spartacus patch required'});
       const bad=[];
@@ -2685,7 +2685,7 @@ const server=http.createServer(async(req,res)=>{
       if('leverage' in p&&!(Number.isInteger(Number(p.leverage))&&Number(p.leverage)>=1&&Number(p.leverage)<=50))bad.push('kaldıraç 1-50x');
       if('maxPositions' in p&&!(Number.isInteger(Number(p.maxPositions))&&Number(p.maxPositions)>=1&&Number(p.maxPositions)<=20))bad.push('en çok lot 1-20');
       if('entryMode' in p&&!['SMART_LIMIT','MARKET'].includes(String(p.entryMode)))bad.push('giriş tipi');
-      for(const k of ['hilalSaldiri','orduKomutan','sizmaBirligi','hayaletBirligi','superpozisyon','kirilimKontrolu','geriDonus','yazgi','zirveOdak','zirveBekcisi','zararBekcisi','makerGiris','gelecekCanli','kovalamaFreni','roiAvci','top6Model','ilk20Kural','atesleme','erkenKismi'])if(k in p&&typeof p[k]!=='boolean')bad.push(k+' açık/kapalı'); // R2544.351 hilalSaldiri // R2544.311 / R2544.313 / R2544.315 / R2544.320 / R2544.321 / R2544.345
+      for(const k of ['hilalSaldiri','orduKomutan','sizmaBirligi','hayaletBirligi','superpozisyon','yalnizKirilim','kirilimTers','kirilimKontrolu','geriDonus','yazgi','zirveOdak','zirveBekcisi','zararBekcisi','makerGiris','gelecekCanli','kovalamaFreni','roiAvci','top6Model','ilk20Kural','atesleme','erkenKismi'])if(k in p&&typeof p[k]!=='boolean')bad.push(k+' açık/kapalı'); // R2544.351 hilalSaldiri // R2544.311 / R2544.313 / R2544.315 / R2544.320 / R2544.321 / R2544.345
       if('top6ModelMarj' in p&&!(Number(p.top6ModelMarj)>=1&&Number(p.top6ModelMarj)<=100000))bad.push('TOP6 marj 1-100000 $'); // R2544.320
       if('liveLossLimitUsd' in p&&!(Number(p.liveLossLimitUsd)>=5&&Number(p.liveLossLimitUsd)<=1000))bad.push('CANLI zarar sınırı 5-1000 $'); // R2544.284
       if(bad.length)return send(res,400,{ok:false,error:'SPARTACUS_INVALID: '+bad.join(', ')});

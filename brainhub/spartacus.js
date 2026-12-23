@@ -1369,6 +1369,8 @@ const DEFAULT_CFG = {
   liveLossLimitUsd: 30, liveAt: null, lossHitAt: null, lossHitUsd: null,
   // R2544.351 TOP-3 HİLAL SALDIRI TİMİ: kod varsayılanı false (eski testler korunur), R350->R351 ilk açılış göçünde canlıda otomatik true olur
   hilalSaldiri: false,
+  kirilimTers: false, // R2544.369: "para girdi, fiyat gitmedi → ters yönde gir" ayağı; canlı sınavda ekside, işlem açmaz, kâğıtta izlenir
+  yalnizKirilim: false, kirilim369: false, // R2544.369 (kullanıcı 23.12: "bunun üzerine git, diğerleri eksi ise"): yalnız Kırılım kontrolü işlem açar; ilk açılışta bir kez true yazılır
   zirveOdak: false, zirve366: false, // R2544.366 ZİRVE ODAĞI: kod varsayılanı false (eski testler korunur), R2544.366 ilk açılış göçünde Hilal açıksa bir kez true yazılır
   kirilimKontrolu: true, // R2544.369 KIRILIM KONTROLÜ: 1 saatlik tepe/dip delinince 15 sn tartılır; para fiyatı itiyorsa yönde, itemiyorsa ters. Stop %0,6, 5 dakika
   geriDonus: false, // R2544.369: 23.12 12:00-13:30 canlı sınavını geçmedi, KAPALI gelir. R2544.368 EN ÇOK GİDENİN DÖNÜŞÜ: işaretten beri en çok giden coinin tersine girer; stop %1,8, 15 dakika
@@ -2163,6 +2165,7 @@ function normalizeConfig(raw = {}) {
     yazgi: c.yazgi !== false, // R2544.367
     geriDonus: c.geriDonus === true, // R2544.368 (R2544.369: yalnız kullanıcı açarsa)
     kirilimKontrolu: c.kirilimKontrolu !== false, // R2544.369
+    kirilimTers: c.kirilimTers === true, yalnizKirilim: c.yalnizKirilim === true, kirilim369: true, // R2544.369
     zirveOdak: c.zirveOdak === true, zirve366: true, // R2544.366
     hayaletBirligi: c.hayaletBirligi !== false, // R2544.364
     orduKomutan: c.orduKomutan !== false, // R2544.361
@@ -5121,10 +5124,10 @@ function spartacusExitAttribution(rec) {
     why==='EXTERNAL_ACTOR_CLOSE'?'EXTERNAL':
     !why||why.includes('EXTERNAL')||['BORSA','OTHER_CLOSE','UNKNOWN_CLOSE'].includes(why)?'UNKNOWN':
     ['JEV_CIK','JEV_EXIT_NOW'].includes(why)?'JEV':
-    ['STOP','KAR_STOPU','BASABAS','IZ_SUREN','JEV_SIKI','NO_STOP_CLOSE','ERKEN_IPTAL','ILK20_ARTI_YOK','SUPER_HEDEF','SUPER_SURE','GERI_DONUS_SURE','KIRILIM_SURE','ZIRVE_EMRI','TOP6_HEDEF','TOP6_SURE','STOP_LOSS','TAKE_PROFIT','TRAILING_STOP','GUARD_CLOSE','ZARAR_SINIRI','HILAL_CIKIS','HILAL_KARSI_DARBE','ZIRVE_BEKCISI','ZARAR_BEKCISI','YARIM_HAMLE','FONLAMA_CIKISI','HILAL_KAR_KALKANI_BE','HILAL_ZIRVE_HASAT','HILAL_DALGA_SIKILASTIR'].includes(why)?'SYSTEM':'UNKNOWN';
+    ['STOP','KAR_STOPU','BASABAS','IZ_SUREN','JEV_SIKI','NO_STOP_CLOSE','ERKEN_IPTAL','ILK20_ARTI_YOK','SUPER_HEDEF','SUPER_SURE','GERI_DONUS_SURE','KIRILIM_SURE','KIRILIM_MALIYET','KIRILIM_EMILDI','KIRILIM_KARSI_ITIS','ZIRVE_EMRI','TOP6_HEDEF','TOP6_SURE','STOP_LOSS','TAKE_PROFIT','TRAILING_STOP','GUARD_CLOSE','ZARAR_SINIRI','HILAL_CIKIS','HILAL_KARSI_DARBE','ZIRVE_BEKCISI','ZARAR_BEKCISI','YARIM_HAMLE','FONLAMA_CIKISI','HILAL_KAR_KALKANI_BE','HILAL_ZIRVE_HASAT','HILAL_DALGA_SIKILASTIR'].includes(why)?'SYSTEM':'UNKNOWN';
   const category=historicalGroup348(rec)?'LEGACY_GROUP_EXIT':authority==='JEV'?'JEV_EXIT':
     authority==='USER'?'MANUAL':
-    authority==='SYSTEM'?((rec.netUsd==null||rec.netUsd>0)&&['KAR_STOPU','SUPER_HEDEF','GERI_DONUS_SURE','KIRILIM_SURE','ZIRVE_EMRI','TOP6_HEDEF','TAKE_PROFIT','IZ_SUREN','BASABAS','JEV_SIKI','TRAILING_STOP','HILAL_KAR_KALKANI_BE','HILAL_ZIRVE_HASAT','HILAL_DALGA_SIKILASTIR','HILAL_CIKIS','HILAL_KARSI_DARBE','ZIRVE_BEKCISI'].includes(why)?'BOT_TP':'BOT_SL'):
+    authority==='SYSTEM'?((rec.netUsd==null||rec.netUsd>0)&&['KAR_STOPU','SUPER_HEDEF','GERI_DONUS_SURE','KIRILIM_SURE','KIRILIM_MALIYET','KIRILIM_EMILDI','KIRILIM_KARSI_ITIS','ZIRVE_EMRI','TOP6_HEDEF','TAKE_PROFIT','IZ_SUREN','BASABAS','JEV_SIKI','TRAILING_STOP','HILAL_KAR_KALKANI_BE','HILAL_ZIRVE_HASAT','HILAL_DALGA_SIKILASTIR','HILAL_CIKIS','HILAL_KARSI_DARBE','ZIRVE_BEKCISI'].includes(why)?'BOT_TP':'BOT_SL'):
     'EXTERNAL_UNKNOWN';
   return {authority,category,authorityBasis:rec?.exitEvidence?.matched===true?'MATCHED_EXCHANGE_EXIT':'RECORDED_EXIT_REASON',
     exitLearningEligible:!rec.rBasisUncertain&&['JEV','SYSTEM'].includes(authority)&&rec?.fillsVerified!==false&&
@@ -5504,6 +5507,10 @@ function createSpartacus({
         const f = cfgFile(root); fs.mkdirSync(path.dirname(f), { recursive: true });
         fs.writeFileSync(f + '.tmp', JSON.stringify(next, null, 2)); fs.renameSync(f + '.tmp', f);
         cfg = next;
+      }
+      if (raw.kirilim369 !== true) { // R2544.369: bir kez yazılır; CANLI, marj, kaldıraç, lot sayısı aynen kalır
+        const next = normalizeConfig({ ...cfg, yalnizKirilim: cfg.hilalSaldiri === true, kirilimKontrolu: true, geriDonus: false });
+        const f = cfgFile(root); fs.writeFileSync(f + '.tmp', JSON.stringify(next, null, 2)); fs.renameSync(f + '.tmp', f); cfg = next;
       }
     }
   } catch {}
@@ -6821,7 +6828,7 @@ function createSpartacus({
   }
 
   // R2544.312: makerGiris / gelecekCanli anahtarını açıp kapamak uçuştaki girişi (JEV kararı, maker beklemesi) iptal etmez.
-  const izinOzu = c => { const { kirilimKontrolu: _krk, geriDonus: _grd, yazgi: _yzg, makerGiris, gelecekCanli, kovalamaFreni, roiAvci, atesleme: _ates, top6Model: _t6, top6ModelMarj: _t6m, ilk20Kural: _i20, erkenKismi: _ek, zirveBekcisi: _zb, zararBekcisi: _zrb, sizmaBirligi: _szb, hayaletBirligi: _hyb, superpozisyon: _spz, ...r } = c || {}; return JSON.stringify(r); }; // R2544.315 roiAvci // R2544.313: fren anahtarı da
+  const izinOzu = c => { const { kirilimTers: _krt, yalnizKirilim: _ykr, kirilimKontrolu: _krk, geriDonus: _grd, yazgi: _yzg, makerGiris, gelecekCanli, kovalamaFreni, roiAvci, atesleme: _ates, top6Model: _t6, top6ModelMarj: _t6m, ilk20Kural: _i20, erkenKismi: _ek, zirveBekcisi: _zb, zararBekcisi: _zrb, sizmaBirligi: _szb, hayaletBirligi: _hyb, superpozisyon: _spz, ...r } = c || {}; return JSON.stringify(r); }; // R2544.315 roiAvci // R2544.313: fren anahtarı da
   // R341: the review, maker and IOC all own the SAME trigger deadline.
   // A fresh bid after a pullback does not grant a fresh JEV authorization.
   function arenaExpired(permit,now=clock()){
@@ -6849,6 +6856,7 @@ function createSpartacus({
   async function openLot({ cand, book, l2DepthUsd = null, goxel = null, micro = null, liq = null, derivatives = null, committee = null, jev = null, evInfo = null, driftBps = null, entryStyle = null, leverageWant = null, signalClosedAt = null, commanderPermit = null, marginOverride = null } = {}) {
     cfg = readConfig(root);
     const mode = modeNow();
+    if (cfg.yalnizKirilim) return block('SPARTACUS_YALNIZ_KIRILIM', cand?.sym); // R2544.369
     if (cfg.zirveOdak) return block('SPARTACUS_ZIRVE_ODAGI', cand?.sym); // R2544.366 (kullanıcı 23.12): yalnız Zirve işlem açar; bekleyen Zirve çifti çekilmez
     if (zirveArtik.size && cand?.sym && !(await zirveSupur(cand.sym))) return block('SPARTACUS_ZIRVE_ARTIGI', cand.sym);
     // R329 TOP6 önerisi de JEV iznine, ortak kotaya ve bekleme süresine bağlı.
@@ -7820,7 +7828,7 @@ function createSpartacus({
         const uncertainHoldOnly = modelRows.length > 0 && choices.every(c => c === 'HOLD_UNCERTAIN');
         const countsAsDirectionalForecast = modelRows.some(x => x.decision?.choice && x.decision.choice !== 'HOLD_UNCERTAIN');
         const partialActor = !l.partialDone ? null : (l.partialOrder?.reason === 'JEV_PARTIAL' ? 'JEV_MODEL' : 'SYSTEM_AUTO_PARTIAL');
-        const finalExitAuthority = (['JEV_CIK', 'JEV_EXIT_NOW'].includes(String(why || '').toUpperCase()) ? 'JEV' : (['USER_MANUAL', 'MANUAL', 'MANUAL_CLOSE'].includes(String(why || '').toUpperCase()) ? 'USER' : (['STOP', 'KAR_STOPU', 'BASABAS', 'IZ_SUREN', 'JEV_SIKI', 'NO_STOP_CLOSE', 'ERKEN_IPTAL', 'ILK20_ARTI_YOK', 'SUPER_HEDEF', 'SUPER_SURE', 'GERI_DONUS_SURE', 'KIRILIM_SURE', 'ZIRVE_EMRI', 'TOP6_HEDEF', 'TOP6_SURE', 'STOP_LOSS', 'TAKE_PROFIT', 'TRAILING_STOP', 'GUARD_CLOSE', 'ZARAR_SINIRI', 'HILAL_CIKIS', 'HILAL_KARSI_DARBE', 'FONLAMA_CIKISI', 'ZIRVE_BEKCISI', 'ZARAR_BEKCISI', 'YARIM_HAMLE'].includes(String(why || '').toUpperCase()) ? 'SYSTEM' : 'UNKNOWN')));
+        const finalExitAuthority = (['JEV_CIK', 'JEV_EXIT_NOW'].includes(String(why || '').toUpperCase()) ? 'JEV' : (['USER_MANUAL', 'MANUAL', 'MANUAL_CLOSE'].includes(String(why || '').toUpperCase()) ? 'USER' : (['STOP', 'KAR_STOPU', 'BASABAS', 'IZ_SUREN', 'JEV_SIKI', 'NO_STOP_CLOSE', 'ERKEN_IPTAL', 'ILK20_ARTI_YOK', 'SUPER_HEDEF', 'SUPER_SURE', 'GERI_DONUS_SURE', 'KIRILIM_SURE','KIRILIM_MALIYET','KIRILIM_EMILDI','KIRILIM_KARSI_ITIS', 'ZIRVE_EMRI', 'TOP6_HEDEF', 'TOP6_SURE', 'STOP_LOSS', 'TAKE_PROFIT', 'TRAILING_STOP', 'GUARD_CLOSE', 'ZARAR_SINIRI', 'HILAL_CIKIS', 'HILAL_KARSI_DARBE', 'FONLAMA_CIKISI', 'ZIRVE_BEKCISI', 'ZARAR_BEKCISI', 'YARIM_HAMLE'].includes(String(why || '').toUpperCase()) ? 'SYSTEM' : 'UNKNOWN')));
         return {
           jevCallsUsed: l.jevRefereeCalls || modelRows.length,
           maxCalls: cfg.jevManageMaxCalls,
@@ -11705,7 +11713,7 @@ function createSpartacus({
 
         await executeApprovedEntry({ sym, uRow, cand, signalClosedAt, jev, evInfo, gx, micro, liq, deriv, comm, entryStyle, levWant });
       }
-      if (useCommander && !cfg.zirveOdak && commanderCandidates.length && normalLotSayisi() < cfg.maxPositions) {
+      if (useCommander && !cfg.zirveOdak && !cfg.yalnizKirilim && commanderCandidates.length && normalLotSayisi() < cfg.maxPositions) {
         const needTop3First = cfg.maxPositions >= 2 && hasLiveTop3Pool() && ![...lots.values()].some(l => l.top3Arena && !l.top6Model);
         // R2544.284 SEPET ajanı: göreli güç seçiminin coinleri, aynı öncelikteki coinlerden önce JEV'in önüne gelir (aday üretir; süzmez)
         const sv = sepetView(), sepetSyms = new Set([sv?.long, sv?.short].filter(Boolean));
@@ -11788,7 +11796,7 @@ function createSpartacus({
   const yazgiSoz = o => { const s = new Date(o.at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }), y = `(%${o.simdi} → %${o.olacak})`; return o.tur === 'YANKI' ? `coin dün ${s} dakikasına kadarki 10 dakikada piyasadan %${o.dun} ayrıldı.` : o.tur === 'GIRER' ? `coin ${s} dakikasında ilk 6'ya girecek ${y}.` : o.tur === 'PARLAR' ? `coinin listedeki yüzdesi ${s} dakikasında kendiliğinden büyüyecek ${y}.` : o.tur === 'CIKAR' ? `coin ${s} dakikasında ilk 6'dan düşecek ${y}.` : `coinin listedeki yüzdesi ${s} dakikasında kendiliğinden eriyecek ${y}.`; };
   function superDefter(sym) { const s = typeof streamSnapshotOf === 'function' ? streamSnapshotOf(sym) : null, yas = finite(s?.bookAgeMs) ?? finite(s?.ageMs); return s && s.available !== false && isNum(s.bid) && isNum(s.ask) && s.bid > 0 && s.ask >= s.bid && (yas === null || yas <= 3000) ? s : null; }
   function superEngel() {
-    if (cfg.superpozisyon === false && !cfg.zirveOdak && !(cfg.yazgi !== false && yazgiOlay.size)) return 'KAPALI'; if (!cfg.hilalSaldiri || !cfg.commanderScan) return 'HILAL_KAPALI'; if (cfg.hayaletBirligi === false) return 'HAYALET_KAPALI';
+    if (cfg.yalnizKirilim) return 'YALNIZ_KIRILIM'; if (cfg.superpozisyon === false && !cfg.zirveOdak && !(cfg.yazgi !== false && yazgiOlay.size)) return 'KAPALI'; if (!cfg.hilalSaldiri || !cfg.commanderScan) return 'HILAL_KAPALI'; if (cfg.hayaletBirligi === false) return 'HAYALET_KAPALI';
     if (!enabledNow(cfg) || !armed()) return 'KIP_KAPALI'; if (!commanderEntryAllowed() || entryLicenseBlock()) return 'IZIN_YOK'; if (!credentialsReady(credentials())) return 'ANAHTAR_YOK';
     if (hasCommanderPending() || inflight.size > 0) return 'ORDU_GIRIYOR'; return canUsePositionSlot(true).ok ? null : 'LOT_DOLU';
   }
@@ -11914,7 +11922,7 @@ function createSpartacus({
   let geriSecim = null, geriCalisiyor = false, geriBekle = 0, geriIslenen = null, geriSon = null, geriTurevAt = 0; const GERI = geriLib.GERI;
   const GERI_GECICI = new Set([...GECICI_ENGEL, 'LOT_DOLU', 'BASKA_GIRIS_SURUYOR', 'COIN_MESGUL', 'DEFTER_ESKI', 'HATA']); // 60 sn içinde yeniden denenir
   const kipIzni = side => !enabledNow(cfg) || !armed() ? 'KIP_KAPALI' : !commanderEntryAllowed() || entryLicenseBlock() ? 'IZIN_YOK' : side && cfg[side === 'LONG' ? 'longEnabled' : 'shortEnabled'] === false ? 'YON_KAPALI' : null;
-  const geriIzin = side => cfg.geriDonus !== true ? 'KAPALI' : kipIzni(side);
+  const geriIzin = side => cfg.geriDonus !== true || cfg.yalnizKirilim ? 'KAPALI' : kipIzni(side);
   function geriEngel(s = null) {
     const k = geriIzin(s?.yon); if (k) return k; if (!credentialsReady(credentials())) return 'ANAHTAR_YOK'; if (hasCommanderPending() || inflight.size > 0) return 'BASKA_GIRIS_SURUYOR';
     return !canUsePositionSlot(true).ok ? 'LOT_DOLU' : s && (hasOpen(s.sym) || symbolBusy(s.sym)) ? 'COIN_MESGUL' : null;
@@ -11963,7 +11971,9 @@ function createSpartacus({
     }).catch(e => { lastError = loopFailure(e, 'geriDonus'); return null; }).finally(() => { geriCalisiyor = false; });
   }
   function geriYonet(l) {
-    const now = clock(), kr = !!l.superpoz.kirilim, sl = kr ? KIRILIM.stopPct : GERI.stopPct; if (now - l.openedAt >= (kr ? KIRILIM.tutMs : GERI.tutMs)) return closeLot(l, kr ? 'KIRILIM_SURE' : 'GERI_DONUS_SURE');
+    const now = clock(), kr = !!l.superpoz.kirilim, sl = kr ? KIRILIM.stopPct : GERI.stopPct; if (!kr && now - l.openedAt >= GERI.tutMs) return closeLot(l, 'GERI_DONUS_SURE');
+    // R2544.369: girişteki tartı işlem açıkken de sürer (kirilim-kontrolu.js, cikisNedeni). Fiyat bilinmiyorsa kârda sayılmaz: 5 dakikada kapanır.
+    if (kr) { const o = l.superpoz.kirilim, tarti = kirilim?.bozukMu?.(l.sym, o.delinmeAt, o.delindi), netPct = isNum(l.curPct) && currentPositionPrice(l, now) ? l.curPct * 100 - KIRILIM.ucretPct : null, sureMs = now - l.openedAt, n = kirilimLib.cikisNedeni(KIRILIM.cikis, { sureMs, netPct, bozuk: tarti?.bozuk ?? null, uzadi: o.uzadi === true }); if (n) return closeLot(l, 'KIRILIM_' + n); if (sureMs > KIRILIM.tutMs) o.uzadi = true; }
     if (now - geriTurevAt >= 15000) { geriTurevAt = now; getDerivCached(l.sym).catch(() => null); } // fonlama saati taze kalsın; beklemez
     if (fonlamaCikisi(geriFonlama(l.sym, l.side, undefined, sl))) { bump('fonlamaCikisi'); return closeLot(l, 'FONLAMA_CIKISI'); }
     return null;
@@ -11971,13 +11981,13 @@ function createSpartacus({
   // R2544.369 KIRILIM KONTROLÜ. Karar kirilim-kontrolu.js'den gelir (delinmeden 15 sn sonra); burası hemen girer. Sinyal 3 saniyede eskir, sonradan denenmez.
   let kirilimCalisiyor = false, kirilimSon = null; const KIRILIM = kirilimLib.KIRILIM;
   const kirilimIzin = side => cfg.kirilimKontrolu === false ? 'KAPALI' : kipIzni(side);
-  const kirilimEngel = (s = null) => { const k = kirilimIzin(s?.yon); if (k) return k; if (!credentialsReady(credentials())) return 'ANAHTAR_YOK'; if (hasCommanderPending() || inflight.size > 0) return 'BASKA_GIRIS_SURUYOR'; return !canUsePositionSlot(true).ok ? 'LOT_DOLU' : s && (hasOpen(s.sym) || symbolBusy(s.sym)) ? 'COIN_MESGUL' : null; };
+  const kirilimEngel = (s = null) => { const k = kirilimIzin(s?.yon); if (k) return k; if (s?.karar === 'EMIYOR' && !cfg.kirilimTers) return 'TERS_KAPALI'; if (!credentialsReady(credentials())) return 'ANAHTAR_YOK'; if (hasCommanderPending() || inflight.size > 0) return 'BASKA_GIRIS_SURUYOR'; return !canUsePositionSlot(true).ok ? 'LOT_DOLU' : s && (hasOpen(s.sym) || symbolBusy(s.sym)) ? 'COIN_MESGUL' : null; };
   function kirilimDelindi(sym) { if (cfg.kirilimKontrolu !== false && enabledNow(cfg) && armed() && typeof warmSymbol === 'function') try { warmSymbol(sym, { localL2: false }); } catch {} } // 15 sn'lik tartı sürerken defter ısınır
   function kirilimGeldi(s) {
     const engel = kirilimCalisiyor ? 'BASKA_GIRIS_SURUYOR' : kirilimEngel(s); if (engel) { if (engel !== 'KAPALI' && engel !== 'KIP_KAPALI') kirilimSon = { at: clock(), sym: s.sym, yon: s.yon, karar: s.karar, ok: false, neden: engel }; return null; }
     kirilimCalisiyor = true; const L = s.yon === 'LONG', nere = s.delindi === 'TEPE' ? 'tepesi' : 'dibi';
-    return piyasadanAc(s, { ajan: 'KIRILIM', stopPct: KIRILIM.stopPct, uzakHedefPct: 0.5, kaymaBps: 8, izin: kirilimIzin, sonAn: s.gelis + KIRILIM.sinyalTazeMs, superpoz: { surum: KIRILIM.surum, kirilim: { karar: s.karar, delindi: s.delindi, seviye: s.seviye, para: s.para, beklenen: s.beklenen, olan: s.olan, at: s.at } },
-      neden: `⚖️ Kırılım kontrolü: son 1 saatin ${nere} delindi, 15 saniyede ${Math.round(s.para / 1000)} bin $ girdi. Beklenen itiş %${r2(s.beklenen / 100)}, olan %${r2(s.olan / 100)}: ${s.karar === 'BIRAKTI' ? 'karşıda duran yok, kırılım yönünde' : 'karşıdan veriliyor, ters yönde'} ${L ? 'LONG' : 'SHORT'}. Stop %0,6; 5 dakika sonra kapanır.` })
+    return piyasadanAc(s, { ajan: 'KIRILIM', stopPct: KIRILIM.stopPct, uzakHedefPct: 0.5, kaymaBps: 8, izin: kirilimIzin, sonAn: s.gelis + KIRILIM.sinyalTazeMs, superpoz: { surum: KIRILIM.surum, kirilim: { karar: s.karar, delindi: s.delindi, seviye: s.seviye, para: s.para, beklenen: s.beklenen, olan: s.olan, at: s.at, delinmeAt: s.delinmeAt } },
+      neden: `⚖️ Kırılım kontrolü: son 1 saatin ${nere} delindi, 15 saniyede ${Math.round(s.para / 1000)} bin $ girdi. Beklenen itiş %${r2(s.beklenen / 100)}, olan %${r2(s.olan / 100)}: ${s.karar === 'BIRAKTI' ? 'karşıda duran yok, kırılım yönünde' : 'karşıdan veriliyor, ters yönde'} ${L ? 'LONG' : 'SHORT'}. Stop %0,6; para ters yöne iterse ya da girip de fiyatı götüremezse hemen kapanır; giden işlem en çok 30 dakika tutulur.` })
       .then(r => { const ok = r?.ok === true; kirilimSon = { at: clock(), sym: s.sym, yon: s.yon, karar: s.karar, ok, neden: ok ? null : r?.reason || 'BILINMIYOR', detay: r?.detay ?? null, gecikmeMs: clock() - s.gelis }; bump(ok ? 'kirilimGiris' : 'kirilimRed'); if (!ok) journal('KIRILIM_ACILMADI', s.sym, { side: s.yon, karar: s.karar, reason: kirilimSon.neden, detay: r?.detay ?? null }); return r; })
       .catch(e => { lastError = loopFailure(e, 'kirilim'); return null; }).finally(() => { kirilimCalisiyor = false; });
   }
@@ -12068,7 +12078,7 @@ function createSpartacus({
     return n;
   }
   function kareNobet() {
-    if (cfg.zirveOdak || !cfg.hilalSaldiri || !enabledNow(cfg) || !armed() || normalLotSayisi() >= cfg.maxPositions) return 0;
+    if (cfg.zirveOdak || cfg.yalnizKirilim || !cfg.hilalSaldiri || !enabledNow(cfg) || !armed() || normalLotSayisi() >= cfg.maxPositions) return 0;
     return kareIsit(lastUniverse.filter(isTop3Row).slice(0, 3).map(u => u.sym));
   }
   function goxelHazir(sym) {
@@ -12292,7 +12302,7 @@ function createSpartacus({
 
       const arenaSummaries = [];
       let dispatched = null;
-      const canDispatch = !cfg.zirveOdak && (cfg.commanderScan || cfg.hilalSaldiri) && (cfg.jevEnabled || cfg.hilalSaldiri) && enabledNow(cfg) && armed()
+      const canDispatch = !cfg.zirveOdak && !cfg.yalnizKirilim && (cfg.commanderScan || cfg.hilalSaldiri) && (cfg.jevEnabled || cfg.hilalSaldiri) && enabledNow(cfg) && armed()
         && !commanderBusy && !scanning && !hasCommanderPending() && normalLotSayisi() < cfg.maxPositions;
       let hilalWarmedBg = false;
       if (cfg.hilalSaldiri && enabledNow(cfg) && armed()) { turevIsit(okunanRows.map(u => u.sym)); if (canDispatch) goxelIsit([...top3Rows, ...sizmaRows.filter(u => u.sizma.sicak && !agDolu)].map(u => u.sym)); } // R2544.357: beklemez
@@ -12729,7 +12739,7 @@ function createSpartacus({
       evCalibration: { winR: EV_WIN_R, minEvR: cfg.evMinR, minConfidence: cfg.jevConfMin, shadowCalibration: alphaStore.calibrationSummary(), exitAlternatives:brain.exitSummary(modeNow()),studyStatus:brain.studyStatus() },
       superpozisyon: { ...superpoz.durum(), acik: cfg.superpozisyon !== false, engel: superEngel(), sonuc: superSonuc() }, // R2544.365
       zirve: { ...zirveEmri.durum(), acik: cfg.zirveOdak === true, engel: superEngel(), artik: zirveArtik.size, sonuc: superSonuc('ZIRVE'), tasima: zirveTasimaSonuc(), islemler: [...lots.values()].filter(l => l.zirve && l.status === 'OPEN').map(l => ({ sym: l.sym, side: l.side, kat: l.zirve.kat, ilk: l.zirve.ilk, pay: l.zirve.pay, tasima: l.zirve.tasima, emirFiyat: l.zirve.emir?.fiyat ?? null, stop: l.stopPx, stopPhase: l.stopPhase, soz: zirveBekcisi.oku(l.id)?.durum ?? null })) }, // R2544.366
-      kirilim: { ...(kirilim ? kirilim.durum() : { surum: KIRILIM.surum, coin: 0 }), acik: cfg.kirilimKontrolu !== false, engel: kirilimEngel(), sonDeneme: kirilimSon, sonuc: superSonuc('KIRILIM') }, // R2544.369
+      kirilim: { ...(kirilim ? kirilim.durum(cfg.kirilimTers === true) : { surum: KIRILIM.surum, coin: 0 }), acik: cfg.kirilimKontrolu !== false, engel: kirilimEngel(), sonDeneme: kirilimSon, sonuc: superSonuc('KIRILIM') }, // R2544.369
       geriDonus: { ...(top3ArenaState.geriDonus ?? {}), surum: GERI.surum, acik: cfg.geriDonus === true, engel: geriEngel(), sonDeneme: geriSon, sonuc: superSonuc('GERI_DONUS') }, // R2544.368
       yazgi: { surum: yazgiLib.YAZGI.surum, acik: cfg.yazgi !== false, takvim: top3ArenaState.yazgi ?? null, mevziDk: yazgiLib.YAZGI.mevziDk, sonuc: superSonuc('YAZGI') }, // R2544.367
       hilal: hilalStore.status({ cfg, activeTop3: top3ArenaState.activeTop3, openLots: [...lots.values()] }),
