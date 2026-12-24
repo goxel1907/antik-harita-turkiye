@@ -2068,7 +2068,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
       const coreRow=lifecycle[p.symbol]||{};
       const bl=String(coreRow.state||'').toUpperCase()==='ACTIVE'?null:activeBurstFor(p.symbol);
       // R2544.56: an İlk 3 Avcısı lot is BrainHub's own as well (own stop/TP/time manager).
-      const t3=bl||String(coreRow.state||'').toUpperCase()==='ACTIVE'?null:activeTop3For(p.symbol),fb=bl||t3?null:fiboInst?.lotOf?.(p.symbol)||null,lot=bl||t3||(fb?{stopPrice:fb.stop,initialStopPrice:fb.stop,quantity:fb.miktar,initialQuantity:fb.toplam,openedAt:fb.girisAt}:null); // R2544.374: Fibo + hacim işlemi "dış" görünmez
+      const t3=bl||String(coreRow.state||'').toUpperCase()==='ACTIVE'?null:activeTop3For(p.symbol),fb=bl||t3?null:fiboInst?.lotOf?.(p.symbol)||null,lot=bl||t3||(fb?{stopPrice:fb.stop,initialStopPrice:fb.stop,quantity:fb.miktar,initialQuantity:fb.toplam,openedAt:fb.girisAt}:null); // R2544.375: Fibo + hacim işlemi "dış" görünmez
       const row=lot?{}:coreRow;
       const rr=lot?null:runnerState.bySymbol?.[p.symbol]||null;
       const entry=finite(p.entryPrice),mark=finite(p.markPrice),qty=finite(p.quantity);
