@@ -226,6 +226,31 @@ test('kapanış reddedilir ama pozisyon borsada duruyorsa işlem kapandı sayıl
   const r = await k.E.kapatId(l.id); assert.equal(r.reason, 'KAPANIS_REDDI'); assert.equal(k.T.lots.size, 1); red = false; await k.T.yonet(); assert.equal(k.T.lots.size, 0); assert.equal(k.T.kapali[0].neden, 'SEN KAPATTIN'); assert.equal(bekleyen(k).length, 0); });
 
 test('kurulum: yeni dosya iki listede, uçlar ve kart bağlı, sürüm etiketi aynı', () => {
-  assert.match(src('manage.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /EXPECTED_RELEASE = 'R2544\.377'/);
+  assert.match(src('manage.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /EXPECTED_RELEASE = 'R2544\.379'/);
   const sv = src('server.js'), of = src('office-dashboard/office-server.js'), h = src('office-dashboard/public/office.html'); for (const u of ['/live/fibo-hacim', '/live/fibo-hacim-grafik']) { assert.ok(sv.includes(`'${u}'`)); assert.ok(of.includes(`'${u}'`)); }
-  assert.match(sv, /p\.live===true&&b\.confirm!=='LIVE'/); assert.match(sv, /licenseGuard\.canOpenNewTrades/); assert.ok(h.includes('id="fiboCard"')); assert.ok(h.includes('renderFibo(s)')); assert.ok(h.includes("keep.add('fiboCard')")); assert.match(of, /2\.5\.318-R2544\.377-JEV-Brain/); assert.equal(FH.FIBO_VERSION, 'R2544.377-FIBO-HACIM'); });
+  assert.match(sv, /p\.live===true&&b\.confirm!=='LIVE'/); assert.match(sv, /licenseGuard\.canOpenNewTrades/); assert.ok(h.includes('id="fiboCard"')); assert.ok(h.includes('renderFibo(s)')); assert.ok(h.includes("keep.add('fiboCard')")); assert.match(of, /2\.5\.319-R2544\.379-JEV-Brain/); assert.equal(FH.FIBO_VERSION, 'R2544.379-FIBO-HACIM'); });
+
+// ---- R2544.379 beyin (kullanıcı 25.12: "beyin bu stratejiye uyumlu olsun, net öğrensin, çıkarım yapsın") ----
+const sira = async () => { for (let i = 0; i < 4; i++) await new Promise(setImmediate); };
+const satirlar = (k, ad) => { const d = path.join(k.root, 'data', 'fibo-hacim', 'beyin'); return fs.readdirSync(d).filter(f => f.startsWith(ad + '-')).flatMap(f => fs.readFileSync(path.join(d, f), 'utf8').trim().split('\n').map(x => JSON.parse(x))); };
+const gitB = async (k, ...f) => { for (const x of f) { await k.git(x); await sira(); } };
+
+test('beyin: karar sonuçtan önce yazılır, izleme robotun kapanan işlemiyle aynı sonucu bulur', async () => {
+  const k = kur(); await gitB(k, 94.01, 95.45, 95.85); const t = satirlar(k, 'tahmin'); assert.equal(t.length, 1); assert.equal(satirlar(k, 'sonuc').length === 0, true); assert.ok(['GIR', 'GIRME', 'EMIN_DEGIL'].includes(t[0].karar)); assert.ok(t[0].neden.length > 20); assert.equal(t[0].engel, null);
+  await gitB(k, 90.7, 87.9, 85.1, 81.9, 75.9); assert.equal(k.T.lots.size, 0); const r = k.T.kapali[0], s = satirlar(k, 'sonuc'), g = satirlar(k, 'gercek'); assert.equal(s.length, 1); assert.ok(t[0].yazildi <= s[0].bitti); assert.equal(s[0].id, t[0].id); assert.equal(s[0].karar, t[0].karar); assert.equal(s[0].hedef, r.hedef); assert.ok(Math.abs(s[0].usd - r.net) < 1.2, `beyin ${s[0].usd} robot ${r.net}`); assert.equal(s[0].lot, r.id); assert.equal(g[0].lot, r.id); assert.equal(g[0].net, r.net); });
+
+test('beyin: stop olan işlemi de aynı sonuçla öğrenir ve nedenini yazar', async () => {
+  const k = kur(); await gitB(k, 94.01, 95.45, 95.85, 100.2); k.st.now += 3000; await gitB(k, 100.2); const r = k.T.kapali[0], s = satirlar(k, 'sonuc')[0]; assert.ok(r.net < 0); assert.ok(Math.abs(s.usd - r.net) < 1.5, `beyin ${s.usd} robot ${r.net}`); assert.match(s.otopsi, /stop/); assert.equal(s.dogru, s.karar === 'EMIN_DEGIL' ? null : s.karar === 'GIRME'); });
+
+test('beyin girişi engellemez ve geciktirmez: GİRME dese de, hata verse de robot işlemini açar', async () => {
+  const k = kur(), B = k.T.beyin; for (const r of B._test.bellek()) r.y = -5; await gitB(k, 94.01); assert.equal(k.T.lots.size, 1); assert.equal(k.giris().length, 1);
+  const h = kur(); h.T.beyin.sinyal = () => { throw new Error('deneme arızası'); }; h.T.beyin.fiyat = () => { throw new Error('deneme arızası'); }; await gitB(h, 94.01, 90.7); assert.equal(h.T.lots.size, 1); assert.ok(h.T.lots.get(h.S).hi >= 1); assert.match(h.E.status().sonHata.ne, /beyin/); });
+
+test('beyin: listede olmayan coinin sinyalini de izler; emir gitmez, aynı sinyal bir kez yazılır', async () => {
+  const k = kur(); k.st.liste = liste(9); k.st.now += 2000; await gitB(k, 94.01, 94.1, 94.2, 94.3); assert.equal(k.giris().length, 0); const t = satirlar(k, 'tahmin'); assert.equal(t.length, 1); assert.equal(t[0].engel, 'LISTEDE_DEGIL'); await gitB(k, 90.7, 87.9, 85.1, 81.9, 75.9); const s = satirlar(k, 'sonuc'); assert.equal(s.length, 1); assert.ok(s[0].usd > 0); assert.equal(s[0].lot, null); assert.equal(k.giris().length, 0); const d = k.E.status().beyin; assert.equal(d.karne.n, 1); assert.equal(d.hafiza.canli, 1); });
+
+test('beyin: elle kapatılan işlemin gerçek sonucunu yazar, plana bırakılsaydı sonucunu da öğrenir', async () => {
+  const k = kur(); await gitB(k, 94.01, 95.45, 95.85); const l = k.T.lots.get(k.S); await k.E.kapatId(l.id); await sira(); assert.equal(k.T.lots.size, 0); assert.equal(satirlar(k, 'gercek')[0].neden, 'SEN KAPATTIN'); assert.equal(k.E.status().beyin.acik.length, 1); await gitB(k, 90.7, 87.9, 85.1, 81.9, 75.9); const s = satirlar(k, 'sonuc'); assert.equal(s.length, 1); assert.equal(s[0].hedef, 5); const e = k.E.status().beyin.son[0]; assert.equal(e.gercek.neden, 'SEN KAPATTIN'); assert.ok(e.usd > e.gercek.net); });
+
+test('beyin: 0,786 ötesinde kapanan mum izlemeyi de bitirir', async () => {
+  const k = kur(); await gitB(k, 94.01, 95.45, 95.85); const b = k.T.mum.get(k.S + '|5'), t = b[b.length - 1][0] + DK5; k.st.now = t + DK5 + 300; await gitB(k, 97.6); b.push([t, 95.8, 97.8, 95.5, 97.6, 900, 500]); await k.T.mumKapandi(k.S, 5); await sira(); const s = satirlar(k, 'sonuc'); assert.equal(k.T.kapali[0].neden, '0,786 KAPANIŞ'); assert.equal(s[0].cikis, '0,786 KAPANIŞ'); assert.ok(Math.abs(s[0].usd - k.T.kapali[0].net) < 1.2); });
