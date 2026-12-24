@@ -1006,7 +1006,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (u.pathname === '/api/fibo-grafik') { // R2544.372 canlı Fibo + hacim grafiği (yalnız okuma)
       const s = String(u.searchParams.get('sym') || '').toUpperCase(), id = String(u.searchParams.get('id') || '');
-      if (!/^[A-Z0-9]{2,24}USDT$/.test(s)) return send(res, 400, { ok: false, error: 'invalid symbol' });
+      if (!/^[A-Z0-9]{1,24}USDT$/.test(s)) return send(res, 400, { ok: false, error: 'invalid symbol' });
       const r = await brainGet('/live/fibo-hacim-grafik', 'sym=' + s + '&dk=' + (u.searchParams.get('dk') === '15' ? 15 : 5) + (/^[a-f0-9]{12}$/.test(id) ? '&id=' + id : ''));
       return send(res, r.ok ? 200 : 502, r.data || { ok: false, error: r.error || 'core unavailable' });
     }

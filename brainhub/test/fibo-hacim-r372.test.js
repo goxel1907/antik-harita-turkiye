@@ -75,6 +75,12 @@ test('işlem yalnız o an listede olan coinde açılır; Top 6 / Top 10 ayarı; 
   k = kur({ cfg: { topSayi: 10 } }); k.st.liste = liste(10); await k.git(94.01); assert.equal(k.giris().length, 1, 'Top 10 ayarında 10. coin açılır'); k = kur({ cfg: { topSayi: 10 } }); k.st.liste = liste(11); await k.git(94.01); assert.equal(k.giris().length, 0);
   k = kur(); k.st.liste = liste(1).map(x => ({ ...x, updatedAt: k.st.now - 3e5 })); await k.git(94.01); assert.equal(k.giris().length, 0, 'fiyat akışı susmuşsa eski sıralamayla açılmaz'); k = kur(); k.st.liste = []; await k.git(94.01); assert.equal(k.giris().length, 0, 'sıralama bilinmiyorsa işlem yok'); assert.equal(FH.ayarDuzelt({}).topSayi, 6); });
 
+test('tek harfli coin (4USDT, OUSDT) da listeye girer (24.12: ilk sürümden beri süzülüyordu)', async () => {
+  const mk = s => ({ symbol: s, contractType: 'PERPETUAL', underlyingType: 'COIN', quoteAsset: 'USDT', status: 'TRADING', filters: [{ filterType: 'PRICE_FILTER', tickSize: '0.0001' }, { filterType: 'LOT_SIZE', stepSize: '1', minQty: '1' }] });
+  const R = ['4USDT', 'OUSDT', 'BIRBUSDT', 'STRKUSDT'].map((s, i) => ({ symbol: s, priceChangePercent: 40 - i, quoteVolume: 3e7 }));
+  const E = FH.createFiboHacim({ root: fs.mkdtempSync(path.join(os.tmpdir(), 'fibo372t-')), transport: {}, WebSocketImpl: null, autoTimers: false, tickerRows: () => R, fetchImpl: async () => ({ ok: true, json: async () => ({ symbols: R.map(x => mk(x.symbol)) }) }) });
+  await E._test.sembolOku(); assert.deepEqual(E._test.evrenIsle().map(x => x.s), ['4USDT', 'OUSDT', 'BIRBUSDT', 'STRKUSDT']); });
+
 test('yeniden açılışta açık işlem kaybolmaz', async () => { const k = await acik(); const E2 = FH.createFiboHacim({ root: k.root, transport: {}, clock: () => k.st.now, WebSocketImpl: null, autoTimers: false }); assert.ok(E2.hasOpen(k.S)); assert.equal(E2.status().acik[0].side, 'SHORT'); });
 
 test('emir kapısı: tek strateji açıkken yabancı giriş durur; kapanış, azaltma ve Fibo emirleri geçer', async () => {

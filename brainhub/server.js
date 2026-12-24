@@ -2590,7 +2590,7 @@ const server=http.createServer(async(req,res)=>{
     }
     // R2544.372 FİBO + HACİM — durum, canlı grafik, ayar (TEST/CANLI anahtarı, marj, kaldıraç, işlem sayısı) ve açık işlemi kapatma
     if(req.method==='GET'&&u.pathname==='/live/fibo-hacim'){return send(res,200,fiboHacim.status());}
-    if(req.method==='GET'&&u.pathname==='/live/fibo-hacim-grafik'){const s=String(u.searchParams.get('sym')||'').toUpperCase();if(!/^[A-Z0-9]{2,24}USDT$/.test(s))return send(res,400,{ok:false,error:'invalid symbol'});return send(res,200,fiboHacim.grafik(s,u.searchParams.get('dk'),u.searchParams.get('id')));}
+    if(req.method==='GET'&&u.pathname==='/live/fibo-hacim-grafik'){const s=String(u.searchParams.get('sym')||'').toUpperCase();if(!/^[A-Z0-9]{1,24}USDT$/.test(s))return send(res,400,{ok:false,error:'invalid symbol'});return send(res,200,fiboHacim.grafik(s,u.searchParams.get('dk'),u.searchParams.get('id')));}
     if(req.method==='POST'&&u.pathname==='/live/fibo-hacim'){
       let b;try{b=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
       if(b?.kapat){const r=await fiboHacim.kapatId(String(b.kapat));return send(res,r.ok?200:409,{...r,error:r.ok?undefined:r.reason});}
