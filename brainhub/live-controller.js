@@ -410,7 +410,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
   const top3SymbolOk=s=>/^[A-Z0-9]{2,24}USDT$/.test(String(s||''));
   const activeTop3For=symbol=>{const s=String(symbol||'').toUpperCase();return Object.values(top3State.active||{}).find(a=>String(a?.symbol||'').toUpperCase()===s)||null;};
   // R2544.202: ANLIK lotu kendi yürütücüsünce yönetilir (10-60 sn); Normal sistemin incelemesi ve lot sayımı ona karışmaz
-  let anlikExec=null,sepetExec=null,spartacusInst=null,fiboInst=null;const activeAnlikFor=symbol=>!!((anlikExec&&anlikExec.hasOpen(symbol))||(sepetExec&&sepetExec.hasOpen(symbol))||(spartacusInst&&spartacusInst.hasOpen(symbol))); // R2544.275: SEPET lotları da hattın kendi lotudur
+  let anlikExec=null,sepetExec=null,spartacusInst=null,fiboInst=null;const activeAnlikFor=symbol=>!!((anlikExec&&anlikExec.hasOpen(symbol))||(sepetExec&&sepetExec.hasOpen(symbol))||(spartacusInst&&spartacusInst.hasOpen(symbol))||(fiboInst&&fiboInst.hasOpen(symbol))); // R2544.275: SEPET lotları da hattın kendi lotudur
   let top3Busy=false,top3CloseCache={at:0,rows:null};
   // R2544.57 lane selection (user 13.10.2026: "normal sistem seçildiğinde yalnız JEV karar vererek; İlk 3 Avcısı JEV'li ya da
   // JEV'siz; ayrı ayrı, istenildiğinde CANLI'ya"). OTO is the normal lane's on/off while the run is on (STOP turns it off),
@@ -1388,6 +1388,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
   }
 
   async function planWorkerTick() {
+    if(fiboInst?.tekMi?.()===true)return {ok:true,skipped:true,reason:'YALNIZ_FIBO_HACIM'}; // R2544.373
     if(positionReviewBusy||hasPendingUrgentReview())return {ok:true,skipped:true,reason:'URGENT_POSITION_REVIEW_PRIORITY'};
     // R2.5.3.2 JEV SOVEREIGN: legacy autonomous plan workers are disabled.
     // Workers run only when JEV PASS-1 explicitly requests evidence.
@@ -2064,7 +2065,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
       const coreRow=lifecycle[p.symbol]||{};
       const bl=String(coreRow.state||'').toUpperCase()==='ACTIVE'?null:activeBurstFor(p.symbol);
       // R2544.56: an İlk 3 Avcısı lot is BrainHub's own as well (own stop/TP/time manager).
-      const t3=bl||String(coreRow.state||'').toUpperCase()==='ACTIVE'?null:activeTop3For(p.symbol),lot=bl||t3;
+      const t3=bl||String(coreRow.state||'').toUpperCase()==='ACTIVE'?null:activeTop3For(p.symbol),fb=bl||t3?null:fiboInst?.lotOf?.(p.symbol)||null,lot=bl||t3||(fb?{stopPrice:fb.stop,initialStopPrice:fb.stop,quantity:fb.miktar,initialQuantity:fb.toplam,openedAt:fb.girisAt}:null); // R2544.373: Fibo + hacim işlemi "dış" görünmez
       const row=lot?{}:coreRow;
       const rr=lot?null:runnerState.bySymbol?.[p.symbol]||null;
       const entry=finite(p.entryPrice),mark=finite(p.markPrice),qty=finite(p.quantity);
@@ -2086,7 +2087,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
         // price distance in R from the entry stop (the chart's R); unrealizedR is the open quantity's PnL over the full entry risk
         priceR:entry!==null&&mark!==null&&firstStop!==null&&entry!==firstStop?Number(((String(p.side).toUpperCase()==='LONG'?1:-1)*(mark-entry)/Math.abs(entry-firstStop)).toFixed(2)):null,takeProfit1:t3?finite(t3.tpPrice):finite(row.takeProfit1),
         runnerPhase:rr&&rr.phase!=='CLOSED'?rr.phase:null,trailTf:rr?.lastDesired?.trail?.tf||null,
-        openedBy:own?'BRAINHUB_AUTO':bl?'BRAINHUB_BURST':t3?(t3.lane==='ZIRVE5'?'BRAINHUB_ZIRVE5':'BRAINHUB_TOP3'):'EXTERNAL',
+        openedBy:own?'BRAINHUB_AUTO':bl?'BRAINHUB_BURST':t3?(t3.lane==='ZIRVE5'?'BRAINHUB_ZIRVE5':'BRAINHUB_TOP3'):fb?'BRAINHUB_FIBO':'EXTERNAL',
         openedAt:Number(row.activeAt)>0&&own?new Date(Number(row.activeAt)).toISOString():lot&&finite(lot.openedAt)?new Date(Number(lot.openedAt)).toISOString():null,
         lane:bl?'BURST_SCALP':t3?(t3.lane==='ZIRVE5'?'ZIRVE5':'TOP3_HUNTER'):row.tradeLaneName||row.entryContext?.lane||null,originTF:t3?.lane==='ZIRVE5'?'15m':row.originTF||null,setup:bl?'BURST_SCALP':t3?(t3.lane==='ZIRVE5'?(t3.rule||z5Lib.SETUP_SHORT):'TOP3_'+t3.rule):row.setup||null,
         strategyVersion:bl?BURST_RELEASE_CONTRACT:t3?(t3.lane==='ZIRVE5'?z5Lib.ZIRVE5_VERSION:top3Lib.TOP3_VERSION):row.entryContext?.strategyVersion||null,
@@ -2191,6 +2192,8 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     if(urgentOnly&&!hasPendingUrgentReview())return {ok:true,skipped:true,reason:'NO_PENDING_URGENT_REVIEW'};
     if(positionReviewBusy||leaderAutoBusy||executionBusy||leaderFlowBusy)return {ok:true,skipped:true,reason:positionReviewBusy?'POSITION_REVIEW_BUSY':'VISION_PIPELINE_BUSY'};
     if(typeof pipeline?.isBusy==='function'&&pipeline.isBusy())return {ok:true,skipped:true,reason:'VISION_PIPELINE_BUSY'};
+    // R2544.373 (kullanıcı 24.12: "jevi aradan çek"): tek strateji FİBO + HACİM iken JEV'e ve kurula açık işlem sorulmaz; yalnız eskiden kalmış, JEV'in kendi açtığı işlem varsa yönetilir.
+    if(fiboInst?.tekMi?.()===true&&!Object.values(leaderAnalysisState.bySymbol||{}).some(r=>String(r?.state||'').toUpperCase()==='ACTIVE'))return {ok:true,skipped:true,reason:'YALNIZ_FIBO_HACIM'};
     positionReviewBusy=true;
     positionManagerState.lastTickAt=new Date(clock()).toISOString();
     positionManagerState.lastError=null;

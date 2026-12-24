@@ -18,7 +18,7 @@ function kur({ cfg = {}, armed = true, test: tst = true, b = mumlar(), ek = {} }
   const E = FH.createFiboHacim({ root, transport: tr, credentials: () => ({ apiKey: 'uydurma', secret: 'uydurma' }), armed: () => st.armed, testMode: () => st.test, clock: () => st.now, fetchImpl: async () => { throw new Error('ağ yok'); }, WebSocketImpl: null, autoTimers: false, journal: (k, s, p) => notlar.push([k, s, p]), onLesson: r => dersler.push(r), ...ek });
   E.setConfig(cfg); const T = E._test, S = 'DENEMEUSDT'; T.sembol.set(S, { tik: 0.001, adim: 0.001, enAz: 0.001, enAzDolar: 5 }); T.evren.set(S, st.now); T.mum.set(S + '|5', b); T.yenidenTara(S, 5);
   const git = async (...f) => { for (const x of f) { st.now += 1000; P.set(S, x); await T.fiyatGeldi(S, x, x, st.now); await paper.tick(); } };
-  return { E, T, S, st, P, paper, git, emirler, notlar, dersler, root, giris: () => emirler.filter(([e, p]) => e === '/fapi/v1/order' && p.newClientOrderId.startsWith('FBHE')) }; }
+  return { E, T, S, st, P, paper, tr, git, emirler, notlar, dersler, root, giris: () => emirler.filter(([e, p]) => e === '/fapi/v1/order' && p.newClientOrderId.startsWith('FBHE')) }; }
 
 test('ayar: varsayılan yalnız SHORT, tek strateji, CANLI kapalı; sınır dışı değer sınıra çekilir', () => {
   const c = FH.ayarDuzelt({}); assert.equal(c.live, false); assert.equal(c.long, false); assert.equal(c.tek, true); assert.equal(c.marginQuote, 70); assert.equal(c.leverage, 10); assert.equal(c.maxPositions, 5);
@@ -93,7 +93,39 @@ test('CANLI geçişi: yalnız Fibo açıkken gereken bakiye bir Fibo işleminin 
   k = denetleyici({ avail: 50 }); k.E.setConfig({ live: true }); await k.c.testSupervisorTick(); const z = await k.c.runControl({ action: 'GO_LIVE' }); assert.deepEqual(z.reasons, ['BINANCE_BALANCE_TOO_LOW']); assert.equal(z.detail.required, 70 / 0.95); });
 test('SPARTACUS bağı: Fibo tek strateji iken ona haber gider, anahtar kapanınca kalkar', () => { const k = denetleyici(), d = k.c.spartacusDeps(); assert.equal(d.tekBaska(), true); k.E.setConfig({ tek: false }); assert.equal(d.tekBaska(), false); assert.match(src('spartacus.js'), /enabledNow = c => !tekBaska\(\) &&/); });
 
+// ---- R2544.373 (24.12: ilk iki CANLI işlemden sonra bulunan hatalar) ----
+test('JEV aradan çıktı: tek strateji Fibo iken açık işlem JEV\'e / kurula sorulmaz', async () => { const k = denetleyici();
+  assert.equal((await k.c.activePositionReviewTick()).reason, 'YALNIZ_FIBO_HACIM'); assert.equal((await k.c.planWorkerTick()).reason, 'YALNIZ_FIBO_HACIM');
+  k.E.setConfig({ tek: false }); assert.notEqual((await k.c.activePositionReviewTick()).reason, 'YALNIZ_FIBO_HACIM');
+  assert.match(src('live-controller.js'), /\(fiboInst&&fiboInst\.hasOpen\(symbol\)\)\);/); });
+
+test('zarar sayacı marj kaydedince ya da yeniden başlatınca sıfırlanmaz; yalnız sınır rakamı değişince sıfırlanır', () => { const k = kur(), E = k.E;
+  E.setConfig({ live: true, zararSiniriUsd: 75 }); const a = E.readConfig().liveAt; assert.ok(a); k.T.kapali.push({ mode: 'LIVE', cikisAt: k.st.now + 1000, net: -27.6 }); k.st.now += 60000;
+  E.setConfig({ marginQuote: 60, leverage: 10, maxPositions: 2, zararSiniriUsd: 75 }); E.setConfig({ live: false }); E.setConfig({ live: true }); assert.equal(E.readConfig().liveAt, a); assert.equal(E.status().canliZarar, -27.6);
+  E.setConfig({ zararSiniriUsd: 80 }); assert.notEqual(E.readConfig().liveAt, a); assert.equal(E.status().canliZarar, 0); });
+
+test('gerçek giriş fiyatı: borsa ortalamayı yazmazsa dolum tutarından, sonra pozisyondan okunur', async () => { let giris = null; const k = kur(), ham = k.E;
+  assert.ok(ham); await k.git(94.01); const l = k.T.lots.get(k.S); const onceki = l.ort; assert.ok(onceki > 0);
+  const tr = k.paper.handle.bind(k.paper); k.paper.handle = async (m, e, o) => { const r = await tr(m, e, o); if (e === '/fapi/v3/positionRisk') { giris = 93.9; return r.map(x => (Number(x.positionAmt) ? { ...x, entryPrice: '93.9' } : x)); } return r; };
+  k.st.now += 6000; k.P.set(k.S, 94); await k.T.fiyatGeldi(k.S, 94, 94, k.st.now); await k.T.yonet(); assert.equal(giris, 93.9); assert.equal(k.T.lots.get(k.S).ort, 93.9); assert.equal(k.T.lots.get(k.S).girisler[0][1], 93.9);
+  assert.match(src('fibo-hacim.js'), /cumQuote/); });
+
+test('PC saati ileriyse kapanmamış mum kapanmış sayılmaz; yeni kapanan mum kesinleşince okunur', async () => { const b = mumlar(), son = b[b.length - 1]; const ham = x => [x[0], x[1], x[2], x[3], x[4], 0, 0, x[5], 0, 0, x[6]]; const acik = [son[0] + DK5, 89, 90, 88.9, 89.5, 700, 300];
+  const k = kur({ b: b.slice(), ek: { fetchImpl: async () => ({ ok: true, json: async () => [...b, acik].map(ham) }) } }); k.st.now = acik[0] + DK5 + 400; // PC'ye göre mum kapandı
+  k.T.saatOku(k.st.now - 1500); await k.T.mumYukle(k.S, 5); const m = k.T.mum.get(k.S + '|5'); assert.equal(m[m.length - 1][0], son[0], 'borsaya göre hâlâ açık'); assert.equal(k.T.olusan.get(k.S + '|5')[0], acik[0]); });
+
+test('hacim denetimi: borsadaki kayıttan farklı mum düzeltilir ve çizim yeniden ölçülür', () => { const k = kur(), b = k.T.mum.get(k.S + '|5'), i = b.length - 1, dogru = b[i].slice(); k.st.now += 10000;
+  assert.equal(k.T.mumKarsilastir(k.S, 5, b.slice(-4).map(x => x.slice())), 0); b[i] = dogru.map((v, j) => (j === 5 ? v - 7 : v)); assert.equal(k.T.mumKarsilastir(k.S, 5, [dogru]), 1); assert.deepEqual(b[i], dogru); const d = k.E.status().denetim; assert.equal(d.duzeltilen, 1); assert.equal(d.bakilan, 5);
+  assert.ok(k.notlar.some(n => n[0] === 'FIBO_HACIM_MUM_DUZELTILDI')); });
+
+test('saat reddinde saat eşitlenip istek bir kez yinelenir; başka hatada yinelenmez', async () => { const k = kur(); await k.git(94.01); const ham = k.paper.handle.bind(k.paper); let red = 1, esit = 0, say = 0, kod = -1021;
+  k.paper.handle = async (m, e, o) => { if (e === '/fapi/v3/positionRisk') { say++; if (red-- > 0) throw Object.assign(new Error('BINANCE_HTTP_400'), { status: 400, body: { code: kod, msg: 'saat' } }); } return ham(m, e, o); };
+  k.tr._syncServerTime = async () => { esit++; }; k.st.now += 6000; await k.T.fiyatGeldi(k.S, 94, 94, k.st.now); await k.T.yonet(); assert.equal(esit, 1); assert.equal(say, 2); assert.equal(k.E.status().sonHata, null);
+  red = 1; kod = -1102; k.st.now += 6000; await k.T.fiyatGeldi(k.S, 94, 94, k.st.now); await k.T.yonet(); assert.equal(esit, 1); assert.equal(say, 3); assert.match(k.E.status().sonHata.ne, /-1102/); });
+
+test('kart: her açık işlemin grafiği alt alta, JEV paneli kapalı, hacim denetimi yazılı', () => { const h = src('office-dashboard/public/office.html'); assert.ok(h.includes('id="fbEk"')); assert.ok(h.includes('id="fbDen"')); assert.ok(h.includes('body.fb-tek #spartacusCard .sp-hero{display:none}')); assert.ok(h.includes("p.openedBy==='BRAINHUB_FIBO'?'Fibo + hacim'")); });
+
 test('kurulum: yeni dosya iki listede, uçlar ve kart bağlı, sürüm etiketi aynı', () => {
-  assert.match(src('manage.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /EXPECTED_RELEASE = 'R2544\.372'/);
+  assert.match(src('manage.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /EXPECTED_RELEASE = 'R2544\.373'/);
   const sv = src('server.js'), of = src('office-dashboard/office-server.js'), h = src('office-dashboard/public/office.html'); for (const u of ['/live/fibo-hacim', '/live/fibo-hacim-grafik']) { assert.ok(sv.includes(`'${u}'`)); assert.ok(of.includes(`'${u}'`)); }
-  assert.match(sv, /p\.live===true&&b\.confirm!=='LIVE'/); assert.match(sv, /licenseGuard\.canOpenNewTrades/); assert.ok(h.includes('id="fiboCard"')); assert.ok(h.includes('renderFibo(s)')); assert.ok(h.includes("keep.add('fiboCard')")); assert.match(of, /2\.5\.313-R2544\.372-JEV-Brain/); assert.equal(FH.FIBO_VERSION, 'R2544.372-FIBO-HACIM'); });
+  assert.match(sv, /p\.live===true&&b\.confirm!=='LIVE'/); assert.match(sv, /licenseGuard\.canOpenNewTrades/); assert.ok(h.includes('id="fiboCard"')); assert.ok(h.includes('renderFibo(s)')); assert.ok(h.includes("keep.add('fiboCard')")); assert.match(of, /2\.5\.314-R2544\.373-JEV-Brain/); assert.equal(FH.FIBO_VERSION, 'R2544.373-FIBO-HACIM'); });
