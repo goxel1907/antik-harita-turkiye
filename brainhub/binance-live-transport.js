@@ -257,7 +257,7 @@ class PaperExchange {
     const px = await this._px(o.symbol).catch(() => null), lim = finite(o.price);
     if (!(px && (o.side === 'BUY' ? px.ask <= lim : px.bid >= lim))) return;
     try {
-      const f = await this._fill({ symbol:o.symbol, side:o.side, qty:o.origQty, clientOrderId:o.clientOrderId, type:'LIMIT', atPrice:lim, maker:true, orderIdOverride:o.orderId, endpoint:p });
+      const f = await this._fill({ symbol:o.symbol, side:o.side, qty:o.origQty, clientOrderId:o.clientOrderId, type:'LIMIT', atPrice:lim, maker:true, orderIdOverride:o.orderId, endpoint:p, reduceOnly:o.reduceOnly === true });
       Object.assign(o, { status:'FILLED', executedQty:f.executedQty, avgPrice:f.avgPrice, cumQuote:f.cumQuote, updateTime:this.clock(), resting:false });
     } catch { Object.assign(o, { status:'EXPIRED', resting:false, updateTime:this.clock() }); }
     this._save();
@@ -421,7 +421,7 @@ class PaperExchange {
           }
           const orderId = this.state.nextOrderId++, now = this.clock();
           const o = { orderId, symbol:sym, status:'NEW', clientOrderId:P.newClientOrderId || ('paper' + orderId), price:s8(lim), avgPrice:'0', origQty:s8(P.quantity),
-            executedQty:'0', cumQuote:'0', type, timeInForce:'GTX', side, positionSide:'BOTH', time:now, updateTime:now, paper:true, resting:true };
+            executedQty:'0', cumQuote:'0', type, timeInForce:'GTX', side, positionSide:'BOTH', reduceOnly:String(P.reduceOnly) === 'true', time:now, updateTime:now, paper:true, resting:true };
           this.state.orders.push(o); this._save(); return o;
         }
         let fillPrice = null, limitPrice = null;
