@@ -54,6 +54,9 @@ test('erken çıkış yok: ters mumda da beklenir; yalnız 0,786 kapanışı, st
   k = await acik(); await mumEkle(k, [94, 95, 93.8, 94.2, 300, 150]); await mumEkle(k, [96.8, 97, 94, 94.1, 30000, 6000]); assert.equal(k.T.lots.size, 1, 'işlem yönündeki hacim kapatmaz');
   k = await acik(); await k.git(99, 100.2); await k.T.yonet(); k.st.now += 3000; await k.T.yonet(); await k.git(100.3); assert.equal(k.T.lots.size, 0); assert.ok(k.T.kapali[0].net < 0); });
 
+test('akış susarsa açık işlemin fiyatı borsadan sorulur ve hedef alınır', async () => { let sorgu = 0; const k = await acik({ ek: { fetchImpl: async u => { sorgu++; assert.match(u, /bookTicker\?symbol=DENEMEUSDT/); return { json: async () => ({ bidPrice: '90.7', askPrice: '90.7' }) }; } } });
+  k.st.now += 9000; k.P.set(k.S, 90.7); await k.T.yonet(); await new Promise(r => setTimeout(r, 60)); assert.equal(sorgu, 1); assert.equal(k.T.lots.get(k.S).hi, 1); });
+
 test('stop konamazsa işlem açık bırakılmaz', async () => { const k = kur(); k.st.bozStop = true; await k.git(94.01); assert.equal(k.T.lots.size, 0); assert.equal(k.T.kapali[0].neden, 'STOP KONAMADI'); });
 
 test('giriş kapıları: anahtar, çalışmıyor, işlem sayısı, CANLI zarar sınırı; kapalıyken emir gitmez', async () => {
@@ -69,6 +72,12 @@ test('emir kapısı: tek strateji açıkken yabancı giriş durur; kapanış, az
   const t = Object.create(BinanceLiveTransport.prototype); t.paper = { active: () => true, handles: () => true, handle: async () => ({ ok: 1 }) }; t.girisBekcisi = p => String(p.newClientOrderId || '').startsWith('FBH') ? null : 'YALNIZ_FIBO_HACIM'; const g = p => t._fetchJson('POST', '/fapi/v1/order', { params: p });
   await assert.rejects(g({ side: 'BUY', positionSide: 'BOTH', newClientOrderId: 'SPx' }), e => e.message.includes('YALNIZ_FIBO_HACIM') && e.requestSent === false); await assert.rejects(g({ side: 'SELL', positionSide: 'SHORT' }));
   for (const p of [{ side: 'SELL', newClientOrderId: 'FBHEa' }, { side: 'SELL', reduceOnly: 'true' }, { side: 'SELL', closePosition: 'true' }, { side: 'SELL', positionSide: 'LONG' }, { side: 'BUY', positionSide: 'SHORT' }]) assert.deepEqual(await g(p), { ok: 1 }); });
+
+test('fiyat akışı: yavaş kurulan bağlantı kesilmez; kapanınca ara uzayarak yeniden bağlanılır', async () => {
+  const W = []; class WS { constructor(u) { this.u = u; this.readyState = 0; this.g = []; W.push(this); setTimeout(() => { this.readyState = 1; this.onopen?.(); }, 2600); } send(x) { this.g.push(JSON.parse(x)); } close() { this.kapandi = true; this.readyState = 3; this.onclose?.(); } }
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fibo372w-')); const E = FH.createFiboHacim({ root, transport: {}, fetchImpl: async () => ({ ok: true, json: async () => [] }), WebSocketImpl: WS }); E._test.evren.set('DENEMEUSDT', Date.now());
+  E.start(); await new Promise(r => setTimeout(r, 3300)); assert.equal(W.length, 2, 'bağlantı sayısı ' + W.length); assert.ok(W.every(w => !w.kapandi)); assert.ok(W[0].g.some(x => x.method === 'SUBSCRIBE' && x.params.includes('denemeusdt@kline_5m')));
+  W[0].close(); await new Promise(r => setTimeout(r, 1000)); assert.equal(W.length, 2, 'hemen yüklenmez'); await new Promise(r => setTimeout(r, 900)); assert.equal(W.length, 3); E.stop(); });
 
 // CANLI'ya geçiş gerçek denetleyiciyle (uydurma anahtar, sahte borsa)
 function denetleyici({ avail = 250, sp = null } = {}) { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fibo372c-')), y = (f, v) => fs.writeFileSync(path.join(root, 'config', f), JSON.stringify(v)); fs.mkdirSync(path.join(root, 'config'));
