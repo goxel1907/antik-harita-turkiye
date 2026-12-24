@@ -10,13 +10,15 @@ function mumlar({ bacakHacim = 3000, cek = 2, cekHacim = 500 } = {}) { const b =
   for (let i = 0; i < 60; i++) { const y = i % 2 ? 0.2 : -0.2; ek(99 + y, 99.4, 98.6, 99 - y, 1000); } ek(99, 100, 98.9, 99, 1000);
   for (let i = 0; i < 12; i++) ek(99 - i * 0.9, 99.1 - i * 0.9, i === 11 ? 88 : 98 - i * 0.9, 98.1 - i * 0.9, bacakHacim, 0.3);
   for (let i = 0; i < cek; i++) ek(88.4 + i * 0.6, 89.2 + i * 0.6, 88.3 + i * 0.6, 89 + i * 0.6, cekHacim, 0.6); return b; }
+// 12 coinlik canlı sıralama; deneme coini istenen sırada
+const liste = sira => { const L = Array.from({ length: 11 }, (_, i) => 'COIN' + i + 'USDT'); L.splice(sira - 1, 0, 'DENEMEUSDT'); return L.map((s, i) => ({ symbol: s, priceChangePercent: 60 - i, quoteVolume: 3e7 })); };
 function kur({ cfg = {}, armed = true, test: tst = true, b = mumlar(), ek = {} } = {}) { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fibo372-')); for (const d of ['config', 'data']) fs.mkdirSync(path.join(root, d));
-  const st = { now: b[b.length - 1][0] + DK5 + 500, armed, test: tst }, P = new Map(), emirler = [], notlar = [], dersler = [];
+  const st = { now: b[b.length - 1][0] + DK5 + 500, armed, test: tst, liste: liste(1) }, P = new Map(), emirler = [], notlar = [], dersler = [];
   const paper = new PaperExchange({ root, clock: () => st.now, priceOf: async s => ({ bid: P.get(s), ask: P.get(s) }), defaultMode: 'TEST', startBalance: 1000, autoTick: false });
   const tr = { _fetchJson: async (m, e, o = {}) => { if (m === 'POST') emirler.push([e, o.params]); if (e === '/fapi/v1/leverageBracket') return [{ symbol: o.params.symbol, brackets: [{ notionalFloor: 0, notionalCap: 1e9, maintMarginRatio: 0.015 }] }]; if (st.bozStop && e.includes('algo') && m === 'POST') throw Object.assign(new Error('BINANCE_HTTP_400'), { status: 400 }); return paper.handle(m, e, o); } };
   for (const n of ['placeRunnerStop', 'cancelAlgoOrder']) tr[n] = BinanceLiveTransport.prototype[n];
-  const E = FH.createFiboHacim({ root, transport: tr, credentials: () => ({ apiKey: 'uydurma', secret: 'uydurma' }), armed: () => st.armed, testMode: () => st.test, clock: () => st.now, fetchImpl: async () => { throw new Error('ağ yok'); }, WebSocketImpl: null, autoTimers: false, journal: (k, s, p) => notlar.push([k, s, p]), onLesson: r => dersler.push(r), ...ek });
-  E.setConfig(cfg); const T = E._test, S = 'DENEMEUSDT'; T.sembol.set(S, { tik: 0.001, adim: 0.001, enAz: 0.001, enAzDolar: 5 }); T.evren.set(S, st.now); T.mum.set(S + '|5', b); T.yenidenTara(S, 5);
+  const E = FH.createFiboHacim({ root, transport: tr, credentials: () => ({ apiKey: 'uydurma', secret: 'uydurma' }), armed: () => st.armed, testMode: () => st.test, clock: () => st.now, fetchImpl: async () => { throw new Error('ağ yok'); }, WebSocketImpl: null, autoTimers: false, tickerRows: () => st.liste, journal: (k, s, p) => notlar.push([k, s, p]), onLesson: r => dersler.push(r), ...ek });
+  E.setConfig(cfg); const T = E._test, S = 'DENEMEUSDT'; for (const x of liste(1)) T.sembol.set(x.symbol, {}); T.sembol.set(S, { tik: 0.001, adim: 0.001, enAz: 0.001, enAzDolar: 5 }); T.evren.set(S, st.now); T.mum.set(S + '|5', b); T.yenidenTara(S, 5);
   const git = async (...f) => { for (const x of f) { st.now += 1000; P.set(S, x); await T.fiyatGeldi(S, x, x, st.now); await paper.tick(); } };
   return { E, T, S, st, P, paper, tr, git, emirler, notlar, dersler, root, giris: () => emirler.filter(([e, p]) => e === '/fapi/v1/order' && p.newClientOrderId.startsWith('FBHE')) }; }
 
@@ -65,6 +67,13 @@ test('giriş kapıları: anahtar, çalışmıyor, işlem sayısı, CANLI zarar s
   k = await acik({ cfg: { maxPositions: 1 } }); assert.equal(k.E.girisEngeli(), 'ISLEM_SAYISI_DOLU');
   k = kur({ test: false }); assert.equal(k.E.girisEngeli(), 'CANLI_ANAHTARI_KAPALI'); k.E.setConfig({ live: true, zararSiniriUsd: 50 }); assert.equal(k.E.girisEngeli(), null);
   k.T.kapali.push({ mode: 'LIVE', net: -51, cikisAt: k.st.now + 1 }); assert.equal(k.E.girisEngeli(), 'ZARAR_SINIRI'); k.E.setConfig({ zararSiniriUsd: 0 }); assert.equal(k.E.girisEngeli(), null); });
+
+test('işlem yalnız o an listede olan coinde açılır; Top 6 / Top 10 ayarı; listeden düşen coinin açık işlemi sürer', async () => {
+  let k = kur(); k.st.liste = liste(7); await k.git(94.01); assert.equal(k.giris().length, 0, '7. sıradaki coin Top 6 ayarında açılmaz'); assert.ok(k.T.evren.has(k.S)); assert.equal(k.E.status().engelSay.LISTEDE_DEGIL, 1);
+  k.st.liste = liste(6); await k.git(94.02); assert.equal(k.giris().length, 1, 'listeye girince açılır');
+  k.st.liste = liste(12); const once = k.giris().length; await k.git(95.2, 95.7); assert.ok(k.E.hasOpen(k.S), 'listeden düşünce kapanmaz'); assert.ok(k.giris().length > once, 'açık işlemin kalan parçaları girer');
+  k = kur({ cfg: { topSayi: 10 } }); k.st.liste = liste(10); await k.git(94.01); assert.equal(k.giris().length, 1, 'Top 10 ayarında 10. coin açılır'); k = kur({ cfg: { topSayi: 10 } }); k.st.liste = liste(11); await k.git(94.01); assert.equal(k.giris().length, 0);
+  k = kur(); k.st.liste = liste(1).map(x => ({ ...x, updatedAt: k.st.now - 3e5 })); await k.git(94.01); assert.equal(k.giris().length, 0, 'fiyat akışı susmuşsa eski sıralamayla açılmaz'); k = kur(); k.st.liste = []; await k.git(94.01); assert.equal(k.giris().length, 0, 'sıralama bilinmiyorsa işlem yok'); assert.equal(FH.ayarDuzelt({}).topSayi, 6); });
 
 test('yeniden açılışta açık işlem kaybolmaz', async () => { const k = await acik(); const E2 = FH.createFiboHacim({ root: k.root, transport: {}, clock: () => k.st.now, WebSocketImpl: null, autoTimers: false }); assert.ok(E2.hasOpen(k.S)); assert.equal(E2.status().acik[0].side, 'SHORT'); });
 
