@@ -1,74 +1,53 @@
 <!doctype html>
-<html lang="tr">
-<head>
-<meta charset="utf-8">
-<title>JEV-Brain (SPARTACUS) PC Gereksinimleri ve Müşteri Kurulum Rehberi</title>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JEV-Brain (SPARTACUS) PC Gereksinimleri ve Kurulum Rehberi</title>
 <style>
-body{margin:0;background:#0f1115;color:#f4f5f7;font:15px/1.6 "Segoe UI",system-ui,sans-serif}
-.wrap{max-width:960px;margin:0 auto;padding:28px 20px 60px}
-h1{font-size:24px;margin:0 0 6px}
-.sub{color:#8b909c;margin-bottom:22px}
-.card{background:#171a21;border:1px solid #2f3542;border-radius:12px;padding:18px 20px;margin-bottom:16px}
-h2{margin:0 0 10px;font-size:18px;color:#6eb2ff}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
-.box{background:#1e222b;border:1px solid #2f3542;border-radius:10px;padding:14px}
-ul,ol{margin:6px 0 0;padding-left:20px}
-code{background:#0b0d11;padding:2px 6px;border-radius:6px;color:#7ec0ff}
-.warn{border-left:4px solid #e04848;background:#23181b;padding:12px 14px;border-radius:8px;color:#ffd0d0}
-</style>
-</head>
-<body>
-<div class="wrap">
-  <h1>🚀 JEV-Brain (SPARTACUS R2544.263 + APK 9.5.150) Kurulum &amp; PC Gereksinimleri Rehberi</h1>
-  <div class="sub">Tek tıklamalı Windows kurulumu, RSA-2048 imzalı otomatik PC/APK güncelleme sistemi ve adım adım güvenli başlangıç kılavuzu</div>
+body{margin:0;background:#fff;color:#1b1f27;font:16px/1.6 "Segoe UI",system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:32px 22px 64px}
+h1{font-size:26px;margin:0 0 6px}h2{font-size:19px;margin:34px 0 8px}
+.alt{color:#5a6372;margin:0 0 20px}
+table{border-collapse:collapse;width:100%;margin:8px 0}th,td{border:1px solid #cfd5df;padding:9px 11px;text-align:left;vertical-align:top}th{background:#eef1f6}
+.dikkat{border:2px solid #c23b3b;background:#fdf1f1;border-radius:8px;padding:12px 16px;margin:18px 0}
+li{margin:6px 0}code{background:#eef1f6;padding:1px 6px;border-radius:4px}
+</style></head><body><main>
+<h1>JEV-Brain'i başka bir bilgisayara kurma</h1>
+<p class="alt">SPARTACUS R2544.375. İşlem açan tek strateji: Fibo + hacim. Kurulum yaklaşık 10 dakika sürer.</p>
 
-  <div class="card">
-    <h2>1. Bilgisayar (PC) Sistem Gereksinimleri</h2>
-    <div class="grid">
-      <div class="box">
-        <b>Minimum Gereksinimler</b>
-        <ul>
-          <li>Windows 10 / 11 (64-bit)</li>
-          <li>4 çekirdek işlemci</li>
-          <li>8 GB RAM</li>
-          <li>5 GB boş SSD disk alanı</li>
-          <li>Kesintisiz internet bağlantısı</li>
-          <li>Prizde Uyku Modu = <b>Kapalı (Asla)</b></li>
-        </ul>
-      </div>
-      <div class="box">
-        <b>Önerilen (7/24 Kesintisiz Çalışma)</b>
-        <ul>
-          <li>Windows 11 Pro / Home (64-bit)</li>
-          <li>6+ çekirdek modern CPU</li>
-          <li>16 GB+ RAM</li>
-          <li>20 GB+ NVMe SSD</li>
-          <li>25+ Mbps kablolu Ethernet bağlantısı</li>
-          <li>Kesintisiz Güç Kaynağı (UPS) veya mini PC</li>
-        </ul>
-      </div>
-    </div>
-  </div>
+<div class="dikkat"><b>İki bilgisayarda aynı anda CANLI açma.</b> İkisi de aynı Binance hesabında işlem açar, işlem sayısı ve risk iki katına çıkar, zarar sınırları birbirini görmez. Yeni bilgisayarda CANLI'ya geçmeden önce eskisinde “Durdur”a bas.</div>
 
-  <div class="card">
-    <h2>2. Kurulum Adımları</h2>
-    <ol>
-      <li><code>JEV-Brain-Kurulum-R2544.263.exe</code> dosyasına sağ tıklayıp <b>Yönetici olarak çalıştır</b>ın (veya çift tıklayın).</li>
-      <li><b>Yasal Uyarılar</b> ve <b>PC Gereksinimleri</b> ekranlarını okuyup onaylayın.</li>
-      <li>Kurulum bittiğinde masaüstünüze kısayollar eklenir ve tarayıcınızda otomatik olarak <code>http://127.0.0.1:8790/kurulum</code> sihirbazı açılır.</li>
-      <li>Sihirbazdaki <b>Cihaz Kodunuzu (JEV-XXXX-XXXX-XXXX)</b> kopyalayıp yöneticinize gönderin ve aldığınız üyelik lisans anahtarını yapıştırın.</li>
-      <li>Sihirbazdaki yönergeleri izleyerek <b>Binance Futures API</b> (Para Çekme = KAPALI) ve <b>OpenRouter (JEV Komutan)</b> hesaplarınızı bağlayın.</li>
-      <li><b>Tek Tıkla Güncelleme:</b> Bundan sonraki hem PC yazılım güncellemeleri hem Android APK sürümleri için <code>/kurulum</code> sayfasındaki <b>Otomatik Güncelleme Merkezi</b> bölümünden "Güncellemeleri Denetle → Tek Tıkla Güncelle" adımıyla API anahtarlarınız, lisansınız ve verileriniz silinmeden sürüm yükseltebilirsiniz.</li>
-      <li>İlk olarak <b>TEST (Sanal Bakiye)</b> modunda sistemi izleyin; hazır olduğunuzda yalnızca kendi onayınızla <b>CANLI</b> moda geçin.</li>
-    </ol>
-  </div>
+<h2>Bilgisayarda ne olmalı</h2>
+<ul><li>Windows 10 ya da 11 (64 bit), en az 4 çekirdek işlemci, 8 GB bellek, 5 GB boş yer</li><li>Kesintisiz internet; kabloluysa daha iyi</li><li>Uyku kapalı olmalı. Kurulumdaki kutuyu işaretli bırakırsan kendisi kapatır.</li></ul>
+<p>Node.js ya da başka bir program kurman gerekmez, hepsi paketin içinde.</p>
 
-  <div class="card">
-    <h2>3. Önemli Yasal ve Güvenlik Hatırlatması</h2>
-    <div class="warn">
-      <b>Yatırım Tavsiyesi Değildir:</b> Bu yazılım algoritmik analiz ve emir otomasyon aracıdır; SPK kapsamında yatırım danışmanlığı sunmaz. Kaldıraçlı kripto vadeli işlemler yüksek zarar/sermaye kaybı riski taşır. Tüm API anahtarlarınız yalnızca kendi bilgisayarınızda Windows DPAPI ile şifreli tutulur; Binance API'de <b>Para Çekme iznini daima KAPALI</b> bırakınız.
-    </div>
-  </div>
-</div>
-</body>
-</html>
+<h2>Kurulum adımları</h2>
+<ol>
+<li>Kurulum dosyasını çalıştır. Windows “bilgisayarınızı korudu” derse <b>Ek bilgi</b>, sonra <b>Yine de çalıştır</b>. Yönetici izni sorarsa <b>Evet</b>.</li>
+<li>Kurulum yeri olarak <code>C:\JEV-Brain</code> kalsın. Üç kutu da işaretli kalsın.</li>
+<li>Kurulum bitince masaüstündeki <b>JEV-Brain Kurulum ve Uyelik</b> simgesini aç. Tarayıcıda kurulum ekranı gelir.</li>
+<li>Bilgisayar denetimi yeşilse yasal uyarıları oku, dört kutuyu işaretle ve onayla.</li>
+<li>Ekrandaki <b>Cihaz Kodunu</b> kopyala, lisans anahtarını üret (aşağıda), yapıştır ve etkinleştir.</li>
+<li>Binance anahtarını gir (aşağıda).</li>
+<li>Masaüstündeki <b>JEV-Brain Islem Ofisi</b>'ni aç. Sistem TEST'te başlar, sen basmadan gerçek para kullanmaz.</li>
+<li>Fibo kartındaki marj, kaldıraç, işlem sayısı ve zarar sınırını kontrol et. Hazırsan CANLI'ya kendin geç.</li>
+</ol>
+
+<h2>Şifreler ve anahtarlar</h2>
+<p>Paketin içinde hiçbir şifre yoktur. Bu bilgisayardaki anahtarlar Windows hesabına kilitlidir, kopyalansa da başka bilgisayarda açılmaz. Hepsini yeni bilgisayarda bir kez kendin girersin.</p>
+<table><tr><th>Ne</th><th>Nereden alınır</th><th>Nereye girilir</th><th>Şart mı</th></tr>
+<tr><td>Lisans anahtarı (<code>JEV1…</code>)</td><td><code>JEV-Lisans-Yonetici.exe</code>, “1. Lisans Anahtarı Üret”: Cihaz Kodunu ve gün sayısını yaz</td><td>Kurulum ekranı, 3. bölüm</td><td>Evet</td></tr>
+<tr><td>Binance API Key ve Secret</td><td>Binance, API Yönetimi. Bu bilgisayar için ayrı bir anahtar oluştur; Secret yalnız bir kez gösterilir</td><td>Kurulum ekranı, 4. bölüm</td><td>Evet</td></tr>
+<tr><td>OpenRouter anahtarı</td><td>openrouter.ai, Keys</td><td>Kurulum ekranı, 5. bölüm</td><td>Hayır, Fibo + hacim kullanmaz</td></tr>
+<tr><td>9Router anahtarı</td><td>9Router paneli</td><td>Kurulum ekranı, 6. bölüm</td><td>Hayır</td></tr></table>
+<p><b>Binance anahtarının izinleri:</b> Vadeli İşlemler açık, <b>Para Çekme kapalı</b>, “yalnız güvenilir IP” açık ve yeni bilgisayarın internet adresi listede. Adres değişirse Binance emirleri reddeder; o zaman yeni adresi Binance'te listeye ekle.</p>
+
+<h2>Hazır gelen ayarlar</h2>
+<table><tr><th>Ayar</th><th>Değer</th></tr>
+<tr><td>Başlangıç</td><td>TEST (sanal para), CANLI kapalı</td></tr><tr><td>Strateji</td><td>Yalnız Fibo + hacim, yalnız SHORT, 5 ve 15 dakika</td></tr>
+<tr><td>Marj ve kaldıraç</td><td>50 $ × 10x = 500 $</td></tr><tr><td>Aynı anda işlem</td><td>2</td></tr><tr><td>CANLI zarar sınırı</td><td>50 $</td></tr>
+<tr><td>Giriş</td><td>Üç eşit parça (0,5 / 0,618 / 0,65)</td></tr><tr><td>Hedefler</td><td>Beş eşit parça (0,236 / 0 / −0,236 / −0,5 / −1)</td></tr></table>
+<p>Hepsini Fibo kartından değiştirebilirsin; “Kaydet”e basınca geçerli olur. Bu programı daha önce kurduğun bir bilgisayara kurarsan Fibo ayarları bu değerlere döner, girdiğin anahtarlar silinmez.</p>
+
+<h2>Bir şey çalışmazsa</h2>
+<ul><li><b>Ofis açılmıyor:</b> masaüstündeki <b>JEV-Brain Baslat</b>'a çift tıkla, 20 saniye bekle.</li><li><b>“Üyelik gerekli” yazıyor:</b> yasal onay ya da lisans eksik; kurulum ekranını aç.</li><li><b>CANLI açılmıyor:</b> Binance anahtarının izinlerine ve IP adresine bak.</li><li><b>Hemen durdurmak için:</b> masaüstündeki <b>JEV-Brain Acil Canli Kapat</b>. Açık işlemlerin stopu Binance'te kalır.</li></ul>
+<p>Eski işlemlerin geçmişi pakette yoktur, yeni bilgisayar boş kayıtla başlar. Bu yazılım yatırım tavsiyesi vermez; kaldıraçlı işlemde paranın tamamı kaybedilebilir.</p>
+</main></body></html>

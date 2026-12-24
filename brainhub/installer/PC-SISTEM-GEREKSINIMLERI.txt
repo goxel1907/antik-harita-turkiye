@@ -24,4 +24,4 @@ Programin 7/24 kesintisiz, hizli ve sorunsuz calisabilmesi icin asagidaki bilgis
    - PC Hazirlik Kontrolunu gorecek,
    - Yasal Uyariyi onaylayacak,
    - Ekrandaki "Cihaz Kodu (JEV-XXXX-XXXX-XXXX)"nu yoneticiye iletip uyelik anahtarini girecek,
-   - Binance Futures API + OpenRouter API anahtarlarinizi guvenli Windows DPAPI ile kaydedeceksiniz.
+   - Binance Futures API anahtarinizi (istege bagli: OpenRouter) guvenli Windows DPAPI ile kaydedeceksiniz.

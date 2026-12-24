@@ -145,6 +145,8 @@ foreach ($cfgPair in @(@('models.example.json','models.json'), @('committee.exam
 [IO.File]::WriteAllText((Join-Path $rtCfg 'client-edition.json'), (@{ edition = 'CLIENT'; installerVersion = $ReleaseTag; builtAtUtc = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json -Depth 4) + "`n", [Text.UTF8Encoding]::new($false))
 [IO.File]::WriteAllText((Join-Path $rtCfg 'trading-mode.json'), (@{ mode = 'TEST'; liveAutoRun = $false } | ConvertTo-Json -Depth 4) + "`n", [Text.UTF8Encoding]::new($false))
 [IO.File]::WriteAllText((Join-Path $rtCfg 'spartacus.json'), (@{ enabled = $true; test = $true; live = $false; longEnabled = $true; shortEnabled = $true; jevEnabled = $true; commanderScan = $true; top3IgnitionEnabled = $false; committeeEnabled = $true; marginQuote = 10; leverage = 10; maxPositions = 2; entryMode = 'SMART_LIMIT'; minStopPct = 0.012 } | ConvertTo-Json -Depth 4) + "`n", [Text.UTF8Encoding]::new($false))
+# R2544.375 (kullanici 24.12): baska bilgisayar kullanicinin Fibo ayariyla baslar; CANLI kapali gelir
+[IO.File]::WriteAllText((Join-Path $rtCfg 'fibo-hacim.json'), ([ordered]@{ test = $true; live = $false; tek = $true; long = $false; marginQuote = 50; leverage = 10; maxPositions = 2; zararSiniriUsd = 50; liveAt = $null } | ConvertTo-Json -Depth 4) + "`n", [Text.UTF8Encoding]::new($false))
 
 # Runtime root manage.ps1 + portable launchers (%~dp0 so install drive is flexible)
 Copy-Item -LiteralPath (Join-Path $bh 'manage.ps1') -Destination (Join-Path $rt 'manage.ps1') -Force
