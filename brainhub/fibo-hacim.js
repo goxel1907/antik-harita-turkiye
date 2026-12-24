@@ -1,0 +1,265 @@
+'use strict';
+// R2544.372 FİBO + HACİM (kullanıcı 24.12: "bunu tek strateji olarak sisteme ekle, ofiste kartını yap, kartta grafikte fibo çekimini de hacmini de anlık göstersin").
+// Kaynak: ALFA CRYPTO "sihirli Fibonacci" videosu; kural 24.12 11:20'de sabitlendi (Claud-Work/strateji-deneme/fibo).
+//  Çizim : 1 noktası = solundaki en az 8 mumun en uç iğnesi. 0 noktası = o hareketin en uç iğnesi. Hareket ≥ 3,5 ATR ve ≥ 5 mum, içinde yarısı kadar geri çekilme yok.
+//  Hacim : hareketin mum başına hacmi öncesindeki 20 mumdan büyük, geri çekilmenin hacmi hareketten küçük.
+//  Giriş A (BOLGE): fiyat 0,5 / 0,618 / 0,65'e ilk kez dönünce, her birinde büyüklüğün üçte biri.
+//  Giriş B (TEPKI): bölgeye dönüldükten sonra işlem yönünde kapanan, hacmi ve alıcı/satıcı farkı işlem yönünde olan tepki mumu kapanınca, tamamı.
+//  Stop  : 0,786'nın ötesinde mum KAPANIŞI; ayrıca borsada bekleyen stop = 1 noktası ya da ortalama girişten %8 (hangisi yakınsa; tasfiyeden önce).
+//  Hedef : 0,236 / 0 / −0,236 / −0,5 / −1, her birinde beşte bir. 0 alınınca stop girişe, −0,236 alınınca 0'a, −0,5 alınınca −0,236'ya.
+//  Çıkış : yalnız stop ve hedef; erken çıkış yok, JEV yok. Tek istisna (kullanıcı 24.12): önceki 20 mumun ortalamasının 8 katı hacimli, ters yönlü mum.
+//  Yön   : kullanıcı 24.12 LONG satırlarının üstünü çizdi → yalnız SHORT (LONG ayrı düğme, KAPALI gelir).
+//  Coin  : son 24 saatte Top 6'ya (24 sa en çok yükselen, hacim ≥ 15 M $, yalnız kripto vadeli) girmiş her coin; 5 ve 15 dakikalık grafik; coin başına 1 işlem.
+// Marj, kaldıraç, işlem sayısı kullanıcının rakamıdır; küçültülmez, büyütülmez. TEST ve CANLI aynı koddur.
+const fs = require('fs'), path = require('path'), crypto = require('crypto');
+const FIBO_VERSION = 'R2544.372-FIBO-HACIM';
+const SOL = 8, BOY = 3.5, ENAZ = 5, GERI = 150, HEDEF = [0.236, 0, -0.236, -0.5, -1], BOLGE = [0.5, 0.618, 0.65], DUR = 0.786, SINIR = 0.08, GUN = 864e5;
+const DK = [5, 15], TF = { 5: 3e5, 15: 9e5 }, MUM = { 5: 400, 15: 320 };
+const ort = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
+const sayi = v => (typeof v === 'number' ? (Number.isFinite(v) ? v : null) : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+const yuv = (v, n = 4) => (Number.isFinite(v) ? Number(v.toFixed(n)) : null);
+const adimAlt = (v, s) => (v > 0 && s > 0 ? Number((Math.floor(v / s + 1e-9) * s).toPrecision(15)) : 0);
+const tikle = (v, t, mode) => (v > 0 && t > 0 ? Number(((mode === 'alt' ? Math.floor(v / t + 1e-9) : Math.ceil(v / t - 1e-9)) * t).toPrecision(15)) : null);
+// Sayıyı borsaya üslü yazmadan gönder (1e-7 reddedilir)
+const metin = v => { const s = String(v); return /e/i.test(s) ? Number(v).toFixed(12).replace(/\.?0+$/, '') : s; };
+
+// ---- kural (saf; mum = [zaman, açılış, yüksek, düşük, kapanış, hacim $, alıcı hacmi $]) ----
+function atr(b, n = 14) { const a = []; let e = null; for (let i = 0; i < b.length; i++) { const p = i ? b[i - 1][4] : b[i][1], r = Math.max(b[i][2], p) - Math.min(b[i][3], p); e = e === null ? r : i < n ? (e * i + r) / (i + 1) : e + (r - e) / n; a.push(e); } return a; }
+// i. mum kapandığında geçerli çizimler (yalnız o ana kadar olan mumlar okunur)
+function cizimler(b, A, i, y) {
+  const L = n => (y > 0 ? b[n][3] : -b[n][2]), U = n => (y > 0 ? b[n][2] : -b[n][3]), C = [];
+  let enD = Infinity, q = -1;
+  for (let p = i; p >= Math.max(SOL, i - GERI); p--) {
+    const dip = L(p), aday = dip < enD; if (aday) enD = dip;
+    if (aday && q > 0 && q - p >= ENAZ) {
+      let sol = true; for (let n = p - SOL; n < p; n++) if (L(n) < dip) { sol = false; break; }
+      const boy = U(q) - dip;
+      if (sol && boy >= BOY * A[q]) {
+        let m = dip, ic = 0; for (let n = p; n <= q; n++) { if (m - dip >= 0.35 * boy) ic = Math.max(ic, (m - L(n)) / boy); m = Math.max(m, U(n)); }
+        if (ic < 0.5) { let der = 0, g = -1, kap = 0; for (let n = q + 1; n <= i; n++) { const r = (U(q) - L(n)) / boy; if (r >= 0.5 && g < 0) g = n; der = Math.max(der, r); kap = Math.max(kap, (U(q) - y * b[n][4]) / boy); } C.push({ p, q, g, y, bir: y * dip, sifir: y * U(q), boy, der, kap }); }
+      }
+    }
+    if (q < 0 || U(p) >= U(q)) q = p;
+  }
+  return C;
+}
+const sev = (f, r) => f.sifir - f.y * r * f.boy;
+// Hacim ölçüleri: hareketten önceki 20 mum, hareket, geri çekilme (mum başına ortalama)
+function hacimOlc(b, f, i) {
+  const once = ort(b.slice(Math.max(0, f.p - 20), f.p).map(x => x[5])), bacak = ort(b.slice(f.p, f.q + 1).map(x => x[5])), cek = ort(b.slice(f.q + 1, i + 1).map(x => x[5]));
+  return { once, bacak, cek, bacakKat: once > 0 ? bacak / once : null, cekKat: bacak > 0 ? cek / bacak : null, ok: bacak > once && cek < bacak };
+}
+function tepkiMumu(b, f, i) {
+  const o = hacimOlc(b, f, i - 1), x = b[i], c = f.y * (f.sifir - x[4]) / f.boy;
+  const d = { bacakKat: o.once > 0 ? o.bacak / o.once : 0, cekKat: o.bacak > 0 ? o.cek / o.bacak : 0, tepkiKat: o.cek > 0 ? x[5] / o.cek : 0, delta: x[5] > 0 ? (2 * x[6] - x[5]) / x[5] * f.y : 0, renk: f.y * (x[4] - x[1]) > 0, yer: c };
+  d.ok = f.g >= 0 && f.kap <= DUR && c <= DUR && c >= 0.382 && o.bacak > o.once && o.cek > 0 && o.cek < o.bacak && d.tepkiKat > 1 && d.delta > 0 && d.renk; return d;
+}
+// Bir coin + zaman dilimi için kapanan i. mumda durum: bekleyen bölge girişleri, tepki mumu girişi, ekranda gösterilecek çizimler
+function tara(b, A, i, yonler) {
+  const bekleyen = [], tepki = [], hepsi = [];
+  for (const y of yonler) for (const f of cizimler(b, A, i, y)) {
+    const h = hacimOlc(b, f, i), t1 = b[f.p][0], t0 = b[f.q][0], o = { ...f, t1, t0, anahtar: y + '|' + t1 + '|' + t0, hacim: h };
+    if (f.g < 0 && f.der < 0.5) { o.durum = h.ok ? 'HAZIR' : 'HACIM_YOK'; if (h.ok) bekleyen.push(o); } else { o.tepki = tepkiMumu(b, f, i); o.durum = o.tepki.ok ? 'TEPKI' : f.kap > DUR ? 'BOZULDU' : 'BOLGEDE'; if (o.tepki.ok) tepki.push(o); }
+    hepsi.push(o);
+  }
+  const sira = (a, z) => z.boy - a.boy; bekleyen.sort(sira); tepki.sort(sira);
+  return { bekleyen, tepki, hepsi };
+}
+const DURUM_SIRA = { TEPKI: 0, HAZIR: 1, BOLGEDE: 2, HACIM_YOK: 3, BOZULDU: 4 };
+
+// ---- ayar ----
+const VARSAYILAN = Object.freeze({ test: true, live: false, tek: true, long: false, marginQuote: 70, leverage: 10, maxPositions: 5, zararSiniriUsd: 150, liveAt: null });
+const ayarYolu = root => path.join(root, 'config', 'fibo-hacim.json');
+function ayarDuzelt(c = {}) { const n = (v, a, z, d) => { const x = sayi(v); return x === null ? d : Math.max(a, Math.min(z, x)); };
+  return { test: c.test !== false, live: c.live === true, tek: c.tek !== false, long: c.long === true, marginQuote: n(c.marginQuote, 5, 100000, 70), leverage: Math.round(n(c.leverage, 10, 20, 10)), maxPositions: Math.round(n(c.maxPositions, 1, 10, 5)), zararSiniriUsd: n(c.zararSiniriUsd, 0, 100000, 150), liveAt: typeof c.liveAt === 'string' ? c.liveAt : null }; }
+function readConfig(root) { try { return ayarDuzelt(JSON.parse(fs.readFileSync(ayarYolu(root), 'utf8').replace(/^\uFEFF/, ''))); } catch { return { ...VARSAYILAN }; } }
+
+function createFiboHacim({ root, transport, credentials = () => null, credentialsReady = c => !!c, armed = () => false, entryAllowed = () => true, testMode = () => true, topUp = async () => {}, balance = () => null, symbolBusy = () => false,
+  tickerRows = () => [], license = null, journal = () => {}, onLesson = null, log = () => {}, clock = () => Date.now(), fetchImpl = globalThis.fetch, WebSocketImpl = globalThis.WebSocket, dataDir = null, autoTimers = true } = {}) {
+  const dir = dataDir || path.join(root, 'data', 'fibo-hacim'); try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+  const F = 'https://fapi.binance.com', MWS = 'wss://fstream.binance.com/market/ws', PWS = 'wss://fstream.binance.com/public/ws';
+  const dosya = { acik: path.join(dir, 'acik.json'), evren: path.join(dir, 'evren.json'), biten: path.join(dir, 'kullanilan.json') };
+  const oku = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
+  const yaz = (f, v) => { try { fs.writeFileSync(f + '.tmp', JSON.stringify(v)); fs.renameSync(f + '.tmp', f); } catch (e) { hata('dosya', e); } };
+  let cfg = readConfig(root), sonHata = null, basladi = false, zamanlar = [], rid = 1;
+  const hata = (n, e) => { sonHata = { at: clock(), ne: n + ': ' + String(e?.message || e).slice(0, 140) }; };
+  const kip = () => (testMode() ? 'TEST' : 'LIVE');
+  const ters = { kat: 8 }; // kullanıcı 24.12: "erken çıkma yok, TP'ye beklenecek; hacimde aşırı ters bir durum olmazsa kapatılmayacak"
+  const lots = new Map(), mum = new Map(), olusan = new Map(), px = new Map(), tablo = new Map(), kilit = new Set(), sembol = new Map(), hazir = new Map(), bekle = new Map(), engelSay = {}, sonIslem = [];
+  const evren = new Map(), kapali = [];
+  let evrenBas = null, evrenDolu = false, exAt = 0, hedge = { at: 0, kip: null, v: false }, mws = null, pws = null, abone = new Set(), pabone = new Set(), mAt = 0, pAt = 0, posAt = 0, yonetiyor = false, evrenAt = 0;
+  for (const l of oku(dosya.acik, [])) if (l && l.id && l.sym) { l.durum = 'ACIK'; l.kapaniyor = l.isliyor = false; l.stopAlti = null; l.hedefBekle = l.girisBekle = 0; lots.set(l.sym, l); }
+  { const e = oku(dosya.evren, null); if (e && Array.isArray(e.son)) { for (const [s, t] of e.son) if (clock() - t < GUN) evren.set(s, t); evrenBas = sayi(e.bas); if (!(clock() - (sayi(e.at) || 0) < 20 * 6e4)) evrenBas = null; } }
+  const kullanilan = new Map(oku(dosya.biten, []).filter(x => Array.isArray(x) && clock() - x[1] < 3 * GUN));
+  try { for (const f of fs.readdirSync(dir).filter(x => /^kapanan-\d{4}-\d{2}-\d{2}\.jsonl$/.test(x)).sort()) for (const s of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) if (s.trim()) try { kapali.push(JSON.parse(s)); } catch {} } catch {}
+  const kaydet = () => yaz(dosya.acik, [...lots.values()]);
+  const not = (ne, sym, ek = {}) => { sonIslem.unshift({ at: clock(), ne, sym, ...ek }); sonIslem.length = Math.min(sonIslem.length, 40); };
+  const engelle = (r, sym = null) => { engelSay[r] = (engelSay[r] || 0) + 1; if (sym) not('ENGEL', sym, { neden: r }); return { ok: false, reason: r }; };
+  const call = (m, ep, params) => transport._fetchJson(m, ep, { params, credentials: credentials(), signed: true });
+  const acikMi = c => (kip() === 'TEST' ? c.test : c.live);
+  const yonler = () => (cfg.long ? [-1, 1] : [-1]);
+  const lotSayi = () => [...lots.values()].filter(l => l.mode === kip()).length + [...kilit].filter(s => !lots.has(s)).length;
+
+  // ---- ayar ----
+  function setConfig(p = {}) { const once = cfg, y = { ...cfg };
+    for (const k of ['test', 'live', 'tek', 'long']) if (typeof p[k] === 'boolean') y[k] = p[k]; for (const k of ['marginQuote', 'leverage', 'maxPositions', 'zararSiniriUsd']) if (sayi(p[k]) !== null) y[k] = sayi(p[k]);
+    if ((p.live === true && !once.live) || sayi(p.zararSiniriUsd) !== null) y.liveAt = new Date(clock()).toISOString(); // zarar sınırı açıldığı / değiştirildiği andan sayılır
+    cfg = ayarDuzelt(y); try { fs.mkdirSync(path.join(root, 'config'), { recursive: true }); fs.writeFileSync(ayarYolu(root) + '.tmp', JSON.stringify(cfg, null, 1)); fs.renameSync(ayarYolu(root) + '.tmp', ayarYolu(root)); } catch (e) { hata('ayar', e); }
+    hazir.clear(); if (once.long !== cfg.long) for (const s of evren.keys()) for (const dk of DK) yenidenTara(s, dk); return cfg; }
+  // Bu anahtar açıkken sistemde yalnız FİBO + HACİM işlem açar (öbür hatların yeni girişi transport kapısında da durur)
+  const tekMi = () => cfg.tek === true;
+  const zarar = () => { const t = Date.parse(cfg.liveAt || ''); return kapali.filter(x => x.mode === 'LIVE' && (!Number.isFinite(t) || x.cikisAt >= t)).reduce((a, x) => a + (x.net || 0), 0); };
+  function girisEngeli() { if (!acikMi(cfg)) return kip() === 'TEST' ? 'TEST_ANAHTARI_KAPALI' : 'CANLI_ANAHTARI_KAPALI'; if (!armed()) return 'SISTEM_CALISMIYOR'; if (!entryAllowed()) return 'SISTEM_DURDURULUYOR';
+    if (license) { let r = null; try { r = license.canOpenNewTrades?.(); } catch {} if (r && r.ok === false) return 'LISANS'; }
+    if (!credentialsReady(credentials())) return 'BORSA_ANAHTARI_YOK'; if (kip() === 'LIVE' && cfg.zararSiniriUsd > 0 && zarar() <= -cfg.zararSiniriUsd) return 'ZARAR_SINIRI'; if (lotSayi() >= cfg.maxPositions) return 'ISLEM_SAYISI_DOLU'; return null; }
+
+  // ---- veri ----
+  const jget = async u => { for (let d = 0; ; d++) { try { const r = await fetchImpl(F + u, { signal: AbortSignal.timeout(9000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); } catch (e) { if (d >= 2) throw e; await new Promise(z => setTimeout(z, 700 * (d + 1))); } } };
+  const mumYap = k => [+k[0], +k[1], +k[2], +k[3], +k[4], +k[7], +k[10]];
+  async function sembolOku() { const now = clock(); if (sembol.size && now - exAt < 36e5) return; const I = await jget('/fapi/v1/exchangeInfo'); exAt = now;
+    for (const s of I.symbols || []) if (/^[A-Z0-9]{2,24}USDT$/.test(s.symbol) && s.contractType === 'PERPETUAL' && s.underlyingType === 'COIN' && s.quoteAsset === 'USDT' && s.status === 'TRADING') { const by = t => (s.filters || []).find(x => x.filterType === t) || {}, m = by('MARKET_LOT_SIZE'), l = by('LOT_SIZE');
+      sembol.set(s.symbol, { tik: sayi(by('PRICE_FILTER').tickSize), adim: Math.max(sayi(l.stepSize) || 0, sayi(m.stepSize) || 0), enAz: Math.max(sayi(l.minQty) || 0, sayi(m.minQty) || 0), enAzDolar: sayi(by('MIN_NOTIONAL').notional) || 5 }); } }
+  // Program yeni açıldıysa son 24 saatin Top 6'sı borsanın 15 dk mumlarından çıkarılır (bir kez)
+  async function evrenDoldur() { await sembolOku(); const now = clock(), son = Math.floor(now / 9e5) * 9e5, T = new Map((await jget('/fapi/v1/ticker/24hr')).map(x => [x.symbol, +x.quoteVolume])), C = [...sembol.keys()].filter(s => (T.get(s) || 0) >= 7e6), K = new Map(); let q = 0;
+    await Promise.all([0, 1, 2, 3].map(async () => { while (q < C.length) { const s = C[q++]; try { K.set(s, new Map((await jget(`/fapi/v1/klines?symbol=${s}&interval=15m&endTime=${son - 1}&limit=196`)).map(k => [k[0], [+k[4], +k[7]]]))); } catch {} } }));
+    for (let t = son - GUN; t <= son; t += 9e5) { const L = []; for (const [s, m] of K) { const c = m.get(t - 9e5), e = m.get(t - GUN - 9e5); if (!c || !e || c[0] <= e[0]) continue; let v = 0; for (let x = t - GUN; x < t; x += 9e5) { const z = m.get(x); if (z) v += z[1]; } if (v >= 15e6) L.push([s, c[0] / e[0]]); } L.sort((a, z) => z[1] - a[1]); for (const [s] of L.slice(0, 6)) evren.set(s, Math.max(evren.get(s) || 0, t)); }
+    evrenBas = son - GUN; evrenDolu = true; }
+  let sira6 = [];
+  function evrenIsle(now = clock()) { let R = []; try { R = tickerRows() || []; } catch {}
+    const L = R.map(x => ({ s: x.symbol || x.sym, g: sayi(x.priceChangePercent ?? x.gain), v: sayi(x.quoteVolume ?? x.vol) })).filter(x => sembol.has(x.s) && x.v >= 15e6 && x.g > 0).sort((a, z) => z.g - a.g).slice(0, 6);
+    if (L.length >= 3) { sira6 = L; for (const x of L) evren.set(x.s, now); } for (const [s, t] of evren) if (now - t > GUN && !lots.has(s)) { evren.delete(s); for (const dk of DK) { mum.delete(s + '|' + dk); olusan.delete(s + '|' + dk); tablo.delete(s + '|' + dk); } }
+    yaz(dosya.evren, { bas: evrenBas ?? now, at: now, son: [...evren] }); if (evrenBas === null) evrenBas = now; return L; }
+  const yukleniyor = new Set();
+  async function mumYukle(s, dk) { const k = s + '|' + dk; if (yukleniyor.has(k)) return; yukleniyor.add(k); try { const R = (await jget(`/fapi/v1/klines?symbol=${s}&interval=${dk}m&limit=${MUM[dk]}`)).map(mumYap), now = clock(); const son = R[R.length - 1];
+      if (son && son[0] + TF[dk] > now) { olusan.set(k, R.pop()); } const eski = mum.get(k), sonEski = eski?.length ? eski[eski.length - 1][0] : null; mum.set(k, R); if (R.length && R[R.length - 1][0] !== sonEski) await mumKapandi(s, dk, true); else yenidenTara(s, dk); } catch (e) { hata('mum ' + k, e); } finally { yukleniyor.delete(k); } }
+
+  // ---- akış ----
+  const yolla = (ws, m, p) => { if (ws && ws.readyState === 1) for (let i = 0; i < p.length; i += 50) ws.send(JSON.stringify({ method: m, params: p.slice(i, i + 50), id: rid++ })); };
+  const kanal = s => DK.map(d => `${s.toLowerCase()}@kline_${d}m`);
+  function baglan(tur) { if (!WebSocketImpl || !basladi) return; let w; try { w = new WebSocketImpl(tur === 'm' ? MWS : PWS); } catch (e) { hata('akış', e); return; } if (tur === 'm') mws = w; else pws = w;
+    w.onopen = () => { if (tur === 'm') { mAt = clock(); yolla(w, 'SUBSCRIBE', [...abone].flatMap(kanal)); for (const s of abone) for (const dk of DK) mumYukle(s, dk); } else { pAt = clock(); yolla(w, 'SUBSCRIBE', [...pabone].map(s => s.toLowerCase() + '@bookTicker')); } };
+    w.onmessage = ev => { let d; try { d = JSON.parse(ev.data); } catch { return; } if (tur === 'm') { mAt = clock(); if (d?.e === 'kline' && d.k) mumGeldi(d.s, d.k); } else { pAt = clock(); if (d?.e === 'bookTicker' || (d?.b && d?.a && d?.s)) fiyatGeldi(d.s, +d.b, +d.a, clock(), 'DEFTER'); } };
+    w.onerror = () => {}; w.onclose = () => { if (basladi && (tur === 'm' ? mws : pws) === w) setTimeout(() => baglan(tur), 1500).unref?.(); }; }
+  function aboneYenile() { const ist = new Set([...evren.keys(), ...lots.keys()]), ek = [...ist].filter(s => !abone.has(s)), cik = [...abone].filter(s => !ist.has(s)); abone = ist;
+    if (ek.length) { yolla(mws, 'SUBSCRIBE', ek.flatMap(kanal)); for (const s of ek) for (const dk of DK) mumYukle(s, dk); } if (cik.length) yolla(mws, 'UNSUBSCRIBE', cik.flatMap(kanal));
+    // defterin en iyi fiyatı yalnız girişe hazır ya da açık işlemi olan coinlerde (akış hafif kalsın)
+    const p = new Set([...lots.keys(), ...[...tablo].filter(([, t]) => t.bekleyen.length).map(([k]) => k.split('|')[0])]), pe = [...p].filter(s => !pabone.has(s)), pc = [...pabone].filter(s => !p.has(s)); pabone = p;
+    if (pe.length) yolla(pws, 'SUBSCRIBE', pe.map(s => s.toLowerCase() + '@bookTicker')); if (pc.length) yolla(pws, 'UNSUBSCRIBE', pc.map(s => s.toLowerCase() + '@bookTicker')); }
+  function mumGeldi(s, k) { const dk = parseInt(k.i, 10), a = s + '|' + dk; if (!TF[dk]) return; const x = [+k.t, +k.o, +k.h, +k.l, +k.c, +k.q, +k.Q]; if (!(x[4] > 0)) return;
+    const p = px.get(s); if (!p || p.kaynak !== 'DEFTER' || clock() - p.at > 1500) fiyatGeldi(s, x[4], x[4], clock(), 'MUM');
+    if (!k.x) { olusan.set(a, x); return; } const b = mum.get(a); if (!b?.length) return; const son = b[b.length - 1][0]; if (x[0] <= son) return; if (x[0] !== son + TF[dk]) { mumYukle(s, dk); return; }
+    b.push(x); while (b.length > MUM[dk]) b.shift(); olusan.delete(a); mumKapandi(s, dk); }
+
+  function yenidenTara(s, dk) { const a = s + '|' + dk, b = mum.get(a); if (!b || b.length < 40) return null; const A = atr(b), i = b.length - 1, t = tara(b, A, i, yonler()); t.at = b[i][0] + TF[dk]; t.bekleyen = t.bekleyen.filter(f => !kullanilan.has(a + '|' + f.anahtar)); t.tepki = t.tepki.filter(f => !kullanilan.has(a + '|' + f.anahtar)); tablo.set(a, t); return t; }
+  async function mumKapandi(s, dk, yukleme = false) { const a = s + '|' + dk, b = mum.get(a), son = b[b.length - 1], l = lots.get(s);
+    if (l && l.dk === dk && son[0] + TF[dk] > l.girisAt && l.y * son[4] < l.y * sev(l.f, DUR)) { for (let d = 0; d < 60 && (l.isliyor || kilit.has(s)); d++) await new Promise(r => setTimeout(r, 50)); if (lots.get(s) === l) await kapat(l, '0,786 KAPANIŞ'); }
+    if (l && l.dk === dk && lots.get(s) === l && ters.kat > 0 && son[0] >= l.girisAt && asiriTers(l, b)) await kapat(l, 'AŞIRI TERS HACİM');
+    const t = yenidenTara(s, dk); if (!t) return; if (autoTimers) { aboneYenile(); if (t.bekleyen.length && !lots.has(s) && !girisEngeli()) hazirla(s).catch(() => {}); }
+    if (yukleme && clock() - t.at > 20000) return; // eski mumdan giriş yok: tepki girişi yalnız mum yeni kapandıysa
+    if (!lots.has(s) && !kilit.has(s) && evren.has(s) && t.tepki.length) await gir(s, dk, t.tepki[0], BOLGE.map((r, i) => i), 'TEPKI'); }
+  // Ters yönde kapanan, hacmi işlemden önceki 20 mumun ortalamasının ters.kat katı ve alıcı/satıcı farkı da ters olan mum
+  function asiriTers(l, b) { const x = b[b.length - 1], o = ort(b.slice(-21, -1).map(z => z[5])); return l.y * (x[4] - x[1]) < 0 && o > 0 && x[5] >= ters.kat * o && l.y * (2 * x[6] - x[5]) < 0; }
+  const fiyat = s => { const p = px.get(s); return p && clock() - p.at <= 5000 ? p : null; };
+  function fiyatGeldi(s, bid, ask, at = clock(), kaynak = 'DEFTER') { if (!(bid > 0 && ask > 0)) return null; px.set(s, { bid, ask, at, kaynak }); const l = lots.get(s); if (l) return l.isliyor ? null : fiyatIsle(l);
+    if (kilit.has(s)) return null; let en = null;
+    for (const dk of DK) { const t = tablo.get(s + '|' + dk); if (!t?.bekleyen.length) continue;
+      for (const f of t.bekleyen.slice()) { const uc = f.y > 0 ? ask : bid, geri = f.y > 0 ? bid : ask; if (f.y * geri > f.y * f.sifir) { t.bekleyen.splice(t.bekleyen.indexOf(f), 1); continue; } // yeni uç: çizim mum kapanınca yenilenir
+        if (f.y * uc <= f.y * sev(f, BOLGE[0]) && (!en || f.boy > en.f.boy)) en = { f, dk, uc }; } }
+    if (!en) return null; const parca = BOLGE.map((r, i) => i).filter(i => en.f.y * en.uc <= en.f.y * sev(en.f, BOLGE[i])); return gir(s, en.dk, en.f, parca, 'BOLGE'); }
+
+  // ---- emir ----
+  async function hedgeMi() { const now = clock(), k = kip(); if (hedge.kip !== k || now - hedge.at > 6e5) hedge = { at: now, kip: k, v: (await call('GET', '/fapi/v1/positionSide/dual', {}))?.dualSidePosition === true }; return hedge.v; }
+  // Kaldıraç ve bakım marjı önceden hazırlanır (giriş anında beklenmez). Zorunlu çıkış tasfiyeden önce gelir.
+  async function hazirla(s) { const k = kip() + '|' + s + '|' + cfg.leverage, h = hazir.get(k); if (h && clock() - h.at < 18e5) return h; const f = sembol.get(s); if (!f?.tik || !f.adim) return { ok: false, reason: 'COIN_BILGISI_YOK' }; let y;
+    try { const a = await call('POST', '/fapi/v1/leverage', { symbol: s, leverage: String(cfg.leverage) }); if (sayi(a?.leverage) !== cfg.leverage) y = { ok: false, reason: 'KALDIRAC_AYARLANAMADI', at: clock() }; } catch (e) { hata('kaldıraç ' + s, e); y = { ok: false, reason: 'KALDIRAC_AYARLANAMADI', at: clock() - 15e5 }; }
+    if (!y) { let bakim = 0.025; try { const r = await call('GET', '/fapi/v1/leverageBracket', { symbol: s }), sat = (Array.isArray(r) ? r.find(x => x.symbol === s) : r)?.brackets || [], n = cfg.marginQuote * cfg.leverage, d = sat.find(x => n >= +x.notionalFloor && n < +x.notionalCap) || sat[0]; if (sayi(d?.maintMarginRatio) > 0) bakim = sayi(d.maintMarginRatio); } catch {}
+      const sinir = Math.min(SINIR, 1 / cfg.leverage - bakim - 0.005); y = sinir >= 0.01 ? { ok: true, f, sinir, bakim, kaldirac: cfg.leverage, at: clock() } : { ok: false, reason: 'TASFIYE_COK_YAKIN', at: clock() }; } hazir.set(k, y); return y; }
+  const kesinRed = e => e?.requestSent === false || (Number(e?.status) >= 400 && Number(e?.status) < 500);
+  // Emir gönder; cevap gelmezse aynı kimlikle sorup gerçek dolumu öğren (iki kez açma yok)
+  async function emir(p) { try { return await call('POST', '/fapi/v1/order', { ...p, newOrderRespType: 'RESULT' }); } catch (e) { if (kesinRed(e)) throw e; let yok = 0;
+      for (let d = 0; d < 6; d++) { await new Promise(r => setTimeout(r, 200 * (d + 1))); try { const q = await call('GET', '/fapi/v1/order', { symbol: p.symbol, origClientOrderId: p.newClientOrderId }); if (q && ['FILLED', 'CANCELED', 'EXPIRED', 'EXPIRED_IN_MATCH', 'REJECTED'].includes(q.status)) return q; } catch (x) { if (Number(x?.body?.code) === -2013 && ++yok >= 3) throw e; } }
+      e.belirsiz = true; throw e; } }
+  const yon = (y, ac, hm) => ({ side: (y > 0) === ac ? 'BUY' : 'SELL', positionSide: hm ? (y > 0 ? 'LONG' : 'SHORT') : 'BOTH', ...(!ac && !hm ? { reduceOnly: 'true' } : {}) });
+  const kisa = e => String(e?.body?.msg || e?.message || e).slice(0, 90);
+
+  async function gir(s, dk, f, parca, neden) { const l0 = lots.get(s); if (!l0) { const g = girisEngeli(); if (g) { if (neden === 'TEPKI' || !bekle.has(s + g) || clock() - bekle.get(s + g) > 6e4) { bekle.set(s + g, clock()); engelle(g, s); } return { ok: false, reason: g }; } if (kilit.has(s) || symbolBusy(s)) return engelle('COIN_MESGUL', s); if ((bekle.get(s) || 0) > clock()) return { ok: false, reason: 'BEKLE' }; }
+    kilit.add(s); const t0 = clock();
+    try { const h = l0 ? { ok: true, f: { enAz: 0, enAzDolar: 5, ...sembol.get(s), tik: l0.tik, adim: l0.adim }, sinir: l0.sinir } : await hazirla(s); if (!h.ok) { bekle.set(s, clock() + 6e4); return engelle(h.reason, s); } const p = fiyat(s); if (!p) return engelle('FIYAT_BAYAT', s); const y = f.y, uc = y > 0 ? p.ask : p.bid;
+      // Bölge girişi seviyeden kötüye dolmaz (seviyede IOC); tepki girişi en çok %0,25 kayar
+      const lim = neden === 'TEPKI' ? tikle(uc * (1 + y * 0.0025), h.f.tik, y > 0 ? 'ust' : 'alt') : tikle(sev(f, BOLGE[Math.max(...parca)]), h.f.tik, y > 0 ? 'ust' : 'alt'), pay = (l0 ? l0.marj * l0.kaldirac : cfg.marginQuote * cfg.leverage) / 3;
+      let q = 0; for (const i of parca) q += neden === 'TEPKI' ? pay / uc : pay / sev(f, BOLGE[i]); q = adimAlt(q, h.f.adim); if (!(q >= h.f.enAz) || q * uc < h.f.enAzDolar) { bekle.set(s, clock() + 6e4); return engelle('MIKTAR_KUCUK', s); }
+      if (!l0 && kip() === 'TEST') try { await topUp(cfg.marginQuote); } catch {}
+      const hm = await hedgeMi(), id = l0?.id || crypto.randomBytes(6).toString('hex'), no = (l0?.girisNo || 0) + 1; let r;
+      try { r = await emir({ symbol: s, ...yon(y, true, hm), type: 'LIMIT', timeInForce: 'IOC', quantity: metin(q), price: metin(lim), newClientOrderId: 'FBHE' + id + 'n' + no }); }
+      catch (e) { hata('giriş ' + s, e); bekle.set(s, clock() + (e.belirsiz ? 12e4 : 15e3)); journal('FIBO_HACIM_GIRIS_RED', s, { neden: kisa(e), belirsiz: !!e.belirsiz }); if (e.belirsiz) await sahipsizKontrol(s, y, f, dk, neden, id, h, hm); return engelle(Number(e?.body?.code) === -2019 ? 'BAKIYE_YETMEDI' : 'BORSA_REDDETTI', s); }
+      const al = sayi(r?.executedQty) || 0, ort1 = sayi(r?.avgPrice) > 0 ? sayi(r.avgPrice) : uc; if (l0) l0.girisNo = no; if (!(al > 0)) return { ok: false, reason: 'DOLMADI' };
+      return await doldu({ s, dk, f, parca, neden, id, no, al, fi: ort1, h, hm, t0 }); }
+    catch (e) { hata('giriş ' + s, e); return engelle('GIRIS_HATASI', s); } finally { kilit.delete(s); } }
+  async function doldu({ s, dk, f, parca, neden, id, no, al, fi, h, hm, t0 }) { let l = lots.get(s); const now = clock();
+    if (!l) { l = { id, sym: s, mode: kip(), y: f.y, side: f.y > 0 ? 'LONG' : 'SHORT', dk, neden, f: { y: f.y, bir: f.bir, sifir: f.sifir, boy: f.boy, t1: f.t1, t0: f.t0 }, hacim: f.hacim || null, tepki: f.tepki || null, marj: cfg.marginQuote, kaldirac: cfg.leverage, hedge: hm, tik: h.f.tik, adim: h.f.adim, sinir: h.sinir, dolu: [], miktar: 0, toplam: 0, ort: 0, pay: null, hi: 0, stop: null, stopId: null, stopNo: 0, girisNo: no, cikisNo: 0, girisAt: now, girisler: [], cikislar: [], enIyi: 0, enKotu: 0, durum: 'ACIK' }; lots.set(s, l);
+      kullanilan.set(s + '|' + dk + '|' + f.anahtar, now); for (const d of DK) { const t = tablo.get(s + '|' + d); if (t) t.bekleyen = []; } yaz(dosya.biten, [...kullanilan].filter(x => now - x[1] < 3 * GUN)); }
+    l.ort = (l.ort * l.miktar + fi * al) / (l.miktar + al); l.miktar = yuv(l.miktar + al, 10); l.toplam = yuv(l.toplam + al, 10); l.dolu = [...new Set([...l.dolu, ...parca])]; l.girisler.push([now, fi, al]); kaydet();
+    const st = await stopKoy(l, stopYeri(l)); not('GIRIS', s, { fiyat: fi, miktar: al, side: l.side, dk, tur: neden }); journal('FIBO_HACIM_GIRIS', s, { id: l.id, mode: l.mode, side: l.side, dk, neden, fiyat: fi, miktar: al, parca, bir: f.bir, sifir: f.sifir, stop: l.stop, hacim: f.hacim || null, ms: clock() - t0 });
+    if (!st.ok) { await kapat(l, 'STOP KONAMADI'); return { ok: false, reason: 'STOP_KONAMADI', orderPlaced: true }; } if (autoTimers) aboneYenile(); return { ok: true, id: l.id, ort: l.ort }; }
+  // Cevabı hiç öğrenilemeyen giriş: borsada pozisyon oluştuysa sahiplen ve stopunu koy
+  async function sahipsizKontrol(s, y, f, dk, neden, id, h, hm) { try { const R = await call('GET', '/fapi/v3/positionRisk', { symbol: s }), r = (Array.isArray(R) ? R : []).find(x => x.symbol === s && y * (sayi(x.positionAmt) || 0) > 0); if (r && !lots.has(s)) await doldu({ s, dk, f, parca: [0], neden, id, no: 1, al: Math.abs(sayi(r.positionAmt)), fi: sayi(r.entryPrice), h, hm, t0: clock() }); } catch (e) { hata('sahipsiz ' + s, e); } }
+
+  // ---- yönetim ----
+  function stopYeri(l) { const y = l.y, sert = l.ort * (1 - y * l.sinir), k = l.hi >= 4 ? sev(l.f, -0.236) : l.hi === 3 ? l.f.sifir : l.hi === 2 ? l.ort : l.f.bir; return y * sert > y * k ? sert : k; }
+  async function stopKoy(l, yer) { const tetik = tikle(yer, l.tik, l.y > 0 ? 'alt' : 'ust'), eski = l.stopId, creds = credentials(); let r = null;
+    for (let d = 0; d < 2; d++) { l.stopNo++; r = await transport.placeRunnerStop({ symbol: l.sym, side: l.side, hedgeMode: l.hedge, quantity: l.miktar, triggerPrice: tetik, clientAlgoId: 'FBHS' + l.id + 'n' + l.stopNo, credentials: creds }).catch(e => ({ ok: false, reason: String(e?.message || e) })); if (r?.ok) break; }
+    if (!r?.ok) { hata('stop ' + l.sym, r?.reason); l.stopHata = String(r?.reason || '').slice(0, 90); kaydet(); return { ok: false, reason: r?.reason }; }
+    l.stop = tetik; l.stopId = r.algoId; l.stopMiktar = l.miktar; l.stopHata = null; kaydet(); if (eski !== null && eski !== undefined) await transport.cancelAlgoOrder({ algoId: eski, credentials: creds }).catch(() => null); return { ok: true }; }
+  async function fiyatIsle(l) { const p = fiyat(l.sym); if (!p || l.kapaniyor || l.mode !== kip()) return null; const y = l.y, cik = y > 0 ? p.bid : p.ask, gir1 = y > 0 ? p.ask : p.bid; l.son = cik; const o = y * (cik / l.ort - 1); l.enIyi = Math.max(l.enIyi, o); l.enKotu = Math.min(l.enKotu, o);
+    if (l.isliyor) return null; l.isliyor = true;
+    try { if (y * cik <= y * l.stop) { l.stopAlti = l.stopAlti || clock(); if (clock() - l.stopAlti > 2500) return await kapat(l, stopAdi(l)); return null; } l.stopAlti = null; // borsadaki stop çalışır; 2,5 sn içinde çalışmadıysa piyasa emriyle kapat
+      if (l.neden === 'BOLGE' && l.hi === 0 && l.dolu.length < 3 && !(l.girisBekle > clock()) && armed()) { const pr = BOLGE.map((r, i) => i).filter(i => !l.dolu.includes(i) && y * gir1 <= y * sev(l.f, BOLGE[i])); if (pr.length) { const r = await gir(l.sym, l.dk, l.f, pr, 'BOLGE'); if (!r?.ok) l.girisBekle = clock() + (['DOLMADI', 'FIYAT_BAYAT'].includes(r?.reason) ? 300 : 15000); return r; } }
+      while (l.hi < 5 && !l.kapaniyor && y * cik >= y * sev(l.f, HEDEF[l.hi])) if (!(await hedefAl(l))) break; } catch (e) { hata('yönetim ' + l.sym, e); } finally { l.isliyor = false; } return null; }
+  async function hedefAl(l) { const h = l.hi, lim = tikle(sev(l.f, HEDEF[h]), l.tik, l.y > 0 ? 'alt' : 'ust'); if (l.pay === null) l.pay = Math.max(l.adim, adimAlt(l.miktar / 5, l.adim)); const kalan = l.hedefKalan ?? (h === 4 ? l.miktar : Math.min(l.pay, l.miktar)); if (l.hedefBekle > clock()) return false; l.cikisNo++; let r;
+    try { r = await emir({ symbol: l.sym, ...yon(l.y, false, l.hedge), type: 'LIMIT', timeInForce: 'IOC', quantity: metin(kalan), price: metin(lim), newClientOrderId: 'FBHH' + l.id + 'n' + l.cikisNo }); } catch (e) { hata('hedef ' + l.sym, e); l.hedefBekle = clock() + 1000; posAt = 0; return false; }
+    const al = sayi(r?.executedQty) || 0; if (!(al > 0)) { l.hedefBekle = clock() + 150; return false; } const fi = sayi(r.avgPrice) > 0 ? sayi(r.avgPrice) : lim; l.miktar = yuv(l.miktar - al, 10); l.cikislar.push([clock(), fi, al, 'hedef ' + HEDEF[h]]); const kl = yuv(kalan - al, 10);
+    if (kl >= l.adim * 0.999 && l.miktar >= l.adim * 0.999) { l.hedefKalan = kl; kaydet(); return false; } l.hedefKalan = undefined; l.hi++; not('HEDEF', l.sym, { hedef: HEDEF[h], fiyat: fi, miktar: al }); journal('FIBO_HACIM_HEDEF', l.sym, { id: l.id, mode: l.mode, hedef: HEDEF[h], fiyat: fi, miktar: al, kalan: l.miktar });
+    if (l.miktar < l.adim * 0.999) { await bitir(l, 'SON HEDEF'); return false; } const s = await stopKoy(l, stopYeri(l)); if (!s.ok) { await kapat(l, 'STOP TAŞINAMADI'); return false; } return true; }
+  const stopAdi = l => (l.hi >= 2 ? 'KÂR STOPU' : Math.abs(l.stop - l.f.bir) <= l.tik * 1.5 ? '1 NOKTASI' : '%' + yuv(l.sinir * 100, 1).toString().replace('.', ',') + ' SINIRI');
+  async function kapat(l, neden) { if (l.kapaniyor) return { ok: false, reason: 'KAPANIYOR' }; l.kapaniyor = true; l.cikisNo++;
+    try { const r = await emir({ symbol: l.sym, ...yon(l.y, false, l.hedge), type: 'MARKET', quantity: metin(l.miktar), newClientOrderId: 'FBHX' + l.id + 'n' + l.cikisNo }); const al = sayi(r?.executedQty) || 0; if (al > 0) { l.cikislar.push([clock(), sayi(r.avgPrice) || l.son, al, neden]); l.miktar = yuv(l.miktar - al, 10); } if (l.miktar >= l.adim * 0.999) { l.kapaniyor = false; kaydet(); return { ok: false, reason: 'KISMI' }; } }
+    catch (e) { if (Number(e?.body?.code) !== -2022) { hata('kapanış ' + l.sym, e); l.kapaniyor = false; l.kapanisIstegi = neden; kaydet(); return { ok: false, reason: kisa(e) }; } neden = stopAdi(l); } // -2022: pozisyon zaten yok (borsadaki stop çalıştı)
+    return bitir(l, neden); }
+  async function bitir(l, neden) { l.kapaniyor = true; if (l.stopId !== null) await transport.cancelAlgoOrder({ algoId: l.stopId, credentials: credentials() }).catch(() => null); let brut = 0, ucret = 0, fon = 0, okundu = false; const son = [];
+    for (let d = 0; d < 3 && !okundu; d++) try { const T = await call('GET', '/fapi/v1/userTrades', { symbol: l.sym, startTime: String(Math.floor(l.girisAt - 3000)), limit: '500' }); brut = ucret = 0; son.length = 0; let gm = 0, cm = 0; for (const t of Array.isArray(T) ? T : []) { if (+t.time < l.girisAt - 3000) continue; brut += sayi(t.realizedPnl) || 0; ucret += sayi(t.commission) || 0; if ((t.side === 'BUY') === (l.y > 0)) gm += +t.qty; else { cm += +t.qty; son.push([+t.time, +t.price, +t.qty]); } } okundu = cm >= gm * 0.999 && gm > 0; if (!okundu) await new Promise(r => setTimeout(r, 400)); } catch (e) { hata('işlem dökümü', e); }
+    try { const I = await call('GET', '/fapi/v1/income', { symbol: l.sym, incomeType: 'FUNDING_FEE', startTime: String(Math.floor(l.girisAt)), limit: '100' }); for (const x of Array.isArray(I) ? I : []) fon += sayi(x.income) || 0; } catch {}
+    const s = son[son.length - 1], bizim = l.cikislar[l.cikislar.length - 1]; if (s && (!bizim || s[0] - bizim[0] > 1500 || neden === 'BORSA')) { if (neden === 'BORSA') neden = l.y * s[1] <= l.y * l.stop * (1 + l.y * 0.004) ? stopAdi(l) : 'ELLE KAPANDI'; const top = son.filter(x => x[0] >= s[0] - 500); if (l.miktar > 0) l.cikislar.push([s[0], s[1], yuv(top.reduce((a, x) => a + x[2], 0), 10), neden]); }
+    return yazKapanis(l, neden, brut, ucret, fon, okundu); }
+  function yazKapanis(l, neden, brut, ucret, fon, okundu) { const net = brut - ucret + fon, r = { id: l.id, mode: l.mode, sym: l.sym, side: l.side, y: l.y, dk: l.dk, tur: l.neden, girisAt: l.girisAt, cikisAt: clock(), ort: l.ort, toplam: l.toplam, dolu: l.dolu.length, marj: l.marj, kaldirac: l.kaldirac, hedef: l.hi, neden, brut: yuv(brut), ucret: yuv(ucret), fonlama: yuv(fon), net: yuv(net), okundu, enIyi: yuv(l.enIyi), enKotu: yuv(l.enKotu), stop: l.stop, f: l.f, hacim: l.hacim, tepki: l.tepki, girisler: l.girisler, cikislar: l.cikislar };
+    lots.delete(l.sym); kaydet(); kapali.push(r); try { fs.appendFileSync(path.join(dir, 'kapanan-' + new Date(r.cikisAt).toISOString().slice(0, 10) + '.jsonl'), JSON.stringify(r) + '\n'); } catch (e) { hata('kayıt', e); } not('KAPANDI', l.sym, { neden, net: r.net }); journal('FIBO_HACIM_KAPANDI', l.sym, r); if (typeof onLesson === 'function') try { onLesson(r); } catch (e) { hata('ders', e); } for (const dk of DK) if (mum.has(l.sym + '|' + dk)) yenidenTara(l.sym, dk); return { ok: true, ...r }; }
+  // 0,5 sn'de bir: bekleyen kapanış, borsadaki gerçek miktar (stop çalıştı mı), eksik stop
+  async function yonet() { if (yonetiyor || !lots.size) return; yonetiyor = true;
+    try { const now = clock(), k = kip(); for (const l of [...lots.values()]) { if (l.mode === 'TEST' && k === 'LIVE') { yazKapanis(l, 'TEST KAPANDI', l.y * ((l.son || l.ort) - l.ort) * l.miktar, 0, 0, false); continue; } if (l.mode !== k || l.kapaniyor) continue; if (l.kapanisIstegi) { const n = l.kapanisIstegi; delete l.kapanisIstegi; await kapat(l, n); } }
+      const ac = [...lots.values()].filter(l => l.mode === k); if (ac.length && now - posAt >= 2000) { posAt = now; const R = await call('GET', '/fapi/v3/positionRisk', {}); if (Array.isArray(R)) for (const l of ac) { if (!lots.has(l.sym) || l.kapaniyor || l.isliyor || kilit.has(l.sym) || clock() - Math.max(l.girisAt, l.girisler[l.girisler.length - 1][0]) < 3000) continue; const m = R.filter(r => r.symbol === l.sym && (!l.hedge || r.positionSide === l.side)).reduce((a, r) => a + (sayi(r.positionAmt) || 0), 0) * l.y;
+        if (!(m > l.adim * 0.5)) { await bitir(l, 'BORSA'); continue; } if (Math.abs(m - l.miktar) > l.adim * 0.5) { l.miktar = yuv(m, 10); l.hedefKalan = undefined; kaydet(); } if (l.stopId === null || l.stopHata || Math.abs((l.stopMiktar || 0) - l.miktar) > l.adim * 0.5) { const s = await stopKoy(l, stopYeri(l)); if (!s.ok) await kapat(l, 'STOP KONAMADI'); } } }
+    } catch (e) { hata('denetim', e); } finally { yonetiyor = false; } }
+  async function tur() { try { const now = clock(); if (now - evrenAt > 60e3) { evrenAt = now; await sembolOku(); evrenIsle(now); aboneYenile(); for (const [a, t] of tablo) if (t.bekleyen.length && !girisEngeli()) { const s = a.split('|')[0], h = await hazirla(s); if (!h.ok) not('HAZIRLIK', s, { neden: h.reason }); } }
+      for (const s of abone) for (const dk of DK) { const b = mum.get(s + '|' + dk), son = b?.[b.length - 1]?.[0]; if (!b || now >= son + 2 * TF[dk] + 2500) if (Math.floor(now / 1000) % 5 === 0) mumYukle(s, dk); }
+      if (mws && now - mAt > 25000 && abone.size) { const w = mws; mws = null; try { w.close(); } catch {} baglan('m'); } if (pws && now - pAt > 25000 && pabone.size) { const w = pws; pws = null; try { w.close(); } catch {} baglan('p'); } if (!pabone.size) pAt = now; } catch (e) { hata('tur', e); } }
+  async function start() { if (basladi) return; basladi = true; if (!autoTimers) return; zamanlar.push(setInterval(yonet, 500), setInterval(tur, 1000)); for (const z of zamanlar) z.unref?.();
+    try { await sembolOku(); if (evrenBas === null || clock() - evrenBas < GUN * 0.98) await evrenDoldur(); else evrenDolu = true; } catch (e) { hata('evren', e); } baglan('m'); baglan('p'); evrenAt = 0; log('FIBO+HACIM basladi: ' + evren.size + ' coin'); }
+  function stop() { basladi = false; for (const z of zamanlar) clearInterval(z); zamanlar = []; for (const w of [mws, pws]) try { w?.close(); } catch {} mws = pws = null; }
+
+  // ---- ekran ----
+  const karne = m => { const L = kapali.filter(x => x.mode === m), a = L.map(x => x.net || 0).sort((x, z) => x - z), t = a.reduce((x, z) => x + z, 0); return { n: a.length, kazanan: a.filter(x => x > 0).length, net: yuv(t, 2), ortanca: a.length ? yuv(a[a.length >> 1], 2) : null, enIyiHaric: a.length > 1 ? yuv(t - a[a.length - 1], 2) : null, ucret: yuv(L.reduce((x, z) => x + (z.ucret || 0), 0), 2) }; };
+  const anlik = l => { const g = l.cikislar.reduce((a, c) => a + l.y * (c[1] - l.ort) * c[2], 0), p = l.son || l.ort; return { id: l.id, sym: l.sym, mode: l.mode, side: l.side, dk: l.dk, tur: l.neden, girisAt: l.girisAt, ort: l.ort, son: p, stop: l.stop, stopBorsada: l.stopId !== null && !l.stopHata, miktar: l.miktar, toplam: l.toplam, parca: l.dolu.length, hedef: l.hi, sonraki: l.hi < 5 ? sev(l.f, HEDEF[l.hi]) : null, marj: l.marj, kaldirac: l.kaldirac, alinan: yuv(g, 2), acik: yuv(l.y * (p - l.ort) * l.miktar, 2), kz: yuv(g + l.y * (p - l.ort) * l.miktar, 2), pct: yuv(l.y * (p / l.ort - 1) * 100, 2) }; };
+  function secim(s, dk) { const t = tablo.get(s + '|' + dk); if (!t?.hepsi.length) return null; return t.hepsi.slice().sort((a, z) => DURUM_SIRA[a.durum] - DURUM_SIRA[z.durum] || z.boy - a.boy)[0]; }
+  const sonFiyat = s => { const p = px.get(s); if (p) return (p.bid + p.ask) / 2; const o = olusan.get(s + '|5'), b = mum.get(s + '|5'); return o?.[4] ?? b?.[b.length - 1]?.[4] ?? null; };
+  function satirlar() { const top = new Map(sira6.map((x, i) => [x.s, [i + 1, x.g]])); return [...evren.keys()].map(s => ({ sym: s, sira: top.get(s)?.[0] ?? null, artis: yuv(top.get(s)?.[1], 1), fiyat: sonFiyat(s), acik: lots.has(s), dk: DK.map(d => { const f = secim(s, d), p = sonFiyat(s); if (!f) return { dk: d, durum: mum.has(s + '|' + d) ? 'CIZIM_YOK' : 'YUKLENIYOR' }; return { dk: d, durum: f.durum, y: f.y, yuzde: p ? yuv(f.y * (f.sifir - p) / f.boy, 3) : null, bacakKat: yuv(f.hacim.bacakKat, 2), cekKat: yuv(f.hacim.cekKat, 2) }; }) }))
+    .sort((a, z) => (z.acik - a.acik) || Math.min(...a.dk.map(d => DURUM_SIRA[d.durum] ?? 9)) - Math.min(...z.dk.map(d => DURUM_SIRA[d.durum] ?? 9)) || (a.sira ?? 99) - (z.sira ?? 99)); }
+  function status() { let hesap = null; try { hesap = balance(); } catch {} return { ok: true, version: FIBO_VERSION, mode: kip(), armed: armed() === true, config: cfg, engel: girisEngeli(), hesap, evrenHazir: evrenDolu, coinler: satirlar(), acik: [...lots.values()].map(anlik), kapanan: kapali.slice(-40).reverse(), karne: { TEST: karne('TEST'), LIVE: karne('LIVE') }, canliZarar: yuv(zarar(), 2), olaylar: sonIslem.slice(0, 15), engelSay: { ...engelSay }, akis: { mum: mAt ? clock() - mAt : null, fiyat: pabone.size ? clock() - pAt : null, coin: abone.size }, sonHata }; }
+  // Grafik: mumlar (oluşan mum dahil), geçerli çizim, hacim ölçüleri, işlem. id verilirse kapanan işlemin kendi çizimi.
+  function grafik(s, dk, id = null) { s = String(s || '').toUpperCase(); dk = dk === 15 || dk === '15' ? 15 : 5; const a = s + '|' + dk, b = mum.get(a); if (!b?.length) return { ok: false, reason: 'MUM_YOK', sym: s, dk }; const ol = olusan.get(a), tum = ol && ol[0] > b[b.length - 1][0] ? [...b, ol] : b.slice(), l = lots.get(s), k = id ? kapali.find(x => x.id === id) : null, isl = k || (l && l.dk === dk ? l : null);
+    const f = isl ? { ...isl.f, durum: k ? 'KAPANDI' : 'ISLEMDE' } : secim(s, dk), i = tum.length - 1; let c = null, bas = Math.max(0, tum.length - 110);
+    if (f) { let p = tum.findIndex(x => x[0] === f.t1), q = tum.findIndex(x => x[0] === f.t0); if (p < 0) p = 0; if (q < 0) q = 0; bas = Math.max(0, Math.min(p - 24, tum.length - 60)); const e = Math.max(q, isl ? tum.findIndex(x => x[0] + TF[dk] > isl.girisAt) - 1 : tum.length > b.length ? i - 1 : i), h = hacimOlc(tum, { p, q }, e); // karar gibi: yalnız kapanan mumlar
+      c = { y: f.y, bir: f.bir, sifir: f.sifir, boy: f.boy, t1: f.t1, t0: f.t0, durum: f.durum, hacim: { cekMum: e - q, simdi: !isl && tum.length > b.length ? tum[i][5] : null, once: h.once, bacak: h.bacak, cek: h.cek, bacakKat: yuv(h.bacakKat, 2), cekKat: yuv(h.cekKat, 2), bacakOk: h.bacak > h.once, cekOk: h.cek < h.bacak }, tepki: f.tepki || null, seviye: [1, 0.786, 0.65, 0.618, 0.5, 0.382, 0.236, 0, -0.236, -0.5, -0.618, -1].map(r => [r, sev(f, r)]), giris: BOLGE.map(r => sev(f, r)), hedef: HEDEF.map(r => sev(f, r)) }; }
+    return { ok: true, sym: s, dk, at: clock(), kapanir: (Math.floor(clock() / TF[dk]) + 1) * TF[dk], fiyat: sonFiyat(s), mumlar: tum.slice(bas), cizim: c, islem: isl ? { side: isl.side, ort: isl.ort, stop: isl.stop, hedef: isl.hi ?? isl.hedef, girisler: isl.girisler, cikislar: isl.cikislar, acik: !k } : null, acik: l && !k ? anlik(l) : null, olusan: !!ol }; }
+  return { start, stop, status, grafik, readConfig: () => cfg, setConfig, tekMi, girisEngeli, hasOpen: s => { s = String(s || '').toUpperCase(); return lots.has(s) || kilit.has(s); }, kapatId: async id => { const l = [...lots.values()].find(x => x.id === id); return l ? kapat(l, 'SEN KAPATTIN') : { ok: false, reason: 'ISLEM_YOK' }; },
+    _test: { ters, lots, mum, olusan, tablo, evren, sembol, kapali, fiyatGeldi, mumKapandi, mumGeldi, yonet, yenidenTara, hazirla, evrenIsle, evrenDoldur, stopYeri } };
+}
+module.exports = { createFiboHacim, readConfig, ayarDuzelt, FIBO_VERSION, VARSAYILAN, atr, cizimler, sev, hacimOlc, tepkiMumu, tara, HEDEF, BOLGE, DUR };

@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.296-R2544.346-JEV-Brain';
+const OFFICE_VERSION = '2.5.313-R2544.372-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -40,6 +40,7 @@ const ALLOWED_BRAIN_PATHS = new Set([
   '/live/kesif', // R2544.148 KEŞİF: modellerin kendi tahmini + karne
   '/live/anlik', // R2544.200 ANLIK HAT (gölge): kapılar, JEV/kurul izinleri, Goxel, grafik
   '/live/spartacus', // R2544.217 SPARTACUS: tek ana strateji + birleşik beyin + çift yön yürütme
+  '/live/fibo-hacim', '/live/fibo-hacim-grafik', // R2544.372 FİBO + HACİM kartı ve canlı grafiği
   '/live/sepet', // R2544.275 SEPET: göreli güç çifti (1 AL + 1 SAT), öğrenme + karne
   '/live/spartacus-chart', // R2544.265: Office callout grafik verisi (Android + read-only)
   '/setup/status', '/setup/system-check', '/setup/update-status' // R2544.260 kurulum + lisans + PC denetimi + guncelleme
@@ -136,7 +137,7 @@ const CONTROL_ROUTES = {
   '/api/control/close': '/live/position/close', '/api/control/sizing': '/live/sizing', '/api/control/system': '/system/shutdown',
   '/api/control/mode': '/live/mode', '/api/control/arm': '/live/arm', '/api/control/disarm': '/live/disarm', '/api/control/oto': '/live/leader-auto',
   '/api/control/run': '/live/run', '/api/control/top3': '/live/top3', '/api/control/lanes': '/live/lanes', '/api/control/zirve5': '/live/zirve5',
-  '/api/control/kesif': '/live/kesif', '/api/control/anlik': '/live/anlik', '/api/control/spartacus': '/live/spartacus', '/api/control/sepet': '/live/sepet',
+  '/api/control/kesif': '/live/kesif', '/api/control/anlik': '/live/anlik', '/api/control/spartacus': '/live/spartacus', '/api/control/sepet': '/live/sepet', '/api/control/fibo-hacim': '/live/fibo-hacim',
   '/api/control/setup/legal-consent': '/setup/legal-consent',
   '/api/control/setup/license': '/setup/license',
   '/api/control/setup/binance': '/setup/binance',
@@ -160,6 +161,7 @@ const CONTROL_BODY = {
     return out;
   },
   // R2544.275 SEPET: yalnız TEST/CANLI anahtarı, marj, kaldıraç ve gölge aç/kapa (bacak sayısı sabit 2)
+  '/api/control/fibo-hacim': b => { const o = {}; for (const k of ['test', 'live', 'tek', 'long']) if (typeof b[k] === 'boolean') o[k] = b[k]; for (const k of ['marginQuote', 'leverage', 'maxPositions', 'zararSiniriUsd']) if (b[k] != null && Number.isFinite(Number(b[k]))) o[k] = Number(b[k]); if (b.confirm === 'LIVE') o.confirm = 'LIVE'; if (/^[a-f0-9]{12}$/.test(String(b.kapat || ''))) o.kapat = b.kapat; return o; }, // R2544.372
   '/api/control/sepet': b => { const e = b.exec && typeof b.exec === 'object' ? b.exec : null, ex = e ? Object.fromEntries(Object.entries(e).filter(([k, v]) => (['test', 'live', 'jev'].includes(k) && typeof v === 'boolean') || (['marginQuote', 'leverage', 'liveLossLimitUsd'].includes(k) && Number.isFinite(Number(v))))) : null;
     return { ...(typeof b.enabled === 'boolean' ? { enabled: b.enabled } : {}), ...(ex && Object.keys(ex).length ? { exec: ex } : {}) }; },
   // R2544.200 ANLIK HAT (gölge): aç / kapa; R2544.202 yürütücü: yalnız bu alanlar (TEST/CANLI anahtarı, kapı, marj, en çok lot, kaldıraç)
@@ -804,6 +806,7 @@ async function buildSnapshot() {
   const zirve5 = await cached('zirve5', 5000, () => brainGet('/live/zirve5'));
   const kesif = await cached('kesif', 15000, () => brainGet('/live/kesif')); // R2544.148
   const anlik = await cached('anlik', 5000, () => brainGet('/live/anlik')); // R2544.200
+  const fiboHacim = await cached('fiboHacim', 1000, () => brainGet('/live/fibo-hacim')); // R2544.372
   const sepet = await cached('sepet', 5000, () => brainGet('/live/sepet')); // R2544.275
   const spartacus = await cached('spartacus', 4000, () => brainGet('/live/spartacus')); // R2544.217 SPARTACUS
   const movers = await cached('movers', 15000, () => brainGet('/live/movers'));
@@ -852,6 +855,7 @@ async function buildSnapshot() {
     zirve5: zirve5?.ok === true ? scrub(zirve5.data) : null,
     kesif: kesif?.ok === true ? scrub(kesif.data) : null, // R2544.148 KEŞİF
     anlik: anlik?.ok === true ? scrub(anlik.data) : null, // R2544.200 ANLIK HAT
+    fiboHacim: fiboHacim?.ok === true ? scrub(fiboHacim.data) : null, // R2544.372 FİBO + HACİM
     sepet: sepet?.ok === true ? scrub(sepet.data) : null, // R2544.275 SEPET
     spartacus: spartacus?.ok === true ? scrub(spartacus.data) : null, // R2544.217 SPARTACUS
     movers: movers?.ok === true ? scrub(movers.data) : null,
@@ -918,7 +922,7 @@ const server = http.createServer(async (req, res) => {
       try { parsed = raw ? JSON.parse(raw) : {}; } catch { return send(res, 400, { ok: false, error: 'invalid json' }); }
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parsed = {};
       const r = await brainPost(CONTROL_ROUTES[u.pathname], JSON.stringify(CONTROL_BODY[u.pathname](parsed)));
-      for (const k of ['status', 'account', 'positions', 'burst', 'top3', 'zirve5']) cache.delete(k); cache.delete('kesif'); cache.delete('anlik'); cache.delete('spartacus'); cache.delete('sepet'); // R2544.148/217 // the next snapshot shows the new state
+      for (const k of ['status', 'account', 'positions', 'burst', 'top3', 'zirve5']) cache.delete(k); cache.delete('kesif'); cache.delete('fiboHacim'); cache.delete('anlik'); cache.delete('spartacus'); cache.delete('sepet'); // R2544.148/217 // the next snapshot shows the new state
       return send(res, r.status || 502, scrub(r.data || { ok: false, error: r.error || 'core unavailable' }));
     }
     if (req.method !== 'GET') return send(res, 405, { ok: false, error: 'read-only' });
@@ -999,6 +1003,12 @@ const server = http.createServer(async (req, res) => {
         if(chartPngCache.size>24){const oldest=chartPngCache.keys().next().value;chartPngCache.delete(oldest);}
       }
       return send(res,200,upstream.data,upstream.type==='image/svg+xml'?'image/svg+xml':'image/png',{'x-chart-generated-at':upstream.generatedAt||''});
+    }
+    if (u.pathname === '/api/fibo-grafik') { // R2544.372 canlı Fibo + hacim grafiği (yalnız okuma)
+      const s = String(u.searchParams.get('sym') || '').toUpperCase(), id = String(u.searchParams.get('id') || '');
+      if (!/^[A-Z0-9]{2,24}USDT$/.test(s)) return send(res, 400, { ok: false, error: 'invalid symbol' });
+      const r = await brainGet('/live/fibo-hacim-grafik', 'sym=' + s + '&dk=' + (u.searchParams.get('dk') === '15' ? 15 : 5) + (/^[a-f0-9]{12}$/.test(id) ? '&id=' + id : ''));
+      return send(res, r.ok ? 200 : 502, r.data || { ok: false, error: r.error || 'core unavailable' });
     }
     if (u.pathname === '/api/ping') return send(res, 200, { ok: true, officeVersion: OFFICE_VERSION, demo: DEMO, time: nowIso() });
     return send(res, 404, { ok: false, error: 'not found' });

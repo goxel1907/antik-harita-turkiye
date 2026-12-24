@@ -24,7 +24,7 @@ const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL aj
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.346-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.372-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -4832,7 +4832,7 @@ function createSpartacus({
   fetchFrames = null, fetchBook = null, radarStreamHealth = null, fetchServerTime = null, fetchUniverse = null, liveTop3Of = null, goxelCheck = null,
   microstructureOf = null, liquidationsOf = null, derivativesOf = null, warmSymbol = null, streamSnapshotOf = null, committeeVote = null, committeeManageVote = null, committeeStatus = null,
   jevEntry = null, jevCommander = null, commanderMarket = null, commanderResearch = null, commanderTradeFlow = null,
-  commanderEntryAllowed = () => true, mmObserver = null, exitHistory = null,
+  commanderEntryAllowed = () => true, tekBaska = () => false, mmObserver = null, exitHistory = null,
   jevManage = null, jevStatus = null, balance = () => null,
   licenseGuard = null, sepetAgent = null, kronosAjan = null, // R2544.287 KRONOS ajanı (yerel yan servis; yoksa susar)
   top6Model = null, // R2544.320 TOP6-MODEL ajanı (top6-model.js; yoksa susar)
@@ -5203,7 +5203,7 @@ function createSpartacus({
     } catch (error) { pendingUnreadable = error?.code !== 'ENOENT'; }
   }
   const modeNow = () => (testMode() ? 'TEST' : 'LIVE');
-  const enabledNow = c => (modeNow() === 'TEST' ? c.test : c.live);
+  const enabledNow = c => !tekBaska() && (modeNow() === 'TEST' ? c.test : c.live); // R2544.372: yalnız FİBO + HACİM açıkken SPARTACUS giriş aramaz, JEV'e sormaz
   function recordStopHistory(sym, mode, side, at) {
     if (!sym || !(at > 0)) return;
     const arr = (stopHistoryBySym.get(sym) || []).filter(x => at - x.at <= 21600e3);

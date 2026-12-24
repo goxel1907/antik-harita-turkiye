@@ -14,6 +14,7 @@ const {createAnlikLane}=require('./anlik-hat'); // R2544.198 ANLIK HAT (gölge, 
 const { createKronosAjan } = require('./kronos-ajan'); // R2544.287
 const { createTop6Model } = require('./top6-model'); // R2544.320 TOP6-MODEL ajanı
 const { createSpartacus, createLiveTop3Feed, parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, scoreEarlyTop3Ignition, scoreInstantVolatility } = require('./spartacus'); // R2544.217 SPARTACUS tek ana strateji & beyin
+const {createFiboHacim}=require('./fibo-hacim'); // R2544.372 FİBO + HACİM (tek strateji)
 const {createSepet}=require('./sepet'); // R2544.275 SEPET (göreli güç çifti; Alpha101 + GTJA191 + Qlib158; TEST/CANLI anahtarı kullanıcıda)
 const {createJevClient}=require('./jev-decision');
 const {createCommitteeFallback}=require('./decision-failover');
@@ -2449,6 +2450,9 @@ const spartacus=createSpartacus({
   sepetAgent:()=>{try{return sepet.agentView();}catch{return null;}} // R2544.284 SEPET = SPARTACUS ajanı (sepet aşağıda tanımlanır; çağrı çalışma anında)
 });
 live.registerSpartacus(spartacus);
+// R2544.372 (kullanıcı 24.12: "bunu tek strateji olarak sisteme ekle"): kendi emir yolu, borsada stop, JEV yok
+const fiboHacim=createFiboHacim({root:ROOT,...live.fiboDeps(),tickerRows:()=>spLiveTop3.tumu(),license:licenseGuard,log});
+live.registerFibo(fiboHacim);
 // R2544.345: lightweight background pre-warmer keeps active Top-3 & ATEŞLEME
 // candles/derivatives warm in RAM so commander reviews run in milliseconds.
 const spWarmTimer=setInterval(()=>{try{
@@ -2481,8 +2485,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.346',
-  currentOfficeVersion:'2.5.296-R2544.346-JEV-Brain',
+  currentRelease:'R2544.372',
+  currentOfficeVersion:'2.5.313-R2544.372-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -2581,6 +2585,21 @@ const server=http.createServer(async(req,res)=>{
       try{store.journal('SEPET_AYAR',null,{before,after:sepet.readConfig(),by:body?.source==='APK'?'APK':'OFFICE'});}catch{}
       if(body?.enabled===true)sepet.start().catch(e=>log('SEPET START FAIL '+String(e?.message||e).slice(0,120)));else if(body?.enabled===false)sepet.stop(); // başlatma arka planda (evren indirme ~15 sn)
       return send(res,200,sepet.status());
+    }
+    // R2544.372 FİBO + HACİM — durum, canlı grafik, ayar (TEST/CANLI anahtarı, marj, kaldıraç, işlem sayısı) ve açık işlemi kapatma
+    if(req.method==='GET'&&u.pathname==='/live/fibo-hacim'){return send(res,200,fiboHacim.status());}
+    if(req.method==='GET'&&u.pathname==='/live/fibo-hacim-grafik'){const s=String(u.searchParams.get('sym')||'').toUpperCase();if(!/^[A-Z0-9]{2,24}USDT$/.test(s))return send(res,400,{ok:false,error:'invalid symbol'});return send(res,200,fiboHacim.grafik(s,u.searchParams.get('dk'),u.searchParams.get('id')));}
+    if(req.method==='POST'&&u.pathname==='/live/fibo-hacim'){
+      let b;try{b=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
+      if(b?.kapat){const r=await fiboHacim.kapatId(String(b.kapat));return send(res,r.ok?200:409,{...r,error:r.ok?undefined:r.reason});}
+      const p={};for(const k of ['test','live','tek','long'])if(typeof b?.[k]==='boolean')p[k]=b[k];for(const k of ['marginQuote','leverage','maxPositions','zararSiniriUsd'])if(b?.[k]!=null&&Number.isFinite(Number(b[k])))p[k]=Number(b[k]);
+      if(!Object.keys(p).length)return send(res,400,{ok:false,error:'fibo-hacim ayarı yok'});
+      const bad=[];if('marginQuote' in p&&!(p.marginQuote>=5&&p.marginQuote<=100000))bad.push('marj 5-100000 $');if('leverage' in p&&!(Number.isInteger(p.leverage)&&p.leverage>=10&&p.leverage<=20))bad.push('kaldıraç 10-20x');if('maxPositions' in p&&!(Number.isInteger(p.maxPositions)&&p.maxPositions>=1&&p.maxPositions<=10))bad.push('işlem sayısı 1-10');if('zararSiniriUsd' in p&&!(p.zararSiniriUsd>=0&&p.zararSiniriUsd<=100000))bad.push('zarar sınırı 0 ve üstü');
+      if(bad.length)return send(res,400,{ok:false,error:'FIBO_HACIM: '+bad.join(', ')});
+      if(p.live===true&&b.confirm!=='LIVE')return send(res,400,{ok:false,error:'EXPLICIT_LIVE_CONFIRMATION_REQUIRED',reasons:['EXPLICIT_LIVE_CONFIRMATION_REQUIRED']});
+      if(p.live===true||p.test===true){const lg=licenseGuard.canOpenNewTrades();if(!lg.ok)return send(res,403,{ok:false,error:lg.reason,reasons:[lg.reason],license:licenseGuard.status()});}
+      const before=fiboHacim.readConfig(),after=fiboHacim.setConfig(p);try{store.journal('FIBO_HACIM_AYAR',null,{before,after,by:'OFFICE'});}catch{}
+      return send(res,200,fiboHacim.status());
     }
     // R2544.217 SPARTACUS STRATEJİSİ — durum + ayar (marj, kaldıraç, LONG/SHORT, TEST/CANLI, JEV, giriş tipi)
     if(req.method==='GET'&&u.pathname==='/live/spartacus'){return send(res,200,spartacus.status());}
@@ -3575,6 +3594,7 @@ const server=http.createServer(async(req,res)=>{
 server.listen(PORT,HOST,()=>{
   log('BrainHub listening on http://'+HOST+':'+PORT);
   if(process.env.BRAINHUB_ANLIK!=='0'&&!process.env.NODE_TEST_CONTEXT){anlik.start().catch(e=>log('ANLIK START FAIL '+String(e?.message||e).slice(0,120)));live.anlikExec?.start?.();spLiveTop3.start().catch(()=>{});spartacus.start();licenseGuard.startBackgroundSync();} // R2544.198 gölge hat + R2544.202 yürütücü + R2544.217 SPARTACUS + R2544.259 Lisans senkronu
+  if(process.env.BRAINHUB_FIBO!=='0'&&!process.env.NODE_TEST_CONTEXT)fiboHacim.start().catch(e=>log('FIBO START FAIL '+String(e?.message||e).slice(0,120))); // R2544.372
   if(process.env.BRAINHUB_SEPET!=='0'&&!process.env.NODE_TEST_CONTEXT){live.sepetExec?.start?.();if(sepet.readConfig().enabled)sepet.start().catch(e=>log('SEPET START FAIL '+String(e?.message||e).slice(0,120)));} // R2544.275 SEPET (gölge + yürütücü)
   // CLAUDE_R2544_15_LIQUIDATION_HISTORY: tüm piyasa likidasyon kaydı açılışta başlar (analiz beklemeden birikir).
   try{if(process.env.BRAINHUB_LIQ_HISTORY!=='0'&&!process.env.NODE_TEST_CONTEXT){market.liquidationHistory.start();log('LIQUIDATION_HISTORY started '+JSON.stringify(market.liquidationHistory.health()));}}catch(e){log('LIQUIDATION_HISTORY FAIL '+String(e.message||e));}
@@ -3644,7 +3664,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.346';
+const RUNTIME_RELEASE='R2544.372';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

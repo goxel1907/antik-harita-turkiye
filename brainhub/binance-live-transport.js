@@ -516,6 +516,12 @@ class BinanceLiveTransport {
       if(check?.ok!==true)throw new TransportError(Array.isArray(check?.reasons)&&check.reasons.includes('KESIF_ENTRY_PERMISSION_REVOKED')?'KESIF_ENTRY_PERMISSION_REVOKED':'SIZING_CHANGED_DURING_PREPARATION',{endpoint,requestSent:false});
     }
 
+    // R2544.372 tek strateji: FİBO + HACİM tek başına çalışırken öbür hatların YENİ girişi burada da durur; kapanış, stop ve azaltma emirleri geçer.
+    if (method === 'POST' && endpoint === '/fapi/v1/order' && typeof this.girisBekcisi === 'function') {
+      const p = opts?.params || {}, kapanis = String(p.reduceOnly) === 'true' || String(p.closePosition) === 'true' || (p.positionSide === 'LONG' && p.side === 'SELL') || (p.positionSide === 'SHORT' && p.side === 'BUY');
+      const neden = kapanis ? null : this.girisBekcisi(p);
+      if (neden) throw new TransportError(neden, { endpoint, requestSent:false });
+    }
     if (this.paper && this.paper.active()) {
       if (this.paper.handles(method, endpoint)) return this.paper.handle(method, endpoint, opts);
       if (method !== 'GET' || (opts?.signed && !PAPER_REAL_SIGNED_READS.has(endpoint))) {
