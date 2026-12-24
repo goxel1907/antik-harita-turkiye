@@ -242,8 +242,8 @@ test('beyin: karar sonuçtan önce yazılır, izleme robotun kapanan işlemiyle 
 test('beyin: stop olan işlemi de aynı sonuçla öğrenir ve nedenini yazar', async () => {
   const k = kur(); await gitB(k, 94.01, 95.45, 95.85, 100.2); k.st.now += 3000; await gitB(k, 100.2); const r = k.T.kapali[0], s = satirlar(k, 'sonuc')[0]; assert.ok(r.net < 0); assert.ok(Math.abs(s.usd - r.net) < 1.5, `beyin ${s.usd} robot ${r.net}`); assert.match(s.otopsi, /stop/); assert.equal(s.dogru, s.karar === 'EMIN_DEGIL' ? null : s.karar === 'GIRME'); });
 
-test('beyin girişi engellemez ve geciktirmez: GİRME dese de, hata verse de robot işlemini açar', async () => {
-  const k = kur(), B = k.T.beyin; for (const r of B._test.bellek()) r.y = -5; await gitB(k, 94.01); assert.equal(k.T.lots.size, 1); assert.equal(k.giris().length, 1);
+test('çırak beyin girişi engellemez ve geciktirmez: GİRME dese de, hata verse de robot işlemini açar', async () => {
+  const k = kur(), B = k.T.beyin; for (const r of B._test.bellek()) { r.y = -5; r.e = null; } B._test.tazele(); await gitB(k, 94.01); assert.equal(satirlar(k, 'tahmin')[0].karar, 'GIRME'); assert.equal(k.T.lots.size, 1); assert.equal(k.giris().length, 1);
   const h = kur(); h.T.beyin.sinyal = () => { throw new Error('deneme arızası'); }; h.T.beyin.fiyat = () => { throw new Error('deneme arızası'); }; await gitB(h, 94.01, 90.7); assert.equal(h.T.lots.size, 1); assert.ok(h.T.lots.get(h.S).hi >= 1); assert.match(h.E.status().sonHata.ne, /beyin/); });
 
 test('beyin: listede olmayan coinin sinyalini de izler; emir gitmez, aynı sinyal bir kez yazılır', async () => {
@@ -254,3 +254,11 @@ test('beyin: elle kapatılan işlemin gerçek sonucunu yazar, plana bırakılsay
 
 test('beyin: 0,786 ötesinde kapanan mum izlemeyi de bitirir', async () => {
   const k = kur(); await gitB(k, 94.01, 95.45, 95.85); const b = k.T.mum.get(k.S + '|5'), t = b[b.length - 1][0] + DK5; k.st.now = t + DK5 + 300; await gitB(k, 97.6); b.push([t, 95.8, 97.8, 95.5, 97.6, 900, 500]); await k.T.mumKapandi(k.S, 5); await sira(); const s = satirlar(k, 'sonuc'); assert.equal(k.T.kapali[0].neden, '0,786 KAPANIŞ'); assert.equal(s[0].cikis, '0,786 KAPANIŞ'); assert.ok(Math.abs(s[0].usd - k.T.kapali[0].net) < 1.2); });
+
+test('akıl hocası beyin: GİRME dediği sinyale robot girmez ama sonucu izlenir; GİR ve EMİN DEĞİL\'de strateji sürer; düğme kapalıysa ya da hata verirse karışmaz', async () => {
+  const kurH = (y, cfg = {}) => { const k = kur({ cfg }), B = k.T.beyin._test; for (const r of B.bellek()) { r.y = y + (r.y % 1) / 10; r.e = null; } B.tazele(); B.D().yetki = { hoca: true, at: 1, n: 100, son: null }; return k; };
+  const k = kurH(-3); await gitB(k, 94.01, 94.1, 95.45); assert.equal(k.giris().length, 0); assert.equal(k.T.lots.size, 0); assert.ok(k.E.status().olaylar.some(o => o.neden === 'BEYIN_GIRME')); const t = satirlar(k, 'tahmin'); assert.equal(t.length, 1); assert.equal(t[0].karar, 'GIRME'); await gitB(k, 95.85, 90.7, 87.9, 85.1, 81.9, 75.9); const s = satirlar(k, 'sonuc'); assert.equal(s.length, 1); assert.equal(s[0].hoca, 'GIRILMEDI'); assert.equal(k.giris().length, 0);
+  const g = kurH(3); await gitB(g, 94.01); assert.equal(g.T.lots.size, 1); assert.equal(satirlar(g, 'tahmin')[0].karar, 'GIR'); const d = kurH(-3, { hoca: false }); await gitB(d, 94.01); assert.equal(d.T.lots.size, 1); const h = kurH(-3); h.T.beyin.denetle = () => { throw new Error('deneme arızası'); }; await gitB(h, 94.01); assert.equal(h.T.lots.size, 1); });
+
+test('akıl hocası beyin açık işleme dokunmaz: stop, hedef ve ek parçalar aynı sürer', async () => {
+  const k = kur(); await gitB(k, 94.01); const B = k.T.beyin._test; B.D().yetki = { hoca: true, at: 1, n: 100, son: null }; for (const r of B.bellek()) { r.y = -5; r.e = null; } B.tazele(); await gitB(k, 95.45, 95.85); assert.equal(k.T.lots.get(k.S).dolu.length, 3); await gitB(k, 90.7, 87.9, 85.1, 81.9, 75.9); assert.equal(k.T.kapali[0].hedef, 5); });

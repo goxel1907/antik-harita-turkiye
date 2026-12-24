@@ -82,10 +82,10 @@ function tara(b, A, i, yonler) {
 const DURUM_SIRA = { TEPKI: 0, HAZIR: 1, BOLGEDE: 2, HACIM_YOK: 3, BOZULDU: 4 };
 
 // ---- ayar ----
-const VARSAYILAN = Object.freeze({ test: true, live: false, tek: true, long: false, topSayi: 6, marginQuote: 70, leverage: 10, maxPositions: 5, zararSiniriUsd: 150, liveAt: null });
+const VARSAYILAN = Object.freeze({ test: true, live: false, tek: true, long: false, hoca: true, topSayi: 6, marginQuote: 70, leverage: 10, maxPositions: 5, zararSiniriUsd: 150, liveAt: null });
 const ayarYolu = root => path.join(root, 'config', 'fibo-hacim.json');
 function ayarDuzelt(c = {}) { const n = (v, a, z, d) => { const x = sayi(v); return x === null ? d : Math.max(a, Math.min(z, x)); };
-  return { test: c.test !== false, live: c.live === true, tek: c.tek !== false, long: c.long === true, topSayi: Math.round(n(c.topSayi, 3, 20, 6)), marginQuote: n(c.marginQuote, 5, 100000, 70), leverage: Math.round(n(c.leverage, 10, 20, 10)), maxPositions: Math.round(n(c.maxPositions, 1, 10, 5)), zararSiniriUsd: n(c.zararSiniriUsd, 0, 100000, 150), liveAt: typeof c.liveAt === 'string' ? c.liveAt : null }; }
+  return { test: c.test !== false, live: c.live === true, tek: c.tek !== false, long: c.long === true, hoca: c.hoca !== false, topSayi: Math.round(n(c.topSayi, 3, 20, 6)), marginQuote: n(c.marginQuote, 5, 100000, 70), leverage: Math.round(n(c.leverage, 10, 20, 10)), maxPositions: Math.round(n(c.maxPositions, 1, 10, 5)), zararSiniriUsd: n(c.zararSiniriUsd, 0, 100000, 150), liveAt: typeof c.liveAt === 'string' ? c.liveAt : null }; }
 function readConfig(root) { try { return ayarDuzelt(JSON.parse(fs.readFileSync(ayarYolu(root), 'utf8').replace(/^\uFEFF/, ''))); } catch { return { ...VARSAYILAN }; } }
 
 function createFiboHacim({ root, transport, credentials = () => null, credentialsReady = c => !!c, armed = () => false, entryAllowed = () => true, testMode = () => true, topUp = async () => {}, balance = () => null, symbolBusy = () => false,
@@ -116,7 +116,10 @@ function createFiboHacim({ root, transport, credentials = () => null, credential
   ekVeri.mum1 = async (s, t) => (await jget(`/fapi/v1/klines?symbol=${s}&interval=1m&startTime=${t}&limit=1000`)).map(mumYap);
   let beyin = null; try { beyin = createFiboBeyin({ dir: path.join(dir, 'beyin'), K: { BOLGE, HEDEF, DUR }, clock, log, mumlar: s => ({ b5: mum.get(s + '|5'), b15: mum.get(s + '|15'), olusan5: olusan.get(s + '|5') }), sorgu: autoTimers ? ekVeri : null, boyut: () => cfg.marginQuote * cfg.leverage }); } catch (e) { hata('beyin', e); }
   const beyinde = fn => { if (beyin) setImmediate(() => { try { fn(); } catch (e) { hata('beyin', e); } }); };
-  function beyneSor(s, dk, f, parca, tur, engel) { const p = px.get(s); if (!beyin || !p || beyin.gordu(s, dk, f, tur) || (engel && beyin.izleniyorMu(s))) return; const uc = f.y > 0 ? p.ask : p.bid; beyinde(() => beyin.sinyal({ s, dk, f, parca, tur, uc, engel, sinir: hazir.get(kip() + '|' + s + '|' + cfg.leverage)?.sinir || Math.min(SINIR, 1 / cfg.leverage - 0.03) })); }
+  // Çırakken: karar emirden sonra yazılır, cevap beklenmez. Akıl hocasıyken: cevap anında alınır (ölçülen süre 1 ms'nin altında), yalnız GİRME girişi durdurur. Hata olursa strateji sürer.
+  function beyneSor(s, dk, f, parca, tur, engel) { const p = px.get(s); if (!beyin || !p) return null; const uc = f.y > 0 ? p.ask : p.bid, ist = { s, dk, f, parca, tur, uc, engel, sinir: hazir.get(kip() + '|' + s + '|' + cfg.leverage)?.sinir || Math.min(SINIR, 1 / cfg.leverage - 0.03) };
+    if (!engel && cfg.hoca && beyin.hocaMi()) { try { return beyin.denetle(ist) === 'GIRME' ? 'BEYIN_GIRME' : null; } catch (e) { hata('beyin', e); return null; } }
+    if (beyin.gordu(s, dk, f, tur) || (engel && beyin.izleniyorMu(s))) return null; beyinde(() => beyin.sinyal(ist)); return null; }
   const not = (ne, sym, ek = {}) => { sonIslem.unshift({ at: clock(), ne, sym, ...ek }); sonIslem.length = Math.min(sonIslem.length, 40); };
   const engelle = (r, sym = null) => { engelSay[r] = (engelSay[r] || 0) + 1; if (sym) not('ENGEL', sym, { neden: r }); return { ok: false, reason: r }; };
   // Saat reddi (-1021) işlenmemiş istektir: saat eşitlenir, istek bir kez daha gönderilir
@@ -128,7 +131,7 @@ function createFiboHacim({ root, transport, credentials = () => null, credential
 
   // ---- ayar ----
   function setConfig(p = {}) { const once = cfg, y = { ...cfg };
-    for (const k of ['test', 'live', 'tek', 'long']) if (typeof p[k] === 'boolean') y[k] = p[k]; for (const k of ['topSayi', 'marginQuote', 'leverage', 'maxPositions', 'zararSiniriUsd']) if (sayi(p[k]) !== null) y[k] = sayi(p[k]);
+    for (const k of ['test', 'live', 'tek', 'long', 'hoca']) if (typeof p[k] === 'boolean') y[k] = p[k]; for (const k of ['topSayi', 'marginQuote', 'leverage', 'maxPositions', 'zararSiniriUsd']) if (sayi(p[k]) !== null) y[k] = sayi(p[k]);
     // Zarar sayacı ilk CANLI'da başlar; yalnız sınır rakamı değişince sıfırlanır (marj kaydetmek ya da yeniden başlatmak sıfırlamaz)
     if ((p.live === true && !once.liveAt) || (sayi(p.zararSiniriUsd) !== null && sayi(p.zararSiniriUsd) !== once.zararSiniriUsd)) y.liveAt = new Date(clock()).toISOString();
     cfg = ayarDuzelt(y); try { fs.mkdirSync(path.join(root, 'config'), { recursive: true }); fs.writeFileSync(ayarYolu(root) + '.tmp', JSON.stringify(cfg, null, 1)); fs.renameSync(ayarYolu(root) + '.tmp', ayarYolu(root)); } catch (e) { hata('ayar', e); }
@@ -227,7 +230,7 @@ function createFiboHacim({ root, transport, credentials = () => null, credential
   async function gercekFiyat(l, satir, kimlik) { try { for (let d = 0; d < 3; d++) { const p = dolumFiyat(await call('GET', '/fapi/v1/order', { symbol: l.sym, origClientOrderId: kimlik })); if (p) { satir[1] = p; if (lots.get(l.sym) === l) kaydet(); return; } await new Promise(r => setTimeout(r, 400)); } } catch (e) { hata('dolum fiyatı ' + l.sym, e); } }
   const kisa = e => String(e?.body?.msg || e?.message || e).slice(0, 90);
 
-  async function gir(s, dk, f, parca, neden) { const l0 = lots.get(s); if (!l0) { const g = girisEngeli() || (listede(s) ? null : 'LISTEDE_DEGIL'); beyneSor(s, dk, f, parca, neden, g); if (g) { if (neden === 'TEPKI' || !bekle.has(s + g) || clock() - bekle.get(s + g) > 6e4) { bekle.set(s + g, clock()); engelle(g, s); } return { ok: false, reason: g }; } if (kilit.has(s) || symbolBusy(s)) return engelle('COIN_MESGUL', s); if ((bekle.get(s) || 0) > clock()) return { ok: false, reason: 'BEKLE' }; }
+  async function gir(s, dk, f, parca, neden) { const l0 = lots.get(s); if (!l0) { const e = girisEngeli() || (listede(s) ? null : 'LISTEDE_DEGIL'), g = beyneSor(s, dk, f, parca, neden, e) || e; if (g) { if (neden === 'TEPKI' || !bekle.has(s + g) || clock() - bekle.get(s + g) > 6e4) { bekle.set(s + g, clock()); engelle(g, s); } return { ok: false, reason: g }; } if (kilit.has(s) || symbolBusy(s)) return engelle('COIN_MESGUL', s); if ((bekle.get(s) || 0) > clock()) return { ok: false, reason: 'BEKLE' }; }
     kilit.add(s); const t0 = clock();
     try { const h = l0 ? { ok: true, f: { enAz: 0, enAzDolar: 5, ...sembol.get(s), tik: l0.tik, adim: l0.adim }, sinir: l0.sinir } : await hazirla(s); if (!h.ok) { bekle.set(s, clock() + 6e4); return engelle(h.reason, s); } const p = fiyat(s); if (!p) return engelle('FIYAT_BAYAT', s); const y = f.y, uc = y > 0 ? p.ask : p.bid;
       // Bölge girişi seviyeden kötüye dolmaz (seviyede IOC); tepki girişi en çok %0,25 kayar
@@ -316,6 +319,7 @@ function createFiboHacim({ root, transport, credentials = () => null, credential
   // Kapanan işlemden iptal edilemeden kalan hedef emri: 5 sn'de bir yeniden iptal edilir
   async function yetimSil() { for (const [kimlik, s] of [...yetim]) try { await call('DELETE', '/fapi/v1/order', { symbol: s, origClientOrderId: kimlik }); yetim.delete(kimlik); } catch (e) { if ([-2011, -2013].includes(Number(e?.body?.code))) yetim.delete(kimlik); else hata('hedef iptali ' + s, e); } }
   async function tur() { try { const now = clock(); if (yetim.size && now - yetimAt > 5000) { yetimAt = now; yetimSil(); } denetle().catch(() => {}); if (credentialsReady(credentials()) && now - saatAt > 3e5 && typeof transport._syncServerTime === 'function') { saatAt = now; transport._syncServerTime().catch(e => hata('saat', e)); } if (now - evrenAt > 60e3) { evrenAt = now; await sembolOku(); evrenIsle(now); aboneYenile(); if (credentialsReady(credentials())) hedgeMi(3e5).catch(e => hata('hesap tipi', e)); /* R2544.374: hazırlık süresi dolmadan yenilenir, giriş beklemez */ for (const [a, t] of tablo) if ((t.bekleyen.length || t.hepsi.some(x => x.durum === 'BOLGEDE' && listede(a.split('|')[0]))) && !girisEngeli()) { /* R2544.378: tepki mumu beklenen coin de önceden hazırlanır (24.12 22:05: O ve BIRB girişi 0,8 sn kaldıraç sorgusu bekledi) */ const s = a.split('|')[0], h = await hazirla(s, 12e5); if (!h.ok) not('HAZIRLIK', s, { neden: h.reason }); } }
+      if (beyin && autoTimers) for (const [a, t] of tablo) { const s = a.split('|')[0]; if ((t.bekleyen.length || t.hepsi.some(x => x.durum === 'BOLGEDE')) && beyin.ekGerek(s)) { beyin.ekHazirla(s); break; } } // saniyede en çok bir coin
       for (const s of abone) for (const dk of DK) { const b = mum.get(s + '|' + dk), son = b?.[b.length - 1]?.[0]; if (!b || sunucu() >= son + 2 * TF[dk] + 2500) if (Math.floor(now / 1000) % 5 === 0) mumYukle(s, dk); }
       if (mws && now - mAt > 25000 && abone.size) { const w = mws; mws = null; try { w.close(); } catch {} baglan('m'); } if (pws && now - pAt > 25000 && pabone.size) { const w = pws; pws = null; try { w.close(); } catch {} baglan('p'); } if (!pabone.size) pAt = now; } catch (e) { hata('tur', e); } }
   async function start() { if (basladi) return; basladi = true; if (!autoTimers) return; zamanlar.push(setInterval(yonet, 500), setInterval(tur, 1000)); for (const z of zamanlar) z.unref?.();
