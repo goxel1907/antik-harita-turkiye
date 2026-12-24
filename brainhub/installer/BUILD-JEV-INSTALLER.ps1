@@ -10,6 +10,8 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $bh = Join-Path $SourceRoot 'brainhub'
+# R2544.379: etiket ile kaynak kod ayni surum degilse paket uretilmez (25.12: 379 etiketli paketin icinden 377 cikti)
+if (-not (Select-String -LiteralPath (Join-Path $bh 'fibo-hacim.js') -SimpleMatch "'$ReleaseTag-" -Quiet)) { throw "Kaynak kod $ReleaseTag degil: $bh" }
 $instDir = Join-Path $bh 'installer'
 $gdRoot = Join-Path $OutRoot 'jev-spartacus'
 $clientOutDir = Join-Path $gdRoot '1-Musteri-PC-Kurulum-EXE'
