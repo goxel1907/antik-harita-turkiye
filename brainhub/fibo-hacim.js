@@ -12,7 +12,7 @@
 //  Coin  : son 24 saatte Top 6'ya (24 sa en çok yükselen, hacim ≥ 15 M $, yalnız kripto vadeli) girmiş her coin; 5 ve 15 dakikalık grafik; coin başına 1 işlem.
 // Marj, kaldıraç, işlem sayısı kullanıcının rakamıdır; küçültülmez, büyütülmez. TEST ve CANLI aynı koddur.
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const FIBO_VERSION = 'R2544.373-FIBO-HACIM';
+const FIBO_VERSION = 'R2544.374-FIBO-HACIM';
 const SOL = 8, BOY = 3.5, ENAZ = 5, GERI = 150, HEDEF = [0.236, 0, -0.236, -0.5, -1], BOLGE = [0.5, 0.618, 0.65], DUR = 0.786, SINIR = 0.08, GUN = 864e5;
 const DK = [5, 15], TF = { 5: 3e5, 15: 9e5 }, MUM = { 5: 400, 15: 320 };
 const ort = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
@@ -184,9 +184,9 @@ function createFiboHacim({ root, transport, credentials = () => null, credential
     if (!en) return null; const parca = BOLGE.map((r, i) => i).filter(i => en.f.y * en.uc <= en.f.y * sev(en.f, BOLGE[i])); return gir(s, en.dk, en.f, parca, 'BOLGE'); }
 
   // ---- emir ----
-  async function hedgeMi() { const now = clock(), k = kip(); if (hedge.kip !== k || now - hedge.at > 6e5) hedge = { at: now, kip: k, v: (await call('GET', '/fapi/v1/positionSide/dual', {}))?.dualSidePosition === true }; return hedge.v; }
+  async function hedgeMi(yas = 6e5) { const now = clock(), k = kip(); if (hedge.kip !== k || now - hedge.at > yas) hedge = { at: now, kip: k, v: (await call('GET', '/fapi/v1/positionSide/dual', {}))?.dualSidePosition === true }; return hedge.v; }
   // Kaldıraç ve bakım marjı önceden hazırlanır (giriş anında beklenmez). Zorunlu çıkış tasfiyeden önce gelir.
-  async function hazirla(s) { const k = kip() + '|' + s + '|' + cfg.leverage, h = hazir.get(k); if (h && clock() - h.at < 18e5) return h; const f = sembol.get(s); if (!f?.tik || !f.adim) return { ok: false, reason: 'COIN_BILGISI_YOK' }; let y;
+  async function hazirla(s, yas = 18e5) { const k = kip() + '|' + s + '|' + cfg.leverage, h = hazir.get(k); if (h && clock() - h.at < yas) return h; const f = sembol.get(s); if (!f?.tik || !f.adim) return { ok: false, reason: 'COIN_BILGISI_YOK' }; let y;
     try { const a = await call('POST', '/fapi/v1/leverage', { symbol: s, leverage: String(cfg.leverage) }); if (sayi(a?.leverage) !== cfg.leverage) y = { ok: false, reason: 'KALDIRAC_AYARLANAMADI', at: clock() }; } catch (e) { hata('kaldıraç ' + s, e); y = { ok: false, reason: 'KALDIRAC_AYARLANAMADI', at: clock() - 15e5 }; }
     if (!y) { let bakim = 0.025; try { const r = await call('GET', '/fapi/v1/leverageBracket', { symbol: s }), sat = (Array.isArray(r) ? r.find(x => x.symbol === s) : r)?.brackets || [], n = cfg.marginQuote * cfg.leverage, d = sat.find(x => n >= +x.notionalFloor && n < +x.notionalCap) || sat[0]; if (sayi(d?.maintMarginRatio) > 0) bakim = sayi(d.maintMarginRatio); } catch {}
       const sinir = Math.min(SINIR, 1 / cfg.leverage - bakim - 0.005); y = sinir >= 0.01 ? { ok: true, f, sinir, bakim, kaldirac: cfg.leverage, at: clock() } : { ok: false, reason: 'TASFIYE_COK_YAKIN', at: clock() }; } hazir.set(k, y); return y; }
@@ -215,7 +215,7 @@ function createFiboHacim({ root, transport, credentials = () => null, credential
     if (!l) { l = { id, sym: s, mode: kip(), y: f.y, side: f.y > 0 ? 'LONG' : 'SHORT', dk, neden, f: { y: f.y, bir: f.bir, sifir: f.sifir, boy: f.boy, t1: f.t1, t0: f.t0 }, hacim: f.hacim || null, tepki: f.tepki || null, marj: cfg.marginQuote, kaldirac: cfg.leverage, hedge: hm, tik: h.f.tik, adim: h.f.adim, sinir: h.sinir, dolu: [], miktar: 0, toplam: 0, ort: 0, pay: null, hi: 0, stop: null, stopId: null, stopNo: 0, girisNo: no, cikisNo: 0, girisAt: now, basAt: t0 + fark - 1000, girisler: [], cikislar: [], enIyi: 0, enKotu: 0, durum: 'ACIK' }; lots.set(s, l);
       kullanilan.set(s + '|' + dk + '|' + f.anahtar, now); for (const d of DK) { const t = tablo.get(s + '|' + d); if (t) t.bekleyen = []; } yaz(dosya.biten, [...kullanilan].filter(x => now - x[1] < 3 * GUN)); }
     l.ort = (l.ort * l.miktar + fi * al) / (l.miktar + al); l.miktar = yuv(l.miktar + al, 10); l.toplam = yuv(l.toplam + al, 10); l.dolu = [...new Set([...l.dolu, ...parca])]; l.girisler.push([now, fi, al]); kaydet();
-    const st = await stopKoy(l, stopYeri(l)); not('GIRIS', s, { fiyat: fi, miktar: al, side: l.side, dk, tur: neden }); journal('FIBO_HACIM_GIRIS', s, { id: l.id, mode: l.mode, side: l.side, dk, neden, fiyat: fi, miktar: al, parca, bir: f.bir, sifir: f.sifir, stop: l.stop, hacim: f.hacim || null, ms: clock() - t0 });
+    const st = await stopKoy(l, stopYeri(l)); not('GIRIS', s, { fiyat: fi, miktar: al, side: l.side, dk, tur: neden }); journal('FIBO_HACIM_GIRIS', s, { id: l.id, mode: l.mode, side: l.side, dk, neden, fiyat: fi, miktar: al, parca, bir: f.bir, sifir: f.sifir, stop: l.stop, hacim: f.hacim || null, emirMs: now - t0, ms: clock() - t0 });
     if (!st.ok) { await kapat(l, 'STOP KONAMADI'); return { ok: false, reason: 'STOP_KONAMADI', orderPlaced: true }; } if (autoTimers) aboneYenile(); return { ok: true, id: l.id, ort: l.ort }; }
   // Cevabı hiç öğrenilemeyen giriş: borsada pozisyon oluştuysa sahiplen ve stopunu koy
   async function sahipsizKontrol(s, y, f, dk, neden, id, h, hm) { try { const R = await call('GET', '/fapi/v3/positionRisk', { symbol: s }), r = (Array.isArray(R) ? R : []).find(x => x.symbol === s && y * (sayi(x.positionAmt) || 0) > 0); if (r && !lots.has(s)) await doldu({ s, dk, f, parca: [0], neden, id, no: 1, al: Math.abs(sayi(r.positionAmt)), fi: sayi(r.entryPrice), h, hm, t0: clock() }); } catch (e) { hata('sahipsiz ' + s, e); } }
@@ -258,7 +258,7 @@ function createFiboHacim({ root, transport, credentials = () => null, credential
         if (m > 0 && ge > 0 && Math.abs(ge / l.ort - 1) < 0.03 && Math.abs(ge / l.ort - 1) > 1e-9) { l.ort = ge; if (l.girisler.length === 1) l.girisler[0][1] = ge; kaydet(); } // gerçek ortalama giriş borsadan
         if (!(m > l.adim * 0.5)) { await bitir(l, 'BORSA'); continue; } if (Math.abs(m - l.miktar) > l.adim * 0.5) { l.miktar = yuv(m, 10); l.hedefKalan = undefined; kaydet(); } if (l.stopId === null || l.stopHata || Math.abs((l.stopMiktar || 0) - l.miktar) > l.adim * 0.5) { const s = await stopKoy(l, stopYeri(l)); if (!s.ok) await kapat(l, 'STOP KONAMADI'); } } }
     } catch (e) { hata('denetim', e); } finally { yonetiyor = false; } }
-  async function tur() { try { const now = clock(); denetle().catch(() => {}); if (credentialsReady(credentials()) && now - saatAt > 3e5 && typeof transport._syncServerTime === 'function') { saatAt = now; transport._syncServerTime().catch(e => hata('saat', e)); } if (now - evrenAt > 60e3) { evrenAt = now; await sembolOku(); evrenIsle(now); aboneYenile(); for (const [a, t] of tablo) if (t.bekleyen.length && !girisEngeli()) { const s = a.split('|')[0], h = await hazirla(s); if (!h.ok) not('HAZIRLIK', s, { neden: h.reason }); } }
+  async function tur() { try { const now = clock(); denetle().catch(() => {}); if (credentialsReady(credentials()) && now - saatAt > 3e5 && typeof transport._syncServerTime === 'function') { saatAt = now; transport._syncServerTime().catch(e => hata('saat', e)); } if (now - evrenAt > 60e3) { evrenAt = now; await sembolOku(); evrenIsle(now); aboneYenile(); if (credentialsReady(credentials())) hedgeMi(3e5).catch(e => hata('hesap tipi', e)); /* R2544.374: hazırlık süresi dolmadan yenilenir, giriş beklemez */ for (const [a, t] of tablo) if (t.bekleyen.length && !girisEngeli()) { const s = a.split('|')[0], h = await hazirla(s, 12e5); if (!h.ok) not('HAZIRLIK', s, { neden: h.reason }); } }
       for (const s of abone) for (const dk of DK) { const b = mum.get(s + '|' + dk), son = b?.[b.length - 1]?.[0]; if (!b || sunucu() >= son + 2 * TF[dk] + 2500) if (Math.floor(now / 1000) % 5 === 0) mumYukle(s, dk); }
       if (mws && now - mAt > 25000 && abone.size) { const w = mws; mws = null; try { w.close(); } catch {} baglan('m'); } if (pws && now - pAt > 25000 && pabone.size) { const w = pws; pws = null; try { w.close(); } catch {} baglan('p'); } if (!pabone.size) pAt = now; } catch (e) { hata('tur', e); } }
   async function start() { if (basladi) return; basladi = true; if (!autoTimers) return; zamanlar.push(setInterval(yonet, 500), setInterval(tur, 1000)); for (const z of zamanlar) z.unref?.();
@@ -283,4 +283,21 @@ function createFiboHacim({ root, transport, credentials = () => null, credential
   return { start, stop, status, grafik, readConfig: () => cfg, setConfig, tekMi, girisEngeli, lotOf: s => lots.get(String(s || '').toUpperCase()) || null, hasOpen: s => { s = String(s || '').toUpperCase(); return lots.has(s) || kilit.has(s); }, kapatId: async id => { const l = [...lots.values()].find(x => x.id === id); return l ? kapat(l, 'SEN KAPATTIN') : { ok: false, reason: 'ISLEM_YOK' }; },
     _test: { mumKarsilastir, saatOku, sunucu, mumYukle, denetim, ters, lots, mum, olusan, tablo, evren, sembol, kapali, fiyatGeldi, mumKapandi, mumGeldi, yonet, yenidenTara, hazirla, evrenIsle, evrenDoldur, stopYeri } };
 }
-module.exports = { createFiboHacim, readConfig, ayarDuzelt, FIBO_VERSION, VARSAYILAN, atr, cizimler, sev, hacimOlc, tepkiMumu, tara, HEDEF, BOLGE, DUR };
+// R2544.374 (kullanıcı 24.12: "eski taramaları durdur"): FİBO + HACİM tek strateji iken öbür motorların arka plan taraması durur,
+// "Diğer stratejiler" açılınca aynı motorlar yeniden başlar. Açık ya da bekleyen işlemi olan motor işi bitene kadar çalışır;
+// açık işlemi okunamayan motor da durdurulmaz.
+function createHatDuraklatici({ tekMi, motorlar, log = () => {}, her = 5000 }) {
+  const durum = new Map(); let zaman = null;
+  function kontrol() {
+    const tek = tekMi() === true;
+    for (const m of motorlar) {
+      let acik = true; try { acik = m.acik() !== false; } catch {}
+      const calissin = !tek || acik, once = durum.get(m.ad); if (once === calissin) continue;
+      try { if (calissin) m.basla(); else if (once === true) m.dur(); durum.set(m.ad, calissin); log('ESKI MOTOR ' + m.ad + (calissin ? ' calisiyor' : ' duruyor (yalniz Fibo + hacim)')); }
+      catch (e) { log('ESKI MOTOR ' + m.ad + ' HATA ' + String(e?.message || e).slice(0, 100)); }
+    }
+    return Object.fromEntries(durum);
+  }
+  return { kontrol, durum: () => Object.fromEntries(durum), start() { kontrol(); if (!zaman) { zaman = setInterval(kontrol, her); zaman.unref?.(); } }, stop() { if (zaman) clearInterval(zaman); zaman = null; } };
+}
+module.exports = { createFiboHacim, createHatDuraklatici, readConfig, ayarDuzelt, FIBO_VERSION, VARSAYILAN, atr, cizimler, sev, hacimOlc, tepkiMumu, tara, HEDEF, BOLGE, DUR };

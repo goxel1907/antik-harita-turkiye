@@ -24,7 +24,7 @@ const { TOP6: TOP6_MODEL } = require('./top6-model'); // R2544.320 TOP6-MODEL aj
 const { gelecekAjani, SIM: GELECEK_SIM } = require('./gelecek-sim'); // R2544.309 GELECEK SİMÜLASYONU ajanı // R2544.285 LİDER: doğru bilen ajana söz (Hedge + Fixed Share) // R2544.284: BTC kıyası (benchmarkComparison) SPARTACUS'tan çıktı
 const BBO_YEDEK = Object.freeze({ maxAgeMs: 1000, maxRttMs: 500, cooldownMs: 1000, maxConcurrent: 2 });
 
-const SPARTACUS_VERSION = 'R2544.373-SPARTACUS';
+const SPARTACUS_VERSION = 'R2544.374-SPARTACUS';
 const numOrNull = v => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) ? Number(v) : null;
 // R2544.247: R2544.232 reference +1R-before-stop barrier payoff multiplier for 2.0R target + 1.20R partial + trailing management.
 const EV_WIN_R = 1.25;
@@ -5203,7 +5203,7 @@ function createSpartacus({
     } catch (error) { pendingUnreadable = error?.code !== 'ENOENT'; }
   }
   const modeNow = () => (testMode() ? 'TEST' : 'LIVE');
-  const enabledNow = c => !tekBaska() && (modeNow() === 'TEST' ? c.test : c.live); // R2544.373: yalnız FİBO + HACİM açıkken SPARTACUS giriş aramaz, JEV'e sormaz
+  const enabledNow = c => !tekBaska() && (modeNow() === 'TEST' ? c.test : c.live); // R2544.374: yalnız FİBO + HACİM açıkken SPARTACUS giriş aramaz, JEV'e sormaz
   function recordStopHistory(sym, mode, side, at) {
     if (!sym || !(at > 0)) return;
     const arr = (stopHistoryBySym.get(sym) || []).filter(x => at - x.at <= 21600e3);
@@ -11083,8 +11083,10 @@ function createSpartacus({
     ];
     try { top6Model?.start?.(); } catch {}
     for (const t of timers) t.unref?.();
-    setTimeout(() => { scanTick().catch(() => {}); }, 8000).unref?.();
+    setTimeout(() => { if (timers.length) scanTick().catch(() => {}); }, 8000).unref?.();
   }
+  // R2544.374: yönetilecek ya da sonucu bekleyen işi var mı (varsa motor durdurulmaz)
+  const isiVar = () => lots.size > 0 || inflight.size > 0 || commanderPending.size > 0 || geriCekilme.pending.size > 0 || pendingUnreadable === true;
   function stop() { commanderEpoch++;activeSeatWindow?.abort();wakeVote?.();lastVoteTiming=null;commanderMailbox.clear();mmObserver?.stop(); for (const t of timers) clearInterval(t); timers = []; try { top6Model?.stop?.(); } catch {} }
 
   function top6ModelStatus() { // R2544.320 Office kartı
@@ -11220,7 +11222,7 @@ function createSpartacus({
   }
 
   return {
-    start, stop, status, scanTick, manageTick, top3ArenaTick, openLot, closeLot, onPrice, applyJevManage, hasOpen,
+    start, stop, isiVar, status, scanTick, manageTick, top3ArenaTick, openLot, closeLot, onPrice, applyJevManage, hasOpen,
     hasCommanderPending,
     hasCommanderExposure: () => hasCommanderPending() || [...lots.values()].some(l=>l.setup==='JEV_COMMANDER_15M'),
     readConfig: () => readConfig(root), setConfig: patch => { appliedLevBySym.clear(); cfg = writeConfig(root, patch, clock()); return cfg; }, lossCheck, liveLoss,

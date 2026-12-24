@@ -405,7 +405,7 @@ function createAnlikLane({ root, clock = () => Date.now(), WebSocketImpl = globa
     top = t; if (u.join() !== want.join()) connect(u); if (executor) executor.warm(t).catch(() => {}); } catch (e) { log('ANLIK TOP FAIL ' + String(e?.message || e).slice(0, 80)); } }
   async function start() {
     cfg = readConfig(root); if (!cfg.enabled || running) return status(); running = true; startedAt = clock(); net.lastBook = net.lastTrade = clock();
-    await refreshTop(); log('ANLIK GOLGE başladı ' + top.join(','));
+    await refreshTop(); if (!running) return status(); log('ANLIK GOLGE başladı ' + top.join(','));
     if (autoTimers) timers = [setInterval(() => { try { tick(); } catch {} }, 250), setInterval(refreshTop, 5 * 60e3),
       setInterval(() => { jevRound().catch(() => {}); }, cfg.jevEverySec * 1000), setInterval(() => { goxelRound().catch(() => {}); }, cfg.goxelEverySec * 1000),
       setInterval(() => { const now = clock(); if (want.length && (now - net.lastBook > 5000 || now - net.lastTrade > 15000)) { net.reconnects++; net.lastBook = net.lastTrade = now; connect(want); } }, 1000),

@@ -624,7 +624,7 @@ body.cc-compact .cc-extra{display:none !important}
 .fb-bas{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:14px;margin-bottom:6px}.fb-bas strong{font-size:16px}.fb-bas .sag{margin-left:auto;display:flex;gap:6px}.fb-bas button{font:inherit;font-size:12.5px;padding:4px 10px;border-radius:6px;border:1px solid #2c3344;background:#1b202d;color:#e6e9ef;cursor:pointer}.fb-bas button[aria-pressed=true]{background:#2d4c7c;border-color:#4d8dff}
 .fb-hac{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:8px;margin-top:8px;font-size:13px}.fb-hac div{background:#1b202d;border-radius:6px;padding:8px 10px;border-left:4px solid var(--r)}.fb-hac b{display:block;font-size:15px;font-variant-numeric:tabular-nums}.fb-hac small{color:#98a1b3;font-size:12px}
 .fb-tab{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}.fb-tab th,.fb-tab td{padding:5px 7px;text-align:left;border-bottom:1px solid var(--line)}.fb-tab th{color:var(--text-secondary);font-weight:500}.fb-kay{overflow-x:auto;margin-top:12px}.fb-den{margin:10px 0 0;font-size:13px;color:var(--text-secondary)}.fb-kay h3{margin:0 0 4px;font-size:14px}
-body.fb-tek #spartacusCard::before{content:'SPARTACUS kapalı: şu an yalnız Fibo + hacim işlem açar.';display:block;padding:8px 12px;margin-bottom:8px;border-radius:6px;background:#3a2f14;color:#f6d98a;font-size:14px}
+body.fb-tek #spartacusCard::before{content:'SPARTACUS kapalı: şu an yalnız Fibo + hacim işlem açar. Eski taramalar durduruldu, alttaki bilgiler yenilenmez.';display:block;padding:8px 12px;margin-bottom:8px;border-radius:6px;background:#3a2f14;color:#f6d98a;font-size:14px}
 body.fb-tek #spartacusCard{opacity:.6}
 @media(max-width:820px){.fb-iki{grid-template-columns:minmax(0,1fr)}.fb-liste{max-height:220px}}
 .se-card{margin:16px 0;border-color:#c9a227}
@@ -4874,7 +4874,7 @@ function renderV109(s){
   const cfg=cv?.config||s.health?.data?.claudeV109Config||st.claudeV109Config||{};
   { // R2544.185 (Claude incelemesi): 'yedek BAĞLI' ile 'kurul KARAR VERİYOR' ayrı; bağlı olmak karar vermek değildir
     const fo=st.jev?.decisionFailover, lastC=fo?.last?.owner==='COMMITTEE'&&fo.last.at&&(Date.now()-Date.parse(fo.last.at))<15*60000;
-    chip('#chipClaude', st.jevSovereign?.enabled?(lastC?'warn':'good'):'warn', st.jevSovereign?.enabled?(lastC?'KURUL YEDEĞİ KARAR VERDİ (JEV kredisiz)':fo?.wired?'JEV SON KARAR (yedek bağlı)':'JEV SON KARAR'):'KARAR YETKİSİ BEKLENİYOR'); }
+    if((s.fiboHacim||FB.son)?.config?.tek===true)chip('#chipClaude','good','JEV devre dışı'); else chip('#chipClaude', st.jevSovereign?.enabled?(lastC?'warn':'good'):'warn', st.jevSovereign?.enabled?(lastC?'KURUL YEDEĞİ KARAR VERDİ (JEV kredisiz)':fo?.wired?'JEV SON KARAR (yedek bağlı)':'JEV SON KARAR'):'KARAR YETKİSİ BEKLENİYOR'); }
   const sovereign=st.jevSovereign?.enabled===true || s.health?.data?.jevSovereign?.enabled===true;
   const jevPolicyEl=$('#jevPolicy'); if(jevPolicyEl) jevPolicyEl.textContent = sovereign ? 'JEV SON KARAR • tarayıcı yalnız aday bulur' : (cfg.jevVetoPolicy==='CLAUDE_V109_ROLE_WEIGHTED' ? 'Claude rol-ağırlıklı' : 'legacy v108');
   const pct=v=>{const n=num(v); return n==null?'—':(n>0?'+':'')+n.toFixed(2)+'%';};
@@ -5203,7 +5203,16 @@ function renderMode(s){
     const renewTxt=spLive&&run?.liveAutoRun
       ?`Otomatik yenileme AÇIK (${armed&&run.armExpiresAt?hm(run.armExpiresAt)+'’e kadar geçerli, Binance kontrolüyle kendiliğinden yenilenir':'yenileme hazır'}).`
       :(spRun?'SPARTACUS aktif çalışıyor.':'SPARTACUS şu an durdurulmuş durumda — başlatmak için CANLI BAŞLAT veya TEST BAŞLAT düğmesini kullanın.');
-    $('#modeInfo').innerHTML=`<div><b>⚔️ SPARTACUS Tek Çatı Aktif Kullanım:</b> Emirler yalnız <b>SPARTACUS</b> üzerinden ${spLive?'Binance USDⓈ-M gerçek bakiyenizle':'sanal TEST hesabıyla'} yürütülür (eski Normal / İlk 3 / ZİRVE-5 / ANLIK hatları devre dışıdır). ${esc(renewTxt)}</div>`
+    // Tek strateji Fibo + hacim iken üst panel onun ayarını gösterir (24.12: panelde eski 70 $, kartta 50 $ yazıyordu)
+    const fb=(s.fiboHacim||FB.son)?.config?.tek===true?(s.fiboHacim||FB.son):null,fc=fb?.config;
+    if(fb)$('#modeInfo').innerHTML=`<div>İşlem açan tek strateji <b>Fibo + hacim</b>. Emirler ${spLive?'Binance gerçek bakiyenle':'sanal TEST hesabıyla'} gönderilir. ${spLive&&run?.liveAutoRun?esc(renewTxt):spRun?'Sistem çalışıyor.':'Sistem durduruldu.'}</div>`
+      +`<div class="sp-mode-livecard">`
+        +`<div class="sp-mode-kpi"><span>Binance cüzdan / boşta</span><b>${binW!=null?fbS(binW)+' $':'—'} / ${binA!=null?fbS(binA)+' $':'—'}</b></div>`
+        +`<div class="sp-mode-kpi"><span>Bir işlemin boyutu</span><b>${fbS(fc.marginQuote,0)} $ × ${fbS(fc.leverage,0)}x = ${fbS(fc.marginQuote*fc.leverage,0)} $</b></div>`
+        +`<div class="sp-mode-kpi"><span>Açık işlem</span><b>${fb.acik.length} / ${fc.maxPositions}</b></div>`
+        +`<div class="sp-mode-kpi"><span>CANLI zarar sayacı</span><b>${fbS(fb.canliZarar)} $${fc.zararSiniriUsd>0?` / sınır ${fbS(fc.zararSiniriUsd,0)} $`:', sınır yok'}</b></div>`
+      +`</div>`;
+    else $('#modeInfo').innerHTML=`<div><b>⚔️ SPARTACUS Tek Çatı Aktif Kullanım:</b> Emirler yalnız <b>SPARTACUS</b> üzerinden ${spLive?'Binance USDⓈ-M gerçek bakiyenizle':'sanal TEST hesabıyla'} yürütülür (eski Normal / İlk 3 / ZİRVE-5 / ANLIK hatları devre dışıdır). ${esc(renewTxt)}</div>`
       +`<div class="sp-mode-livecard">`
         +`<div class="sp-mode-kpi"><span>💰 Binance Gerçek Cüzdan / Boşta</span><b>${binW!=null?Number(binW).toFixed(2)+' $':'—'} / ${binA!=null?Number(binA).toFixed(2)+' $':'—'}</b></div>`
         +`<div class="sp-mode-kpi"><span>📐 Aktif İşlem Boyutu &amp; Sınır</span><b>${esc(margin)}$ × ${esc(lev)}x = ${esc((margin*lev).toFixed(0))}$ (maks ${esc(cfg.maxPositions??2)} poz)</b></div>`
@@ -5214,7 +5223,7 @@ function renderMode(s){
       +(zs.tetiklendi?`<div style="margin-top:6px"><span class="mwarn">⚠ Canlı zarar sınırı tetiklendi (${esc(zs.tetikUsd)} $) — yeni girişler koruma amaçlı durduruldu.</span></div>`:'');
     const can=!!run&&!modeBusy,show=(id,on,dis)=>{const b=$('#'+id);if(!b)return;b.style.display=on?'':'none';b.disabled=!can||!!dis;};
     show('btnGoLive', !(spLive&&spRun), busy);
-    const gl=$('#btnGoLive');if(gl)gl.textContent='🚀 SPARTACUS CANLI’ya Geç';
+    const gl=$('#btnGoLive');if(gl)gl.textContent=fb?'CANLI başlat':'🚀 SPARTACUS CANLI’ya Geç';
     show('btnGoTest', spLive, busy);
     show('btnStartTest', !spLive&&!spRun&&!busy, false);
     show('btnResetTest', !spLive, busy);

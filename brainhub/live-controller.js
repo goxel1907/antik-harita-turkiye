@@ -410,7 +410,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
   const top3SymbolOk=s=>/^[A-Z0-9]{2,24}USDT$/.test(String(s||''));
   const activeTop3For=symbol=>{const s=String(symbol||'').toUpperCase();return Object.values(top3State.active||{}).find(a=>String(a?.symbol||'').toUpperCase()===s)||null;};
   // R2544.202: ANLIK lotu kendi yürütücüsünce yönetilir (10-60 sn); Normal sistemin incelemesi ve lot sayımı ona karışmaz
-  let anlikExec=null,sepetExec=null,spartacusInst=null,fiboInst=null;const activeAnlikFor=symbol=>!!((anlikExec&&anlikExec.hasOpen(symbol))||(sepetExec&&sepetExec.hasOpen(symbol))||(spartacusInst&&spartacusInst.hasOpen(symbol))||(fiboInst&&fiboInst.hasOpen(symbol))); // R2544.275: SEPET lotları da hattın kendi lotudur
+  let anlikExec=null,sepetExec=null,spartacusInst=null,fiboInst=null;const yalnizFibo=()=>fiboInst?.tekMi?.()===true;const activeAnlikFor=symbol=>!!((anlikExec&&anlikExec.hasOpen(symbol))||(sepetExec&&sepetExec.hasOpen(symbol))||(spartacusInst&&spartacusInst.hasOpen(symbol))||(fiboInst&&fiboInst.hasOpen(symbol))); // R2544.275: SEPET lotları da hattın kendi lotudur
   let top3Busy=false,top3CloseCache={at:0,rows:null};
   // R2544.57 lane selection (user 13.10.2026: "normal sistem seçildiğinde yalnız JEV karar vererek; İlk 3 Avcısı JEV'li ya da
   // JEV'siz; ayrı ayrı, istenildiğinde CANLI'ya"). OTO is the normal lane's on/off while the run is on (STOP turns it off),
@@ -2057,6 +2057,9 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
       return {ok:false,reason:String(e?.message||e).slice(0,160)};
     }finally{backfillBusy=false;}
   }
+  // R2544.374: kapanan işlemler ve eski hatların başarı raporu yalnız defter değişince ya da süre dolunca (60 sn; yalnız Fibo açıkken 10 dk)
+  // yeniden hesaplanır. Office 10 sn'de bir sorar; hesap sürerken emir ve stop bekliyordu. Açık işlemler her soruşta tazedir.
+  let raporOnbellek={anahtar:null,at:0,satirlar:null,performans:null};
   function positionsStatus({ closedLimit = 40 } = {}){
     const lifecycle=leaderAnalysisState.bySymbol||{};
     const open=(ledgerState.open||[]).map(p=>{
@@ -2065,7 +2068,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
       const coreRow=lifecycle[p.symbol]||{};
       const bl=String(coreRow.state||'').toUpperCase()==='ACTIVE'?null:activeBurstFor(p.symbol);
       // R2544.56: an İlk 3 Avcısı lot is BrainHub's own as well (own stop/TP/time manager).
-      const t3=bl||String(coreRow.state||'').toUpperCase()==='ACTIVE'?null:activeTop3For(p.symbol),fb=bl||t3?null:fiboInst?.lotOf?.(p.symbol)||null,lot=bl||t3||(fb?{stopPrice:fb.stop,initialStopPrice:fb.stop,quantity:fb.miktar,initialQuantity:fb.toplam,openedAt:fb.girisAt}:null); // R2544.373: Fibo + hacim işlemi "dış" görünmez
+      const t3=bl||String(coreRow.state||'').toUpperCase()==='ACTIVE'?null:activeTop3For(p.symbol),fb=bl||t3?null:fiboInst?.lotOf?.(p.symbol)||null,lot=bl||t3||(fb?{stopPrice:fb.stop,initialStopPrice:fb.stop,quantity:fb.miktar,initialQuantity:fb.toplam,openedAt:fb.girisAt}:null); // R2544.374: Fibo + hacim işlemi "dış" görünmez
       const row=lot?{}:coreRow;
       const rr=lot?null:runnerState.bySymbol?.[p.symbol]||null;
       const entry=finite(p.entryPrice),mark=finite(p.markPrice),qty=finite(p.quantity);
@@ -2110,10 +2113,16 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     }
     let closed=[];
     try{closed=typeof store?.recentJournal==='function'?store.recentJournal('POSITION_CLOSED',{limit:closedLimit}):[];}catch{closed=[];}
-    const allOfficeRecords=(typeof store.officeRecords==='function'?store.officeRecords():closed).map(x=>x.kind==='POSITION_CLOSED'&&x.payload?.tradeLane==='TOP3_HUNTER'?{...x,payload:top3TfView(x.payload)}:x);
+    const hamKayit=typeof store.officeRecords==='function'?store.officeRecords():closed;
+    const raporAnahtar=hamKayit.length+'|'+(hamKayit[0]?.id??'')+'|'+(testModeNow()?'TEST':'LIVE')+(yalnizFibo()?'':'|'+open.map(x=>x.symbol+x.side+x.quantity).join(','));
+    if(typeof store.officeRecords!=='function'||raporOnbellek.anahtar!==raporAnahtar||!(clock()-raporOnbellek.at<(yalnizFibo()?600000:60000)&&clock()>=raporOnbellek.at)){
+    const allOfficeRecords=hamKayit.map(x=>x.kind==='POSITION_CLOSED'&&x.payload?.tradeLane==='TOP3_HUNTER'?{...x,payload:top3TfView(x.payload)}:x);
     const allRows=reconcileCloses(enrichCloses(allOfficeRecords.filter(x=>x.kind==='POSITION_CLOSED').map(x=>top3TfView({symbol:x.symbol,id:x.id,ts:new Date(x.ts).toISOString(),...x.payload})),allOfficeRecords)).trades
       .filter(x=>x.incomeAvailable!==undefined||Number.isFinite(Number(x.netPnl)))
       .sort((a,b)=>Date.parse(b.closedAt||b.ts)-Date.parse(a.closedAt||a.ts));
+    raporOnbellek={anahtar:raporAnahtar,at:clock(),satirlar:allRows,performans:performanceReport(allOfficeRecords,open,clock())};
+    }
+    const allRows=raporOnbellek.satirlar;
     const rows=allRows.slice(0,closedLimit);
     // R2544.51: TEST (paper) closes stay in the closed list with tradingMode:'TEST' but never enter the real-money totals.
     const measuredAll=allRows.filter(x=>Number.isFinite(Number(x.netPnl)));
@@ -2159,7 +2168,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
         const deskOf=x=>[x.lane,x.tradeLane,x.tradeLaneName,x.entryContext?.lane].some(v=>String(v||'').toUpperCase()==='BURST_SCALP')?'BURST_SCALP':laneOf(x);
         return {mode:testModeNow()?'TEST':'LIVE',...sum(measuredTest),desks:['5M_SCALP','15M_TRADE','BURST_SCALP','UNSPECIFIED'].map(desk=>({desk,...sum(measuredTest.filter(x=>deskOf(x)===desk))}))};
       })(),
-      performance:performanceReport(allOfficeRecords,open,clock()),
+      performance:(()=>{const p=raporOnbellek.performans,g=open.filter(x=>x.tradingMode!=='TEST');return {...p,total:{...p.total,open:g.length,openPnl:g.reduce((a,x)=>a+(finite(x.unrealizedPnl)||0),0)}};})(),
       execution:'READ_ONLY'
     };
   }
@@ -2841,6 +2850,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     return {enabled:claudeV111.readConfig().restWhenPositionsFull===true,...slotRest};
   }
   async function scalpFastLaneTick(){
+    if(yalnizFibo())return {ok:true,skipped:true,reason:'YALNIZ_FIBO_HACIM'}; // R2544.374
     if(positionReviewBusy||hasPendingUrgentReview())return {ok:true,skipped:true,reason:'URGENT_POSITION_REVIEW_PRIORITY'};
     const cfg=claudeV111.readConfig();
     // SHADOW/OFF: Jev çağrılmaz, emir yok. BINDING: Vision'ı beklemeden Jev'e.
@@ -3290,6 +3300,8 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     return {ok:true,orderPlaced:false,liveAllowed:false,execution:'LEADER_AUTO_SCAN_ONLY',reasons:['NORMAL_LANE_OFF_SCAN_ONLY'],universeCount:d.universeCount,shortlistCount:d.shortlistCount};
   }
   async function leaderAutoTick() {
+    // R2544.374: Fibo + hacim tek strateji iken normal hat ve piyasa taraması çalışmaz
+    if(yalnizFibo()){leaderAutoLastTickAt=new Date(clock()).toISOString();return lastLeaderAutoResult={ok:true,skipped:true,execution:'YALNIZ_FIBO_HACIM',orderPlaced:false,liveAllowed:false,reasons:['YALNIZ_FIBO_HACIM']};}
     if (leaderAutoBusy) { leaderHealthEvent('SKIP',{reason:'LEADER_AUTO_BUSY'}); return { ok:true, skipped:true, execution:'LEADER_AUTO_BUSY', orderPlaced:false }; }
     if (positionReviewBusy||hasPendingUrgentReview()) { leaderHealthEvent('SKIP',{reason:'LEADER_AUTO_BACKGROUND_BUSY'}); return { ok:true, skipped:true, execution:'LEADER_AUTO_BACKGROUND_BUSY', orderPlaced:false }; }
     if (typeof pipeline?.isBusy==='function' && pipeline.isBusy()) { leaderHealthEvent('SKIP',{reason:'LEADER_AUTO_PIPELINE_BUSY'}); return { ok:true, skipped:true, execution:'LEADER_AUTO_PIPELINE_BUSY', orderPlaced:false }; }
@@ -5825,6 +5837,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     if(burstArmBusy)return {ok:true,skipped:true,reason:'BURST_ARM_BUSY'};burstArmBusy=true;
     const skipped=(reason,ok=true)=>{burstArmReview={at:new Date(clock()).toISOString(),checked:0,results:[],reason};return {ok,skipped:true,reason};};
     try{
+      if(yalnizFibo()){for(const symbol of [...burstPreparation.pending.keys()])releaseBurstPreparation(symbol);return skipped('YALNIZ_FIBO_HACIM');} // R2544.374
       if(typeof burstJudge!=='function')return skipped('BURST_JEV_PREAUTH_UNAVAILABLE');
       const la=readLeaderAutoConfig();if(!la.ok||la.config?.enabled!==true){for(const symbol of [...burstPreparation.pending.keys()])releaseBurstPreparation(symbol);return skipped('LEADER_AUTO_DISABLED');}
       // R2544.49: no burst pre-authorization (no JEV credit) while the burst-only loss pause is active.
@@ -5973,6 +5986,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     return {ok:true,orderPlaced:true,active:started.active,sizing:sz};
   }
   async function burstScalpTick(){
+    if(yalnizFibo()&&!burst.active.size&&!burst.armed.size)return {ok:true,skipped:true,reason:'YALNIZ_FIBO_HACIM'}; // R2544.374
     if(burstTickBusy)return {ok:true,skipped:true,reason:'BURST_TICK_BUSY'};burstTickBusy=true;
     try{
       // Manage active burst first. Watcher exits are confirmed, quantity-bounded reductions of standalone burst positions.
@@ -6748,6 +6762,8 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
       remainingMin:Math.max(0,Math.round((w.endsAt-now)/60000)),done:now>=w.endsAt};
   }
   async function top3Tick(){
+    // R2544.374: açık ya da kapanışı yazılacak işlem yoksa İlk 3, Goxel, KEŞİF ve masa birlikte durur
+    if(yalnizFibo()&&!Object.keys(top3State.active||{}).length&&!(top3State.pendingCloses||[]).length){top3State.lastGate='YALNIZ_FIBO_HACIM';return {ok:true,skipped:true,reason:'YALNIZ_FIBO_HACIM'};}
     if(top3Busy)return {ok:true,skipped:true,reason:'TOP3_BUSY'};top3Busy=true;
     try{
       let managed=null;try{managed=await top3Manage();}catch(e){managed={error:String(e?.message||e).slice(0,120)};}
@@ -7731,6 +7747,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     if(z5Busy)return {ok:true,skipped:true,reason:'ZIRVE5_BUSY'};z5Busy=true;
     try{
       const cfg=z5Lib.readConfig(root),z=z5State();
+      if(yalnizFibo()){z.lastGate='YALNIZ_FIBO_HACIM';z.pending=[];return {ok:true,skipped:true,reason:'YALNIZ_FIBO_HACIM'};} // R2544.374
       if(cfg.enabled!==true){z.lastGate='ZIRVE5_DISABLED';z.pending=[];return {ok:true,skipped:true,reason:'ZIRVE5_DISABLED'};}
       const gate=z5Gate(cfg);z.lastGate=gate.ok?'OPEN':gate.reason;
       const now=clock(),bar=Math.floor(now/z5Lib.M15)*z5Lib.M15-z5Lib.M15;
@@ -7864,6 +7881,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
   const auditState=()=>{const a=top3State.audit||(top3State.audit={});if(!Array.isArray(a.history))a.history=[];return a;};
   function auditReason(tr){if(!tr)return null;if(tr.ok)return 'SIGNAL';return tr.reason==='V2_CONTEXT'?'V2_CONTEXT:'+(tr.reasons||[]).join('+'):tr.reason||null;}
   async function moverAuditTick(){
+    if(yalnizFibo())return {ok:true,skipped:true,reason:'YALNIZ_FIBO_HACIM'}; // R2544.374
     if(auditBusy)return {ok:true,skipped:true};auditBusy=true;
     try{
       const now=clock(),a=auditState();

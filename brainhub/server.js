@@ -14,7 +14,7 @@ const {createAnlikLane}=require('./anlik-hat'); // R2544.198 ANLIK HAT (gölge, 
 const { createKronosAjan } = require('./kronos-ajan'); // R2544.287
 const { createTop6Model } = require('./top6-model'); // R2544.320 TOP6-MODEL ajanı
 const { createSpartacus, createLiveTop3Feed, parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, scoreEarlyTop3Ignition, scoreInstantVolatility } = require('./spartacus'); // R2544.217 SPARTACUS tek ana strateji & beyin
-const {createFiboHacim}=require('./fibo-hacim'); // R2544.372 FİBO + HACİM (tek strateji)
+const {createFiboHacim,createHatDuraklatici}=require('./fibo-hacim'); // R2544.372 FİBO + HACİM (tek strateji)
 const {createSepet}=require('./sepet'); // R2544.275 SEPET (göreli güç çifti; Alpha101 + GTJA191 + Qlib158; TEST/CANLI anahtarı kullanıcıda)
 const {createJevClient}=require('./jev-decision');
 const {createCommitteeFallback}=require('./decision-failover');
@@ -1773,9 +1773,10 @@ const BOOT_AT=Date.now(),nvidiaForgive=(id,rec)=>/^ROUTER:nvidia\//.test(id)&&(N
 const deskCommittee=createCommittee({size:DESK_ALL,timeoutMs:60000,debateSkipShare:2/3,prefer:memberSeesCharts(deskFreeWorker),members:ctx=>committeeMembers(deskFreeWorker,'FREE:openrouter',ctx),healthFile:path.join(ROOT,'data','model-committee-desk.json'),forgive:nvidiaForgive}); // R2544.115 image models first; entry team 9 (live-controller)
 const examCommittee=createCommittee({size:5,prefer:memberSeesCharts(examFreeWorker),members:ctx=>committeeMembers(examFreeWorker,'FREE:openrouter',ctx,{noAiStudio:true}),healthFile:path.join(ROOT,'data','model-committee-exam.json'),forgive:nvidiaForgive});
 const traderExam=createTraderExam({dir:process.env.BRAINHUB_EXAM_DIR||path.join(ROOT,'..','Claud-Work','sinav','r2544-115'),committee:examCommittee,dailyCap:100,keyFile:process.env.BRAINHUB_EXAM_KEY||path.join(ROOT,'..','Claud-Work','gelistirme','harness','indikator','sinav_key.json')}); // R2544.92: 3 üye, günde en çok 100 soru (Kiro aylık kotasını sınav bitirmişti)
-setTimeout(()=>{deskCommittee.probe({force:true}).catch(()=>{});examCommittee.probe({force:true}).catch(()=>{});},20000).unref?.();
-setInterval(()=>{deskCommittee.probe().catch(()=>{});examCommittee.probe().catch(()=>{});},5*60000).unref?.();
-setInterval(()=>{traderExam.tick().catch(()=>{});},20000).unref?.();
+const yalnizFibo=()=>{try{return fiboHacim.tekMi()===true;}catch{return false;}}; // R2544.374: tek strateji iken kurul yoklaması ve sınav durur
+setTimeout(()=>{if(yalnizFibo())return;deskCommittee.probe({force:true}).catch(()=>{});examCommittee.probe({force:true}).catch(()=>{});},20000).unref?.();
+setInterval(()=>{if(yalnizFibo())return;deskCommittee.probe().catch(()=>{});examCommittee.probe().catch(()=>{});},5*60000).unref?.();
+setInterval(()=>{if(yalnizFibo())return;traderExam.tick().catch(()=>{});},20000).unref?.();
 const live=createLiveController({root:ROOT,store,scanner,pipeline:decisionPipeline,committee:committeeCall,market,freeWorker,exitJudge:jev.sovereignExit,lessonJudge:jev.sovereignLesson,burstJudge:jev.sovereignBurstArm,burstExitJudge:jev.sovereignBurstExit,top3Judge:jev.sovereignTop3Gate,zirve5Judge:jev.sovereignZirve5Gate,deskJudges:{free:deskFreeWorker,jev:jev.sovereignPositionDesk,committee:deskCommittee,examStatus:()=>traderExam.status(),examScoreInput:()=>({answers:traderExam.answers(),key:traderExam.key()})},credentials:BINANCE_CREDENTIALS,defaultTradingMode:'TEST'});
 decisionAdvisor=live.decisionAdvisors;
 // R2544.198 ANLIK HAT: veri -> Goxel -> JEV (lider, ön izin) -> yürütücü; GÖLGE ölçüm, emir yolu yok (modülün borsa taşıyıcısı yok)
@@ -2456,6 +2457,7 @@ live.registerFibo(fiboHacim);
 // R2544.345: lightweight background pre-warmer keeps active Top-3 & ATEŞLEME
 // candles/derivatives warm in RAM so commander reviews run in milliseconds.
 const spWarmTimer=setInterval(()=>{try{
+  if(yalnizFibo())return; // R2544.374
   const st=spartacus.status?.();
   if(!st?.activeNow)return;
   const topSyms=(st.top3Arena?.activeTop3||[]).map(x=>x?.sym).filter(Boolean);
@@ -2485,8 +2487,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.373',
-  currentOfficeVersion:'2.5.314-R2544.373-JEV-Brain',
+  currentRelease:'R2544.374',
+  currentOfficeVersion:'2.5.315-R2544.374-JEV-Brain',
   currentApkVersion:'9.5.155',
   licenseGuard,
   getSafetyState:()=>{
@@ -2565,7 +2567,7 @@ const server=http.createServer(async(req,res)=>{
       if(ex&&'live' in ex)ex.liveBy=ex.live?'USER':null;
       if(ex&&'autoLive' in ex){ex.autoLiveAt=ex.autoLive?new Date().toISOString():null;if(ex.autoLive===false&&anlik.readConfig().exec.liveBy==='OTO'){ex.live=false;ex.liveBy=null;}}
       if(ex&&Object.keys(ex).length){const before=anlik.readConfig().exec;anlik.setConfig({exec:ex});try{store.journal('ANLIK_YURUTUCU_AYAR',null,{before,after:anlik.readConfig().exec,by:'OFFICE'});}catch{}}
-      if(typeof body?.enabled==='boolean'){anlik.setConfig({enabled:body.enabled});if(body.enabled)await anlik.start();}
+      if(typeof body?.enabled==='boolean'){anlik.setConfig({enabled:body.enabled});if(body.enabled&&!yalnizFibo())await anlik.start();}
       return send(res,200,anlik.status());
     }
     // R2544.275 SEPET — durum + ayar (TEST/CANLI anahtarı, marj, kaldıraç). Bacak sayısı sabit 2 (kullanıcı kararı: 1 AL + 1 SAT).
@@ -2583,7 +2585,7 @@ const server=http.createServer(async(req,res)=>{
         if(ex.live===true||ex.test===true){const lg=licenseGuard.canOpenNewTrades();if(!lg.ok)return send(res,403,{ok:false,error:lg.reason,reasons:[lg.reason],license:licenseGuard.status()});}}
       const before=sepet.readConfig();sepet.setConfig({...(typeof body?.enabled==='boolean'?{enabled:body.enabled}:{}),...(ex&&Object.keys(ex).length?{exec:ex}:{})});
       try{store.journal('SEPET_AYAR',null,{before,after:sepet.readConfig(),by:body?.source==='APK'?'APK':'OFFICE'});}catch{}
-      if(body?.enabled===true)sepet.start().catch(e=>log('SEPET START FAIL '+String(e?.message||e).slice(0,120)));else if(body?.enabled===false)sepet.stop(); // başlatma arka planda (evren indirme ~15 sn)
+      if(body?.enabled===true){if(!yalnizFibo())sepet.start().catch(e=>log('SEPET START FAIL '+String(e?.message||e).slice(0,120)));}else if(body?.enabled===false)sepet.stop(); // başlatma arka planda (evren indirme ~15 sn)
       return send(res,200,sepet.status());
     }
     // R2544.372 FİBO + HACİM — durum, canlı grafik, ayar (TEST/CANLI anahtarı, marj, kaldıraç, işlem sayısı) ve açık işlemi kapatma
@@ -3591,11 +3593,20 @@ const server=http.createServer(async(req,res)=>{
   }
 });
 
+// R2544.374: açık işlemi olmayan eski motorlar Fibo + hacim tek strateji iken durur (coin listesi spLiveTop3 ve yürütücüler durmaz)
+const eskiMotorlar=createHatDuraklatici({tekMi:yalnizFibo,log,motorlar:[
+  ...(process.env.BRAINHUB_ANLIK!=='0'?[
+    {ad:'ANLIK',acik:()=>live.anlikExec.list().length>0,basla:()=>{anlik.start().catch(e=>log('ANLIK START FAIL '+String(e?.message||e).slice(0,120)));},dur:()=>{anlik.stop();}},
+    {ad:'SPARTACUS',acik:()=>spartacus.isiVar(),basla:()=>spartacus.start(),dur:()=>spartacus.stop()}]:[]),
+  ...(process.env.BRAINHUB_SEPET!=='0'?[
+    {ad:'SEPET',acik:()=>live.sepetExec.list().length>0,basla:()=>{if(sepet.readConfig().enabled)sepet.start().catch(e=>log('SEPET START FAIL '+String(e?.message||e).slice(0,120)));},dur:()=>sepet.stop()}]:[])
+]});
 server.listen(PORT,HOST,()=>{
   log('BrainHub listening on http://'+HOST+':'+PORT);
-  if(process.env.BRAINHUB_ANLIK!=='0'&&!process.env.NODE_TEST_CONTEXT){anlik.start().catch(e=>log('ANLIK START FAIL '+String(e?.message||e).slice(0,120)));live.anlikExec?.start?.();spLiveTop3.start().catch(()=>{});spartacus.start();licenseGuard.startBackgroundSync();} // R2544.198 gölge hat + R2544.202 yürütücü + R2544.217 SPARTACUS + R2544.259 Lisans senkronu
+  if(process.env.BRAINHUB_ANLIK!=='0'&&!process.env.NODE_TEST_CONTEXT){live.anlikExec?.start?.();spLiveTop3.start().catch(()=>{});licenseGuard.startBackgroundSync();} // R2544.198 gölge hat + R2544.202 yürütücü + R2544.217 SPARTACUS + R2544.259 Lisans senkronu
   if(process.env.BRAINHUB_FIBO!=='0'&&!process.env.NODE_TEST_CONTEXT)fiboHacim.start().catch(e=>log('FIBO START FAIL '+String(e?.message||e).slice(0,120))); // R2544.372
-  if(process.env.BRAINHUB_SEPET!=='0'&&!process.env.NODE_TEST_CONTEXT){live.sepetExec?.start?.();if(sepet.readConfig().enabled)sepet.start().catch(e=>log('SEPET START FAIL '+String(e?.message||e).slice(0,120)));} // R2544.275 SEPET (gölge + yürütücü)
+  if(process.env.BRAINHUB_SEPET!=='0'&&!process.env.NODE_TEST_CONTEXT)live.sepetExec?.start?.(); // R2544.275 SEPET yürütücüsü
+  if(!process.env.NODE_TEST_CONTEXT)eskiMotorlar.start(); // R2544.374: ANLIK, SPARTACUS ve SEPET buradan başlar; yalnız Fibo + hacim seçiliyken durur
   // CLAUDE_R2544_15_LIQUIDATION_HISTORY: tüm piyasa likidasyon kaydı açılışta başlar (analiz beklemeden birikir).
   try{if(process.env.BRAINHUB_LIQ_HISTORY!=='0'&&!process.env.NODE_TEST_CONTEXT){market.liquidationHistory.start();log('LIQUIDATION_HISTORY started '+JSON.stringify(market.liquidationHistory.health()));}}catch(e){log('LIQUIDATION_HISTORY FAIL '+String(e.message||e));}
 });
@@ -3664,7 +3675,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.373';
+const RUNTIME_RELEASE='R2544.374';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

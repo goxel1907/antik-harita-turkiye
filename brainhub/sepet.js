@@ -399,6 +399,7 @@ function createSepet({ root, executor = null, isBusy = () => false, arena = () =
     if (started) return; started = true;
     try { const n = loadIc(); if (n) log('SEPET IC kaydı okundu ' + n); } catch (e) { err('icload', e); }
     try { await universe(); } catch (e) { err('universe', e); }
+    if (!started) return; // R2544.374: evren inerken durdurulduysa akış ve zamanlayıcı açılmaz
     mconnect(); pconnect();
     if (autoTimers) {
       timers.push(setInterval(() => universe().catch(e => err('universe', e)), 5 * 60000)); // oyun alanı 5 dk'da bir yenilenir
