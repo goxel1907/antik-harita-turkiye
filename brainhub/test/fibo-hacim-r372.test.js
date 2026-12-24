@@ -168,7 +168,15 @@ test('üst panel: tek strateji Fibo iken onun marjı, kaldıracı, işlem sayıs
 
 test('kart: her açık işlemin grafiği alt alta, JEV paneli kapalı, hacim denetimi yazılı', () => { const h = src('office-dashboard/public/office.html'); assert.ok(h.includes('id="fbEk"')); assert.ok(h.includes('id="fbDen"')); assert.ok(h.includes('body.fb-tek #spartacusCard .sp-hero{display:none}')); assert.ok(h.includes("p.openedBy==='BRAINHUB_FIBO'?'Fibo + hacim'")); });
 
+test('hedef payı: ilk hedef bir an görülüp emir dolmasa da sonradan giren parça paya katılır, her hedef beşte bir satar (24.12 RVN)', async () => {
+  const k = kur(), ham = k.tr._fetchJson; await k.git(94.01); let l = k.T.lots.get(k.S); assert.deepEqual(l.dolu, [0]); const bir = l.miktar; let kis = 0;
+  k.tr._fetchJson = async (m, e, o = {}) => { if (m === 'POST' && e === '/fapi/v1/order' && String(o.params.newClientOrderId).startsWith('FBHH')) { if (kis === 0) return { orderId: 1, status: 'EXPIRED', executedQty: '0', avgPrice: '0' }; if (kis > 0) { const q = Math.floor(kis * 1000) / 1000; kis = -1; return ham(m, e, { ...o, params: { ...o.params, quantity: String(q) } }); } } return ham(m, e, o); };
+  await k.git(90.8); assert.equal(l.hi, 0, 'emir dolmadı'); await k.git(95.45, 95.9); l = k.T.lots.get(k.S); assert.deepEqual(l.dolu, [0, 1, 2]); const top = l.miktar, beste = Math.floor(top / 5 * 1000) / 1000; assert.ok(top > bir * 2.9);
+  const g = k.E.grafik(k.S, 5).dolar.hedef, son = g[4].usd / g[3].usd; assert.ok(son < 1.9, 'grafikte son hedefe yığılma yok: ' + son);
+  kis = beste / 2; await k.git(90.8); assert.equal(l.hi, 0, 'yarısı doldu'); await k.git(90.79); assert.equal(l.hi, 1); assert.ok(Math.abs(top - l.miktar - beste) < 0.0015, 'TP1 toplamın beşte biri: ' + (top - l.miktar));
+  await k.git(87.9); assert.equal(l.hi, 2); assert.ok(Math.abs(top - l.miktar - 2 * beste) < 0.0025); await k.git(85.1, 81.9); assert.ok(Math.abs(l.miktar - top / 5) < 0.006, 'son hedefe beşte bir kalır: ' + l.miktar / top); });
+
 test('kurulum: yeni dosya iki listede, uçlar ve kart bağlı, sürüm etiketi aynı', () => {
-  assert.match(src('manage.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /EXPECTED_RELEASE = 'R2544\.375'/);
+  assert.match(src('manage.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /EXPECTED_RELEASE = 'R2544\.376'/);
   const sv = src('server.js'), of = src('office-dashboard/office-server.js'), h = src('office-dashboard/public/office.html'); for (const u of ['/live/fibo-hacim', '/live/fibo-hacim-grafik']) { assert.ok(sv.includes(`'${u}'`)); assert.ok(of.includes(`'${u}'`)); }
-  assert.match(sv, /p\.live===true&&b\.confirm!=='LIVE'/); assert.match(sv, /licenseGuard\.canOpenNewTrades/); assert.ok(h.includes('id="fiboCard"')); assert.ok(h.includes('renderFibo(s)')); assert.ok(h.includes("keep.add('fiboCard')")); assert.match(of, /2\.5\.316-R2544\.375-JEV-Brain/); assert.equal(FH.FIBO_VERSION, 'R2544.375-FIBO-HACIM'); });
+  assert.match(sv, /p\.live===true&&b\.confirm!=='LIVE'/); assert.match(sv, /licenseGuard\.canOpenNewTrades/); assert.ok(h.includes('id="fiboCard"')); assert.ok(h.includes('renderFibo(s)')); assert.ok(h.includes("keep.add('fiboCard')")); assert.match(of, /2\.5\.317-R2544\.376-JEV-Brain/); assert.equal(FH.FIBO_VERSION, 'R2544.376-FIBO-HACIM'); });

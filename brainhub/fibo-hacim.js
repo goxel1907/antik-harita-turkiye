@@ -12,7 +12,7 @@
 //  Coin  : son 24 saatte Top 6'ya (24 sa en çok yükselen, hacim ≥ 15 M $, yalnız kripto vadeli) girmiş her coin; 5 ve 15 dakikalık grafik; coin başına 1 işlem.
 // Marj, kaldıraç, işlem sayısı kullanıcının rakamıdır; küçültülmez, büyütülmez. TEST ve CANLI aynı koddur.
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const FIBO_VERSION = 'R2544.375-FIBO-HACIM';
+const FIBO_VERSION = 'R2544.376-FIBO-HACIM';
 const SOL = 8, BOY = 3.5, ENAZ = 5, GERI = 150, HEDEF = [0.236, 0, -0.236, -0.5, -1], BOLGE = [0.5, 0.618, 0.65], DUR = 0.786, SINIR = 0.08, GUN = 864e5;
 const DK = [5, 15], TF = { 5: 3e5, 15: 9e5 }, MUM = { 5: 400, 15: 320 };
 const ort = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
@@ -47,12 +47,14 @@ const sev = (f, r) => f.sifir - f.y * r * f.boy;
 // R2544.375 (kullanıcı 24.12: "stop ta zarar, tp1 tp2 tp3 te kâr dolar cinsinden grafikte görünsün; marjı ve kaldıracı ne ayarlarsam ona göre değişsin").
 // Açık işlem yoksa: ayardaki marj × kaldıraç, üç parça da bölgeden girerse. Açık işlemde: gerçekten giren miktar ve borsadaki stop. Komisyon düşülmüş.
 const UCRET = 0.0005; // CANLI döküm 24.12: BIRB 0,4872 $ / 974 $, WLFI 0,5016 $ / 1.003 $
+// Bir hedefin payı = o ana kadar giren toplamın beşte biri. İlk hedef alınana kadar her seferinde yeniden hesaplanır; sonradan giren parça da paya girer.
+const payHesap = (kalan, satilan, adim) => Math.max(adim, adim > 0 ? adimAlt((kalan + satilan) / 5, adim) : (kalan + satilan) / 5);
 function dolarHesap({ f, marj, kaldirac, sinir = SINIR, adim = 0, lot = null }) {
   const y = f.y, net = (fi, q) => y * (fi - ort) * q - UCRET * q * (fi + ort), alinmis = new Map(); let ort, toplam, kalan, stop, hi = 0, top = 0;
   if (lot) { ({ ort, toplam } = lot); kalan = lot.miktar || 0; hi = lot.hi; stop = lot.stop; for (const c of lot.cikislar) { const d = net(c[1], c[2]), h = /^hedef (.+)$/.exec(c[3] || ''); top += d; if (h) alinmis.set(Number(h[1]), [(alinmis.get(Number(h[1]))?.[0] || 0) + d, top]); } }
   else { const Q = BOLGE.map(r => { const q = marj * kaldirac / BOLGE.length / sev(f, r); return adim > 0 ? adimAlt(q, adim) : q; }); toplam = kalan = Q.reduce((a, q) => a + q, 0); if (!(toplam > 0)) return null; ort = Q.reduce((a, q, i) => a + q * sev(f, BOLGE[i]), 0) / toplam; const sert = ort * (1 - y * sinir); stop = y * sert > y * f.bir ? sert : f.bir; }
-  const alinan = top, acik = kalan > 0, dur = sev(f, DUR), pay = lot?.pay || Math.max(adim, adim > 0 ? adimAlt(kalan / 5, adim) : kalan / 5), hedef = []; let m = kalan;
-  HEDEF.forEach((r, h) => { if (h < hi || !acik) { const a = alinmis.get(r); if (a) hedef.push({ r, usd: yuv(a[0], 2), toplam: yuv(a[1], 2), alindi: true }); return; } const q = h === 4 ? m : Math.min(h === hi && lot?.hedefKalan || pay, m); if (!(q > 0)) return; const d = net(sev(f, r), q); m -= q; top += d; hedef.push({ r, usd: yuv(d, 2), toplam: yuv(top, 2), alindi: false }); });
+  const alinan = top, acik = kalan > 0, dur = sev(f, DUR), satilan = lot ? lot.cikislar.reduce((a, c) => a + c[2], 0) : 0, pay = hi > 0 && lot?.pay || payHesap(kalan, satilan, adim), ilk = lot?.hedefKalan ? (hi > 0 ? lot.hedefKalan : Math.max(adim, pay - satilan)) : pay, hedef = []; let m = kalan;
+  HEDEF.forEach((r, h) => { if (h < hi || !acik) { const a = alinmis.get(r); if (a) hedef.push({ r, usd: yuv(a[0], 2), toplam: yuv(a[1], 2), alindi: true }); return; } const q = h === 4 ? m : Math.min(h === hi ? ilk : pay, m); if (!(q > 0)) return; const d = net(sev(f, r), q); m -= q; top += d; hedef.push({ r, usd: yuv(d, 2), toplam: yuv(top, 2), alindi: false }); });
   return { marj, kaldirac, boyut: yuv(marj * kaldirac, 2), ort, parca: lot ? (Array.isArray(lot.dolu) ? lot.dolu.length : lot.dolu) : BOLGE.length, islem: !!lot, acik, hedef,
     stop: acik && stop > 0 ? { fiyat: stop, usd: yuv(alinan + net(stop, kalan), 2), sinir: lot ? null : y * stop > y * f.bir ? yuv(sinir * 100, 1) : null } : null, kapanis: acik && y * dur > y * stop ? yuv(alinan + net(dur, kalan), 2) : null }; }
 // Hacim ölçüleri: hareketten önceki 20 mum, hareket, geri çekilme (mum başına ortalama)
@@ -245,7 +247,7 @@ function createFiboHacim({ root, transport, credentials = () => null, credential
     try { if (y * cik <= y * l.stop) { l.stopAlti = l.stopAlti || clock(); if (clock() - l.stopAlti > 2500) return await kapat(l, stopAdi(l)); return null; } l.stopAlti = null; // borsadaki stop çalışır; 2,5 sn içinde çalışmadıysa piyasa emriyle kapat
       if (l.neden === 'BOLGE' && l.hi === 0 && l.dolu.length < 3 && !(l.girisBekle > clock()) && armed()) { const pr = BOLGE.map((r, i) => i).filter(i => !l.dolu.includes(i) && y * gir1 <= y * sev(l.f, BOLGE[i])); if (pr.length) { const r = await gir(l.sym, l.dk, l.f, pr, 'BOLGE'); if (!r?.ok) l.girisBekle = clock() + (['DOLMADI', 'FIYAT_BAYAT'].includes(r?.reason) ? 300 : 15000); return r; } }
       while (l.hi < 5 && !l.kapaniyor && y * cik >= y * sev(l.f, HEDEF[l.hi])) if (!(await hedefAl(l))) break; } catch (e) { hata('yönetim ' + l.sym, e); } finally { l.isliyor = false; } return null; }
-  async function hedefAl(l) { const h = l.hi, lim = tikle(sev(l.f, HEDEF[h]), l.tik, l.y > 0 ? 'alt' : 'ust'); if (l.pay === null) l.pay = Math.max(l.adim, adimAlt(l.miktar / 5, l.adim)); const kalan = l.hedefKalan ?? (h === 4 ? l.miktar : Math.min(l.pay, l.miktar)); if (l.hedefBekle > clock()) return false; const no = ++l.cikisNo; let r;
+  async function hedefAl(l) { const h = l.hi, lim = tikle(sev(l.f, HEDEF[h]), l.tik, l.y > 0 ? 'alt' : 'ust'); if (h === 0 || l.pay === null) { const satilan = h === 0 ? l.cikislar.reduce((a, c) => a + c[2], 0) : 0; l.pay = payHesap(l.miktar, satilan, l.adim); if (h === 0 && l.hedefKalan !== undefined) l.hedefKalan = Math.max(l.adim, yuv(l.pay - satilan, 10)); } const kalan = l.hedefKalan ?? (h === 4 ? l.miktar : Math.min(l.pay, l.miktar)); if (l.hedefBekle > clock()) return false; const no = ++l.cikisNo; let r;
     try { r = await emir({ symbol: l.sym, ...yon(l.y, false, l.hedge), type: 'LIMIT', timeInForce: 'IOC', quantity: metin(kalan), price: metin(lim), newClientOrderId: 'FBHH' + l.id + 'n' + l.cikisNo }); } catch (e) { hata('hedef ' + l.sym, e); l.hedefBekle = clock() + 1000; posAt = 0; return false; }
     const al = sayi(r?.executedQty) || 0; if (!(al > 0)) { l.hedefBekle = clock() + 150; return false; } const gf = dolumFiyat(r), fi = gf ?? lim, satir = [clock(), fi, al, 'hedef ' + HEDEF[h], r?.orderId ?? null], sor = () => { if (gf === null) gercekFiyat(l, satir, 'FBHH' + l.id + 'n' + no); }; l.miktar = yuv(l.miktar - al, 10); l.cikislar.push(satir); const kl = yuv(kalan - al, 10);
     if (kl >= l.adim * 0.999 && l.miktar >= l.adim * 0.999) { l.hedefKalan = kl; kaydet(); sor(); return false; } l.hedefKalan = undefined; l.hi++; not('HEDEF', l.sym, { hedef: HEDEF[h], fiyat: fi, miktar: al }); journal('FIBO_HACIM_HEDEF', l.sym, { id: l.id, mode: l.mode, hedef: HEDEF[h], fiyat: fi, miktar: al, kalan: l.miktar });
