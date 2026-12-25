@@ -2487,9 +2487,9 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.379',
-  currentOfficeVersion:'2.5.319-R2544.379-JEV-Brain',
-  currentApkVersion:'9.5.155',
+  currentRelease:'R2544.380',
+  currentOfficeVersion:'2.5.320-R2544.380-JEV-Brain',
+  currentApkVersion:'9.5.156',
   licenseGuard,
   getSafetyState:()=>{
     const ls=live.status(),sp=spartacus?.status?spartacus.status():{};
@@ -2600,7 +2600,7 @@ const server=http.createServer(async(req,res)=>{
       if(bad.length)return send(res,400,{ok:false,error:'FIBO_HACIM: '+bad.join(', ')});
       if(p.live===true&&b.confirm!=='LIVE')return send(res,400,{ok:false,error:'EXPLICIT_LIVE_CONFIRMATION_REQUIRED',reasons:['EXPLICIT_LIVE_CONFIRMATION_REQUIRED']});
       if(p.live===true||p.test===true){const lg=licenseGuard.canOpenNewTrades();if(!lg.ok)return send(res,403,{ok:false,error:lg.reason,reasons:[lg.reason],license:licenseGuard.status()});}
-      const before=fiboHacim.readConfig(),after=fiboHacim.setConfig(p);try{store.journal('FIBO_HACIM_AYAR',null,{before,after,by:'OFFICE'});}catch{}
+      const before=fiboHacim.readConfig(),after=fiboHacim.setConfig(p);try{store.journal('FIBO_HACIM_AYAR',null,{before,after,by:b.source==='APK'?'APK':'OFFICE'});}catch{}
       return send(res,200,fiboHacim.status());
     }
     // R2544.217 SPARTACUS STRATEJİSİ — durum + ayar (marj, kaldıraç, LONG/SHORT, TEST/CANLI, JEV, giriş tipi)
@@ -3675,7 +3675,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.379';
+const RUNTIME_RELEASE='R2544.380';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

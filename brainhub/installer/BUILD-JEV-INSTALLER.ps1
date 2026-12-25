@@ -1,9 +1,9 @@
 param(
     [string]$SourceRoot = 'C:\JEV-Brain\source',
     [string]$OutRoot = 'C:\JEV-Brain\dist-installer',
-    [string]$ReleaseTag = 'R2544.379',
-    [string]$OfficeVersion = '2.5.319-R2544.379-JEV-Brain',
-    [string]$ApkVersion = '9.5.155',
+    [string]$ReleaseTag = 'R2544.380',
+    [string]$OfficeVersion = '2.5.320-R2544.380-JEV-Brain',
+    [string]$ApkVersion = '9.5.156',
     [string]$ApkSourceRoot = 'C:\JEV-Brain\apk-source'
 )
 $ErrorActionPreference = 'Stop'
