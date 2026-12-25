@@ -272,6 +272,7 @@ setTimeout(()=>refresh9RouterDiscovery({force:true}).then(x=>{
   log('9ROUTER DISCOVERY '+(x.lastError?'FAIL '+x.lastError:'OK models='+x.models.length));
 }).catch(e=>log('9ROUTER DISCOVERY FAIL '+String(e?.message||e).slice(0,180))),1500).unref?.();
 setInterval(()=>refresh9RouterDiscovery({force:true}).catch(()=>{}),30*60*1000).unref?.();
+function pcMac(ag){const L=Object.values(ag||{}).flat().filter(x=>x&&!x.internal&&(x.family==='IPv4'||x.family===4)&&x.mac&&x.mac!=='00:00:00:00:00:00');return (L.find(x=>/^(192\.168|10|172\.(1[6-9]|2\d|3[01]))\./.test(x.address))||{}).mac||null;}
 function send(res,code,obj){
   const b=JSON.stringify(obj,null,2);
   res.writeHead(code,{'content-type':'application/json; charset=utf-8','content-length':Buffer.byteLength(b),'cache-control':'no-store'});
@@ -2487,9 +2488,9 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.382',
-  currentOfficeVersion:'2.5.322-R2544.382-JEV-Brain',
-  currentApkVersion:'9.5.156',
+  currentRelease:'R2544.383',
+  currentOfficeVersion:'2.5.323-R2544.383-JEV-Brain',
+  currentApkVersion:'9.5.157',
   licenseGuard,
   getSafetyState:()=>{
     const ls=live.status(),sp=spartacus?.status?spartacus.status():{};
@@ -2602,6 +2603,16 @@ const server=http.createServer(async(req,res)=>{
       if(p.live===true||p.test===true){const lg=licenseGuard.canOpenNewTrades();if(!lg.ok)return send(res,403,{ok:false,error:lg.reason,reasons:[lg.reason],license:licenseGuard.status()});}
       const before=fiboHacim.readConfig(),after=fiboHacim.setConfig(p);try{store.journal('FIBO_HACIM_AYAR',null,{before,after,by:b.source==='APK'?'APK':'OFFICE'});}catch{}
       return send(res,200,fiboHacim.status());
+    }
+    // R2544.383 uzaktan kapatma (kullanıcı 25.12): Windows hazırda bekler, oturum ve açık dosyalar kalır. Robot çalışırken reddeder; telefon önce durdurur. MAC, ev ağından uyandırma içindir.
+    if(req.method==='GET'&&u.pathname==='/live/pc-guc')return send(res,200,{ok:true,mac:pcMac(require('os').networkInterfaces())});
+    if(req.method==='POST'&&u.pathname==='/live/pc-guc'){
+      let b;try{b=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
+      if(b?.is!=='KAPAT'||b?.confirm!=='PC_KAPAT')return send(res,400,{ok:false,error:'PC_KAPAT onayı yok'});
+      if(fiboHacim.status().armed)return send(res,409,{ok:false,error:'önce robot durdurulmalı'});
+      try{store.journal('PC_KAPAT',null,{by:b.source==='APK'?'APK':'OFFICE',acik:fiboHacim.status().acik.length});}catch{}
+      setTimeout(()=>{try{require('child_process').spawn(path.join(process.env.SystemRoot||'C:\\Windows','System32','shutdown.exe'),['/h'],{windowsHide:true,stdio:'ignore'}).on('error',e=>log('PC KAPAT FAIL '+e.message));}catch(e){log('PC KAPAT FAIL '+e.message);}},3000);
+      return send(res,200,{ok:true});
     }
     // R2544.217 SPARTACUS STRATEJİSİ — durum + ayar (marj, kaldıraç, LONG/SHORT, TEST/CANLI, JEV, giriş tipi)
     if(req.method==='GET'&&u.pathname==='/live/spartacus'){return send(res,200,spartacus.status());}
@@ -3675,7 +3686,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.382';
+const RUNTIME_RELEASE='R2544.383';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);
