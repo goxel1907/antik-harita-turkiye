@@ -1,8 +1,10 @@
-"""R2544.380 APK 9.5.156: yeni ana ekran (Fibo + hacim): durum, canli grafik, sonuclar, beyin, ayarlar, baslat/durdur/kapat.
+"""R2544.383 APK 9.5.157 (ilk hali R2544.380 / 9.5.156): ana ekran (Fibo + hacim): durum, canli grafik, sonuclar, beyin, ayarlar, baslat/durdur/kapat.
 
 Ekran uygulamanin icindeki sayfadir (assets/fibo_ekran.html), aga cikamaz. Istekler yalniz adi belli islerle BrainHubClient'tan gecer;
 erisim anahtari sayfaya verilmez. CANLI baslatma, islem kapatma ve diger stratejileri acma onayini uygulamanin kendi penceresi alir.
-Telefon emir gondermez: bilgisayara ne yapacagini soyler, emri bilgisayar gonderir. Eski ekran Ayarlar > Eski ekran dugmesindedir.
+Telefon emir gondermez: bilgisayara ne yapacagini soyler, emri bilgisayar gonderir.
+R2544.383 (kullanici 25.12: "gereksiz kullanilmayan kart birakma, office ekrani ne ise o"): eski ekran hicbir yoldan acilmaz, eski alarm servisi durur.
+Bilgisayari kapat (once robot durur, sonra Windows hazirda bekler) ve ac (yalniz ev Wi-Fi aginda uyandirma sinyali).
 """
 from pathlib import Path
 import os
@@ -26,7 +28,7 @@ def replace(s, old, new):
 CLIENT_JAVA = r'''
     // V95159_R2544_380_FIBO_EKRAN: yeni ekranin gecebilecegi TEK kapi. Yol ve alanlar burada sabittir; sayfadan yol, "live" ya da "confirm" gelemez.
     private static final String[] FIBO_SAYI = {"topSayi", "marginQuote", "leverage", "maxPositions", "zararSiniriUsd"};
-    private static final String[] FIBO_ANAHTAR = {"test", "long", "hoca", "tek"};
+    private static final String[] FIBO_ANAHTAR = {"test", "long", "hoca", "tek", "fitil"};
     public static JSONObject fibo(Context c, String is, JSONObject v, boolean onay) throws Exception {
         JSONObject b = new JSONObject();
         switch (is) {
@@ -49,6 +51,13 @@ CLIENT_JAVA = r'''
                 b.put("kapat", v.getString("id")).put("source", "APK");
                 return request(c, "POST", "/live/fibo-hacim", b, true);
             case "durdur": return runControl(c, "STOP", false);
+            case "pcguc": return request(c, "GET", "/live/pc-guc", null, true);
+            case "pckapat": {
+                if (!onay) throw new Exception("onay gerekli");
+                JSONObject a = runControl(c, "STOP", false);
+                if (!a.optBoolean("ok", false)) return a;
+                return request(c, "POST", "/live/pc-guc", b.put("is", "KAPAT").put("confirm", "PC_KAPAT").put("source", "APK"), true);
+            }
             case "test": {
                 JSONObject a = request(c, "POST", "/live/fibo-hacim", b.put("test", true).put("source", "APK"), true);
                 if (!a.optBoolean("ok", false)) return a;
@@ -72,7 +81,6 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -105,9 +113,9 @@ public class FiboActivity extends Activity {
         super.onCreate(b);
         // Yurutucu her zaman bilgisayardir (eski ekranin R2539 kurali burada da gecerli)
         getSharedPreferences(MonitorService.PREFS, MODE_PRIVATE).edit().putString("v9576_executor_owner", "PC").apply();
-        MonitorService.ensureChannels(this);
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED)
-            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 41);
+        // Eski alarm servisi artik islem acmayan eski stratejileri izliyordu; ekrani kalktigi icin kendisi de durur
+        getSharedPreferences(MonitorService.PREFS, MODE_PRIVATE).edit().putBoolean(MonitorService.KEY_ENABLED, false).apply();
+        stopService(new Intent(this, MonitorService.class));
         int zemin = Color.rgb(14, 20, 32);
         getWindow().setStatusBarColor(zemin);
         getWindow().setNavigationBarColor(Color.rgb(22, 30, 46));
@@ -148,7 +156,6 @@ public class FiboActivity extends Activity {
         final JSONObject v;
         try { v = new JSONObject(veri == null || veri.isEmpty() ? "{}" : veri); } catch (Exception e) { cevap(no, hata("istek okunamadı")); return; }
         switch (is) {
-            case "eski": startActivity(new Intent(this, MainActivity.class)); cevap(no, tamam()); return;
             case "anahtar": anahtar(no); return;
             case "surum": {
                 JSONObject o = tamam();
@@ -156,6 +163,8 @@ public class FiboActivity extends Activity {
                 cevap(no, o); return;
             }
             case "baslat": baslat(no, v); return;
+            case "pckapat": pcKapat(no, v); return;
+            case "pcac": komut.execute(() -> { JSONObject o; try { o = uyandir(); } catch (Throwable e) { o = hata(mesaj(e)); } cevap(no, o); }); return;
             case "kapat": sor(no, v.optString("ad", "Bu") + " işlemi kapatılsın mı?", "Kalan miktar hemen piyasa fiyatından kapatılır. Bekleyen stop ve hedef emirleri silinir.", "Kapat", () -> calistir(no, is, v, true)); return;
             case "ayar":
                 if (v.has("tek") && !v.optBoolean("tek", true)) { sor(no, "Diğer stratejiler de işlem açsın mı?", "Şu an yalnız Fibo + hacim işlem açıyor. Açarsan eski stratejiler de kendi ayarlarıyla işlem açabilir; CANLI açıksa gerçek parayla.", "Diğerlerini de çalıştır", () -> calistir(no, is, v, true)); return; }
@@ -182,6 +191,50 @@ public class FiboActivity extends Activity {
         });
     }
 
+    // Once robot durur, sonra Windows hazirda bekler: acik programlar kapanmaz, acilinca kaldigi yerden gelir
+    private void pcKapat(int no, JSONObject v) {
+        okuma.execute(() -> {
+            try {
+                JSONObject p = BrainHubClient.fibo(this, "durum", v, false);
+                if (!p.has("config")) { cevap(no, denetle(p)); return; }
+                int n = p.optJSONArray("acik") == null ? 0 : p.optJSONArray("acik").length();
+                String metin = (n > 0 ? "DİKKAT: " + n + " açık işlem var. Bilgisayar kapalıyken robot onları izleyemez: borsadaki stop ve sıradaki hedef emri kalır, ama 0,786 kapanış stopu ve sonraki hedefler çalışmaz.\n\n" : "Açık işlem yok.\n\n")
+                    + "Önce robot durdurulur, sonra bilgisayar hazırda bekler. Açık programlar kapanmaz. Bilgisayarı yeniden açınca CANLI’yı senin başlatman gerekir.\n\nEv dışındaysan bilgisayarı bu uygulamadan geri açamazsın.";
+                ui.post(() -> sor(no, "Bilgisayar kapatılsın mı?", metin, "Kapat", () -> calistir(no, "pckapat", v, true)));
+            } catch (Throwable e) { cevap(no, hata(mesaj(e))); }
+        });
+    }
+
+    // Uyandirma sinyali (magic packet) yalniz ev Wi-Fi agina gider; Tailscale uzerinden kapali bilgisayara ulasilamaz
+    private JSONObject uyandir() throws Exception {
+        String m = getSharedPreferences(MonitorService.PREFS, MODE_PRIVATE).getString("jev_pc_mac", "");
+        if (!m.matches("([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")) return hata("bilgisayarın ağ kimliği henüz alınmadı; bilgisayar açıkken Ayarlar sayfasını bir kez aç");
+        byte[] mac = new byte[6], pk = new byte[102];
+        for (int i = 0; i < 6; i++) mac[i] = (byte) Integer.parseInt(m.substring(i * 3, i * 3 + 2), 16);
+        java.util.Arrays.fill(pk, 0, 6, (byte) 0xff);
+        for (int i = 0; i < 16; i++) System.arraycopy(mac, 0, pk, 6 + i * 6, 6);
+        android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        int giden = 0;
+        for (android.net.Network ag : cm.getAllNetworks()) {
+            android.net.NetworkCapabilities k = cm.getNetworkCapabilities(ag);
+            if (k == null || !k.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) || k.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) continue;
+            java.util.LinkedHashSet<java.net.InetAddress> hedef = new java.util.LinkedHashSet<>();
+            hedef.add(java.net.InetAddress.getByAddress(new byte[]{-1, -1, -1, -1}));
+            android.net.LinkProperties lp = cm.getLinkProperties(ag);
+            if (lp != null) for (android.net.LinkAddress a : lp.getLinkAddresses()) if (a.getAddress() instanceof java.net.Inet4Address) {
+                byte[] y = a.getAddress().getAddress();
+                for (int i = a.getPrefixLength(); i < 32; i++) y[i / 8] |= (byte) (1 << (7 - i % 8));
+                hedef.add(java.net.InetAddress.getByAddress(y));
+            }
+            try (java.net.DatagramSocket s = new java.net.DatagramSocket()) {
+                ag.bindSocket(s);
+                s.setBroadcast(true);
+                for (int t = 0; t < 3; t++) for (java.net.InetAddress h : hedef) for (int kapi : new int[]{9, 7}) try { s.send(new java.net.DatagramPacket(pk, pk.length, h, kapi)); giden++; } catch (java.io.IOException ignored) {}
+            }
+        }
+        return giden > 0 ? tamam() : hata("telefon ev Wi-Fi ağında değil; uyandırma sinyali yalnız aynı ağdan gider");
+    }
+
     private void sor(int no, String baslik, String metin, String evet, Runnable is) {
         if (isFinishing()) { cevap(no, iptal()); return; }
         new AlertDialog.Builder(this).setTitle(baslik).setMessage(metin).setNegativeButton("Vazgeç", (d, w) -> cevap(no, iptal())).setOnCancelListener(d -> cevap(no, iptal())).setPositiveButton(evet, (d, w) -> is.run()).show();
@@ -204,8 +257,8 @@ public class FiboActivity extends Activity {
     }
 
     private void calistir(int no, String is, JSONObject v, boolean onay) {
-        boolean oku = is.equals("durum") || is.equals("cuzdan") || is.equals("grafik");
-        try { (oku ? okuma : komut).execute(() -> { JSONObject o; try { o = denetle(BrainHubClient.fibo(this, is, v, onay)); } catch (Throwable e) { o = hata(mesaj(e)); } cevap(no, o); }); }
+        boolean oku = is.equals("durum") || is.equals("cuzdan") || is.equals("grafik") || is.equals("pcguc");
+        try { (oku ? okuma : komut).execute(() -> { JSONObject o; try { o = denetle(BrainHubClient.fibo(this, is, v, onay)); if (is.equals("pcguc") && o.optString("mac").length() == 17) getSharedPreferences(MonitorService.PREFS, MODE_PRIVATE).edit().putString("jev_pc_mac", o.optString("mac")).apply(); } catch (Throwable e) { o = hata(mesaj(e)); } cevap(no, o); }); }
         catch (java.util.concurrent.RejectedExecutionException kapandi) { /* ekran kapaniyor */ }
     }
 
@@ -236,19 +289,19 @@ def main():
     if MARKER in c:
         print(MARKER + ' zaten var')
         return
-    c = replace(c, 'LOCAL_APK_VERSION = "9.5.155"', 'LOCAL_APK_VERSION = "9.5.156"')
+    c = replace(c, 'LOCAL_APK_VERSION = "9.5.155"', 'LOCAL_APK_VERSION = "9.5.157"')
     c = replace(c, '    public static JSONObject runControl(Context c, String action, boolean liveConfirm) throws Exception {', CLIENT_JAVA.strip('\n') + '\n    public static JSONObject runControl(Context c, String action, boolean liveConfirm) throws Exception {')
     CLIENT.write_text(c, encoding='utf-8', newline='\n')
     (J / 'FiboActivity.java').write_text(EKRAN_JAVA, encoding='utf-8', newline='\n')
 
-    # Simge ayni kalir (MainActivity); simgeden acilinca yeni ekrana gecer. Bildirimden ya da "Eski ekran" dugmesinden gelince eski ekran acilir.
+    # Simge ayni kalir (MainActivity) ama eski ekran hicbir yoldan acilmaz: simge, bildirim ya da baska yol hep yeni ekrana gider (R2544.383).
     m = MAIN.read_text(encoding='utf-8')
     m = replace(m, '''    protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 ''', '''    protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         // V95159_R2544_380_FIBO_EKRAN
-        if (Intent.ACTION_MAIN.equals(getIntent().getAction()) && getIntent().hasCategory(Intent.CATEGORY_LAUNCHER)) {
+        if (true) {
             startActivity(new Intent(this, FiboActivity.class));
             finish();
             return;
@@ -271,8 +324,8 @@ def main():
     (a / 'fibo_ekran.html').write_text(h, encoding='utf-8', newline='\n')
 
     g = BUILD.read_text(encoding='utf-8')
-    g = replace(g, 'versionCode 26111211', 'versionCode 26122501')
-    g = re.sub(r"versionName\s+'[^']+'", "versionName '9.5.156-r2544.380-fibo-ekran'", g, count=1)
+    g = replace(g, 'versionCode 26111211', 'versionCode 26122502')
+    g = re.sub(r"versionName\s+'[^']+'", "versionName '9.5.157-r2544.383-fibo-ekran'", g, count=1)
     BUILD.write_text(g, encoding='utf-8', newline='\n')
     print(MARKER + ' OK')
 

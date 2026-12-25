@@ -809,7 +809,7 @@ workflows:
           python3 "$CM_BUILD_DIR/futures15m_alarm/v95159_r2544_380_fibo_ekran.py"
           python3 "$CM_BUILD_DIR/futures15m_alarm/test_fibo_ekran.py"
           grep -q 'V95159_R2544_380_FIBO_EKRAN' /tmp/futures15m-build/Futures15mAlarm/app/src/main/java/com/futuresalarm/app/MainActivity.java
-          grep -q "versionName '9.5.156-r2544.380-fibo-ekran'" /tmp/futures15m-build/Futures15mAlarm/app/build.gradle
+          grep -q "versionName '9.5.157-r2544.383-fibo-ekran'" /tmp/futures15m-build/Futures15mAlarm/app/build.gradle
           if grep -q 'post(c, "/live/execute", intent, true)\|post(c, "/live/burst"' /tmp/futures15m-build/Futures15mAlarm/app/src/main/java/com/futuresalarm/app/BrainHubClient.java; then
             echo 'R2544_380_FIBO_EKRAN_ANDROID_ORDER_INITIATION_FORBIDDEN'
             exit 1
@@ -988,7 +988,7 @@ workflows:
           jarsigner -keystore "$CM_KEYSTORE_PATH" -storepass "$CM_KEYSTORE_PASSWORD" -keypass "$CM_KEY_PASSWORD" "$TMP_SIGN/probe.jar" "$CM_KEY_ALIAS" >/dev/null
           echo 'Stable keystore private key check OK.'
 
-      - name: Build installable v9.5.156-r2544.380 PC-only signed APK
+      - name: Build installable v9.5.157-r2544.383 PC-only signed APK
         script: |
           set -o pipefail
           cd /tmp/futures15m-build/Futures15mAlarm
@@ -1034,9 +1034,9 @@ workflows:
             exit 1
           fi
           test -s app/build/outputs/apk/release/app-release.apk
-          cp app/build/outputs/apk/release/app-release.apk "$CM_BUILD_DIR/JEV-Brain-APK-9.5.156-R2544.380.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$CM_BUILD_DIR/JEV-Brain-APK-9.5.157-R2544.383.apk"
 
-          APK="$CM_BUILD_DIR/JEV-Brain-APK-9.5.156-R2544.380.apk"
+          APK="$CM_BUILD_DIR/JEV-Brain-APK-9.5.157-R2544.383.apk"
           SDK_PATH="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           APKSIGNER="$(find "$SDK_PATH/build-tools" -type f -name apksigner 2>/dev/null | sort -V | tail -n 1)"
           test -n "$APKSIGNER"
@@ -1047,5 +1047,5 @@ workflows:
           echo 'SIGNED_RELEASE_APK_VERIFIED'
 
     artifacts:
-      - JEV-Brain-APK-9.5.156-R2544.380.apk
+      - JEV-Brain-APK-9.5.157-R2544.383.apk
       - v9595-gradle.log
