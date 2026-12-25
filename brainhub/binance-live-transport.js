@@ -254,6 +254,7 @@ class PaperExchange {
   // R2544.311: bekleyen GTX emri, karşı taraf emir fiyatına geldiyse kendi fiyatından maker komisyonuyla dolar (tutucu: yalnız en iyi fiyatta olmak dolum sayılmaz).
   async _gtxDolum(o, p) {
     if (!(o && o.resting && o.status === 'NEW')) return;
+    if (finite(o.goodTillDate) > 0 && this.clock() >= finite(o.goodTillDate)) { Object.assign(o, { status:'EXPIRED', resting:false, updateTime:this.clock() }); this._save(); return; }
     const px = await this._px(o.symbol).catch(() => null), lim = finite(o.price);
     if (!(px && (o.side === 'BUY' ? px.ask <= lim : px.bid >= lim))) return;
     try {
@@ -405,14 +406,18 @@ class PaperExchange {
       if (key === 'GET /fapi/v3/positionRisk') { await this._refreshOpen(); return Object.keys(this.state.positions).filter(s => !sym || s === sym).map(s => this._positionRow(s)); }
       if (key === 'POST /fapi/v1/order') {
         const type = String(P.type || 'MARKET').toUpperCase();
-        const ioc = type === 'LIMIT' && P.timeInForce === 'IOC', gtx = type === 'LIMIT' && P.timeInForce === 'GTX';
-        if (type !== 'MARKET' && !ioc && !gtx) throw paperError(400, -1116, 'TEST mode supports MARKET, LIMIT IOC and LIMIT GTX.', p);
+        const ioc = type === 'LIMIT' && P.timeInForce === 'IOC', gtd = type === 'LIMIT' && P.timeInForce === 'GTD', gtx = type === 'LIMIT' && P.timeInForce === 'GTX' || gtd; // R2544.382 GTD: süresi dolunca borsanın sildiği bekleyen emir (fitil emri)
+        if (type !== 'MARKET' && !ioc && !gtx) throw paperError(400, -1116, 'TEST mode supports MARKET, LIMIT IOC, LIMIT GTX and LIMIT GTD.', p);
+        if (gtd && !(finite(P.goodTillDate) > this.clock() + 600000)) throw paperError(400, -4180, 'goodTillDate must be greater than the current time plus 600 seconds.', p);
         const side = String(P.side || '').toUpperCase(); if (!['BUY','SELL'].includes(side)) throw paperError(400, -1117, 'Invalid side.', p);
         if (P.newClientOrderId && this.state.orders.some(o => o.symbol === sym && o.clientOrderId === P.newClientOrderId)) throw paperError(400, -4116, 'ClientOrderId is duplicated.', p);
         if (gtx) { // R2544.311: yalnız-bekleyen emir defterde bekler; karşı tarafı geçerse reddedilir (-5022)
           const lim = finite(P.price);
           if (!(lim > 0 && finite(P.quantity) > 0)) throw paperError(400, -1102, 'Invalid GTX price or quantity.', p);
           const px = await this._px(sym);
+          if (gtd && (side === 'BUY' ? lim >= px.ask : lim <= px.bid)) { // karşı taraf zaten emir fiyatında: hemen dolar (taker), canlıdaki gibi
+            const o = await this._fill({ symbol:sym, side, qty:P.quantity, reduceOnly:String(P.reduceOnly) === 'true', clientOrderId:P.newClientOrderId || null, endpoint:p, type }); o.price = s8(lim); o.timeInForce = 'GTD'; this._save(); return o;
+          }
           if (side === 'BUY' ? lim >= px.ask : lim <= px.bid) throw paperError(400, -5022, 'Due to the order could not be executed as maker, the Post Only order will be rejected.', p);
           { // canlıdaki gibi marj emir anında ayrılır: yetmiyorsa -2019
             const pos = this._pos(sym), q = finite(P.quantity), sgn = side === 'BUY' ? 1 : -1;
@@ -421,7 +426,7 @@ class PaperExchange {
           }
           const orderId = this.state.nextOrderId++, now = this.clock();
           const o = { orderId, symbol:sym, status:'NEW', clientOrderId:P.newClientOrderId || ('paper' + orderId), price:s8(lim), avgPrice:'0', origQty:s8(P.quantity),
-            executedQty:'0', cumQuote:'0', type, timeInForce:'GTX', side, positionSide:'BOTH', reduceOnly:String(P.reduceOnly) === 'true', time:now, updateTime:now, paper:true, resting:true };
+            executedQty:'0', cumQuote:'0', type, timeInForce:gtd ? 'GTD' : 'GTX', ...(gtd ? { goodTillDate:finite(P.goodTillDate) } : {}), side, positionSide:'BOTH', reduceOnly:String(P.reduceOnly) === 'true', time:now, updateTime:now, paper:true, resting:true };
           this.state.orders.push(o); this._save(); return o;
         }
         let fillPrice = null, limitPrice = null;

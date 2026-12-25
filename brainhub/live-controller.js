@@ -3373,6 +3373,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     const reasons=[];
     if(armedNow())reasons.push('DISARM_FIRST');
     if(burst.active.size>0)reasons.push('BURST_ACTIVE');
+    if(fiboInst?.bekleyenEmir?.())reasons.push('FITIL_EMRI_CEKILIYOR'); // R2544.382: borsada bekleyen emir varken kip değişmez; emir en geç 1 sn içinde çekilir
     if(paper.hasExposure())reasons.push('TEST_POSITION_OPEN');
     if(Array.isArray(ledgerState.open)&&ledgerState.open.length)reasons.push('POSITION_OPEN');
     // a close not yet written to the journal would be tagged with the new mode
@@ -3481,6 +3482,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     if(testModeNow()&&paper.hasExposure())w.push('TEST_POSITION_OPEN');
     if(Array.isArray(ledgerState.open)&&ledgerState.open.length)w.push(testModeNow()?'TEST_POSITION_OPEN':'POSITION_OPEN');
     if(burst.active.size>0)w.push('BURST_ACTIVE');
+    if(fiboInst?.bekleyenEmir?.())w.push('FITIL_EMRI_CEKILIYOR'); // R2544.382
     if(burstClosePending.length||Object.values(leaderAnalysisState.bySymbol||{}).some(r=>String(r?.state||'').toUpperCase()==='ACTIVE'))w.push('POSITION_CLOSE_PENDING');
     if(Object.keys(top3State.active||{}).length||(top3State.pendingCloses||[]).length)w.push('TOP3_CLOSE_PENDING'); // R2544.57: booked in their own mode
     return [...new Set(w)];

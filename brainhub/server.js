@@ -2594,7 +2594,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='POST'&&u.pathname==='/live/fibo-hacim'){
       let b;try{b=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
       if(b?.kapat){const r=await fiboHacim.kapatId(String(b.kapat));return send(res,r.ok?200:409,{...r,error:r.ok?undefined:r.reason});}
-      const p={};for(const k of ['test','live','tek','long','hoca'])if(typeof b?.[k]==='boolean')p[k]=b[k];for(const k of ['topSayi','marginQuote','leverage','maxPositions','zararSiniriUsd'])if(b?.[k]!=null&&Number.isFinite(Number(b[k])))p[k]=Number(b[k]);
+      const p={};for(const k of ['test','live','tek','long','hoca','fitil'])if(typeof b?.[k]==='boolean')p[k]=b[k];for(const k of ['topSayi','marginQuote','leverage','maxPositions','zararSiniriUsd'])if(b?.[k]!=null&&Number.isFinite(Number(b[k])))p[k]=Number(b[k]);
       if(!Object.keys(p).length)return send(res,400,{ok:false,error:'fibo-hacim ayarı yok'});
       const bad=[];if('topSayi' in p&&!(Number.isInteger(p.topSayi)&&p.topSayi>=3&&p.topSayi<=20))bad.push('coin sayısı 3-20');if('marginQuote' in p&&!(p.marginQuote>=5&&p.marginQuote<=100000))bad.push('marj 5-100000 $');if('leverage' in p&&!(Number.isInteger(p.leverage)&&p.leverage>=10&&p.leverage<=20))bad.push('kaldıraç 10-20x');if('maxPositions' in p&&!(Number.isInteger(p.maxPositions)&&p.maxPositions>=1&&p.maxPositions<=10))bad.push('işlem sayısı 1-10');if('zararSiniriUsd' in p&&!(p.zararSiniriUsd>=0&&p.zararSiniriUsd<=100000))bad.push('zarar sınırı 0 ve üstü');
       if(bad.length)return send(res,400,{ok:false,error:'FIBO_HACIM: '+bad.join(', ')});

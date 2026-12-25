@@ -161,7 +161,7 @@ const CONTROL_BODY = {
     return out;
   },
   // R2544.275 SEPET: yalnız TEST/CANLI anahtarı, marj, kaldıraç ve gölge aç/kapa (bacak sayısı sabit 2)
-  '/api/control/fibo-hacim': b => { const o = {}; for (const k of ['test', 'live', 'tek', 'long', 'hoca']) if (typeof b[k] === 'boolean') o[k] = b[k]; for (const k of ['topSayi', 'marginQuote', 'leverage', 'maxPositions', 'zararSiniriUsd']) if (b[k] != null && Number.isFinite(Number(b[k]))) o[k] = Number(b[k]); if (b.confirm === 'LIVE') o.confirm = 'LIVE'; if (/^[a-f0-9]{12}$/.test(String(b.kapat || ''))) o.kapat = b.kapat; return o; }, // R2544.372
+  '/api/control/fibo-hacim': b => { const o = {}; for (const k of ['test', 'live', 'tek', 'long', 'hoca', 'fitil']) if (typeof b[k] === 'boolean') o[k] = b[k]; for (const k of ['topSayi', 'marginQuote', 'leverage', 'maxPositions', 'zararSiniriUsd']) if (b[k] != null && Number.isFinite(Number(b[k]))) o[k] = Number(b[k]); if (b.confirm === 'LIVE') o.confirm = 'LIVE'; if (/^[a-f0-9]{12}$/.test(String(b.kapat || ''))) o.kapat = b.kapat; return o; }, // R2544.372
   '/api/control/sepet': b => { const e = b.exec && typeof b.exec === 'object' ? b.exec : null, ex = e ? Object.fromEntries(Object.entries(e).filter(([k, v]) => (['test', 'live', 'jev'].includes(k) && typeof v === 'boolean') || (['marginQuote', 'leverage', 'liveLossLimitUsd'].includes(k) && Number.isFinite(Number(v))))) : null;
     return { ...(typeof b.enabled === 'boolean' ? { enabled: b.enabled } : {}), ...(ex && Object.keys(ex).length ? { exec: ex } : {}) }; },
   // R2544.200 ANLIK HAT (gölge): aç / kapa; R2544.202 yürütücü: yalnız bu alanlar (TEST/CANLI anahtarı, kapı, marj, en çok lot, kaldıraç)
