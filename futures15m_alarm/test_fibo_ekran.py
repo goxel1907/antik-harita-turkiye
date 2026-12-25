@@ -1,0 +1,49 @@
+"""R2544.380 yeni ana ekran: guvenlik ve butunluk denetimi (uretilen kaynak uzerinde)."""
+from pathlib import Path
+import os
+import re
+import unittest
+
+APP = Path(os.environ.get('JEV_MARGIN_GENERATED_APP', '/tmp/futures15m-build/Futures15mAlarm'))
+J = APP / 'app/src/main/java/com/futuresalarm/app'
+
+
+class FiboEkran(unittest.TestCase):
+    def setUp(self):
+        oku = lambda p: p.read_text(encoding='utf-8')
+        self.c, self.f, self.m = oku(J / 'BrainHubClient.java'), oku(J / 'FiboActivity.java'), oku(J / 'MainActivity.java')
+        self.x, self.g = oku(APP / 'app/src/main/AndroidManifest.xml'), oku(APP / 'app/build.gradle')
+        self.h = oku(APP / 'app/src/main/assets/fibo_ekran.html')
+
+    def test_telefon_emir_gondermez(self):
+        fibo = self.c[self.c.index('public static JSONObject fibo('):self.c.index('public static JSONObject runControl(')]
+        self.assertEqual(sorted(set(re.findall(r'"(/live/[a-z-]+)', fibo))), ['/live/fibo-hacim', '/live/fibo-hacim-grafik', '/live/real-wallet'])
+        for yasak in ('/live/execute', '/live/burst', '/live/arm'):
+            self.assertNotIn(yasak, fibo + self.f + self.h)
+
+    def test_riskli_isler_onaysiz_gecmez(self):
+        for is_ in ('kapat', 'baslat'):
+            self.assertRegex(self.c, r'case "%s":( \{)?\s+if \(!onay\) throw' % is_)
+        self.assertIn('b.has("tek") && !b.getBoolean("tek") && !onay', self.c)
+        self.assertNotIn('"live"', self.c[self.c.index('FIBO_ANAHTAR = {'):self.c.index('public static JSONObject fibo(')])
+        self.assertNotIn("confirm:'LIVE'", self.h)
+        self.assertIn('Kazandıracağı kanıtlı mı? HAYIR', self.f)
+        self.assertEqual(self.f.count('v, true)'), 3)
+
+    def test_sayfa_aga_cikamaz_anahtari_gormez(self):
+        self.assertIn("default-src 'none'", self.h)
+        self.assertIsNone(re.search(r'https?://|fetch\(|XMLHttpRequest|WebSocket|localStorage', self.h))
+        self.assertIn('s.setBlockNetworkLoads(true)', self.f)
+        self.assertIn('shouldOverrideUrlLoading(WebView w, WebResourceRequest r) { return true; }', self.f)
+        self.assertNotIn('token(', self.f)
+
+    def test_acilis_ve_surum(self):
+        self.assertIn('android:name=".FiboActivity" android:exported="false"', self.x)
+        self.assertIn('startActivity(new Intent(this, FiboActivity.class));', self.m)
+        self.assertIn('LOCAL_APK_VERSION = "9.5.156"', self.c)
+        self.assertIn("versionName '9.5.156-r2544.380-fibo-ekran'", self.g)
+        self.assertGreater(int(re.search(r'versionCode (\d+)', self.g)[1]), 26111211)
+
+
+if __name__ == '__main__':
+    unittest.main()

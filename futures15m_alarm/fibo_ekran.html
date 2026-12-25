@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>JEV-Brain</title>
+<style>
+:root{--zemin:#0e1420;--panel:#161e2e;--panel2:#1f293d;--cizgi:#2a364f;--yazi:#e8edf6;--soluk:#9aa7be;--arti:#3cc48f;--eksi:#f07582;--amber:#f2a33a;--mavi:#6aa5ff;color-scheme:dark}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--zemin);color:var(--yazi);font:15px/1.45 system-ui,Roboto,sans-serif}
+body{display:flex;flex-direction:column;font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0}
+button:focus-visible,input:focus-visible{outline:2px solid var(--mavi);outline-offset:2px}
+.ust{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--cizgi)}
+.ust b{font-size:16px}.ust .kip{padding:3px 10px;border-radius:5px;font-weight:700;font-size:13px;background:var(--panel2)}
+.ust .kip.canli{background:#b3261e}.ust .kip.test{background:#7a5a12}
+.ust small{margin-left:auto;color:var(--soluk);font-size:12.5px}.ust small.kotu{color:var(--eksi)}
+main{flex:1;overflow-y:auto;padding:14px 16px 24px;overscroll-behavior:contain}
+nav{display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--cizgi);background:var(--panel)}
+nav button{background:none;padding:9px 2px 10px;font-size:12px;color:var(--soluk);display:flex;flex-direction:column;align-items:center;gap:3px;min-height:54px}
+nav svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+nav button[aria-current=page]{color:var(--yazi);box-shadow:inset 0 2px 0 var(--amber)}
+section[hidden]{display:none}
+h2{font-size:15px;margin:22px 0 8px;font-weight:650}
+p{margin:0}.soluk{color:var(--soluk)}.arti{color:var(--arti)}.eksi{color:var(--eksi)}.amber{color:var(--amber)}
+.cumle{font-size:17px;line-height:1.4;margin-bottom:12px}
+.dug{display:block;width:100%;padding:13px 14px;border-radius:8px;background:var(--panel2);font-weight:650;min-height:48px}
+.dug:active{background:var(--cizgi)}.dug:disabled{opacity:.45}.dug.kirmizi{background:#b3261e}.dug.bos{background:none;border:1px solid var(--cizgi)}
+.iki{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ozet{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--cizgi);margin-top:16px}
+.ozet div{padding:11px 0;border-bottom:1px solid var(--cizgi)}.ozet div:nth-child(even){padding-left:14px;border-left:1px solid var(--cizgi)}
+.ozet div>span,.ozet div>small{display:block;font-size:12.5px;color:var(--soluk)}.ozet b{font-size:21px;font-weight:650;line-height:1.3}
+.islem{background:var(--panel);border-radius:10px;padding:13px 14px;margin-bottom:10px}
+.islem .bas{display:flex;align-items:baseline;gap:8px}.islem .bas b{font-size:18px}.islem .bas .kz{margin-left:auto;font-size:19px;font-weight:700}
+.merdiven{display:block;width:100%;height:58px;margin:8px 0 4px}
+.islem .iki{margin-top:10px}.islem .dug{padding:10px;min-height:44px}
+.satir{display:flex;width:100%;gap:10px;align-items:baseline;text-align:left;background:none;padding:11px 0;border-bottom:1px solid var(--cizgi)}.satir .sag{margin-left:auto;text-align:right;white-space:nowrap;font-weight:650}.satir small{display:block;color:var(--soluk);font-size:12.5px;font-weight:400}
+.serit{display:flex;gap:7px;overflow-x:auto;margin:0 -16px 10px;padding:0 16px;scrollbar-width:none}.serit::-webkit-scrollbar{display:none}
+.serit button{flex:none;background:var(--panel);border-radius:7px;padding:8px 12px;font-size:14px;min-height:44px;border:1px solid transparent;text-align:left;line-height:1.25}.serit button[aria-pressed=true]{border-color:var(--mavi);background:var(--panel2)}.serit small{display:block;font-size:11.5px;color:var(--soluk)}
+.dk{display:flex;align-items:center;gap:8px;margin-bottom:6px}.dk b{font-size:20px}.dk span{margin-left:auto;display:flex;gap:6px}.dk span button{background:var(--panel);border-radius:6px;padding:0 14px;min-height:40px;font-size:14px}.dk span button[aria-pressed=true]{background:#2f5fb3}
+#grafik{margin:8px -10px 0;min-height:300px}#grafik svg{display:block;width:100%}
+.hac{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px;font-size:12.5px;color:var(--soluk)}.hac b{display:block;color:var(--yazi);font-size:15px}.hac div{border-top:3px solid var(--r);padding-top:6px}
+.alan{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--cizgi)}.alan input{width:104px;text-align:right;background:var(--panel2);border:1px solid var(--cizgi);border-radius:7px;padding:9px 11px;font-size:17px}
+.anah{display:flex;width:100%;align-items:center;justify-content:space-between;gap:14px;background:none;text-align:left;padding:12px 0;border-bottom:1px solid var(--cizgi);min-height:50px}
+.anah i{flex:none;width:44px;height:26px;border-radius:13px;background:var(--cizgi);position:relative;transition:background .15s}.anah i::after{content:'';position:absolute;left:4px;top:4px;width:18px;height:18px;border-radius:50%;background:var(--soluk);transition:transform .15s}.anah[aria-pressed=true] i{background:#1f7a4d}.anah[aria-pressed=true] i::after{transform:translateX(18px);background:#fff}
+.egri{display:block;width:100%;margin:4px 0 6px}
+#haber{position:fixed;left:16px;right:16px;bottom:74px;background:var(--yazi);color:#111827;border-radius:8px;padding:12px 14px;font-weight:600;opacity:0;pointer-events:none;transform:translateY(8px);transition:opacity .15s,transform .15s}#haber.var{opacity:1;transform:none}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media(orientation:landscape) and (max-height:520px){.ust{padding:6px 16px}nav button{min-height:40px;padding:5px}nav svg{display:none}main{padding-top:6px;padding-bottom:6px}#gcumle,.serit small{display:none}.serit{margin-bottom:4px}.serit button{min-height:36px;padding:5px 11px}.dk{margin:0}.dk span button{min-height:36px}#grafik{margin-top:0;min-height:0}}
+</style>
+</head>
+<body>
+<div class="ust"><b>JEV-Brain</b><span class="kip" id="kip">…</span><small id="taze">bağlanıyor</small></div>
+<main id="ana">
+  <section id="s-durum"><p class="cumle" id="cumle">Bilgisayara bağlanılıyor.</p><div id="komut"></div><div class="ozet" id="ozet"></div><div id="acik"></div><div id="olay"></div></section>
+  <section id="s-grafik" hidden><div class="serit" id="serit"></div><div class="dk" id="dk"></div><p class="soluk" id="gcumle"></p><div id="grafik"></div><div class="hac" id="hac"></div></section>
+  <section id="s-islem" hidden><div id="sonuc"></div></section>
+  <section id="s-beyin" hidden><div id="beyin"></div></section>
+  <section id="s-ayar" hidden><div id="ayar"></div><div id="anah"></div><h2>Uygulama</h2><p class="soluk" id="surum"></p><div class="iki" style="margin-top:12px"><button class="dug bos" data-is="anahtar">Bağlantı anahtarı</button><button class="dug bos" data-is="eski">Eski ekran</button></div></section>
+</main>
+<nav id="nav">
+  <button data-s="durum"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Durum</button>
+  <button data-s="grafik"><svg viewBox="0 0 24 24"><path d="M7 4v3M7 15v4M17 3v4M17 14v6"/><rect x="5" y="7" width="4" height="8"/><rect x="15" y="7" width="4" height="7"/></svg>Grafik</button>
+  <button data-s="islem"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Sonuçlar</button>
+  <button data-s="beyin"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.500 1 2.500h6c0-1 .3-1.800 1-2.500A6 6 0 0 0 12 3z"/></svg>Beyin</button>
+  <button data-s="ayar"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Ayarlar</button>
+</nav>
+<div id="haber" role="status"></div>
+<script>
+'use strict';
+// JEV-Brain telefon ekranı (R2544.380). Bu sayfa ağa hiç çıkmaz; bütün istekler uygulamanın kendi bağlantısından,
+// yalnız adı belli işlerle geçer (JEV.iste). CANLI başlatma ve işlem kapatma onayını uygulamanın kendi penceresi alır. Emri bilgisayar gönderir.
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const say=(x,n=2)=>x==null||!Number.isFinite(Number(x))?'-':Number(x).toLocaleString('tr-TR',{minimumFractionDigits:n,maximumFractionDigits:n});
+const fiyat=x=>{x=Number(x);if(!Number.isFinite(x))return '-';const a=Math.abs(x);return x.toLocaleString('tr-TR',{maximumFractionDigits:a>=100?2:a>=1?4:a>=.01?5:8});};
+const usd=x=>x==null?'-':`<span class="${x>=0?'arti':'eksi'}">${x>0?'+':x<0?'−':''}${say(Math.abs(x))} $</span>`,ad=s=>esc(String(s||'').replace(/USDT$/,''));
+const zaman=t=>new Date(t).toLocaleString('tr-TR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),saat=t=>new Date(t).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'});
+const hacim=x=>{x=Number(x)||0;return x>=1e6?say(x/1e6)+' M$':say(x/1e3,0)+' bin $';};
+const NEDEN={LISTEDE_DEGIL:'coin şu an listede değil',TEST_ANAHTARI_KAPALI:'TEST anahtarı kapalı',CANLI_ANAHTARI_KAPALI:'CANLI anahtarı kapalı',SISTEM_CALISMIYOR:'sistem durdurulmuş',SISTEM_DURDURULUYOR:'sistem durduruluyor',LISANS:'lisans izin vermiyor',BORSA_ANAHTARI_YOK:'borsa anahtarı yok',ZARAR_SINIRI:'zarar sınırına gelindi; Ayarlar’dan yeni sınır kaydedince sayaç sıfırlanır',ISLEM_SAYISI_DOLU:'aynı anda açık işlem sayısı doldu',COIN_MESGUL:'coinde başka işlem var',MIKTAR_KUCUK:'marj bu coin için küçük',BAKIYE_YETMEDI:'bakiye yetmedi',BORSA_REDDETTI:'borsa emri reddetti',KALDIRAC_AYARLANAMADI:'coin bu kaldıraca izin vermiyor',TASFIYE_COK_YAKIN:'tasfiye çok yakın',FIYAT_BAYAT:'fiyat gecikti',GIRIS_HATASI:'giriş hatası',BEYIN_GIRME:'beyin girme dedi'};
+const CIKIS={'ELLE KAPANDI':'elle kapatıldı','SEN KAPATTIN':'sen kapattın','KÂR STOPU':'kâr stopu','1 NOKTASI':'stop (1 noktası)','0,786 KAPANIŞ':'stop (0,786 kapanışı)','GİRİŞ STOPU':'girişte stop','SON HEDEF':'son hedef','STOP TAŞINAMADI':'stop seviyesinde piyasadan','AŞIRI TERS HACİM':'aşırı ters hacim'},neden=x=>esc(CIKIS[x]||String(x||'').toLocaleLowerCase('tr-TR'));
+// ---- uygulama köprüsü ----
+let sira=0;const bekleyen=new Map();
+window.JEVGELDI=(no,cevap)=>{const f=bekleyen.get(no);bekleyen.delete(no);if(f)f(cevap);};
+const iste=(is,veri={})=>new Promise(r=>{const no=++sira;bekleyen.set(no,r);try{window.JEV.iste(no,is,JSON.stringify(veri));}catch(e){bekleyen.delete(no);r({ok:false,hata:String(e)});}setTimeout(()=>{if(bekleyen.delete(no))r({ok:false,hata:'cevap gecikti'});},is==='baslat'||is==='kapat'||is==='durdur'||is==='test'?120000:30000);});
+let haberT=0;const haber=t=>{const e=$('haber');e.textContent=t;e.classList.add('var');clearTimeout(haberT);haberT=setTimeout(()=>e.classList.remove('var'),4200);};
+const E={sayfa:'durum',p:null,w:null,at:0,hata:null,sym:null,dk:5,id:null,elle:false,dur:false,hepsi:false,kirli:{}};
+window.GERI=()=>{if(E.sayfa==='durum')return false;sayfa('durum');return true;};
+window.DURAKLAT=v=>{E.dur=v;if(!v){yenile();grafikYenile();}};
+// ---- durum ----
+let mesgul=false;async function yenile(){if(mesgul||E.dur)return;mesgul=true;try{const x=await iste('durum');if(x?.ok&&x.config){E.p=x;E.at=Date.now();E.hata=null;}else E.hata=x?.hata||x?.error||'cevap yok';ciz();if(x?.ok&&(!E.w||Date.now()-E.w.at>20000)){const w=await iste('cuzdan');if(w?.ok){E.w={...w,at:Date.now()};ciz();}}}finally{mesgul=false;}}
+function ciz(){const t=$('taze'),yas=Math.round((Date.now()-E.at)/1000);if(!E.p){t.textContent=E.hata?'bağlantı yok':'bağlanıyor';t.className=E.hata?'kotu':'';if(E.hata){$('cumle').textContent=/anahtar|token/i.test(E.hata)?'Bağlantı anahtarı yok ya da kabul edilmedi. Ayarlar’daki "Bağlantı anahtarı" ile bağla.':'Bilgisayara ulaşılamıyor. Bilgisayar açık mı, telefonda Tailscale açık mı bak.';$('komut').innerHTML='<button class="dug bos" data-is="tekrar">Yeniden dene</button>';}return;}
+  const p=E.p,c=p.config,canli=p.mode==='LIVE',kn=p.karne[canli?'LIVE':'TEST'],bg=p.bugun?.[canli?'LIVE':'TEST'],calis=!p.engel||p.engel==='ISLEM_SAYISI_DOLU',cz=E.w?.walletBalance??p.hesap?.wallet,bos=E.w?.availableBalance??p.hesap?.available,az=p.acik.reduce((a,x)=>a+(x.kz||0),0),hz=p.coinler.filter(x=>x.sira).reduce((a,x)=>a+x.dk.filter(d=>d.durum==='HAZIR').length,0);
+  t.textContent=yas>25?`${yas} sn önceki bilgi`:'bağlı';t.className=yas>25?'kotu':'';const k=$('kip');k.textContent=canli?'CANLI':'TEST';k.className='kip '+(canli?'canli':'test');
+  $('cumle').innerHTML=(calis?`<b class="arti">Çalışıyor.</b> ${p.acik.length>=c.maxPositions?'İşlem sayısı dolu, açık işlemler izleniyor.':'Sinyal bekliyor.'}`:`<b class="eksi">Yeni işlem açmıyor:</b> ${esc(NEDEN[p.engel]||p.engel)}.`)+(p.akis?.mum>20000||p.akis?.mum==null?' <span class="eksi">Fiyat akışı bekleniyor.</span>':'');
+  $('komut').innerHTML=canli&&calis?'<button class="dug kirmizi" data-is="durdur">Durdur</button>':`<div class="iki"><button class="dug kirmizi" data-is="baslat">CANLI başlat</button>${calis?'<button class="dug" data-is="durdur">Durdur</button>':'<button class="dug" data-is="test">TEST başlat</button>'}</div>`;
+  const ku=(a,v,s)=>`<div><span>${a}</span><b>${v}</b><small>${s}</small></div>`;
+  $('ozet').innerHTML=ku('Cüzdan',cz!=null?say(cz)+' $':'-',bos!=null?say(bos)+' $ boşta':'')+ku('Bugün',bg?usd(bg.net):'-',bg?`${bg.n} işlem, ${bg.kazanan} kazanan`:'')+ku(canli?'CANLI toplam':'TEST toplam',usd(kn.net),`${kn.n} işlem, ${kn.kazanan} kazanan`)+ku('Zarar sayacı',usd(p.canliZarar),c.zararSiniriUsd>0?`sınır −${say(c.zararSiniriUsd,0)} $`:'sınır yok');
+  $('acik').innerHTML=`<h2>Açık işlemler ${p.acik.length} / ${c.maxPositions}${p.acik.length>1?`, toplam ${usd(az)}`:''}</h2>`+(p.acik.length?p.acik.map(islemKarti).join(''):`<p class="soluk">Açık işlem yok. ${hz} çizim girişe hazır.</p>`);
+  $('olay').innerHTML='<h2>Son olaylar</h2>'+(olaylar(p.olaylar).map(x=>`<div class="satir"><span class="soluk">${saat(x.at)}</span><span>${x.t}</span></div>`).join('')||'<p class="soluk">Henüz olay yok.</p>');
+  serit();sonuclar();beyin();ayarlar();}
+// Açık işlemin merdiveni: solda stop, sağda beşinci hedef; dolu kısım fiyatın şimdiki yeri
+function merdiven(l){const h=l.hedefler;if(!h?.length||!l.stop)return '';const W=320,a=l.side==='LONG'?Math.min(l.stop,l.ort):Math.max(l.stop,l.ort),z=h[h.length-1],X=f=>8+Math.max(0,Math.min(1,(f-a)/((z-a)||1)))*(W-16),s=X(l.son),g=X(l.ort),st=X(l.stop);
+  return `<svg class="merdiven" viewBox="0 0 ${W} 58" role="img" aria-label="Stop ile hedefler arasında fiyatın yeri"><line x1="8" x2="${W-8}" y1="28" y2="28" stroke="#2a364f" stroke-width="6" stroke-linecap="round"/><line x1="${Math.min(g,s)}" x2="${Math.max(g,s)}" y1="28" y2="28" stroke="${l.kz>=0?'#3cc48f':'#f07582'}" stroke-width="6"/><line x1="${st}" x2="${st}" y1="18" y2="38" stroke="#f07582" stroke-width="3"/><text x="${Math.min(st,W-40)}" y="54" fill="#f07582" font-size="11" text-anchor="${st<24?'start':'middle'}">stop</text>${h.map((f,i)=>`<circle cx="${X(f)}" cy="28" r="6" fill="${i<l.hedef?'#3cc48f':'#0e1420'}" stroke="${i<l.hedef?'#3cc48f':'#9aa7be'}" stroke-width="2"/><text x="${X(f)}" y="54" fill="${i<l.hedef?'#3cc48f':'#9aa7be'}" font-size="11" text-anchor="${i===4?'end':'middle'}">TP${i+1}</text>`).join('')}<path d="M${s} 20l-6 -11h12z" fill="#e8edf6"/></svg>`;}
+const islemKarti=l=>`<div class="islem"><div class="bas"><b>${ad(l.sym)}</b><span class="soluk">${l.mode==='LIVE'?'':'TEST '}${l.side==='LONG'?'LONG':'SHORT'}, ${l.dk} dk</span><span class="kz">${usd(l.kz)}</span></div>${merdiven(l)}<p class="soluk">Giriş ${fiyat(l.ort)} (${l.parca}/3 parça), şimdi ${fiyat(l.son)}. Stop ${l.stopBorsada?fiyat(l.stop):'<b class="eksi">borsada yok</b>'}. ${l.sonraki!=null?`Sıradaki hedef ${fiyat(l.sonraki)}${l.hedefBorsada?'':' (emir hazırlanıyor)'}.`:''}</p><div class="iki"><button class="dug bos" data-git="${esc(l.sym)}" data-dk="${l.dk}">Grafik</button><button class="dug bos eksi" data-kapat="${esc(l.id)}" data-ad="${ad(l.sym)}">Kapat</button></div></div>`;
+function olaylar(o){const R=[];for(const x of o||[]){const g=R[R.length-1],a=ad(x.sym);if(x.ne==='ENGEL'&&g?.n===x.neden){if(!g.c.includes(a))g.c.push(a);g.t=`<b>${g.c.slice(0,4).join(', ')}</b>${g.c.length>4?` ve ${g.c.length-4} coin`:''} açılmadı: ${esc(NEDEN[x.neden]||x.neden)}`;continue;}
+  R.push({at:x.at,n:x.ne==='ENGEL'?x.neden:null,c:[a],t:x.ne==='GIRIS'?`<b>${a}</b> işlemi açıldı, giriş ${fiyat(x.fiyat)}`:x.ne==='HEDEF'?`<b>${a}</b> ${String(x.hedef).replace('.',',')} hedefini aldı`:x.ne==='KAPANDI'?`<b>${a}</b> kapandı, ${neden(x.neden)}, ${usd(x.net)}`:`<b>${a}</b> açılmadı: ${esc(NEDEN[x.neden]||x.neden||x.ne)}`});}return R.slice(0,8);}
+// ---- grafik ----
+function serit(){const p=E.p,L=p.coinler.filter(x=>x.sira||x.acik).sort((a,b)=>(b.acik-a.acik)||(a.sira??99)-(b.sira??99));if(!E.elle||(!E.id&&!p.coinler.some(x=>x.sym===E.sym))){const a=p.acik[0],h=L.map(x=>[x,x.dk.filter(d=>d.durum==='HAZIR').sort((m,n)=>n.yuzde-m.yuzde)[0]]).filter(x=>x[1]).sort((m,n)=>n[1].yuzde-m[1].yuzde)[0];if(a){E.sym=a.sym;E.dk=a.dk;}else if(h){E.sym=h[0].sym;E.dk=h[1].dk;}else if(L[0])E.sym=L[0].sym;}
+  const s=$('serit'),k=s.scrollLeft;s.innerHTML=(E.id?'<button data-canli="1" aria-pressed="false">Canlı<small>grafiğe dön</small></button>':'')+L.map(x=>`<button data-sym="${esc(x.sym)}" aria-pressed="${!E.id&&x.sym===E.sym}">${x.sira?x.sira+'. ':''}${ad(x.sym)}<small>${x.acik?'<span class="arti">işlem açık</span>':x.dk.some(d=>d.durum==='HAZIR')?'<span class="amber">girişe hazır</span>':x.artis!=null?'+%'+say(x.artis,0):''}</small></button>`).join('');s.scrollLeft=k;
+  $('dk').innerHTML=`<b>${ad(E.sym)}</b><span>${[5,15].map(d=>`<button data-dakika="${d}" aria-pressed="${E.dk===d}">${d} dk</button>`).join('')}</span>`;}
+let gMesgul=false,gSon=null;async function grafikYenile(){if(gMesgul||E.dur||E.sayfa!=='grafik'||!E.sym)return;gMesgul=true;const sor=E.sym+E.dk+(E.id||'');try{const o=await iste('grafik',{sym:E.sym,dk:E.dk,id:E.id||undefined});if(sor===E.sym+E.dk+(E.id||'')){gSon=o;grafikYaz(o);}}finally{gMesgul=false;}}
+const RENK={1:'#f07582',0.786:'#9aa7be',0.65:'#f2a33a',0.618:'#f2a33a',0.5:'#f2a33a',0.382:'#5cc7d6',0.236:'#7fdcb4',0:'#e8edf6','-0.236':'#7fdcb4','-0.5':'#7fdcb4','-1':'#7fdcb4'},ADI={1:'stop',0.786:'0,786',0.65:'giriş 3',0.618:'giriş 2',0.5:'giriş 1',0.382:'0,382',0.236:'TP1',0:'TP2','-0.236':'TP3','-0.5':'TP4','-1':'TP5'};
+function grafikYaz(o){const g=$('grafik');if(!o?.ok){g.innerHTML=`<p class="soluk" style="padding:20px 10px">${o?.reason==='MUM_YOK'?'Bu coinin mumları yükleniyor.':'Grafik alınamadı, yeniden deneniyor.'}</p>`;return;}
+  const c=o.cizim,is=o.islem,uz=c&&o.fiyat?c.y*(c.sifir-o.fiyat)/c.boy:null,D=o.dolar;
+  $('gcumle').innerHTML=!c?'Şu an çizilecek hareket yok.':c.durum==='HAZIR'?`Girişe hazır. Fiyat ${fiyat(c.giris[0])} seviyesine dönünce işlem açılır (dönüş %${say(Math.max(0,uz*100),0)}, gereken %50).`:c.durum==='ISLEMDE'?`İşlem açık: ${o.acik?usd(o.acik.kz)+', ':''}alınan hedef ${is?.hedef||0}/5.`:c.durum==='KAPANDI'?`Kapanan işlem. Alınan hedef ${is?.hedef||0}/5.`:c.durum==='HACIM_YOK'?'Fibo çekildi, hacim şartı tutmuyor; giriş yok.':c.durum==='BOLGEDE'?'Fiyat giriş bölgesinde, tepki mumu bekleniyor.':c.durum==='TEPKI'?'Tepki mumu geldi.':c.durum==='BOZULDU'?'Fiyat 0,786 çizgisini aştı, bu çizimden giriş yok.':'Yeni çizim bekleniyor.';
+  g.innerHTML=svg(o,Math.max(320,g.clientWidth),innerWidth>innerHeight?Math.max(210,$('ana').clientHeight-94):Math.min(460,Math.max(340,innerHeight*.5)));
+  const h=c?.hacim,ku=(r,a,v,s)=>`<div style="--r:${r}">${a}<b>${v}</b>${s}</div>`;$('hac').innerHTML=h?ku('#7a869c','Hareketten önce',hacim(h.once),'mum başına')+ku('#4d8dff','Hareket',hacim(h.bacak),h.bacakOk?'<span class="arti">şart tamam</span>':'<span class="eksi">büyük olmalı</span>')+ku('#f2a33a','Geri çekilme',h.cekMum===0?'-':hacim(h.cek),h.cekMum===0?'henüz ölçülmedi':h.cekOk?'<span class="arti">şart tamam</span>':'<span class="eksi">küçük olmalı</span>'):'';}
+function svg(o,G,Y){const b=o.mumlar||[],n=b.length;if(!n)return '';const D=o.dolar,c=o.cizim,is=o.islem,sag=D?140:86,H=Math.round(Y*.19),fy=o.fiyat||b[n-1][4];let a=Math.min(...b.map(x=>x[3])),z=Math.max(...b.map(x=>x[2]));const a0=a,z0=z,boy=(z-a)||z*.01;
+  const T=c?c.seviye.filter(([r,f])=>ADI[r]&&(r>=-0.236||(is&&r>=[0.236,0,-0.236,-0.5,-1][Math.min(4,(is.hedef||0)+1)])||(f>=a0-boy*.12&&f<=z0+boy*.12))):[];for(const[,f]of T){a=Math.min(a,f);z=Math.max(z,f);}if(is?.stop){a=Math.min(a,is.stop);z=Math.max(z,is.stop);}const pay=(z-a)*.04||z*.01;a-=pay;z+=pay;
+  const w=(G-sag)/n,X=i=>i*w+w/2,yA=Y-H-26,F=f=>12+(z-f)/(z-a)*(yA-12),hT=yA+8,hA=Y-18,mv=Math.max(...b.map(x=>x[5]))||1,V=v=>hA-Math.min(v,mv)/mv*(hA-hT),ara=t=>Math.max(0,b.findIndex(x=>x[0]===t)),p=c?ara(c.t1):-1,q=c?ara(c.t0):-1,U=[];
+  const dy=v=>(v>0?'+':v<0?'−':'')+say(Math.abs(v),Math.abs(v)>=100?0:2)+' $';let s=`<svg viewBox="0 0 ${G} ${Y}" height="${Y}" role="img" aria-label="${ad(o.sym)} ${o.dk} dakika grafiği, Fibo seviyeleri ve hacim">`;
+  if(c){const x0=X(p),u=F(c.giris[0]),v=F(c.giris[2]);s+=`<rect x="${x0}" width="${G-sag-x0}" y="${Math.min(u,v)}" height="${Math.abs(u-v)}" fill="#f2a33a" opacity=".18"/>`;
+    for(const[r,f]of T){const y=F(f);s+=`<line x1="${x0}" x2="${G-sag}" y1="${y}" y2="${y}" stroke="${RENK[r]}" ${r===.786?'stroke-dasharray="6 4"':''} opacity=".85"/>`;const dh=D?.hedef.find(x=>x.r===r),d=dh?dh.usd:r===1&&D?.stop&&!is&&!D.stop.sinir?D.stop.usd:r===.786&&D?.kapanis!=null?D.kapanis:null;U.push([y,(is||D?.stop?.sinir)&&r===1?'1':ADI[r],fiyat(f),RENK[r],d,dh?.alindi]);}
+    if(D?.stop?.sinir&&!is){const y=F(D.stop.fiyat);s+=`<line x1="${x0}" x2="${G-sag}" y1="${y}" y2="${y}" stroke="#f07582" stroke-dasharray="6 4"/>`;U.push([y,'stop',fiyat(D.stop.fiyat),'#f07582',D.stop.usd]);}
+    s+=`<line x1="${X(p)}" y1="${F(c.bir)}" x2="${X(q)}" y2="${F(c.sifir)}" stroke="#cbd5e1" stroke-dasharray="4 4"/>`;}
+  b.forEach((x,i)=>{const r=x[4]>=x[1]?'#2fb589':'#e4606d',u=F(Math.max(x[1],x[4])),h=Math.max(1,Math.abs(F(x[1])-F(x[4]))),fz=!c?'#64748b':i<p-20?'#3a4356':i<p?'#7a869c':i<=q?'#4d8dff':'#f2a33a';s+=`<path d="M${X(i)} ${F(x[2])}V${F(x[3])}" stroke="${r}"/><rect x="${X(i)-w*.36}" width="${Math.max(1,w*.72)}" y="${u}" height="${h}" fill="${r}"/><rect x="${X(i)-w*.4}" width="${Math.max(1,w*.8)}" y="${V(x[5])}" height="${hA-V(x[5])}" fill="${fz}" opacity="${o.olusan&&i===n-1?.45:.85}"/>`;});
+  if(c)for(const[i,f,t]of[[p,c.bir,'1'],[q,c.sifir,'0']]){const u=(t==='1')===(c.y<0)?-1:1;s+=`<circle cx="${X(i)}" cy="${F(f)}" r="4.5" fill="#0e1420" stroke="#fff" stroke-width="2"/><text x="${X(i)}" y="${F(f)+(u<0?-9:18)}" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">${t}</text>`;}
+  const ti=t=>Math.max(0,Math.min(n-1,Math.floor((t-b[0][0])/(o.dk*6e4))));
+  if(is){const x0=X(ti(is.girisler[0][0])),yg=F(is.ort),k=is.side==='LONG'?1:-1;s+=`<line x1="${x0}" x2="${G-sag}" y1="${yg}" y2="${yg}" stroke="#fff" stroke-dasharray="2 4"/>`;U.push([yg,'giriş',fiyat(is.ort),'#fff',null]);if(is.stop&&is.acik){const ys=F(is.stop);s+=`<line x1="${x0}" x2="${G-sag}" y1="${ys}" y2="${ys}" stroke="#f07582" stroke-width="2"/>`;U.push([ys,'stop',fiyat(is.stop),'#f07582',D?.stop?.usd??null]);}
+    for(const g of is.girisler)s+=`<path d="M${X(ti(g[0]))} ${F(g[1])+k*3}l-5 ${k*10}h10z" fill="#fff" stroke="#0e1420"/>`;for(const g of is.cikislar)s+=`<circle cx="${X(ti(g[0]))}" cy="${F(g[1])}" r="4.5" fill="${k*(g[1]-is.ort)>0?'#2fb589':'#e4606d'}" stroke="#fff"/>`;}
+  if(!is||is.acik){const y=F(fy);if(y>0&&y<yA+6){s+=`<line x1="0" x2="${G-sag}" y1="${y}" y2="${y}" stroke="#6aa5ff" stroke-dasharray="3 3"/>`;U.push([y,'şimdi',fiyat(fy),'#6aa5ff',null]);}}
+  U.sort((x,y)=>x[0]-y[0]);const ar=13.500;let son=-6;for(const e of U){e.y=Math.max(e[0],son+ar);son=e.y;}let lim=yA+10;for(let i=U.length-1;i>=0;i--){if(U[i].y>lim)U[i].y=lim;lim=U[i].y-ar;}
+  for(const e of U)s+=`<path d="M${G-sag} ${e[0]}L${G-sag+6} ${e.y}" stroke="${e[3]}" fill="none" opacity=".6"/><text x="${G-sag+8}" y="${e.y+4}" fill="${e[3]}" font-size="11">${esc(e[1])} ${e[2]}</text>${e[4]!=null?`<text x="${G-3}" y="${e.y+4}" text-anchor="end" fill="${e[4]>=0?'#5ee0a8':'#ff8a94'}" font-size="11.500" font-weight="700">${e[5]?'✓':''}${dy(e[4])}</text>`:''}`;
+  for(const i of [0,Math.floor(n/2)])s+=`<text x="${i?X(i):2}" y="${Y-4}" ${i?'text-anchor="middle"':''} fill="#9aa7be" font-size="11">${zaman(b[i][0])}</text>`;return s+'</svg>';}
+// ---- sonuçlar ----
+function sonuclar(){const p=E.p,k=p.karne.LIVE,L=p.kapanan,yaz=E.hepsi?L:L.slice(0,12);
+  $('sonuc').innerHTML=`<p class="cumle">CANLI toplam <b>${usd(k.net)}</b></p><p class="soluk">${k.n} işlem, ${k.kazanan} kazanan. Ortanca işlem ${usd(k.ortanca)}, en iyi işlem hariç ${usd(k.enIyiHaric)}. Ödenen ücret ${say(k.ucret)} $.${p.karne.TEST.n?` TEST: ${p.karne.TEST.n} işlem, ${usd(p.karne.TEST.net)}.`:''}</p>${egri(p.seri)}<h2>Kapanan işlemler</h2>`+(yaz.map(x=>`<button class="satir" data-islem="${esc(x.id)}" data-git="${esc(x.sym)}" data-dk="${x.dk}"><span><b>${ad(x.sym)}</b> ${x.dk} dk${x.mode==='LIVE'?'':', TEST'}<small>${zaman(x.cikisAt)}, ${x.hedef}/5 hedef, ${neden(x.neden)}</small></span><span class="sag">${usd(x.net)}<small>ücret ${say(x.ucret)} $</small></span></button>`).join('')||'<p class="soluk">Henüz kapanan işlem yok.</p>')+(L.length>12?`<button class="dug bos" data-hepsi="1" style="margin-top:12px">${E.hepsi?'Yalnız son 12 işlem':`Son ${L.length} işlemi göster`}</button>`:'');}
+function egri(S){if(!S||S.length<2)return '';const G=340,Y=110;let t=0;const v=[0,...S.map(x=>t+=x[1])],a=Math.min(...v),z=Math.max(...v),X=i=>4+i/(v.length-1)*(G-74),F=y=>8+(z-y)/((z-a)||1)*(Y-18),e=v[v.length-1];return `<svg class="egri" viewBox="0 0 ${G} ${Y}" role="img" aria-label="Birikimli net sonuç ${say(e)} dolar"><line x1="4" x2="${G-70}" y1="${F(0)}" y2="${F(0)}" stroke="#2a364f"/><polyline points="${v.map((y,i)=>X(i)+','+F(y)).join(' ')}" fill="none" stroke="#6aa5ff" stroke-width="2" stroke-linejoin="round"/><circle cx="${X(v.length-1)}" cy="${F(e)}" r="4" fill="#6aa5ff"/><text x="${G-62}" y="${F(e)+4}" fill="#e8edf6" font-size="13" font-weight="650">${say(e)} $</text></svg>`;}
+// ---- beyin ----
+const KARAR={GIR:'<b class="arti">GİR</b>',GIRME:'<b class="eksi">GİRME</b>',EMIN_DEGIL:'<b>EMİN DEĞİL</b>'};
+function beyin(){const b=E.p.beyin,el=$('beyin');if(!b){el.innerHTML='<p class="cumle">Beyin çalışmıyor. Strateji onsuz devam ediyor.</p>';return;}const k=b.karne;
+  el.innerHTML=`<p class="cumle">${k.hoca?'<b class="arti">Akıl hocası.</b> '+(E.p.config.hoca?'GİRME dediği sinyale robot girmez.':'Yetkisi var, düğmesi kapalı.'):`<b>Çırak.</b> ${k.n}/${k.hedef} sinyal öğrendi, henüz karar vermiyor.`}</p><p class="soluk">${k.n?`Bu sinyallerde strateji tek başına ${usd(k.hepsi.net)}, beyin dinlenseydi ${usd(k.beyinli)}. `:''}Hafızasında ${b.hafiza.n} sinyal var, ${b.hafiza.gercek} tanesi gerçek işlem.</p><h2>Son kararları</h2>`
+    +([...b.acik,...b.son].slice(0,14).map(x=>`<div class="satir"><span><b>${ad(x.s)}</b> ${x.dk} dk, ${x.karar?KARAR[x.karar]:'yazılıyor'}<small>${zaman(x.at)}. ${esc(x.neden||'')}</small></span><span class="sag">${usd(x.usd)}<small>${x.bitti?`${x.hedef}/5 hedef`:'sürüyor'}</small></span></div>`).join('')||'<p class="soluk">İlk sinyal bekleniyor.</p>')
+    +(b.dersler?.length?`<h2>Çıkarımları</h2>${b.dersler.map(x=>`<div class="satir"><span>${esc(x.metin)}<small>${x.durum==='DOGRULANDI'?'doğrulandı':x.durum==='CURUDU'?'tutmadı, silindi':`sınanıyor, ${x.n}/60`}</small></span></div>`).join('')}`:'');}
+// ---- ayarlar ----
+const ALAN=[['topSayi','İlk kaç coin',3,20],['marginQuote','Marj ($)',5,100000],['leverage','Kaldıraç (10-20)',10,20],['maxPositions','Aynı anda işlem',1,10],['zararSiniriUsd','Zarar sınırı ($)',0,100000]];
+function ayarlar(){const c=E.p.config,a=$('ayar');if(!a.contains(document.activeElement)&&!Object.keys(E.kirli).length)a.innerHTML='<h2 style="margin-top:0">İşlem ayarları</h2>'+ALAN.map(([k,t,m,x])=>`<label class="alan">${t}<input type="number" inputmode="decimal" id="a_${k}" data-alan="${k}" min="${m}" max="${x}" value="${esc(c[k])}"></label>`).join('')+`<p class="soluk" style="margin:10px 0" id="hesap"></p><button class="dug" data-is="kaydet">Kaydet</button>`;hesapla();
+  const an=(k,t,on)=>`<button class="anah" data-anah="${k}" aria-pressed="${on}">${t}<i></i></button>`;$('anah').innerHTML='<h2>Anahtarlar</h2>'+an('test','TEST işlem açsın',c.test)+an('long','LONG da açsın',c.long)+an('hoca','Beyin kanıtlayınca kötü sinyale girmesin',c.hoca)+an('tek','Diğer stratejiler de çalışsın',!c.tek);}
+function hesapla(){const g=k=>Number($('a_'+k)?.value),e=$('hesap');if(e)e.textContent=`Bir işlem ${say(g('marginQuote')*g('leverage'),0)} $ büyüklüğünde. ${g('maxPositions')} işlem için ${say(g('marginQuote')*g('maxPositions'),0)} $ marj gerekir. Zarar sınırına 0 yazarsan sınır kalkar.`;}
+// ---- dokunuşlar ----
+function sayfa(s){E.sayfa=s;for(const x of document.querySelectorAll('main>section'))x.hidden=x.id!=='s-'+s;for(const b of document.querySelectorAll('nav button'))b.setAttribute('aria-current',b.dataset.s===s?'page':'false');$('ana').scrollTop=0;if(s==='grafik')grafikYenile();}
+const sonucYaz=(x,iyi)=>{if(x?.iptal)return;haber(x?.ok?iyi:'Yapılmadı: '+(NEDEN[x?.reason]||x?.hata||x?.error||(x?.reasons||[]).map(r=>NEDEN[r]||r).join(', ')||'bilgisayar kabul etmedi'));if(x?.ok&&x.config)E.p=x;yenile();};
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+  if(d.s)return sayfa(d.s);
+  if(d.hepsi){E.hepsi=!E.hepsi;return sonuclar();}
+  if(d.canli){E.id=null;E.elle=false;serit();return grafikYenile();}
+  if(d.sym){E.sym=d.sym;E.id=null;E.elle=true;const x=E.p.coinler.find(z=>z.sym===d.sym),a=E.p.acik.find(z=>z.sym===d.sym),h=x?.dk.find(z=>z.durum==='HAZIR')||x?.dk.find(z=>z.durum==='BOLGEDE');E.dk=a?a.dk:h?h.dk:E.dk;serit();return grafikYenile();}
+  if(d.dakika){E.dk=Number(d.dakika);E.id=null;E.elle=true;serit();return grafikYenile();}
+  if(d.git){E.sym=d.git;E.dk=Number(d.dk);E.id=d.islem||null;E.elle=true;serit();return sayfa('grafik');}
+  if(d.kapat){b.disabled=true;sonucYaz(await iste('kapat',{id:d.kapat,ad:d.ad}),'Kapatma komutu bilgisayara iletildi.');return;}
+  if(d.anah){const c=E.p.config;sonucYaz(await iste('ayar',{[d.anah]:!c[d.anah]}),'Ayar değişti.');return;}
+  if(d.is==='tekrar'){$('cumle').textContent='Bilgisayara bağlanılıyor.';return yenile();}
+  if(d.is==='kaydet'){const o={};for(const[k,t,m,x]of ALAN){const v=Number($('a_'+k).value);if(!$('a_'+k).value.trim()||!Number.isFinite(v)||v<m||v>x)return haber(`${t}: ${m} ile ${say(x,0)} arasında bir sayı yaz.`);o[k]=v;}document.activeElement?.blur?.();E.kirli={};sonucYaz(await iste('ayar',o),'Ayarlar kaydedildi.');return;}
+  if(d.is==='baslat'){sonucYaz(await iste('baslat'),'CANLI başlatıldı.');return;}
+  if(d.is==='durdur'){sonucYaz(await iste('durdur'),'Durduruldu. Açık işlemlerin stop ve hedef emirleri borsada kalır.');return;}
+  if(d.is==='test'){sonucYaz(await iste('test'),'TEST başlatıldı.');return;}
+  if(d.is==='anahtar'){sonucYaz(await iste('anahtar'),'Anahtar kaydedildi.');return;}
+  if(d.is)iste(d.is);});
+document.addEventListener('input',e=>{const k=e.target.dataset?.alan;if(k){E.kirli[k]=1;hesapla();}});
+addEventListener('resize',()=>{if(gSon&&E.sayfa==='grafik')grafikYaz(gSon);});
+sayfa('durum');yenile();setInterval(yenile,4000);setInterval(grafikYenile,2000);iste('surum').then(x=>{$('surum').textContent=`Uygulama ${x?.apk||''}${x?.pc?`, bilgisayar ${x.pc}`:''}. Emirleri yalnız bilgisayar gönderir; telefon ona ne yapacağını söyler.`;});
+</script>
+</body>
+</html>
