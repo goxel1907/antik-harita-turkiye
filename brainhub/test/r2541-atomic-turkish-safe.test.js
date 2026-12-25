@@ -41,7 +41,7 @@ test('R2541 Android build preserves PC-only fail-closed boundary',()=>{
   const cm=read('../codemagic.yaml');
   const patch=read('../futures15m_alarm/v95122_r2541_turkish_contract.py');
   assert.match(cm,/V122_ANDROID_R2541_CONTRACT_OK/);
-  assert.match(cm,/artifacts:\s*\n\s*- Futures15mAlarm-PRO-v9\.5\.\d+-R25\d\d(?:\.\d+)?-[A-Z0-9-]+\.apk/,'a signed release APK artifact (the name changes every release; R2544.76)');
+  assert.match(cm,/artifacts:\s*\n\s*- (?:Futures15mAlarm-PRO-v9\.5\.\d+-R25\d\d(?:\.\d+)?-[A-Z0-9-]+|JEV-Brain-APK-9\.5\.\d+-R25\d\d\.\d+)\.apk/,'a signed release APK artifact (the name changes every release; R2544.76)');
   assert.match(patch,/ANDROID_ORDER_INITIATION_DISABLED_PC_ONLY/);
   assert.match(patch,/post\(c, "\/live\/execute", intent, true\).*not in/s);
   assert.match(patch,/versionName '9\.5\.115-r2541-hf4'/);
