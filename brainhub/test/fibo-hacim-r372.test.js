@@ -226,9 +226,9 @@ test('kapanış reddedilir ama pozisyon borsada duruyorsa işlem kapandı sayıl
   const r = await k.E.kapatId(l.id); assert.equal(r.reason, 'KAPANIS_REDDI'); assert.equal(k.T.lots.size, 1); red = false; await k.T.yonet(); assert.equal(k.T.lots.size, 0); assert.equal(k.T.kapali[0].neden, 'SEN KAPATTIN'); assert.equal(bekleyen(k).length, 0); });
 
 test('kurulum: yeni dosya iki listede, uçlar ve kart bağlı, sürüm etiketi aynı', () => {
-  assert.match(src('manage.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /EXPECTED_RELEASE = 'R2544\.383'/);
+  assert.match(src('manage.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /EXPECTED_RELEASE = 'R2544\.384'/);
   const sv = src('server.js'), of = src('office-dashboard/office-server.js'), h = src('office-dashboard/public/office.html'); for (const u of ['/live/fibo-hacim', '/live/fibo-hacim-grafik']) { assert.ok(sv.includes(`'${u}'`)); assert.ok(of.includes(`'${u}'`)); }
-  assert.match(sv, /p\.live===true&&b\.confirm!=='LIVE'/); assert.match(sv, /licenseGuard\.canOpenNewTrades/); assert.ok(h.includes('id="fiboCard"')); assert.ok(h.includes('renderFibo(s)')); assert.ok(h.includes("keep.add('fiboCard')")); assert.match(of, /2\.5\.323-R2544\.383-JEV-Brain/); assert.equal(FH.FIBO_VERSION, 'R2544.383-FIBO-HACIM'); });
+  assert.match(sv, /p\.live===true&&b\.confirm!=='LIVE'/); assert.match(sv, /licenseGuard\.canOpenNewTrades/); assert.ok(h.includes('id="fiboCard"')); assert.ok(h.includes('renderFibo(s)')); assert.ok(h.includes("keep.add('fiboCard')")); assert.match(of, /2\.5\.324-R2544\.384-JEV-Brain/); assert.equal(FH.FIBO_VERSION, 'R2544.384-FIBO-HACIM'); });
 
 // ---- R2544.379 beyin (kullanıcı 25.12: "beyin bu stratejiye uyumlu olsun, net öğrensin, çıkarım yapsın") ----
 const sira = async () => { for (let i = 0; i < 4; i++) await new Promise(setImmediate); };
@@ -344,3 +344,12 @@ test('R2544.383 uzaktan kapatma: onaysız ve robot çalışırken olmaz, dosyala
   assert.equal(pcMac({ Tailscale: [{ family: 'IPv4', address: '100.64.0.5', mac: '11:11:11:11:11:11', internal: false }], Ethernet: [{ family: 'IPv6', address: 'fe80::1', mac: '22:22:22:22:22:22', internal: false }, { family: 'IPv4', address: '192.168.1.20', mac: '22:22:22:22:22:22', internal: false }] }), '22:22:22:22:22:22');
   assert.equal(pcMac({ lo: [{ family: 'IPv4', address: '127.0.0.1', mac: '00:00:00:00:00:00', internal: true }] }), null);
 });
+
+test('R2544.384 yarım dolan giriş (GWEI 25.12): kalan miktar aynı seviyede tamamlanır, marj aşılmaz; fiyat uzaklaşır ya da TP1 alınırsa tamamlanmaz', async () => {
+  const yarim = (k, sinir) => { const ham = k.tr._fetchJson; k.sinir = sinir; k.tr._fetchJson = async (m, e, o = {}) => ham(m, e, m === 'POST' && e === '/fapi/v1/order' && String(o.params.newClientOrderId).startsWith('FBHE') && +o.params.quantity > k.sinir ? { ...o, params: { ...o.params, quantity: String(k.sinir) } } : o); };
+  let k = kur({ cfg: { marginQuote: 40 } }); yarim(k, 0.1); await k.git(94.01); let l = k.T.lots.get(k.S), tam = 400 / 3 / 94; assert.equal(l.miktar, 0.1); assert.deepEqual(l.dolu, [0]); assert.ok(Math.abs(l.eksik[0] - (tam - 0.1)) < 0.0015, 'eksik ' + l.eksik[0]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(k.root, 'data', 'fibo-hacim', 'acik.json'), 'utf8'))[0].eksik[0], l.eksik[0], 'yeniden başlatmada unutulmaz');
+  await k.git(93.5); assert.equal(l.miktar, 0.1, 'seviyeden kötü fiyattan eklenmez'); k.sinir = 0.5; await k.git(94.02); assert.ok(Math.abs(l.miktar - 0.6) < 1e-9); k.sinir = 99; await k.git(94.02); assert.ok(Math.abs(l.miktar * l.ort - 400 / 3) < 0.3, 'ilk parça tamam: ' + l.miktar * l.ort); assert.deepEqual(l.eksik, {}); assert.equal(l.stopMiktar, l.miktar, 'stop bütün miktarı korur');
+  const n = k.giris().length; await k.git(94.02, 94.03); assert.equal(k.giris().length, n, 'tamamlanınca emir bitmiştir'); await k.git(95.45, 95.9); assert.ok(Math.abs(l.toplam * l.ort - 400) < 1, 'marj × kaldıraç aşılmaz: ' + l.toplam * l.ort);
+  k = kur({ cfg: { marginQuote: 40 } }); yarim(k, 0.1); await k.git(94.01); l = k.T.lots.get(k.S); k.sinir = 99; await k.git(90.8); assert.equal(l.hi, 1); await k.git(94.02); assert.ok(l.miktar < 0.1, 'TP1 alındıktan sonra ekleme yok');
+  k = kur({ cfg: { marginQuote: 40 } }); yarim(k, 1); await k.git(95.95); l = k.T.lots.get(k.S); assert.deepEqual(Object.keys(l.eksik), ['0', '1', '2']); k.sinir = 99; await k.git(95.95); assert.ok(Math.abs(l.toplam * l.ort - 400) < 5, 'üç parça birden: ' + l.toplam * l.ort); assert.deepEqual(l.eksik, {}); });
