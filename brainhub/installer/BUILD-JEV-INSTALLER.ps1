@@ -264,8 +264,9 @@ Bu klasor ("2-Otomatik-Guncelleme-Merkezi-PC-ve-APK") sonraki tum guncellemeler 
      dosyalarini secip cevrimdisi yukleyebilir.
 
 2. ANDROID APK ($ApkVersion):
-   - Telefon uygulamasi hem bagli oldugu PC'den hem genel yayin kanalindan (jev-update-manifest.json)
-     yeni APK ciktigini otomatik gorur ve ust kartta "YENi GUNCELLEME HAZIR" butonu gosterir.
+   - Imzali APK dosyasi Codemagic'te uretilir: JEV-Brain-APK-$ApkVersion-$ReleaseTag.apk
+   - Telefonda eskisinin ustune kurulur. Uygulama Office ile ayni bolumleri gosterir:
+     durum, canli grafik, sonuclar, beyin ve ayarlar. Emirleri yalniz bilgisayar gonderir.
 
 3. GOOGLE DRIVE LINKI ILE MANIFEST GUNCELLEME:
    - Bu dosyayi Google Drive jev-spartacus klasorune yukledikten sonra yeni bir surum cikardiginizda
