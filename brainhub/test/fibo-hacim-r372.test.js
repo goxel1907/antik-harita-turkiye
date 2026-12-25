@@ -268,3 +268,18 @@ test('R2544.380 Office: tek strateji açıkken duran kartlar kalkar, tek başlat
   for (const k of ['#spartacusCard', '#ccCard', '#walletCard', '#sepetCard', '.wrap>section.row2']) assert.ok(h.includes('body.fb-tek.sp-tek-cati:not(.fb-arsiv) ' + k), k);
   assert.ok(h.includes('id="fbArsiv"')); assert.ok(h.includes('if(FB.son?.config?.tek===true){fbBasla();return;}')); assert.ok(h.includes('Kazandıracağı kanıtlı mı? HAYIR')); assert.ok(!h.includes('data-fb="basla"') && !h.includes("dg('basla'"));
   for (const id of ['fbUst', 'fbAcik', 'fbListe', 'fbGraf', 'fbEk', 'fbAyar', 'fbAnah', 'fbKapanan', 'fbOlay', 'fbDen', 'fbBeyin']) assert.equal(h.split(`id="${id}"`).length, 2, id); });
+
+// R2544.381 (kullanıcı 25.12: "5 dakikalıkta işlem açınca 15 dakika grafikte fiboyu göstermiyor"; 15 dk fitil uçlarını işaretledi)
+const onbes = b => { const o = []; for (const x of b) { const t = Math.floor(x[0] / 9e5) * 9e5, c = o[o.length - 1]; if (!c || c[0] !== t) o.push([t, ...x.slice(1)]); else { c[2] = Math.max(c[2], x[2]); c[3] = Math.min(c[3], x[3]); c[4] = x[4]; c[5] += x[5]; c[6] += x[6]; } } return o; };
+test('R2544.381 5 dk işlemin Fibo çizimi 15 dk grafikte de aynı fiyatlarla görünür; hacimler 5 dk mumlarından', async () => {
+  const b = mumlar(), k = kur({ b }); k.T.mum.set(k.S + '|15', onbes(b)); k.T.yenidenTara(k.S, 15); const once5 = k.E.grafik(k.S, 5);
+  const bos = k.E.grafik(k.S, 15); assert.equal(bos.cizim.dk, 5, 'işlem yokken de 15 dk çizimi yoksa 5 dk çizimi görünür'); assert.equal(bos.islem, null);
+  await k.git(93, 94.1); assert.equal(k.T.lots.size, 1); const g5 = k.E.grafik(k.S, 5), g = k.E.grafik(k.S, 15);
+  assert.equal(g.dk, 15); assert.equal(g.cizim.dk, 5); assert.equal(g.cizim.durum, 'ISLEMDE'); assert.equal(g.cizim.bir, 100); assert.equal(g.cizim.sifir, 88); assert.deepEqual(g.cizim.seviye, g5.cizim.seviye); assert.deepEqual(g.cizim.hacim, g5.cizim.hacim); assert.equal(g.cizim.hacim.bacak, once5.cizim.hacim.bacak);
+  const p = g.mumlar.find(x => x[0] === g.cizim.t1), q = g.mumlar.find(x => x[0] === g.cizim.t0); assert.equal(p[2], 100, '1 noktası o fiyatı gören 15 dk mumunda'); assert.equal(q[3], 88, '0 noktası o fiyatı gören 15 dk mumunda');
+  assert.equal(g.islem.ort, g5.islem.ort); assert.deepEqual(g.dolar, g5.dolar); assert.equal(g5.cizim.t1, once5.cizim.t1); });
+test('R2544.381 15 dk fitil uçları: aşılan uç listeden çıkar, yalnız iki yanından uzun olan sayılır', () => {
+  const m = (h, l) => [0, 10, h, l, 10, 1, 1], b = [m(11, 9), m(11, 9), m(11, 9), m(15, 9), m(11, 9), m(11, 9), m(11, 9), m(11, 6), m(11, 9), m(11, 9), m(11, 9)].map((x, i) => [i * 9e5, ...x.slice(1)]);
+  assert.deepEqual(FH.fitiller(b), [{ t: 3 * 9e5, yon: 'ust', fiyat: 15 }, { t: 7 * 9e5, yon: 'alt', fiyat: 6 }]);
+  assert.deepEqual(FH.fitiller([...b, [11 * 9e5, 10, 15.1, 9, 10, 1, 1]]).map(x => x.yon), ['alt'], 'üstünden geçilen tepe silinir'); assert.deepEqual(FH.fitiller([]), []); assert.deepEqual(FH.fitiller(undefined), []); });
+test('R2544.381 fitil uçları yalnız ekranda; giriş, stop ve hedef kodunda kullanılmaz', () => { const t = src('fibo-hacim.js'); assert.equal((t.match(/fitiller\(/g) || []).length, 2, 'bir tanım, bir grafik kullanımı'); const h = src('office-dashboard/public/office.html'); assert.match(h, /yalnız bilgi, işlem kararına girmez/); assert.match(h, /dakikalık \$\{o\.islem\?'işlemin':'grafiğin'\} çizimi/); });
