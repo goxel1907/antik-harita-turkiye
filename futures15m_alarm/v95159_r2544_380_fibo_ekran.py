@@ -4,7 +4,7 @@ Ekran uygulamanin icindeki sayfadir (assets/fibo_ekran.html), aga cikamaz. Istek
 erisim anahtari sayfaya verilmez. CANLI baslatma, islem kapatma ve diger stratejileri acma onayini uygulamanin kendi penceresi alir.
 Telefon emir gondermez: bilgisayara ne yapacagini soyler, emri bilgisayar gonderir.
 R2544.383 (kullanici 25.12: "gereksiz kullanilmayan kart birakma, office ekrani ne ise o"): eski ekran hicbir yoldan acilmaz, eski alarm servisi durur.
-Bilgisayari kapat (once robot durur, sonra Windows hazirda bekler) ve ac (yalniz ev Wi-Fi aginda uyandirma sinyali).
+Bilgisayari kapat (once robot durur, sonra Windows hazirda bekler) ve ac (yalniz bilgisayarla ayni agda uyandirma sinyali).
 """
 from pathlib import Path
 import os
@@ -199,13 +199,13 @@ public class FiboActivity extends Activity {
                 if (!p.has("config")) { cevap(no, denetle(p)); return; }
                 int n = p.optJSONArray("acik") == null ? 0 : p.optJSONArray("acik").length();
                 String metin = (n > 0 ? "DİKKAT: " + n + " açık işlem var. Bilgisayar kapalıyken robot onları izleyemez: borsadaki stop ve sıradaki hedef emri kalır, ama 0,786 kapanış stopu ve sonraki hedefler çalışmaz.\n\n" : "Açık işlem yok.\n\n")
-                    + "Önce robot durdurulur, sonra bilgisayar hazırda bekler. Açık programlar kapanmaz. Bilgisayarı yeniden açınca CANLI’yı senin başlatman gerekir.\n\nEv dışındaysan bilgisayarı bu uygulamadan geri açamazsın.";
+                    + "Önce robot durdurulur, sonra bilgisayar hazırda bekler. Açık programlar kapanmaz. Bilgisayarı yeniden açınca CANLI’yı senin başlatman gerekir.\n\nUzaktaysan bilgisayarı bu uygulamadan geri açamazsın; akıllı priz gerekir.";
                 ui.post(() -> sor(no, "Bilgisayar kapatılsın mı?", metin, "Kapat", () -> calistir(no, "pckapat", v, true)));
             } catch (Throwable e) { cevap(no, hata(mesaj(e))); }
         });
     }
 
-    // Uyandirma sinyali (magic packet) yalniz ev Wi-Fi agina gider; Tailscale uzerinden kapali bilgisayara ulasilamaz
+    // Uyandirma sinyali (magic packet) yalniz telefonun bagli oldugu Wi-Fi agina gider; Tailscale uzerinden kapali bilgisayara ulasilamaz
     private JSONObject uyandir() throws Exception {
         String m = getSharedPreferences(MonitorService.PREFS, MODE_PRIVATE).getString("jev_pc_mac", "");
         if (!m.matches("([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}")) return hata("bilgisayarın ağ kimliği henüz alınmadı; bilgisayar açıkken Ayarlar sayfasını bir kez aç");
@@ -232,7 +232,7 @@ public class FiboActivity extends Activity {
                 for (int t = 0; t < 3; t++) for (java.net.InetAddress h : hedef) for (int kapi : new int[]{9, 7}) try { s.send(new java.net.DatagramPacket(pk, pk.length, h, kapi)); giden++; } catch (java.io.IOException ignored) {}
             }
         }
-        return giden > 0 ? tamam() : hata("telefon ev Wi-Fi ağında değil; uyandırma sinyali yalnız aynı ağdan gider");
+        return giden > 0 ? tamam() : hata("telefon Wi-Fi ağında değil; bu düğme yalnız bilgisayarın bulunduğu yerin ağından çalışır");
     }
 
     private void sor(int no, String baslik, String metin, String evet, Runnable is) {

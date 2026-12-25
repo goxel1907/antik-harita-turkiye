@@ -49,7 +49,7 @@ class FiboEkran(unittest.TestCase):
     def test_bilgisayar_kapanmadan_once_robot_durur(self):
         k = self.c[self.c.index('case "pckapat"'):]
         self.assertLess(k.index('"STOP"'), k.index('/live/pc-guc'))
-        self.assertIn('Ev dışındaysan bilgisayarı bu uygulamadan geri açamazsın', self.f)
+        self.assertIn('Uzaktaysan bilgisayarı bu uygulamadan geri açamazsın', self.f)
 
     def test_acilis_ve_surum(self):
         self.assertIn('android:name=".FiboActivity" android:exported="false"', self.x)
