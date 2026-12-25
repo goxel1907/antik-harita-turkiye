@@ -13,7 +13,7 @@
 //          24 saat izlenir (mumu hazır dursun diye) ama işlem açmaz; açık işlem coin düşse de sürer. 5 ve 15 dakikalık grafik; coin başına 1 işlem.
 // Marj, kaldıraç, işlem sayısı kullanıcının rakamıdır; küçültülmez, büyütülmez. TEST ve CANLI aynı koddur.
 const fs = require('fs'), path = require('path'), crypto = require('crypto'), { createFiboBeyin } = require('./fibo-beyin');
-const FIBO_VERSION = 'R2544.381-FIBO-HACIM';
+const FIBO_VERSION = 'R2544.382-FIBO-HACIM';
 const SOL = 8, BOY = 3.5, ENAZ = 5, GERI = 150, HEDEF = [0.236, 0, -0.236, -0.5, -1], BOLGE = [0.5, 0.618, 0.65], DUR = 0.786, SINIR = 0.08, GUN = 864e5;
 // R2544.382 FİTİL EMRİ (kullanıcı 25.12, FRAX: "üst likiditeyi aldı, ondan sonra sattı; buna bir algoritma yazabilirsin").
 //  Ne zaman: ilk işlem stopla kapanınca (TP2'ye hiç varmadan). Yer: 1 noktasının, hareket boyunun %10'u kadar ötesi (1,1). Büyüklük: bir parça = marj × kaldıraç / 3.
