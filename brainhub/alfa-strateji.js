@@ -88,7 +88,7 @@ function alfaDolar({ f, marj, kaldirac, lot = null }) {
   f.hedefler.forEach((fi, h) => { const a = alinan.get(h + 1); if (h < hi || !(kalan > 0)) { if (a) hedef.push({ r: h + 1, fiyat: fi, usd: +a[0].toFixed(2), toplam: +a[1].toFixed(2), alindi: true }); return; } const q = h === f.hedefler.length - 1 ? kalan : Math.min(toplam / 2, kalan), d = net(fi, q); kalan -= q; top += d; hedef.push({ r: h + 1, fiyat: fi, usd: +d.toFixed(2), toplam: +top.toFixed(2), alindi: false }); });
   return { marj, kaldirac, boyut: +(marj * kaldirac).toFixed(2), ort: ort1, islem: !!lot, acik: !lot || lot.miktar > 0, hedef, stop: stopUsd === null ? null : { fiyat: stop, usd: +stopUsd.toFixed(2) } }; }
 
-const ALFA_VERSION = 'R2544.385-ALFA';
+const ALFA_VERSION = 'R2544.386-ALFA';
 const ALFA_PROFIL = Object.freeze({ olay: 'ALFA', im: 'ALF', log: 'ALFA', klasor: 'alfa', ayar: 'alfa-strateji.json', surum: ALFA_VERSION, tut: 2 * 36e5, tara: alfaBekle, dolar: alfaDolar, sira: SIRA, kurulum: ['A', 'B', 'C'], adlar: ALFA_AD, hedefSay: 2,
   varsayilan: Object.freeze({ test: true, live: false, tek: false, long: true, hoca: false, fitil: false, topSayi: 20, marginQuote: 40, leverage: 10, maxPositions: 3, zararSiniriUsd: 50, liveAt: null }), sabit: Object.freeze({ tek: false, hoca: false, fitil: false }) });
 const createAlfa = o => createFiboHacim({ ...o, profil: ALFA_PROFIL });

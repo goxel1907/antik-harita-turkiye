@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const OFFICE_VERSION = '2.5.325-R2544.385-JEV-Brain';
+const OFFICE_VERSION = '2.5.326-R2544.386-JEV-Brain';
 const HERE = __dirname;
 const BRAIN_ROOT = process.env.BRAINHUB_ROOT || 'C:\\JEV-Brain\\runtime'; // CLAUDE_R2544_12_JEV_BRAIN
 const BACKUP_ROOT = process.env.BRAINHUB_BACKUP_ROOT || 'C:\\JEV-Brain\\BrainHubBackups';
@@ -40,7 +40,7 @@ const ALLOWED_BRAIN_PATHS = new Set([
   '/live/kesif', // R2544.148 KEŞİF: modellerin kendi tahmini + karne
   '/live/anlik', // R2544.200 ANLIK HAT (gölge): kapılar, JEV/kurul izinleri, Goxel, grafik
   '/live/spartacus', // R2544.217 SPARTACUS: tek ana strateji + birleşik beyin + çift yön yürütme
-  '/live/alfa', '/live/alfa-grafik', // R2544.385 Alfa stratejisi
+  '/live/alfa', '/live/alfa-grafik', // R2544.386 Alfa stratejisi
   '/live/fibo-hacim', '/live/fibo-hacim-grafik', // R2544.372 FİBO + HACİM kartı ve canlı grafiği
   '/live/sepet', // R2544.275 SEPET: göreli güç çifti (1 AL + 1 SAT), öğrenme + karne
   '/live/spartacus-chart', // R2544.265: Office callout grafik verisi (Android + read-only)
@@ -163,7 +163,7 @@ const CONTROL_BODY = {
   },
   // R2544.275 SEPET: yalnız TEST/CANLI anahtarı, marj, kaldıraç ve gölge aç/kapa (bacak sayısı sabit 2)
   '/api/control/fibo-hacim': b => { const o = {}; for (const k of ['test', 'live', 'tek', 'long', 'hoca', 'fitil']) if (typeof b[k] === 'boolean') o[k] = b[k]; for (const k of ['topSayi', 'marginQuote', 'leverage', 'maxPositions', 'zararSiniriUsd']) if (b[k] != null && Number.isFinite(Number(b[k]))) o[k] = Number(b[k]); if (b.confirm === 'LIVE') o.confirm = 'LIVE'; if (/^[a-f0-9]{12}$/.test(String(b.kapat || ''))) o.kapat = b.kapat; return o; }, // R2544.372
-  '/api/control/alfa': b => { const o = {}; for (const k of ['test', 'live', 'long', 'kurA', 'kurB', 'kurC']) if (typeof b[k] === 'boolean') o[k] = b[k]; for (const k of ['topSayi', 'marginQuote', 'leverage', 'maxPositions', 'zararSiniriUsd']) if (b[k] != null && Number.isFinite(Number(b[k]))) o[k] = Number(b[k]); if (b.confirm === 'LIVE') o.confirm = 'LIVE'; if (/^[a-f0-9]{12}$/.test(String(b.kapat || ''))) o.kapat = b.kapat; return o; }, // R2544.385
+  '/api/control/alfa': b => { const o = {}; for (const k of ['test', 'live', 'long', 'kurA', 'kurB', 'kurC']) if (typeof b[k] === 'boolean') o[k] = b[k]; for (const k of ['topSayi', 'marginQuote', 'leverage', 'maxPositions', 'zararSiniriUsd']) if (b[k] != null && Number.isFinite(Number(b[k]))) o[k] = Number(b[k]); if (b.confirm === 'LIVE') o.confirm = 'LIVE'; if (/^[a-f0-9]{12}$/.test(String(b.kapat || ''))) o.kapat = b.kapat; return o; }, // R2544.386
   '/api/control/sepet': b => { const e = b.exec && typeof b.exec === 'object' ? b.exec : null, ex = e ? Object.fromEntries(Object.entries(e).filter(([k, v]) => (['test', 'live', 'jev'].includes(k) && typeof v === 'boolean') || (['marginQuote', 'leverage', 'liveLossLimitUsd'].includes(k) && Number.isFinite(Number(v))))) : null;
     return { ...(typeof b.enabled === 'boolean' ? { enabled: b.enabled } : {}), ...(ex && Object.keys(ex).length ? { exec: ex } : {}) }; },
   // R2544.200 ANLIK HAT (gölge): aç / kapa; R2544.202 yürütücü: yalnız bu alanlar (TEST/CANLI anahtarı, kapı, marj, en çok lot, kaldıraç)
@@ -808,7 +808,7 @@ async function buildSnapshot() {
   const zirve5 = await cached('zirve5', 5000, () => brainGet('/live/zirve5'));
   const kesif = await cached('kesif', 15000, () => brainGet('/live/kesif')); // R2544.148
   const anlik = await cached('anlik', 5000, () => brainGet('/live/anlik')); // R2544.200
-  const alfa = await cached('alfa', 1000, () => brainGet('/live/alfa')); // R2544.385
+  const alfa = await cached('alfa', 1000, () => brainGet('/live/alfa')); // R2544.386
   const fiboHacim = await cached('fiboHacim', 1000, () => brainGet('/live/fibo-hacim')); // R2544.372
   const sepet = await cached('sepet', 5000, () => brainGet('/live/sepet')); // R2544.275
   const spartacus = await cached('spartacus', 4000, () => brainGet('/live/spartacus')); // R2544.217 SPARTACUS
