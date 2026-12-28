@@ -410,7 +410,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
   const top3SymbolOk=s=>/^[A-Z0-9]{2,24}USDT$/.test(String(s||''));
   const activeTop3For=symbol=>{const s=String(symbol||'').toUpperCase();return Object.values(top3State.active||{}).find(a=>String(a?.symbol||'').toUpperCase()===s)||null;};
   // R2544.202: ANLIK lotu kendi yürütücüsünce yönetilir (10-60 sn); Normal sistemin incelemesi ve lot sayımı ona karışmaz
-  let anlikExec=null,sepetExec=null,spartacusInst=null,fiboInst=null;const yalnizFibo=()=>fiboInst?.tekMi?.()===true;const activeAnlikFor=symbol=>!!((anlikExec&&anlikExec.hasOpen(symbol))||(sepetExec&&sepetExec.hasOpen(symbol))||(spartacusInst&&spartacusInst.hasOpen(symbol))||(fiboInst&&fiboInst.hasOpen(symbol))); // R2544.275: SEPET lotları da hattın kendi lotudur
+  let anlikExec=null,sepetExec=null,spartacusInst=null,fiboInst=null,alfaInst=null;const yalnizFibo=()=>fiboInst?.tekMi?.()===true;const activeAnlikFor=symbol=>!!((anlikExec&&anlikExec.hasOpen(symbol))||(sepetExec&&sepetExec.hasOpen(symbol))||(spartacusInst&&spartacusInst.hasOpen(symbol))||(fiboInst&&fiboInst.hasOpen(symbol))||(alfaInst&&alfaInst.hasOpen(symbol))); // R2544.275: SEPET lotları da hattın kendi lotudur
   let top3Busy=false,top3CloseCache={at:0,rows:null};
   // R2544.57 lane selection (user 13.10.2026: "normal sistem seçildiğinde yalnız JEV karar vererek; İlk 3 Avcısı JEV'li ya da
   // JEV'siz; ayrı ayrı, istenildiğinde CANLI'ya"). OTO is the normal lane's on/off while the run is on (STOP turns it off),
@@ -2068,7 +2068,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
       const coreRow=lifecycle[p.symbol]||{};
       const bl=String(coreRow.state||'').toUpperCase()==='ACTIVE'?null:activeBurstFor(p.symbol);
       // R2544.56: an İlk 3 Avcısı lot is BrainHub's own as well (own stop/TP/time manager).
-      const t3=bl||String(coreRow.state||'').toUpperCase()==='ACTIVE'?null:activeTop3For(p.symbol),fb=bl||t3?null:fiboInst?.lotOf?.(p.symbol)||null,lot=bl||t3||(fb?{stopPrice:fb.stop,initialStopPrice:fb.stop,quantity:fb.miktar,initialQuantity:fb.toplam,openedAt:fb.girisAt}:null); // R2544.379: Fibo + hacim işlemi "dış" görünmez
+      const t3=bl||String(coreRow.state||'').toUpperCase()==='ACTIVE'?null:activeTop3For(p.symbol),fb=bl||t3?null:fiboInst?.lotOf?.(p.symbol)||alfaInst?.lotOf?.(p.symbol)||null,lot=bl||t3||(fb?{stopPrice:fb.stop,initialStopPrice:fb.stop,quantity:fb.miktar,initialQuantity:fb.toplam,openedAt:fb.girisAt}:null); // R2544.379: Fibo + hacim işlemi "dış" görünmez
       const row=lot?{}:coreRow;
       const rr=lot?null:runnerState.bySymbol?.[p.symbol]||null;
       const entry=finite(p.entryPrice),mark=finite(p.markPrice),qty=finite(p.quantity);
@@ -2090,7 +2090,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
         // price distance in R from the entry stop (the chart's R); unrealizedR is the open quantity's PnL over the full entry risk
         priceR:entry!==null&&mark!==null&&firstStop!==null&&entry!==firstStop?Number(((String(p.side).toUpperCase()==='LONG'?1:-1)*(mark-entry)/Math.abs(entry-firstStop)).toFixed(2)):null,takeProfit1:t3?finite(t3.tpPrice):finite(row.takeProfit1),
         runnerPhase:rr&&rr.phase!=='CLOSED'?rr.phase:null,trailTf:rr?.lastDesired?.trail?.tf||null,
-        openedBy:own?'BRAINHUB_AUTO':bl?'BRAINHUB_BURST':t3?(t3.lane==='ZIRVE5'?'BRAINHUB_ZIRVE5':'BRAINHUB_TOP3'):fb?'BRAINHUB_FIBO':'EXTERNAL',
+        openedBy:own?'BRAINHUB_AUTO':bl?'BRAINHUB_BURST':t3?(t3.lane==='ZIRVE5'?'BRAINHUB_ZIRVE5':'BRAINHUB_TOP3'):fb?(fb.neden==='ALFA'?'BRAINHUB_ALFA':'BRAINHUB_FIBO'):'EXTERNAL',
         openedAt:Number(row.activeAt)>0&&own?new Date(Number(row.activeAt)).toISOString():lot&&finite(lot.openedAt)?new Date(Number(lot.openedAt)).toISOString():null,
         lane:bl?'BURST_SCALP':t3?(t3.lane==='ZIRVE5'?'ZIRVE5':'TOP3_HUNTER'):row.tradeLaneName||row.entryContext?.lane||null,originTF:t3?.lane==='ZIRVE5'?'15m':row.originTF||null,setup:bl?'BURST_SCALP':t3?(t3.lane==='ZIRVE5'?(t3.rule||z5Lib.SETUP_SHORT):'TOP3_'+t3.rule):row.setup||null,
         strategyVersion:bl?BURST_RELEASE_CONTRACT:t3?(t3.lane==='ZIRVE5'?z5Lib.ZIRVE5_VERSION:top3Lib.TOP3_VERSION):row.entryContext?.strategyVersion||null,
@@ -3524,13 +3524,14 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
     let sepetLive=false,sepetMargin=null;try{const se=sepetLib.readConfig(root);if(se.enabled===true&&se.exec?.live===true){sepetLive=true;sepetMargin=finite(se.exec?.marginQuote);}}catch{}
     // R2544.372: FİBO + HACİM'in CANLI anahtarı açıksa o da bir hattır; tek strateji iken gereken bakiye yalnız onun bir işleminin marjıdır
     const fiboCfg=fiboInst?.readConfig?.()||null,fiboLive=fiboCfg?.live===true,yalnizFibo=fiboCfg?.tek===true;
-    if(yalnizFibo&&!fiboLive)return {ok:false,reasons:['FIBO_HACIM_CANLI_ANAHTARI_KAPALI']};
-    if(!fiboLive)
+    const alfaCfg=alfaInst?.readConfig?.()||null,alfaLive=alfaCfg?.live===true; // R2544.385: Alfa stratejisi kendi CANLI anahtarıyla; ikisinden biri açıksa CANLI'ya geçilir, anahtarı kapalı olan CANLI'da işlem açmaz
+    if(yalnizFibo&&!fiboLive&&!alfaLive)return {ok:false,reasons:['FIBO_HACIM_CANLI_ANAHTARI_KAPALI']};
+    if(!fiboLive&&!alfaLive)
     if(!normalLive&&!t3Live&&!z5Live&&!sozLive&&!anlikLive&&!sepetLive)return {ok:false,reasons:['LANES_NONE_SELECTED']};
     const sizes=userSizingStatus(),selected=[...(normalLive?[sizes.normal]:[]),...(normalLive&&lanes.burst?[sizes.burst]:[]),...(t3Live?[sizes.top3]:[]),...(z5Live?[sizes.zirve5]:[]),...(sozLive?[sizes.kesif]:[]),...(anlikLive&&anlikMargin>0?[{marginQuote:anlikMargin}]:[])];
     if(spLive&&spMargin>0)selected.push({marginQuote:spMargin});
     if(sepetLive&&sepetMargin>0)selected.push({marginQuote:2*sepetMargin});
-    if(yalnizFibo)selected.length=0;if(fiboLive)selected.push({marginQuote:fiboCfg.marginQuote});
+    if(yalnizFibo)selected.length=0;if(fiboLive)selected.push({marginQuote:fiboCfg.marginQuote});if(alfaLive)selected.push({marginQuote:alfaCfg.marginQuote});
     // Automatic lanes have no fixed margin; the entry still computes their actual size.
     const need=Math.max(0,...selected.filter(x=>finite(x.marginQuote)>0).map(x=>userSizing.balanceRequirement(x.marginQuote,0).requiredAvailable));
     let acc,rows;
@@ -8118,7 +8119,7 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
       balance:()=>{const v=accountSummaryCache.value;return v&&v.ok?{ok:true,kip:testModeNow()?'TEST':'LIVE',available:finite(v.availableBalance),wallet:finite(v.walletBalance),yasSn:Math.round((clock()-accountSummaryCache.at)/1000)}:{ok:false,kip:testModeNow()?'TEST':'LIVE',reason:String((v?.reasons||[])[0]||'HENUZ_OKUNMADI').slice(0,60)};},
       lanes:()=>{const l=readLanes();let t3=false,z5=false,soz=false;try{t3=top3Lib.readTop3Config(root).enabled===true;}catch{}try{z5=z5Lib.readConfig(root).enabled===true;}catch{}try{soz=readSozConfig().enabled===true;}catch{}
         return {normal:l.normal===true,ilk3:t3,zirve5:z5,kesifSoz:soz};},journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},clock,dataDir:path.join(root,'data'),
-      symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(fiboInst&&fiboInst.hasOpen(s))||(sepetExec&&sepetExec.hasOpen(s))||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));}})),
+      symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(fiboInst&&fiboInst.hasOpen(s))||(alfaInst&&alfaInst.hasOpen(s))||(sepetExec&&sepetExec.hasOpen(s))||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));}})),
     // R2544.275 SEPET yürütücüsü: ANLIK ile aynı yürütücü (TEST kâğıt / CANLI Binance, AYNI çağrılar); kendi anahtarları, kendi açık-lot dosyası (data\sepet\anlik)
     sepetExec:(sepetExec=createAnlikExecutor({transport,credentials:()=>currentCredentials(),credentialsReady,armed:()=>armedNow(),testMode:()=>testModeNow(),
       readExec:()=>sepetLib.readConfig(root).exec,topUp:m=>testTopUp(m,'SEPET'),
@@ -8129,25 +8130,29 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
         try{store.recordLearning?.('SEPET_LESSON',rec.sym,{...lesson,setup:'SEPET_'+rec.variant,outcomePct:lesson.resultPct!==null?lesson.resultPct*100:null,authority:'SEPET_LANE_MEMORY'});}catch{}},
       balance:()=>{const v=accountSummaryCache.value;return v&&v.ok?{ok:true,kip:testModeNow()?'TEST':'LIVE',available:finite(v.availableBalance),wallet:finite(v.walletBalance),yasSn:Math.round((clock()-accountSummaryCache.at)/1000)}:{ok:false,kip:testModeNow()?'TEST':'LIVE',reason:String((v?.reasons||[])[0]||'HENUZ_OKUNMADI').slice(0,60)};},
       journal:(k,s,p)=>{try{store.journal(String(k).replace(/^ANLIK_/,'SEPET_'),s,p);}catch{}},clock,dataDir:path.join(root,'data','sepet'),
-      symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(fiboInst&&fiboInst.hasOpen(s))||(anlikExec&&anlikExec.hasOpen(s))||(spartacusInst&&spartacusInst.hasOpen(s))||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));}})),
+      symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(fiboInst&&fiboInst.hasOpen(s))||(alfaInst&&alfaInst.hasOpen(s))||(anlikExec&&anlikExec.hasOpen(s))||(spartacusInst&&spartacusInst.hasOpen(s))||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));}})),
     anlikGoxel:async sym=>{if(!/^[A-Z0-9]{1,28}USDT$/.test(String(sym||'')))return null;const {sc,pk}=await gxScreens(sym,clock());return {L:KESIF.goxelEntry('LONG',sc,pk),S:KESIF.goxelEntry('SHORT',sc,pk)};},
     registerSpartacus:sp=>{spartacusInst=sp;},
     // R2544.372 FİBO + HACİM: TEST kâğıt / CANLI Binance aynı çağrılar; açıkken öbür hatların yeni girişi durur (emri 'FBH' ile başlar)
-    registerFibo:f=>{fiboInst=f;transport.girisBekcisi=p=>(fiboInst?.tekMi?.()===true&&!String(p.newClientOrderId||'').startsWith('FBH'))?'YALNIZ_FIBO_HACIM':null;},
-    fiboDeps:()=>({transport,credentials:()=>currentCredentials(),credentialsReady,armed:()=>armedNow(),testMode:()=>testModeNow(),
+    registerFibo:f=>{fiboInst=f;transport.girisBekcisi=p=>(fiboInst?.tekMi?.()===true&&!/^(FBH|ALF)/.test(String(p.newClientOrderId||'')))?'YALNIZ_FIBO_HACIM':null;},
+    registerAlfa:a=>{alfaInst=a;}, // R2544.385 Alfa stratejisi (emri 'ALF' ile başlar)
+    // R2544.385: Fibo + hacim ile Alfa aynı motoru, aynı emir yolunu kullanır; birinin işlemi olan coine öbürü girmez ve kaldıracına dokunmaz
+    fiboDeps:(ad='FIBO_HACIM',oteki=()=>alfaInst)=>({transport,credentials:()=>currentCredentials(),credentialsReady,armed:()=>armedNow(),testMode:()=>testModeNow(),
       entryAllowed:()=>!['LIVE_WIND_DOWN','CLOSING_TEST','RESETTING_TEST'].includes(runState.liveSwitch?.state)&&!readTradingMode(root,defaultTradingMode).liveWindDownAt,
-      topUp:m=>testTopUp(m,'FIBO_HACIM'),
+      topUp:m=>testTopUp(m,ad),
       balance:()=>{const v=accountSummaryCache.value;return v&&v.ok?{ok:true,kip:testModeNow()?'TEST':'LIVE',available:finite(v.availableBalance),wallet:finite(v.walletBalance)}:{ok:false,kip:testModeNow()?'TEST':'LIVE'};},
-      symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(anlikExec&&anlikExec.hasOpen(s))||(sepetExec&&sepetExec.hasOpen(s))||(spartacusInst&&spartacusInst.hasOpen(s))||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));},
+      komsuMesgul:sym=>oteki()?.hasOpen?.(sym)===true,
+      symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(oteki()?.hasOpen?.(s)||burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(anlikExec&&anlikExec.hasOpen(s))||(sepetExec&&sepetExec.hasOpen(s))||(spartacusInst&&spartacusInst.hasOpen(s))||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));},
       journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},
       // kapanan her işlem beyne ders olarak yazılır (giriş/çıkış ve çizim dahil)
-      onLesson:r=>{try{store.recordLearning?.('FIBO_HACIM_LESSON',r.sym,{...r,setup:'FIBO_HACIM_'+r.tur,outcomePct:r.toplam>0&&r.ort>0?r.net/(r.toplam*r.ort)*100:null,authority:'FIBO_HACIM_MEMORY'});}catch{}},clock}),
+      onLesson:r=>{try{store.recordLearning?.(ad+'_LESSON',r.sym,{...r,setup:ad+'_'+(ad==='ALFA'?r.f?.tur:r.tur),outcomePct:r.toplam>0&&r.ort>0?r.net/(r.toplam*r.ort)*100:null,authority:ad+'_MEMORY'});}catch{}},clock}),
+    alfaDeps(){return this.fiboDeps('ALFA',()=>fiboInst);},
     spartacusDeps:()=>({tekBaska:()=>fiboInst?.tekMi?.()===true,transport,credentials:()=>currentCredentials(),credentialsReady,armed:()=>armedNow(),testMode:()=>testModeNow(),
       commanderEntryAllowed:()=>!['LIVE_WIND_DOWN','CLOSING_TEST','RESETTING_TEST'].includes(runState.liveSwitch?.state)
         && !readTradingMode(root,defaultTradingMode).liveWindDownAt,
       topUp:m=>testTopUp(m,'SPARTACUS'),
       balance:()=>{const v=accountSummaryCache.value;return v&&v.ok?{ok:true,kip:testModeNow()?'TEST':'LIVE',available:finite(v.availableBalance),wallet:finite(v.walletBalance),yasSn:Math.round((clock()-accountSummaryCache.at)/1000)}:{ok:false,kip:testModeNow()?'TEST':'LIVE',reason:String((v?.reasons||[])[0]||'HENUZ_OKUNMADI').slice(0,60)};},
-      symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(fiboInst&&fiboInst.hasOpen(s))||(anlikExec&&anlikExec.hasOpen(s))||(sepetExec&&sepetExec.hasOpen(s))||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));},
+      symbolBusy:sym=>{const s=String(sym||'').toUpperCase();return !!(burstCurrentPosition(s)||activeBurstFor(s)||activeTop3For(s)||(fiboInst&&fiboInst.hasOpen(s))||(alfaInst&&alfaInst.hasOpen(s))||(anlikExec&&anlikExec.hasOpen(s))||(sepetExec&&sepetExec.hasOpen(s))||(pendingOrders||[]).some(p=>String(p?.symbol||'').toUpperCase()===s));},
       goxelCheck:async(sym,batch)=>{if(!/^[A-Z0-9]{1,28}USDT$/.test(String(sym||'')))return null;const {sc,pk}=await gxScreens(sym,batch?.at??clock(),batch);return {L:KESIF.goxelEntry('LONG',sc,pk),S:KESIF.goxelEntry('SHORT',sc,pk)};},
       journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},recordLearning:(k,s,p)=>{try{store.recordLearning?.(k,s,p);}catch{}},clock}),
     _testKesifTick:()=>kesifTick(), _testKesifState:()=>kesifState, _testTop3Settle:()=>top3Settle(), _testUserCloseTick:n=>userCloseTick(n), _testGoxelLive:()=>goxelLiveTick(), _testDeskLooks:()=>deskLooks,

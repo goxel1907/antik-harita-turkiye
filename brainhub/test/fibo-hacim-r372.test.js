@@ -112,7 +112,7 @@ test('SPARTACUS bağı: Fibo tek strateji iken ona haber gider, anahtar kapanın
 test('JEV aradan çıktı: tek strateji Fibo iken açık işlem JEV\'e / kurula sorulmaz', async () => { const k = denetleyici();
   assert.equal((await k.c.activePositionReviewTick()).reason, 'YALNIZ_FIBO_HACIM'); assert.equal((await k.c.planWorkerTick()).reason, 'YALNIZ_FIBO_HACIM');
   k.E.setConfig({ tek: false }); assert.notEqual((await k.c.activePositionReviewTick()).reason, 'YALNIZ_FIBO_HACIM');
-  assert.match(src('live-controller.js'), /\(fiboInst&&fiboInst\.hasOpen\(symbol\)\)\);/); });
+  assert.match(src('live-controller.js'), /\(fiboInst&&fiboInst\.hasOpen\(symbol\)\)\|\|\(alfaInst&&alfaInst\.hasOpen\(symbol\)\)\);/); });
 
 test('zarar sayacı marj kaydedince ya da yeniden başlatınca sıfırlanmaz; yalnız sınır rakamı değişince sıfırlanır', () => { const k = kur(), E = k.E;
   E.setConfig({ live: true, zararSiniriUsd: 75 }); const a = E.readConfig().liveAt; assert.ok(a); k.T.kapali.push({ mode: 'LIVE', cikisAt: k.st.now + 1000, net: -27.6 }); k.st.now += 60000;
@@ -179,7 +179,7 @@ test('açık pozisyon ucu: rapor defter değişmedikçe yeniden hesaplanmaz, yen
   R.unshift({ id: '2', ts: 2000, kind: 'POSITION_CLOSED', symbol: 'B', payload: { eventId: 'b', symbol: 'B', netPnl: -2, closedAt: '2026-10-02T00:00:00Z' } }); const b = k.c.positionsStatus(); assert.equal(b.summary.closed, 2); assert.equal(b.closed[0].symbol, 'B'); assert.notEqual(b.performance.generatedAt, a.performance.generatedAt);
   k.st.now += 600001; assert.notEqual(k.c.positionsStatus().performance.generatedAt, b.performance.generatedAt); k.E.setConfig({ tek: false }); const c = k.c.positionsStatus(); k.st.now += 60001; assert.notEqual(k.c.positionsStatus().performance.generatedAt, c.performance.generatedAt); });
 
-test('üst panel: tek strateji Fibo iken onun marjı, kaldıracı, işlem sayısı ve zarar sayacı yazar', () => { const h = src('office-dashboard/public/office.html'); assert.ok(h.includes("if(fb)$('#modeInfo').innerHTML=fbDurumYaz(fb);")); assert.ok(h.includes('${p.acik.length} / ${c.maxPositions}')); assert.ok(h.includes("kutu('Zarar sayacı',fbUsd(p.canliZarar)")); assert.ok(h.includes('Bir işlem ${fbS(c.marginQuote*c.leverage,0)} $ büyüklüğünde')); assert.ok(h.includes("'JEV devre dışı'")); });
+test('üst panel: tek strateji Fibo iken onun marjı, kaldıracı, işlem sayısı ve zarar sayacı yazar', () => { const h = src('office-dashboard/public/office.html'); assert.ok(h.includes("if(fb)$('#modeInfo').innerHTML=fbDurumYaz(fb,s.alfa||AL.son);")); assert.ok(h.includes('${p.acik.length} / ${c.maxPositions}')); assert.ok(h.includes("kutu('Zarar sayacı',fbUsd(p.canliZarar)")); assert.ok(h.includes('Bir işlem ${fbS(c.marginQuote*c.leverage,0)} $ büyüklüğünde')); assert.ok(h.includes("'JEV devre dışı'")); });
 
 test('kart: her açık işlemin grafiği alt alta, JEV paneli kapalı, hacim denetimi yazılı', () => { const h = src('office-dashboard/public/office.html'); assert.ok(h.includes('id="fbEk"')); assert.ok(h.includes('Sıradaki hedef (borsada)')); assert.ok(h.includes('l.hedefBorsada')); assert.ok(h.includes('id="fbDen"')); assert.ok(h.includes('body.fb-tek #spartacusCard .sp-hero{display:none}')); assert.ok(h.includes("p.openedBy==='BRAINHUB_FIBO'?'Fibo + hacim'")); });
 
@@ -226,9 +226,9 @@ test('kapanış reddedilir ama pozisyon borsada duruyorsa işlem kapandı sayıl
   const r = await k.E.kapatId(l.id); assert.equal(r.reason, 'KAPANIS_REDDI'); assert.equal(k.T.lots.size, 1); red = false; await k.T.yonet(); assert.equal(k.T.lots.size, 0); assert.equal(k.T.kapali[0].neden, 'SEN KAPATTIN'); assert.equal(bekleyen(k).length, 0); });
 
 test('kurulum: yeni dosya iki listede, uçlar ve kart bağlı, sürüm etiketi aynı', () => {
-  assert.match(src('manage.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /EXPECTED_RELEASE = 'R2544\.384'/);
-  const sv = src('server.js'), of = src('office-dashboard/office-server.js'), h = src('office-dashboard/public/office.html'); for (const u of ['/live/fibo-hacim', '/live/fibo-hacim-grafik']) { assert.ok(sv.includes(`'${u}'`)); assert.ok(of.includes(`'${u}'`)); }
-  assert.match(sv, /p\.live===true&&b\.confirm!=='LIVE'/); assert.match(sv, /licenseGuard\.canOpenNewTrades/); assert.ok(h.includes('id="fiboCard"')); assert.ok(h.includes('renderFibo(s)')); assert.ok(h.includes("keep.add('fiboCard')")); assert.match(of, /2\.5\.324-R2544\.384-JEV-Brain/); assert.equal(FH.FIBO_VERSION, 'R2544.384-FIBO-HACIM'); });
+  assert.match(src('manage.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /'fibo-hacim\.js'/); assert.match(src('jev-brain/JEV-DEPLOY.ps1'), /EXPECTED_RELEASE = 'R2544\.385'/);
+  const sv = src('server.js'), of = src('office-dashboard/office-server.js'), h = src('office-dashboard/public/office.html'); assert.ok(sv.includes('(fibo-hacim|alfa)(-grafik)?$')); for (const u of ['/live/fibo-hacim', '/live/fibo-hacim-grafik']) assert.ok(of.includes(`'${u}'`));
+  assert.match(sv, /p\.live===true&&b\.confirm!=='LIVE'/); assert.match(sv, /licenseGuard\.canOpenNewTrades/); assert.ok(h.includes('id="fiboCard"')); assert.ok(h.includes('renderFibo(s)')); assert.ok(h.includes("for(const k of ['fiboCard','alfaCard','strSekme'])keep.add(k)")); assert.match(of, /2\.5\.325-R2544\.385-JEV-Brain/); assert.equal(FH.FIBO_VERSION, 'R2544.385-FIBO-HACIM'); });
 
 // ---- R2544.379 beyin (kullanıcı 25.12: "beyin bu stratejiye uyumlu olsun, net öğrensin, çıkarım yapsın") ----
 const sira = async () => { for (let i = 0; i < 4; i++) await new Promise(setImmediate); };
@@ -266,7 +266,7 @@ test('akıl hocası beyin açık işleme dokunmaz: stop, hedef ve ek parçalar a
 // ---- R2544.380 (kullanıcı 25.12: "officede gereksiz kullanılmayan kartları kaldır, daha profesyonel hale getir") ----
 test('R2544.380 Office: tek strateji açıkken duran kartlar kalkar, tek başlatma düğmesi, sonuç çizgisi', () => { const h = src('office-dashboard/public/office.html');
   for (const k of ['#spartacusCard', '#ccCard', '#walletCard', '#sepetCard', '.wrap>section.row2']) assert.ok(h.includes('body.fb-tek.sp-tek-cati:not(.fb-arsiv) ' + k), k);
-  assert.ok(h.includes('id="fbArsiv"')); assert.ok(h.includes('if(FB.son?.config?.tek===true){fbBasla();return;}')); assert.ok(h.includes('Kazandıracağı kanıtlı mı? HAYIR')); assert.ok(!h.includes('data-fb="basla"') && !h.includes("dg('basla'"));
+  assert.ok(h.includes('id="fbArsiv"')); assert.ok(h.includes("if(AL.sekme==='alfa'&&AL.son)alCanliya();else fbBasla();return;}")); assert.ok(h.includes('Kazandıracağı kanıtlı mı? HAYIR')); assert.ok(!h.includes('data-fb="basla"') && !h.includes("dg('basla'"));
   for (const id of ['fbUst', 'fbAcik', 'fbListe', 'fbGraf', 'fbEk', 'fbAyar', 'fbAnah', 'fbKapanan', 'fbOlay', 'fbDen', 'fbBeyin']) assert.equal(h.split(`id="${id}"`).length, 2, id); });
 
 // R2544.381 (kullanıcı 25.12: "5 dakikalıkta işlem açınca 15 dakika grafikte fiboyu göstermiyor"; 15 dk fitil uçlarını işaretledi)
@@ -333,7 +333,7 @@ test('R2544.382 elle kapatılan ya da TP2 alan işlemden sonra fitil emri konmaz
 test('R2544.382 borsada fitil emri beklerken TEST/CANLI değişmez; çekilince değişir', async () => {
   const k = await fitilli(); assert.equal(k.E.bekleyenEmir(), false); await k.T.fitilTur(); assert.equal(k.E.bekleyenEmir(), true); k.st.armed = false; k.st.now += 500; await k.T.fitilTur(); assert.equal(k.E.bekleyenEmir(), false);
   const lc = src('live-controller.js'); assert.equal(lc.split("if(fiboInst?.bekleyenEmir?.())").length, 3, 'iki kip yolu da bakar'); });
-test('R2544.382 Office: fitil düğmesi, bekleyen emir tablosu ve grafik çizgileri; ayar yolu fitil alanını geçirir', () => { const h = src('office-dashboard/public/office.html'); for (const x of ["an('fitil',", 'p.fitilEmirleri', 'o.fitilEmri', "'FİTİL STOPU'", 'Kazandıracağı kanıtlı mı? HAYIR. 30 günlük']) assert.ok(h.includes(x), x); assert.match(src('office-dashboard/office-server.js'), /'hoca', 'fitil'\]\) if \(typeof b\[k\]/); assert.match(src('server.js'), /'hoca','fitil'\]\)if\(typeof b/); });
+test('R2544.382 Office: fitil düğmesi, bekleyen emir tablosu ve grafik çizgileri; ayar yolu fitil alanını geçirir', () => { const h = src('office-dashboard/public/office.html'); for (const x of ["an('fitil',", 'p.fitilEmirleri', 'o.fitilEmri', "'FİTİL STOPU'", 'Kazandıracağı kanıtlı mı? HAYIR. 30 günlük']) assert.ok(h.includes(x), x); assert.match(src('office-dashboard/office-server.js'), /'hoca', 'fitil'\]\) if \(typeof b\[k\]/); assert.match(src('server.js'), /\['tek','hoca','fitil'\]\)\]\)if\(typeof b/); });
 
 test('R2544.383 uzaktan kapatma: onaysız ve robot çalışırken olmaz, dosyaları kapatmadan hazırda bekletir; MAC yalnız ev ağından', () => {
   const sv = src('server.js'), k = sv.slice(sv.indexOf("u.pathname==='/live/pc-guc'"), sv.indexOf('// R2544.217 SPARTACUS STRATEJİSİ — durum + ayar'));
