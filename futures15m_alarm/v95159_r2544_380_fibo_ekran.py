@@ -1,4 +1,5 @@
-"""R2544.383 APK 9.5.157 (ilk hali R2544.380 / 9.5.156): ana ekran (Fibo + hacim): durum, canli grafik, sonuclar, beyin, ayarlar, baslat/durdur/kapat.
+"""R2544.387 APK 9.5.158 (ilk hali R2544.380 / 9.5.156): ana ekran (Fibo + hacim ve Alfa strateji): durum, canli grafik, sonuclar, beyin, ayarlar, baslat/durdur/kapat.
+R2544.387 (kullanici 29.12: "apk yi da guncelle"): Alfa strateji ikinci sekme olarak gelir; ayni kapidan gecer, yalniz yol degisir (/live/alfa).
 
 Ekran uygulamanin icindeki sayfadir (assets/fibo_ekran.html), aga cikamaz. Istekler yalniz adi belli islerle BrainHubClient'tan gecer;
 erisim anahtari sayfaya verilmez. CANLI baslatma, islem kapatma ve diger stratejileri acma onayini uygulamanin kendi penceresi alir.
@@ -29,27 +30,35 @@ CLIENT_JAVA = r'''
     // V95159_R2544_380_FIBO_EKRAN: yeni ekranin gecebilecegi TEK kapi. Yol ve alanlar burada sabittir; sayfadan yol, "live" ya da "confirm" gelemez.
     private static final String[] FIBO_SAYI = {"topSayi", "marginQuote", "leverage", "maxPositions", "zararSiniriUsd"};
     private static final String[] FIBO_ANAHTAR = {"test", "long", "hoca", "tek", "fitil"};
+    private static final String[] ALFA_ANAHTAR = {"test", "long", "hoca", "kurA", "kurB", "kurC"};
     public static JSONObject fibo(Context c, String is, JSONObject v, boolean onay) throws Exception {
         JSONObject b = new JSONObject();
+        final boolean alfa = "alfa".equals(v.optString("hat", ""));
+        final String yol = alfa ? "/live/alfa" : "/live/fibo-hacim";
         switch (is) {
-            case "durum": return request(c, "GET", "/live/fibo-hacim", null, true);
+            case "durum": return request(c, "GET", yol, null, true);
             case "cuzdan": return request(c, "GET", "/live/real-wallet", null, true);
             case "grafik": {
                 String sym = v.optString("sym", ""), id = v.optString("id", "");
                 if (!sym.matches("[A-Z0-9]{1,24}USDT")) throw new Exception("coin adı geçersiz");
-                return request(c, "GET", "/live/fibo-hacim-grafik?sym=" + sym + "&dk=" + (v.optInt("dk", 5) == 15 ? 15 : 5)
+                return request(c, "GET", yol + "-grafik?sym=" + sym + "&dk=" + (v.optInt("dk", 5) == 15 ? 15 : 5)
                     + (id.isEmpty() ? "" : "&id=" + java.net.URLEncoder.encode(id, "UTF-8")), null, true);
             }
             case "ayar":
                 for (String k : FIBO_SAYI) if (v.has(k)) b.put(k, v.getDouble(k));
-                for (String k : FIBO_ANAHTAR) if (v.has(k)) b.put(k, v.getBoolean(k));
+                for (String k : alfa ? ALFA_ANAHTAR : FIBO_ANAHTAR) if (v.has(k)) b.put(k, v.getBoolean(k));
                 if (b.has("tek") && !b.getBoolean("tek") && !onay) throw new Exception("onay gerekli");
+                if (alfa && v.has("duzen")) {
+                    if (!onay || !v.getString("duzen").matches("[a-zA-Z]{3,8}")) throw new Exception("onay gerekli");
+                    b.put("duzen", v.getString("duzen"));
+                }
                 b.put("source", "APK");
-                return request(c, "POST", "/live/fibo-hacim", b, true);
+                return request(c, "POST", yol, b, true);
             case "kapat":
                 if (!onay) throw new Exception("onay gerekli");
                 b.put("kapat", v.getString("id")).put("source", "APK");
-                return request(c, "POST", "/live/fibo-hacim", b, true);
+                return request(c, "POST", yol, b, true);
+            case "canlikapat": return request(c, "POST", yol, b.put("live", false).put("source", "APK"), true); // yalniz kapatir; acik islemler stop ve hedefiyle surer
             case "durdur": return runControl(c, "STOP", false);
             case "pcguc": return request(c, "GET", "/live/pc-guc", null, true);
             case "pckapat": {
@@ -59,14 +68,15 @@ CLIENT_JAVA = r'''
                 return request(c, "POST", "/live/pc-guc", b.put("is", "KAPAT").put("confirm", "PC_KAPAT").put("source", "APK"), true);
             }
             case "test": {
-                JSONObject a = request(c, "POST", "/live/fibo-hacim", b.put("test", true).put("source", "APK"), true);
+                JSONObject a = request(c, "POST", yol, b.put("test", true).put("source", "APK"), true);
                 if (!a.optBoolean("ok", false)) return a;
                 return runControl(c, "LIVE".equals(a.optString("mode")) ? "GO_TEST" : "START_TEST", false);
             }
             case "baslat": {
                 if (!onay) throw new Exception("onay gerekli");
-                JSONObject a = request(c, "POST", "/live/fibo-hacim", b.put("live", true).put("confirm", "LIVE").put("source", "APK"), true);
+                JSONObject a = request(c, "POST", yol, b.put("live", true).put("confirm", "LIVE").put("source", "APK"), true);
                 if (!a.optBoolean("ok", false)) return a;
+                if ("LIVE".equals(a.optString("mode")) && a.optBoolean("armed", false)) return a; // sistem zaten CANLI: anahtari acmak yeter
                 return runControl(c, "GO_LIVE", true);
             }
             default: throw new Exception("bilinmeyen istek");
@@ -165,28 +175,37 @@ public class FiboActivity extends Activity {
             case "baslat": baslat(no, v); return;
             case "pckapat": pcKapat(no, v); return;
             case "pcac": komut.execute(() -> { JSONObject o; try { o = uyandir(); } catch (Throwable e) { o = hata(mesaj(e)); } cevap(no, o); }); return;
+            case "canlikapat": calistir(no, is, v, false); return;
             case "kapat": sor(no, v.optString("ad", "Bu") + " işlemi kapatılsın mı?", "Kalan miktar hemen piyasa fiyatından kapatılır. Bekleyen stop ve hedef emirleri silinir.", "Kapat", () -> calistir(no, is, v, true)); return;
             case "ayar":
-                if (v.has("tek") && !v.optBoolean("tek", true)) { sor(no, "Diğer stratejiler de işlem açsın mı?", "Şu an yalnız Fibo + hacim işlem açıyor. Açarsan eski stratejiler de kendi ayarlarıyla işlem açabilir; CANLI açıksa gerçek parayla.", "Diğerlerini de çalıştır", () -> calistir(no, is, v, true)); return; }
+                if (v.has("tek") && !v.optBoolean("tek", true)) { sor(no, "Diğer stratejiler de işlem açsın mı?", "Şu an yalnız Fibo + hacim ile Alfa işlem açıyor. Açarsan eski stratejiler de kendi ayarlarıyla işlem açabilir; CANLI açıksa gerçek parayla.", "Diğerlerini de çalıştır", () -> calistir(no, is, v, true)); return; }
+                if (v.has("duzen")) { sor(no, "Alfa bu hâline geçsin mi?", v.optString("ad") + "\n\nBundan sonraki işlemler böyle açılır, açık işlemler açıldıkları hâlle sürer. TEST ve CANLI’da aynı çalışır. İstediğin an videodaki hâline dönebilirsin.", "Geç", () -> calistir(no, is, v, true)); return; }
                 calistir(no, is, v, false); return;
             default: calistir(no, is, v, false);
         }
     }
 
     // CANLI: onay metnindeki sayilari sayfadan degil, dogrudan bilgisayardan okur
+    private static JSONObject hat(String ad) { JSONObject o = new JSONObject(); try { o.put("hat", ad); } catch (Exception ignored) {} return o; }
+    private static String karneYaz(JSONObject k) { return k.optInt("n") + " işlem, " + k.optInt("kazanan") + " kazanan, net " + say(k.optDouble("net", 0), 2) + " $" + (k.isNull("enIyiHaric") ? "" : ", en iyi işlem hariç " + say(k.optDouble("enIyiHaric", 0), 2) + " $"); }
     private void baslat(int no, JSONObject v) {
         okuma.execute(() -> {
             try {
+                boolean alfa = "alfa".equals(v.optString("hat"));
+                String ad = alfa ? "Alfa strateji" : "Fibo + hacim", oteki = alfa ? "Fibo + hacim" : "Alfa strateji";
                 JSONObject p = BrainHubClient.fibo(this, "durum", v, false);
                 if (!p.has("config")) { cevap(no, denetle(p)); return; }
-                JSONObject c = p.getJSONObject("config"), k = p.getJSONObject("karne").getJSONObject("LIVE");
+                JSONObject o = BrainHubClient.fibo(this, "durum", hat(alfa ? "fibo" : "alfa"), false).optJSONObject("config");
+                boolean ikisi = o != null && o.optBoolean("live", false);
+                JSONObject c = p.getJSONObject("config"), kr = p.getJSONObject("karne");
                 double m = c.getDouble("marginQuote"), n = m * c.getDouble("leverage"), z = c.optDouble("zararSiniriUsd", 0);
                 int en = c.getInt("maxPositions");
-                String metin = "Kazandıracağı kanıtlı mı? HAYIR. CANLI’da şimdiye kadar " + k.optInt("n") + " işlem, net " + say(k.optDouble("net", 0), 2) + " $"
-                    + (k.isNull("enIyiHaric") ? "" : ", en iyi işlem hariç " + say(k.optDouble("enIyiHaric", 0), 2) + " $") + ".\n\nBir işlem: " + say(m, 0) + " $ × " + c.getInt("leverage") + "x = " + say(n, 0) + " $. Aynı anda en çok " + en + " işlem, " + say(m * en, 0) + " $ marj."
-                    + "\n\nStop çoğunlukla " + say(n * .02, 0) + " $ civarı, en kötü " + say(n * .08, 0) + " $ (işlem başına). CANLI zarar sınırı: " + (z > 0 ? say(z, 0) + " $" : "yok") + "."
-                    + (c.optBoolean("tek", true) ? "" : "\n\nDİKKAT: Diğer stratejiler de açık; onlar da gerçek parayla işlem açabilir.");
-                ui.post(() -> sor(no, "Fibo + hacim gerçek parayla başlasın mı?", metin, "CANLI başlat", () -> calistir(no, "baslat", v, true)));
+                String metin = "Kazandıracağı kanıtlı mı? HAYIR. " + (alfa ? "TEST’te şimdiye kadar " + karneYaz(kr.getJSONObject("TEST")) + ". Kurmadan önceki 36 günlük deneme: 1.116 işlem, %16 kazanan, net −1.198 $." : "CANLI’da şimdiye kadar " + karneYaz(kr.getJSONObject("LIVE")) + ".")
+                    + "\n\nBir işlem: " + say(m, 0) + " $ × " + c.getInt("leverage") + "x = " + say(n, 0) + " $. Aynı anda en çok " + en + " işlem, " + say(m * en, 0) + " $ marj."
+                    + "\n\nStop çoğunlukla " + say(n * (alfa ? .01 : .02), 0) + " $ civarı, en kötü " + say(n * .08, 0) + " $ (işlem başına). CANLI zarar sınırı: " + (z > 0 ? say(z, 0) + " $" : "yok") + "."
+                    + "\n\n" + (ikisi ? oteki + " da CANLI açık: ikisi birlikte işlem açar, marjları ayrıdır." : oteki + " CANLI’da kapalı: gerçek parayla yalnız " + ad + " işlem açar.")
+                    + (alfa || c.optBoolean("tek", true) ? "" : "\n\nDİKKAT: Eski stratejiler de açık; onlar da gerçek parayla işlem açabilir.");
+                ui.post(() -> sor(no, ad + " gerçek parayla başlasın mı?", metin, "CANLI başlat", () -> calistir(no, "baslat", v, true)));
             } catch (Throwable e) { cevap(no, hata(mesaj(e))); }
         });
     }
@@ -195,9 +214,10 @@ public class FiboActivity extends Activity {
     private void pcKapat(int no, JSONObject v) {
         okuma.execute(() -> {
             try {
-                JSONObject p = BrainHubClient.fibo(this, "durum", v, false);
+                JSONObject p = BrainHubClient.fibo(this, "durum", hat("fibo"), false);
                 if (!p.has("config")) { cevap(no, denetle(p)); return; }
-                int n = p.optJSONArray("acik") == null ? 0 : p.optJSONArray("acik").length();
+                org.json.JSONArray a1 = p.optJSONArray("acik"), a2 = BrainHubClient.fibo(this, "durum", hat("alfa"), false).optJSONArray("acik");
+                int n = (a1 == null ? 0 : a1.length()) + (a2 == null ? 0 : a2.length());
                 String metin = (n > 0 ? "DİKKAT: " + n + " açık işlem var. Bilgisayar kapalıyken robot onları izleyemez: borsadaki stop ve sıradaki hedef emri kalır, ama 0,786 kapanış stopu ve sonraki hedefler çalışmaz.\n\n" : "Açık işlem yok.\n\n")
                     + "Önce robot durdurulur, sonra bilgisayar hazırda bekler. Açık programlar kapanmaz. Bilgisayarı yeniden açınca CANLI’yı senin başlatman gerekir.\n\nUzaktaysan bilgisayarı bu uygulamadan geri açamazsın; akıllı priz gerekir.";
                 ui.post(() -> sor(no, "Bilgisayar kapatılsın mı?", metin, "Kapat", () -> calistir(no, "pckapat", v, true)));
@@ -289,7 +309,7 @@ def main():
     if MARKER in c:
         print(MARKER + ' zaten var')
         return
-    c = replace(c, 'LOCAL_APK_VERSION = "9.5.155"', 'LOCAL_APK_VERSION = "9.5.157"')
+    c = replace(c, 'LOCAL_APK_VERSION = "9.5.155"', 'LOCAL_APK_VERSION = "9.5.158"')
     c = replace(c, '    public static JSONObject runControl(Context c, String action, boolean liveConfirm) throws Exception {', CLIENT_JAVA.strip('\n') + '\n    public static JSONObject runControl(Context c, String action, boolean liveConfirm) throws Exception {')
     CLIENT.write_text(c, encoding='utf-8', newline='\n')
     (J / 'FiboActivity.java').write_text(EKRAN_JAVA, encoding='utf-8', newline='\n')
@@ -314,7 +334,7 @@ def main():
     MANIFEST.write_text(x, encoding='utf-8', newline='\n')
 
     h = HTML.read_text(encoding='utf-8')
-    for sart in ("default-src 'none'", 'window.JEVGELDI', 'window.DURAKLAT', 'window.GERI'):
+    for sart in ("default-src 'none'", 'window.JEVGELDI', 'window.DURAKLAT', 'window.GERI', "hat:E.hat"):
         if sart not in h:
             raise RuntimeError(f'{MARKER} sayfada eksik: {sart}')
     if re.search(r'https?://|fetch\(|XMLHttpRequest|WebSocket', h):
@@ -324,8 +344,8 @@ def main():
     (a / 'fibo_ekran.html').write_text(h, encoding='utf-8', newline='\n')
 
     g = BUILD.read_text(encoding='utf-8')
-    g = replace(g, 'versionCode 26111211', 'versionCode 26122502')
-    g = re.sub(r"versionName\s+'[^']+'", "versionName '9.5.157-r2544.383-fibo-ekran'", g, count=1)
+    g = replace(g, 'versionCode 26111211', 'versionCode 26122901')
+    g = re.sub(r"versionName\s+'[^']+'", "versionName '9.5.158-r2544.387-alfa-ekran'", g, count=1)
     BUILD.write_text(g, encoding='utf-8', newline='\n')
     print(MARKER + ' OK')
 

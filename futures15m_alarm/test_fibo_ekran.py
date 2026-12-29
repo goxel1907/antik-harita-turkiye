@@ -17,7 +17,7 @@ class FiboEkran(unittest.TestCase):
 
     def test_telefon_emir_gondermez(self):
         fibo = self.c[self.c.index('public static JSONObject fibo('):self.c.index('public static JSONObject runControl(')]
-        self.assertEqual(sorted(set(re.findall(r'"(/live/[a-z-]+)', fibo))), ['/live/fibo-hacim', '/live/fibo-hacim-grafik', '/live/pc-guc', '/live/real-wallet'])
+        self.assertEqual(sorted(set(re.findall(r'"(/live/[a-z-]+)', fibo))), ['/live/alfa', '/live/fibo-hacim', '/live/pc-guc', '/live/real-wallet'])
         for yasak in ('/live/execute', '/live/burst', '/live/arm'):
             self.assertNotIn(yasak, fibo + self.f + self.h)
 
@@ -26,9 +26,13 @@ class FiboEkran(unittest.TestCase):
             self.assertRegex(self.c, r'case "%s":( \{)?\s+if \(!onay\) throw' % is_)
         self.assertIn('b.has("tek") && !b.getBoolean("tek") && !onay', self.c)
         self.assertNotIn('"live"', self.c[self.c.index('FIBO_ANAHTAR = {'):self.c.index('public static JSONObject fibo(')])
+        # "live" yalniz iki yerde yazilir: onayli baslat (true) ve kapatma (false)
+        fibo = self.c[self.c.index('public static JSONObject fibo('):self.c.index('public static JSONObject runControl(')]
+        self.assertEqual(re.findall(r'put\("live", (\w+)\)', fibo), ['false', 'true'])
+        self.assertIn('if (!onay || !v.getString("duzen")', fibo)
         self.assertNotIn("confirm:'LIVE'", self.h)
         self.assertIn('Kazandıracağı kanıtlı mı? HAYIR', self.f)
-        self.assertEqual(self.f.count('v, true)'), 4)
+        self.assertEqual(self.f.count('v, true)'), 5)
 
     def test_sayfa_aga_cikamaz_anahtari_gormez(self):
         self.assertIn("default-src 'none'", self.h)
@@ -46,6 +50,13 @@ class FiboEkran(unittest.TestCase):
         for var in ('Fitil emirleri', "an('fitil'", 'o.fitil||[]', 'marginQuote', 'zararSiniriUsd', 'data-kapat', 'pckapat', 'pcac'):
             self.assertIn(var, self.h)
 
+    def test_alfa_telefonda(self):
+        for var in ('Alfa strateji', 'data-hat="', "hat:E.hat", "an('kur'+k", 'data-duzen', 'svgAlfa', 'Stratejiyi geliştirme', 'canlikapat'):
+            self.assertIn(var, self.h)
+        self.assertIn('/live/alfa', self.c)
+        self.assertIn('ikisi birlikte işlem açar', self.f)
+        self.assertIn('"alfa").optJSONArray("acik")'.replace('"alfa")', 'hat("alfa"), false)'), self.f)
+
     def test_bilgisayar_kapanmadan_once_robot_durur(self):
         k = self.c[self.c.index('case "pckapat"'):]
         self.assertLess(k.index('"STOP"'), k.index('/live/pc-guc'))
@@ -54,8 +65,8 @@ class FiboEkran(unittest.TestCase):
     def test_acilis_ve_surum(self):
         self.assertIn('android:name=".FiboActivity" android:exported="false"', self.x)
         self.assertIn('startActivity(new Intent(this, FiboActivity.class));', self.m)
-        self.assertIn('LOCAL_APK_VERSION = "9.5.157"', self.c)
-        self.assertIn("versionName '9.5.157-r2544.383-fibo-ekran'", self.g)
+        self.assertIn('LOCAL_APK_VERSION = "9.5.158"', self.c)
+        self.assertIn("versionName '9.5.158-r2544.387-alfa-ekran'", self.g)
         self.assertGreater(int(re.search(r'versionCode (\d+)', self.g)[1]), 26111211)
 
 
