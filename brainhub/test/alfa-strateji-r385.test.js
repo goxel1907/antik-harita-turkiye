@@ -18,13 +18,13 @@ function kur({ cfg = {}, armed = true, test: tst = true, b = mumA(), ek = {} } =
   const tr = { _fetchJson: async (m, e, o = {}) => { if (m === 'POST') emirler.push([e, o.params]); if (e === '/fapi/v1/leverageBracket') return [{ symbol: o.params.symbol, brackets: [{ notionalFloor: 0, notionalCap: 1e9, maintMarginRatio: 0.015 }] }]; return paper.handle(m, e, o); } };
   for (const n of ['placeRunnerStop', 'cancelAlgoOrder']) tr[n] = BinanceLiveTransport.prototype[n];
   const E = AS.createAlfa({ root, transport: tr, credentials: () => ({ apiKey: 'uydurma', secret: 'uydurma' }), armed: () => st.armed, testMode: () => st.test, clock: () => st.now, fetchImpl: async () => { throw new Error('ağ yok'); }, WebSocketImpl: null, autoTimers: false, tickerRows: () => liste, journal: (k, s, p) => notlar.push([k, s, p]), onLesson: r => dersler.push(r), ...ek });
-  E.setConfig(cfg); const T = E._test; for (const x of liste) T.sembol.set(x.symbol, {}); T.sembol.set(S, { tik: 0.001, adim: 0.001, enAz: 0.001, enAzDolar: 5 }); T.evren.set(S, st.now); T.mum.set(S + '|5', b); T.yenidenTara(S, 5);
+  E.setConfig({ long: true, topSayi: 20, ...cfg }); const T = E._test; /* iki yön de sınanır; robotun kendi ayarı alfa-secim-r390 testinde */ for (const x of liste) T.sembol.set(x.symbol, {}); T.sembol.set(S, { tik: 0.001, adim: 0.001, enAz: 0.001, enAzDolar: 5 }); T.evren.set(S, st.now); T.mum.set(S + '|5', b); T.yenidenTara(S, 5);
   const git = async (...f) => { for (const x of f) { st.now += 1000; P.set(S, x); await T.fiyatGeldi(S, x, x, st.now); await paper.tick(); } };
   const mum = async x => { const M = T.mum.get(S + '|5'), t = M[M.length - 1][0] + DK5; M.push([t, ...x, 1000, 500]); st.now = t + DK5 + 300; T.yenidenTara(S, 5); };
   return { E, T, tr, paper, st, P, git, mum, emirler, notlar, dersler, root, giris: () => emirler.filter(([e, p]) => e === '/fapi/v1/order' && p.newClientOrderId.startsWith('ALFE')) }; }
 
-test('ayar: TEST açık, CANLI kapalı, LONG ve SHORT açık; 40 $ × 10x, 3 işlem, ilk 20 coin; kaldıraç 10-20', () => { const k = kur(), c = k.E.readConfig();
-  assert.equal(c.test, true); assert.equal(c.live, false); assert.equal(c.long, true); assert.deepEqual([c.marginQuote, c.leverage, c.maxPositions, c.topSayi, c.zararSiniriUsd], [40, 10, 3, 20, 50]); assert.deepEqual([c.tek, c.hoca, c.fitil, c.duzen], [false, true, false, 'asil']);
+test('ayar: TEST açık, CANLI kapalı, yalnız SHORT; 40 $ × 10x, 3 işlem, ilk 3 coin; kaldıraç 10-20', () => { const k = kur(), c = require('../fibo-hacim').ayarDuzelt({}, AS.ALFA_PROFIL);
+  assert.equal(c.test, true); assert.equal(c.live, false); assert.equal(c.long, false); assert.deepEqual([c.marginQuote, c.leverage, c.maxPositions, c.topSayi, c.zararSiniriUsd], [40, 10, 3, 3, 50]); assert.deepEqual([c.tek, c.hoca, c.fitil, c.duzen], [false, true, false, 'asil']);
   k.E.setConfig({ tek: true, hoca: true, fitil: true, leverage: 50 }); const d = k.E.readConfig(); assert.deepEqual([d.tek, d.hoca, d.fitil, d.leverage], [false, true, false, 20], 'tek ve fitil düğmeleri Alfada yok; beyin düğmesi var');
   assert.ok(fs.existsSync(path.join(k.root, 'config', 'alfa-strateji.json'))); assert.ok(!fs.existsSync(path.join(k.root, 'config', 'fibo-hacim.json'))); });
 
@@ -66,7 +66,7 @@ test('grafik: kurulumun işaretleri, giriş, stop, iki hedef ve dolarları; aç�
 test('çekirdek: ayrı ad, ayrı uç, ayrı emir öneki; CANLI için iki anahtardan biri yeter; kurulum listelerinde', () => { const lc = src('live-controller.js'), sv = src('server.js'), of = src('office-dashboard/office-server.js');
   assert.ok(lc.includes('!/^(FBH|ALF)/.test(')); assert.ok(lc.includes("if(yalnizFibo&&!fiboLive&&!alfaLive)return {ok:false,reasons:['FIBO_HACIM_CANLI_ANAHTARI_KAPALI']}")); assert.ok(lc.includes("alfaDeps(){return this.fiboDeps('ALFA',()=>fiboInst);}")); assert.equal(lc.split('(alfaInst&&alfaInst.hasOpen(s))').length, 4, 'üç meşguliyet kapısı');
   assert.ok(sv.includes('createAlfa({root:ROOT,...live.alfaDeps()')); assert.ok(sv.includes('live.registerAlfa(alfa)')); assert.ok(sv.includes("['kurA','kurB','kurC','hoca']")); assert.ok(of.includes("'/live/alfa', '/live/alfa-grafik'")); assert.ok(of.includes("'/api/control/alfa': '/live/alfa'"));
-  for (const p of ['manage.ps1', 'jev-brain/JEV-DEPLOY.ps1']) assert.match(src(p), /'alfa-strateji\.js'/); assert.equal(AS.ALFA_VERSION, 'R2544.389-ALFA'); });
+  for (const p of ['manage.ps1', 'jev-brain/JEV-DEPLOY.ps1']) assert.match(src(p), /'alfa-strateji\.js'/); assert.equal(AS.ALFA_VERSION, 'R2544.390-ALFA'); });
 
 test('Office: Alfa kartı, açıklamalı grafik ve tek CANLI düğmesi; onayda kanıtsız olduğu yazar', () => { const h = src('office-dashboard/public/office.html');
   for (const id of ['strSekme', 'alfaCard', 'alUst', 'alKur', 'alAcik', 'alListe', 'alGraf', 'alEk', 'alAyar', 'alAnah', 'alKapanan', 'alOlay', 'alDen']) assert.equal(h.split(`id="${id}"`).length, 2, id);

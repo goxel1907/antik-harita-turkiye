@@ -112,11 +112,13 @@ function izFiyat(_, g, bid, ask, at, mumdan = false) { if (g.bitti) return true;
   while (g.hi < 2 && y * cik >= y * g.f.hedefler[g.hi]) { const hepsi = g.f.tek || g.hi === 1; sat(g.f.hedefler[g.hi], hepsi ? g.miktar : g.toplam / 2, MAKER); g.hi = hepsi ? 2 : 1; g.stop = izStop(g); if (hepsi) return bitir('SON HEDEF'); }
   if (at - g.at > SURE) { sat(cik, g.miktar, TAKER); return bitir('SÜRE'); } return false; }
 // Boş hafızayla başlar: yalnız canlı sinyallerden öğrenir. Sinyal çok olduğu için (günde yaklaşık 200) sınav Fibo'dan uzun: 300 sinyal ve en az 3 ayrı gün.
-const ALFA_BEYIN = Object.freeze({ surum: 'R2544.387-ALFA-BEYIN', oz: ALFA_OZ, ozellik: alfaEkran, yonlu: alfaYonlu, golge: { ac: izAc, fiyat: izFiyat, mum: null }, hafiza: 1200, sinav: 300, adim: 100, enAzGun: 3, sifirSinavi: true, tEsik: 3, dersN: 150, hedefSay: 2, duzenler: ALFA_DUZEN, tohum: [],
+const ALFA_BEYIN = Object.freeze({ surum: 'R2544.390-ALFA-BEYIN', oz: ALFA_OZ, ozellik: alfaEkran, yonlu: alfaYonlu, golge: { ac: izAc, fiyat: izFiyat, mum: null }, hafiza: 1200, sinav: 300, adim: 100, enAzGun: 3, sifirSinavi: true, tEsik: 3, dersN: 150, hedefSay: 2, duzenler: ALFA_DUZEN, tohum: [],
+  kendi: x => x.sira !== undefined && !x.izle, // R2544.390: sırası yazılmamış eski kayıtlar 20 coin ve iki yönlü eski ayarındır; hafızada kalır, sınava girmez
   ayni: (x, f) => x.k === x.s + '|' + x.dk + '|' + f.anahtar + '|' + x.tur });
 
-const ALFA_VERSION = 'R2544.389-ALFA';
-const ALFA_PROFIL = Object.freeze({ olay: 'ALFA', im: 'ALF', log: 'ALFA', klasor: 'alfa', ayar: 'alfa-strateji.json', surum: ALFA_VERSION, tut: 2 * 36e5, tara: alfaBekle, dolar: alfaDolar, sira: SIRA, kurulum: ['A', 'B', 'C'], adlar: ALFA_AD, hedefSay: 2, beyin: ALFA_BEYIN, duzenler: ALFA_DUZEN,
-  varsayilan: Object.freeze({ test: true, live: false, tek: false, long: true, hoca: true, fitil: false, topSayi: 20, marginQuote: 40, leverage: 10, maxPositions: 3, zararSiniriUsd: 50, liveAt: null }), sabit: Object.freeze({ tek: false, fitil: false }) });
+const ALFA_VERSION = 'R2544.390-ALFA';
+const ALFA_PROFIL = Object.freeze({ olay: 'ALFA', im: 'ALF', log: 'ALFA', klasor: 'alfa', ayar: 'alfa-strateji.json', surum: ALFA_VERSION, tut: 2 * 36e5, tara: alfaBekle, dolar: alfaDolar, sira: SIRA, kurulum: ['A', 'B', 'C'], adlar: ALFA_AD, hedefSay: 2, beyin: ALFA_BEYIN, duzenler: ALFA_DUZEN, izleSayi: 20,
+  // R2544.390 (kullanıcı 29.12): işlem yalnız ilk 3 coinde ve SHORT. 33 günlük kayıtta zararın tamamına yakını LONG'dan ve 4-20. sıradan geldi; ikisi de izlenmeye devam eder.
+  varsayilan: Object.freeze({ test: true, live: false, tek: false, long: false, hoca: true, fitil: false, topSayi: 3, marginQuote: 40, leverage: 10, maxPositions: 3, zararSiniriUsd: 50, liveAt: null }), sabit: Object.freeze({ tek: false, fitil: false }) });
 const createAlfa = o => createFiboHacim({ ...o, profil: ALFA_PROFIL });
 module.exports = { ALFA_DUZEN, ALFA_BEYIN, ALFA_OZ, izAc, izFiyat, alfaTara, alfaBekle, alfaDolar, createAlfa, ALFA_AD, ALFA_KURAL: K, ALFA_PROFIL, ALFA_VERSION, atr };
