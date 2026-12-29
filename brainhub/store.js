@@ -109,6 +109,13 @@ function openStore(root) {
     }
     return officeCache.rows.slice();
   }
+  // R2544.390: the first read after a start scans the whole journal; with a cold disk cache (a deploy has just written a 12 GB backup) those
+  // random page reads froze the core for 6-20 s and the deploy's 5 s health check failed (29.12). The file is read once in order, then the ledger.
+  function warmOffice() {
+    const fd = fs.openSync(path.join(dir, 'brainhub.sqlite'), 'r'), b = Buffer.allocUnsafe(8 << 20);
+    try { while (fs.readSync(fd, b, 0, b.length, null) > 0); } finally { fs.closeSync(fd); }
+    return officeRecords().length;
+  }
   function getJournal(limit = 50) {
     return list.all(Math.max(1, Math.min(200, Number(limit) || 50))).map(x => ({ ...x, payload: JSON.parse(x.payload) }));
   }
@@ -427,6 +434,6 @@ function openStore(root) {
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
 
-  return { db, officeRecords, journal, getJournal, latestJournal, recentJournal, label, learning, recordLearning, learningContext, tradeLessons, caseMemory, lease, claim, releaseClaim };
+  return { db, officeRecords, warmOffice, journal, getJournal, latestJournal, recentJournal, label, learning, recordLearning, learningContext, tradeLessons, caseMemory, lease, claim, releaseClaim };
 }
 module.exports = { openStore };

@@ -3619,6 +3619,7 @@ const eskiMotorlar=createHatDuraklatici({tekMi:yalnizFibo,log,motorlar:[
   ...(process.env.BRAINHUB_SEPET!=='0'?[
     {ad:'SEPET',acik:()=>live.sepetExec.list().length>0,basla:()=>{if(sepet.readConfig().enabled)sepet.start().catch(e=>log('SEPET START FAIL '+String(e?.message||e).slice(0,120)));},dur:()=>sepet.stop()}]:[])
 ]});
+if(!process.env.NODE_TEST_CONTEXT)try{const t=Date.now(),n=store.warmOffice();log('DEFTER okundu satir='+n+' ms='+(Date.now()-t));}catch(e){log('DEFTER OKUMA '+String(e?.message||e).slice(0,160));} // R2544.390: kapı açılmadan önce, sonra çekirdek donmaz
 server.listen(PORT,HOST,()=>{
   log('BrainHub listening on http://'+HOST+':'+PORT);
   if(process.env.BRAINHUB_ANLIK!=='0'&&!process.env.NODE_TEST_CONTEXT){live.anlikExec?.start?.();spLiveTop3.start().catch(()=>{});licenseGuard.startBackgroundSync();} // R2544.198 gölge hat + R2544.202 yürütücü + R2544.217 SPARTACUS + R2544.259 Lisans senkronu
