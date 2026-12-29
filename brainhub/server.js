@@ -15,7 +15,7 @@ const { createKronosAjan } = require('./kronos-ajan'); // R2544.287
 const { createTop6Model } = require('./top6-model'); // R2544.320 TOP6-MODEL ajanı
 const { createSpartacus, createLiveTop3Feed, parseSpartacusFrame, parseSpartacusBookTicker, expectedFrameClose, scoreEarlyTop3Ignition, scoreInstantVolatility } = require('./spartacus'); // R2544.217 SPARTACUS tek ana strateji & beyin
 const {createFiboHacim,createHatDuraklatici}=require('./fibo-hacim'); // R2544.372 FİBO + HACİM (tek strateji)
-const {createAlfa}=require('./alfa-strateji'); // R2544.386 ALFA STRATEJİ
+const {createAlfa}=require('./alfa-strateji'); // R2544.387 ALFA STRATEJİ
 const {createSepet}=require('./sepet'); // R2544.275 SEPET (göreli güç çifti; Alpha101 + GTJA191 + Qlib158; TEST/CANLI anahtarı kullanıcıda)
 const {createJevClient}=require('./jev-decision');
 const {createCommitteeFallback}=require('./decision-failover');
@@ -2493,8 +2493,8 @@ const sepetLossToTest=async info=>{try{const a=await live.runControl({action:'GO
 const sepet=createSepet({root:ROOT,executor:live.sepetExec,onLossLimit:sepetLossToTest,jevDecide:jev.sovereignSepet,arena:()=>(spartacus.status()?.universe||[]).filter(u=>u&&['TOP6','ADAY'].includes(u.tier)).map(u=>({sym:u.sym,tier:u.tier,rank:u.rank,approach:u.approach,velocity:u.velocity??null,shortGainPct:u.shortGainPct??null,rankJump:u.rankJump??null,ignitionScore:u.ignitionScore??null,volM:u.volM??null})),isBusy:s=>!!(live.anlikExec?.hasOpen?.(s)||spartacus.hasOpen?.(s)),journal:(k,s,p)=>{try{store.journal(k,s,p);}catch{}},log,dataDir:require('path').join(ROOT,'data','sepet')});
 const clientUpdater=createClientUpdater({
   root:ROOT,
-  currentRelease:'R2544.386',
-  currentOfficeVersion:'2.5.326-R2544.386-JEV-Brain',
+  currentRelease:'R2544.387',
+  currentOfficeVersion:'2.5.327-R2544.387-JEV-Brain',
   currentApkVersion:'9.5.157',
   licenseGuard,
   getSafetyState:()=>{
@@ -2595,13 +2595,14 @@ const server=http.createServer(async(req,res)=>{
       return send(res,200,sepet.status());
     }
     // R2544.372 FİBO + HACİM — durum, canlı grafik, ayar (TEST/CANLI anahtarı, marj, kaldıraç, işlem sayısı) ve açık işlemi kapatma
-    {const hat=/^\/live\/(fibo-hacim|alfa)(-grafik)?$/.exec(u.pathname),st=hat&&(hat[1]==='alfa'?alfa:fiboHacim),AD=hat&&(hat[1]==='alfa'?'ALFA':'FIBO_HACIM'); // R2544.386: Alfa aynı uçları kendi adıyla kullanır
+    {const hat=/^\/live\/(fibo-hacim|alfa)(-grafik)?$/.exec(u.pathname),st=hat&&(hat[1]==='alfa'?alfa:fiboHacim),AD=hat&&(hat[1]==='alfa'?'ALFA':'FIBO_HACIM'); // R2544.387: Alfa aynı uçları kendi adıyla kullanır
     if(req.method==='GET'&&hat&&!hat[2]){return send(res,200,st.status());}
     if(req.method==='GET'&&hat){const s=String(u.searchParams.get('sym')||'').toUpperCase();if(!/^[A-Z0-9]{1,24}USDT$/.test(s))return send(res,400,{ok:false,error:'invalid symbol'});return send(res,200,st.grafik(s,u.searchParams.get('dk'),u.searchParams.get('id')));}
     if(req.method==='POST'&&hat&&!hat[2]){
       let b;try{b=JSON.parse(await readBody(req));}catch{return send(res,400,{ok:false,error:'invalid json'});}
       if(b?.kapat){const r=await st.kapatId(String(b.kapat));return send(res,r.ok?200:409,{...r,error:r.ok?undefined:r.reason});}
-      const p={};for(const k of [...['test','live','long'],...(AD==='ALFA'?['kurA','kurB','kurC']:['tek','hoca','fitil'])])if(typeof b?.[k]==='boolean')p[k]=b[k];for(const k of ['topSayi','marginQuote','leverage','maxPositions','zararSiniriUsd'])if(b?.[k]!=null&&Number.isFinite(Number(b[k])))p[k]=Number(b[k]);
+      const p={};for(const k of [...['test','live','long'],...(AD==='ALFA'?['kurA','kurB','kurC','hoca']:['tek','hoca','fitil'])])if(typeof b?.[k]==='boolean')p[k]=b[k];for(const k of ['topSayi','marginQuote','leverage','maxPositions','zararSiniriUsd'])if(b?.[k]!=null&&Number.isFinite(Number(b[k])))p[k]=Number(b[k]);
+      if(AD==='ALFA'&&/^[a-zA-Z]{3,8}$/.test(String(b?.duzen||'')))p.duzen=String(b.duzen); // R2544.387: beynin sınavını geçmeyen hâl motorda reddedilir
       if(!Object.keys(p).length)return send(res,400,{ok:false,error:hat[1]+' ayarı yok'});
       const bad=[];if('topSayi' in p&&!(Number.isInteger(p.topSayi)&&p.topSayi>=3&&p.topSayi<=20))bad.push('coin sayısı 3-20');if('marginQuote' in p&&!(p.marginQuote>=5&&p.marginQuote<=100000))bad.push('marj 5-100000 $');if('leverage' in p&&!(Number.isInteger(p.leverage)&&p.leverage>=10&&p.leverage<=20))bad.push('kaldıraç 10-20x');if('maxPositions' in p&&!(Number.isInteger(p.maxPositions)&&p.maxPositions>=1&&p.maxPositions<=10))bad.push('işlem sayısı 1-10');if('zararSiniriUsd' in p&&!(p.zararSiniriUsd>=0&&p.zararSiniriUsd<=100000))bad.push('zarar sınırı 0 ve üstü');
       if(bad.length)return send(res,400,{ok:false,error:AD+': '+bad.join(', ')});
@@ -3621,7 +3622,7 @@ const eskiMotorlar=createHatDuraklatici({tekMi:yalnizFibo,log,motorlar:[
 server.listen(PORT,HOST,()=>{
   log('BrainHub listening on http://'+HOST+':'+PORT);
   if(process.env.BRAINHUB_ANLIK!=='0'&&!process.env.NODE_TEST_CONTEXT){live.anlikExec?.start?.();spLiveTop3.start().catch(()=>{});licenseGuard.startBackgroundSync();} // R2544.198 gölge hat + R2544.202 yürütücü + R2544.217 SPARTACUS + R2544.259 Lisans senkronu
-  if(process.env.BRAINHUB_FIBO!=='0'&&!process.env.NODE_TEST_CONTEXT){fiboHacim.start().catch(e=>log('FIBO START FAIL '+String(e?.message||e).slice(0,120)));alfa.start().catch(e=>log('ALFA START FAIL '+String(e?.message||e).slice(0,120)));} // R2544.372 + R2544.386
+  if(process.env.BRAINHUB_FIBO!=='0'&&!process.env.NODE_TEST_CONTEXT){fiboHacim.start().catch(e=>log('FIBO START FAIL '+String(e?.message||e).slice(0,120)));alfa.start().catch(e=>log('ALFA START FAIL '+String(e?.message||e).slice(0,120)));} // R2544.372 + R2544.387
   if(process.env.BRAINHUB_SEPET!=='0'&&!process.env.NODE_TEST_CONTEXT)live.sepetExec?.start?.(); // R2544.275 SEPET yürütücüsü
   if(!process.env.NODE_TEST_CONTEXT)eskiMotorlar.start(); // R2544.374: ANLIK, SPARTACUS ve SEPET buradan başlar; yalnız Fibo + hacim seçiliyken durur
   // CLAUDE_R2544_15_LIQUIDATION_HISTORY: tüm piyasa likidasyon kaydı açılışta başlar (analiz beklemeden birikir).
@@ -3692,7 +3693,7 @@ if(typeof claudeRunnerTimer.unref==='function')claudeRunnerTimer.unref();
 // blok olduysa risk sayıları). Salt log; karar akışına dokunmaz.
 // CLAUDE_R2544_RUNTIME_IDENTITY: çalışan PC core sürümü (featureVersion journal strategyVersion olarak
 // kullanıldığı için DEĞİŞTİRİLMEZ; Android/Office "PC sürümü" bu alandan okur).
-const RUNTIME_RELEASE='R2544.386';
+const RUNTIME_RELEASE='R2544.387';
 // R2544.67.4: last JEV provider error and last success from the persisted request logs (tail only; no request content)
 function jevLogTail(name){
   try{const f=path.join(ROOT,'logs',name),fd=fs.openSync(f,'r');try{const size=fs.fstatSync(fd).size,n=Math.min(8192,size),b=Buffer.alloc(n);fs.readSync(fd,b,0,n,size-n);

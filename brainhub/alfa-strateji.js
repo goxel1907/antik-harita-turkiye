@@ -7,7 +7,7 @@
 //  C  Fibo bölgesi + yutan mum: hareketin 0,618-0,786 geri dönüşünde, hareket yönünde önceki mumu yutan mum → hareket yönünde giriş.
 //  Giriş, dönüş mumu kapandıktan sonra fiyat o mumun iğnesinin yarısına geri gelince (en çok 6 mum beklenir). Stop iğnenin hemen ötesi. İlk hedefte yarısı alınır ve stop girişe çekilir; kalanı ikinci hedefte.
 // Videodaki kişinin "gözle" kararı (bölge seçimi, erken çıkış, yeniden ekleme) yazılıma birebir geçemez; burada yalnız ölçülebilen kısım vardır.
-const { atr, cizimler, createFiboHacim, UCRET } = require('./fibo-hacim');
+const { atr, cizimler, createFiboHacim, UCRET } = require('./fibo-hacim'), { ozellik: ortakEkran, TAKER, MAKER, SURE } = require('./fibo-beyin');
 const ALFA_AD = { A: 'Hız, yavaşlama, sahte kırılım', B: 'Eşit uç süpürme', C: 'Fibo bölgesi + yutan mum' };
 const K = Object.freeze({ bacakMum: 12, bacakAtr: 3, bacakOran: 0.6, yavasEnCok: 5, yavasGovde: 0.6, pay: 0.1, igne: 0.5, enAzRisk: 0.002, oran: 2.5, ilkOran: 1, test: 0.5, omur: 6,
   esitPencere: 60, esitFark: 0.35, esitArasi: 5, esitUc: 3, sarkMum: 3, sarkEnAz: 0.05, sarkEnCok: 2.5, aralik: 2, fiboAlt: 0.6, fiboUst: 0.82, fiboKap: 0.786 });
@@ -85,11 +85,38 @@ function alfaDolar({ f, marj, kaldirac, lot = null }) {
   const net = (fi, q) => y * (fi - ort1) * q - UCRET * q * (fi + ort1), hi = lot ? lot.hi : 0, hedef = []; let kalan = lot ? lot.miktar || 0 : toplam, top = 0; const alinan = new Map();
   if (lot) for (const c of lot.cikislar) { const d = net(c[1], c[2]), h = /^hedef (\d+)$/.exec(c[3] || ''); top += d; if (h) alinan.set(+h[1], [(alinan.get(+h[1])?.[0] || 0) + d, top]); }
   const stop = lot ? lot.stop : f.bir, stopUsd = kalan > 0 ? top + net(stop, kalan) : null;
-  f.hedefler.forEach((fi, h) => { const a = alinan.get(h + 1); if (h < hi || !(kalan > 0)) { if (a) hedef.push({ r: h + 1, fiyat: fi, usd: +a[0].toFixed(2), toplam: +a[1].toFixed(2), alindi: true }); return; } const q = h === f.hedefler.length - 1 ? kalan : Math.min(toplam / 2, kalan), d = net(fi, q); kalan -= q; top += d; hedef.push({ r: h + 1, fiyat: fi, usd: +d.toFixed(2), toplam: +top.toFixed(2), alindi: false }); });
+  f.hedefler.forEach((fi, h) => { const a = alinan.get(h + 1); if (h < hi || !(kalan > 0)) { if (a) hedef.push({ r: h + 1, fiyat: fi, usd: +a[0].toFixed(2), toplam: +a[1].toFixed(2), alindi: true }); return; } const q = f.tek || h === f.hedefler.length - 1 ? kalan : Math.min(toplam / 2, kalan), d = net(fi, q); kalan -= q; top += d; hedef.push({ r: h + 1, fiyat: fi, usd: +d.toFixed(2), toplam: +top.toFixed(2), alindi: false }); });
   return { marj, kaldirac, boyut: +(marj * kaldirac).toFixed(2), ort: ort1, islem: !!lot, acik: !lot || lot.miktar > 0, hedef, stop: stopUsd === null ? null : { fiyat: stop, usd: +stopUsd.toFixed(2) } }; }
 
-const ALFA_VERSION = 'R2544.386-ALFA';
-const ALFA_PROFIL = Object.freeze({ olay: 'ALFA', im: 'ALF', log: 'ALFA', klasor: 'alfa', ayar: 'alfa-strateji.json', surum: ALFA_VERSION, tut: 2 * 36e5, tara: alfaBekle, dolar: alfaDolar, sira: SIRA, kurulum: ['A', 'B', 'C'], adlar: ALFA_AD, hedefSay: 2,
-  varsayilan: Object.freeze({ test: true, live: false, tek: false, long: true, hoca: false, fitil: false, topSayi: 20, marginQuote: 40, leverage: 10, maxPositions: 3, zararSiniriUsd: 50, liveAt: null }), sabit: Object.freeze({ tek: false, hoca: false, fitil: false }) });
+// ---- R2544.387 beyin (kullanıcı 29.12: "alfa stratejiyi beyinde öğrenip geliştirecek") ----
+// Stratejinin beş ayrı hâli. Sonuç görülmeden ÖNCE sabitlendi; beyin hepsini her sinyalde canlı fiyatta izler. f: videodaki kurulum (giriş, stop, iki hedef).
+const ALFA_DUZEN = Object.freeze([
+  { id: 'asil', ad: 'Videodaki hâli', yap: f => f },
+  { id: 'genis', ad: 'Stop iki kat uzakta', yap: f => ({ ...f, bir: f.giris - 2 * (f.giris - f.bir) }) },
+  { id: 'sabit', ad: 'İlk hedeften sonra stop girişe çekilmez', yap: f => ({ ...f, durSabit: true }) },
+  { id: 'tekIlk', ad: 'Tamamı ilk hedefte satılır', yap: f => ({ ...f, tek: true, hedefler: [f.hedefler[0], f.hedefler[0]] }) },
+  { id: 'tekSon', ad: 'Tamamı ikinci hedefte satılır', yap: f => ({ ...f, tek: true, hedefler: [f.hedefler[1], f.hedefler[1]] }) },
+  { id: 'esit', ad: 'Hedef de stop kadar uzakta (1\'e 1)', yap: f => ({ ...f, tek: true, hedefler: [2 * f.giris - f.bir, 2 * f.giris - f.bir] }) }]);
+// Giriş anındaki ekran. Akış, RSI ve fonlama işlem yönüne göre okunur: artı = işlemin lehine (LONG'da alıcı fazla, SHORT'ta satıcı fazla)
+const ALFA_OZ = [['cvd15', 'işlem yönünde para akışı (15 dk)', '%'], ['cvd60', 'işlem yönünde para akışı (1 saat)', '%'], ['cvd240', 'işlem yönünde para akışı (4 saat)', '%'], ['rsiTf', 'işlem yönünde RSI', ''], ['rsi1s', 'işlem yönünde 1 saatlik RSI', ''], ['hac15', 'son 15 dk hacmi', 'x'], ['oi1s', 'açık pozisyon değişimi (1 saat)', '%'], ['oi4s', 'açık pozisyon değişimi (4 saat)', '%'], ['fon', 'ödenen fonlama', '%'],
+  ['gun', 'coinin 24 saatlik değişimi', '%'], ['risk', 'stop uzaklığı', '%'], ['oran', 'hedefin stopa oranı', 'x'], ['dk15', '15 dakikalık kurulum', 'e'], ['kurA', 'hız ve sahte kırılım kurulumu', 'e'], ['kurB', 'eşit uç süpürme kurulumu', 'e'], ['kurC', 'Fibo + yutan mum kurulumu', 'e'], ['uzun', 'LONG işlem', 'e']];
+function alfaEkran({ b5 = [], b15 = [], olusan5 = null, dk, tur, f }) { const { cvd15, cvd60, cvd240, rsiTf, rsi1s, hac15 } = ortakEkran({ b5, b15, olusan5, dk, tur, f }), g = b5.length >= 288 ? b5[b5.length - 288] : null;
+  return { cvd15, cvd60, cvd240, rsiTf, rsi1s, hac15, oi1s: null, oi4s: null, fon: null, gun: g ? b5[b5.length - 1][4] / g[1] - 1 : null, risk: Math.abs(f.giris - f.bir) / f.giris, oran: f.oran ?? null, dk15: dk === 15 ? 1 : 0, kurA: f.tur === 'A' ? 1 : 0, kurB: f.tur === 'B' ? 1 : 0, kurC: f.tur === 'C' ? 1 : 0, uzun: f.y > 0 ? 1 : 0 }; }
+function alfaYonlu(o, y) { if (y > 0) return; for (const k of ['cvd15', 'cvd60', 'cvd240', 'fon']) if (typeof o[k] === 'number') o[k] = -o[k]; for (const k of ['rsiTf', 'rsi1s']) if (typeof o[k] === 'number') o[k] = 100 - o[k]; }
+// İzleme: robotun Alfa kuralının aynısı, 1 birimlik planla (sonuç = planlanan boyutun yüzdesi). Giriş ve stop piyasa ücretiyle, hedefler bekleyen emir ücretiyle.
+const STOP_MS = 1000, izStop = g => { const y = g.y, sert = g.ort * (1 - y * g.sinir), k = g.hi >= 1 && !g.f.durSabit ? g.ort : g.f.bir; return y * sert > y * k ? sert : k; };
+function izAc({ y, f, tur, sinir, uc, at }) { const q = 1 / f.giris, g = { y, f: { bir: f.bir, hedefler: f.hedefler.slice(), durSabit: !!f.durSabit, tek: !!f.tek }, tur, sinir, at, sonAt: at, son: uc, dolu: [0], miktar: q, toplam: q, ort: uc, hi: 0, brut: 0, ucret: uc * q * TAKER, enIyi: 0, enKotu: 0 }; g.stop = izStop(g); return g; }
+function izFiyat(_, g, bid, ask, at, mumdan = false) { if (g.bitti) return true; const y = g.y, cik = y > 0 ? bid : ask, sat = (fi, q, oran) => { g.brut += y * (fi - g.ort) * q; g.ucret += fi * q * oran; g.miktar -= q; }, bitir = neden => { g.miktar = 0; g.neden = neden; return (g.bitti = true); }; g.son = cik; g.sonAt = at; const o = y * (cik / g.ort - 1); g.enIyi = Math.max(g.enIyi, o); g.enKotu = Math.min(g.enKotu, o);
+  // Stop değdiği anda değil, 1 sn sonraki fiyattan sayılır (29.12 AIOT: yarım saniyede %3 fırladı; değdiği an −2,92 $ derdi, robot −6,06 $ kaybetti). Kapalıyken geçen dakikalar mumdan işlenir: orada mumun ucu sayılır
+  if (!g.deg && y * cik <= y * g.stop) g.deg = at; if (g.deg) { if (!mumdan && at - g.deg < STOP_MS) return false; sat(cik, g.miktar, TAKER); return bitir(g.hi >= 1 && !g.f.durSabit ? 'GİRİŞ STOPU' : 'STOP'); }
+  while (g.hi < 2 && y * cik >= y * g.f.hedefler[g.hi]) { const hepsi = g.f.tek || g.hi === 1; sat(g.f.hedefler[g.hi], hepsi ? g.miktar : g.toplam / 2, MAKER); g.hi = hepsi ? 2 : 1; g.stop = izStop(g); if (hepsi) return bitir('SON HEDEF'); }
+  if (at - g.at > SURE) { sat(cik, g.miktar, TAKER); return bitir('SÜRE'); } return false; }
+// Boş hafızayla başlar: yalnız canlı sinyallerden öğrenir. Sinyal çok olduğu için (günde yaklaşık 200) sınav Fibo'dan uzun: 300 sinyal ve en az 3 ayrı gün.
+const ALFA_BEYIN = Object.freeze({ surum: 'R2544.387-ALFA-BEYIN', oz: ALFA_OZ, ozellik: alfaEkran, yonlu: alfaYonlu, golge: { ac: izAc, fiyat: izFiyat, mum: null }, hafiza: 1200, sinav: 300, adim: 100, enAzGun: 3, sifirSinavi: true, tEsik: 3, dersN: 150, hedefSay: 2, duzenler: ALFA_DUZEN, tohum: [],
+  ayni: (x, f) => x.k === x.s + '|' + x.dk + '|' + f.anahtar + '|' + x.tur });
+
+const ALFA_VERSION = 'R2544.387-ALFA';
+const ALFA_PROFIL = Object.freeze({ olay: 'ALFA', im: 'ALF', log: 'ALFA', klasor: 'alfa', ayar: 'alfa-strateji.json', surum: ALFA_VERSION, tut: 2 * 36e5, tara: alfaBekle, dolar: alfaDolar, sira: SIRA, kurulum: ['A', 'B', 'C'], adlar: ALFA_AD, hedefSay: 2, beyin: ALFA_BEYIN, duzenler: ALFA_DUZEN,
+  varsayilan: Object.freeze({ test: true, live: false, tek: false, long: true, hoca: true, fitil: false, topSayi: 20, marginQuote: 40, leverage: 10, maxPositions: 3, zararSiniriUsd: 50, liveAt: null }), sabit: Object.freeze({ tek: false, fitil: false }) });
 const createAlfa = o => createFiboHacim({ ...o, profil: ALFA_PROFIL });
-module.exports = { alfaTara, alfaBekle, alfaDolar, createAlfa, ALFA_AD, ALFA_KURAL: K, ALFA_PROFIL, ALFA_VERSION, atr };
+module.exports = { ALFA_DUZEN, ALFA_BEYIN, ALFA_OZ, izAc, izFiyat, alfaTara, alfaBekle, alfaDolar, createAlfa, ALFA_AD, ALFA_KURAL: K, ALFA_PROFIL, ALFA_VERSION, atr };
