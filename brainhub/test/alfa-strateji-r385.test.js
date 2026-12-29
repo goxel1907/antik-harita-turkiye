@@ -66,7 +66,7 @@ test('grafik: kurulumun işaretleri, giriş, stop, iki hedef ve dolarları; aç�
 test('çekirdek: ayrı ad, ayrı uç, ayrı emir öneki; CANLI için iki anahtardan biri yeter; kurulum listelerinde', () => { const lc = src('live-controller.js'), sv = src('server.js'), of = src('office-dashboard/office-server.js');
   assert.ok(lc.includes('!/^(FBH|ALF)/.test(')); assert.ok(lc.includes("if(yalnizFibo&&!fiboLive&&!alfaLive)return {ok:false,reasons:['FIBO_HACIM_CANLI_ANAHTARI_KAPALI']}")); assert.ok(lc.includes("alfaDeps(){return this.fiboDeps('ALFA',()=>fiboInst);}")); assert.equal(lc.split('(alfaInst&&alfaInst.hasOpen(s))').length, 4, 'üç meşguliyet kapısı');
   assert.ok(sv.includes('createAlfa({root:ROOT,...live.alfaDeps()')); assert.ok(sv.includes('live.registerAlfa(alfa)')); assert.ok(sv.includes("['kurA','kurB','kurC','hoca']")); assert.ok(of.includes("'/live/alfa', '/live/alfa-grafik'")); assert.ok(of.includes("'/api/control/alfa': '/live/alfa'"));
-  for (const p of ['manage.ps1', 'jev-brain/JEV-DEPLOY.ps1']) assert.match(src(p), /'alfa-strateji\.js'/); assert.equal(AS.ALFA_VERSION, 'R2544.388-ALFA'); });
+  for (const p of ['manage.ps1', 'jev-brain/JEV-DEPLOY.ps1']) assert.match(src(p), /'alfa-strateji\.js'/); assert.equal(AS.ALFA_VERSION, 'R2544.389-ALFA'); });
 
 test('Office: Alfa kartı, açıklamalı grafik ve tek CANLI düğmesi; onayda kanıtsız olduğu yazar', () => { const h = src('office-dashboard/public/office.html');
   for (const id of ['strSekme', 'alfaCard', 'alUst', 'alKur', 'alAcik', 'alListe', 'alGraf', 'alEk', 'alAyar', 'alAnah', 'alKapanan', 'alOlay', 'alDen']) assert.equal(h.split(`id="${id}"`).length, 2, id);
