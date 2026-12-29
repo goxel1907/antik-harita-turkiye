@@ -359,12 +359,18 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
   const candidateStream=market?.marketStream||marketStream;
   // R2544.51 TEST mode: paper exchange in the transport; prices from the live stream, else public REST bookTicker.
   const paperPrice=async symbol=>{
+    // R2544.388 (29.12: 65 giriş/çıkış fiyatının 28'i o saniyede borsada yoktu): akışın "ageMs" değeri HERHANGİ bir mesajın yaşıdır; fiyatın kendisi 15 sn'ye kadar
+    // eski olabiliyordu. Artık fiyatın kendi yaşına bakılır, stratejilerin canlı defteriyle akıştan EN YENİSİ kullanılır, ikisi de 3 sn'den eskiyse Binance'e sorulur.
+    const now=clock();let s=null,mark=null,en=null;
     // R2544.72: the stream's mark price rides along (paper stop/TP trigger on it like Binance's MARK_PRICE); without it: mid
-    try{const s=candidateStream?.snapshot?.(symbol,clock());if(s?.available===true&&Number(s.ageMs)<=3000&&finite(s.bid)>0&&finite(s.ask)>0)return {bid:finite(s.bid),ask:finite(s.ask),mark:finite(s.markPrice),source:'STREAM'};}catch{}
+    try{s=candidateStream?.snapshot?.(symbol,now)||null;mark=finite(s?.markPrice)>0?finite(s.markPrice):null;
+      if(s?.available===true&&finite(s.bid)>0&&finite(s.ask)>0){const olay=finite(s.bookAsOf)>0?finite(s.bookAsOf)+(finite(s.eventLagMs)||0):now-Number(s.ageMs),gelis=finite(s.bookReceivedAt)>0?finite(s.bookReceivedAt):now;
+        en={bid:finite(s.bid),ask:finite(s.ask),at:Math.min(olay,gelis,now),source:'STREAM'};}}catch{}
     // R2544.387 (29.12: TEST'te giriş 1,0-1,6 sn, stop 3-4 sn sürdü): fiyat stratejinin canlı defterinde varsa Binance'e sorulmaz (her soru 0,4 sn ve sırayla)
-    try{const d=fiboInst?.defterFiyat?.(symbol)||alfaInst?.defterFiyat?.(symbol);if(d)return {bid:d.bid,ask:d.ask,source:'DEFTER'};}catch{}
+    for(const x of [fiboInst,alfaInst])try{const d=x?.defterFiyat?.(symbol);if(d&&(!en||!(en.at>=d.at)))en={bid:d.bid,ask:d.ask,at:d.at,source:'DEFTER'};}catch{}
+    if(en&&now-en.at<=3000)return {bid:en.bid,ask:en.ask,...(mark?{mark}:{}),source:en.source};
     const b=await transport._fetchJsonReal('GET','/fapi/v1/ticker/bookTicker',{params:{symbol}});
-    return {bid:finite(b?.bidPrice),ask:finite(b?.askPrice),source:'REST'};
+    return {bid:finite(b?.bidPrice),ask:finite(b?.askPrice),...(mark?{mark}:{}),source:'REST'};
   };
   // public 1m candles for the paper exchange's catch-up after a gap (PC off); up to 12 pages = 200 h
   // R2544.72: kind 'MARK' = mark-price candles (the catch-up of MARK_PRICE stop/TP orders, as Binance triggers them)

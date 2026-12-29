@@ -115,7 +115,7 @@ function izFiyat(_, g, bid, ask, at, mumdan = false) { if (g.bitti) return true;
 const ALFA_BEYIN = Object.freeze({ surum: 'R2544.387-ALFA-BEYIN', oz: ALFA_OZ, ozellik: alfaEkran, yonlu: alfaYonlu, golge: { ac: izAc, fiyat: izFiyat, mum: null }, hafiza: 1200, sinav: 300, adim: 100, enAzGun: 3, sifirSinavi: true, tEsik: 3, dersN: 150, hedefSay: 2, duzenler: ALFA_DUZEN, tohum: [],
   ayni: (x, f) => x.k === x.s + '|' + x.dk + '|' + f.anahtar + '|' + x.tur });
 
-const ALFA_VERSION = 'R2544.387-ALFA';
+const ALFA_VERSION = 'R2544.388-ALFA';
 const ALFA_PROFIL = Object.freeze({ olay: 'ALFA', im: 'ALF', log: 'ALFA', klasor: 'alfa', ayar: 'alfa-strateji.json', surum: ALFA_VERSION, tut: 2 * 36e5, tara: alfaBekle, dolar: alfaDolar, sira: SIRA, kurulum: ['A', 'B', 'C'], adlar: ALFA_AD, hedefSay: 2, beyin: ALFA_BEYIN, duzenler: ALFA_DUZEN,
   varsayilan: Object.freeze({ test: true, live: false, tek: false, long: true, hoca: true, fitil: false, topSayi: 20, marginQuote: 40, leverage: 10, maxPositions: 3, zararSiniriUsd: 50, liveAt: null }), sabit: Object.freeze({ tek: false, fitil: false }) });
 const createAlfa = o => createFiboHacim({ ...o, profil: ALFA_PROFIL });
