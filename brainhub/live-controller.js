@@ -361,6 +361,8 @@ function createLiveController({ root, store, scanner, pipeline, committee, marke
   const paperPrice=async symbol=>{
     // R2544.72: the stream's mark price rides along (paper stop/TP trigger on it like Binance's MARK_PRICE); without it: mid
     try{const s=candidateStream?.snapshot?.(symbol,clock());if(s?.available===true&&Number(s.ageMs)<=3000&&finite(s.bid)>0&&finite(s.ask)>0)return {bid:finite(s.bid),ask:finite(s.ask),mark:finite(s.markPrice),source:'STREAM'};}catch{}
+    // R2544.387 (29.12: TEST'te giriş 1,0-1,6 sn, stop 3-4 sn sürdü): fiyat stratejinin canlı defterinde varsa Binance'e sorulmaz (her soru 0,4 sn ve sırayla)
+    try{const d=fiboInst?.defterFiyat?.(symbol)||alfaInst?.defterFiyat?.(symbol);if(d)return {bid:d.bid,ask:d.ask,source:'DEFTER'};}catch{}
     const b=await transport._fetchJsonReal('GET','/fapi/v1/ticker/bookTicker',{params:{symbol}});
     return {bid:finite(b?.bidPrice),ask:finite(b?.askPrice),source:'REST'};
   };
