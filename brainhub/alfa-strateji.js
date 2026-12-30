@@ -23,7 +23,7 @@ const donus = (m, i) => m.c(i) > m.o(i) || (Math.min(m.o(i), m.c(i)) - m.l(i)) >
 function plan(tur, y, b, A, i, m, uc, t1, t2, ek) {
   const kap = m.c(i), giris = kap - K.test * (kap - m.l(i)), stop = uc - K.pay * A[i], risk = giris - stop; if (!(risk > 0) || risk / Math.abs(giris) < K.enAzRisk || !(t2 - giris >= K.oran * risk)) return null;
   if (!(t1 - giris >= K.ilkOran * risk && t1 > kap && t1 < t2)) t1 = kap + (t2 - kap) / 2;
-  return { tur, y, durum: 'GIRIS', bir: y * stop, sifir: y * t2, boy: t2 - stop, hedefler: [y * t1, y * t2], giris: y * giris, kapanis: y * kap, ig: y * uc, oran: (t2 - giris) / risk, t0: b[i][0], ...ek };
+  return { tur, y, durum: 'GIRIS', bir: y * stop, sifir: y * t2, boy: t2 - stop, hedefler: [y * t1, y * t2], giris: y * giris, kapanis: y * kap, ig: y * uc, oran: (t2 - giris) / risk, atr: A[i], t0: b[i][0], ...ek };
 }
 // ---- A ----
 function hizliBacak(b, A, m, s2) { // s2 = bacağın son (ana) mumu
@@ -65,6 +65,22 @@ function kurulumC(b, A, i, y, m) {
     if (yutan && geri >= 0.382) { const p = plan('C', y, b, A, i, m, m.l(w), y * f.sifir, y * f.sifir + 0.236 * f.boy, { ...ek, yutulan: b[i - 1][0] }); if (p) return p; }
     if (geri >= 0.5) yakin = yakin || { tur: 'C', y, durum: 'BOLGEDE', t0: b[i][0], ...ek }; }
   return yakin; }
+
+// ---- R2544.391 hacim profili (kullanıcı 30.12: "ayarları videolara göre yapmadık, sadece grafiğe göre hareket ediyor") ----
+// Trader'ın giriş onayı: bölge, en çok alım satımın döndüğü fiyatla (hacim profilinin zirvesi) çakışmalı. Trader sayı vermiyor; pencere (son 4 ve 24 saat) ile
+// yakınlık (0,5 ATR) ölçümden ÖNCE sabitlendi. Yalnız kapanmış 1 dakikalık mumlar okunur; her mumun hacmi iğneden iğneye aralığına eşit dağıtılır.
+// 5 dakikalık mumla aynı hesap işe yaramadı (30.12: 36 günde −151 $; 1 dakikalıkla +447 $): zirvenin yeri 5 dakikalıkta kabaca çıkıyor.
+const PROFIL = Object.freeze({ pencere: { s4: 240, s24: 1440 }, kutu: 60, yakin: 0.5, mum: 1441, enAz: 240, bayat: 18e4 });
+// b: 1 dk mumlar [t, a, y, d, k, hacim]. Yeni çıkan coinde 24 saat dolmamışsa eldeki kadarı okunur.
+function hacimProfil(b, adet, kutu = PROFIL.kutu) {
+  const n = b?.length || 0, bas = Math.max(0, n - adet); let ust = -Infinity, alt = Infinity, top = 0; for (let i = bas; i < n; i++) { ust = Math.max(ust, b[i][2]); alt = Math.min(alt, b[i][3]); top += b[i][5]; } if (!(ust > alt && alt > 0 && top > 0)) return null;
+  const w = (ust - alt) / kutu, V = new Array(kutu).fill(0), yer = f => Math.max(0, Math.min(kutu - 1, Math.floor((f - alt) / w)));
+  for (let i = bas; i < n; i++) { const a = yer(b[i][3]), z = yer(b[i][2]), v = b[i][5] / (z - a + 1); for (let k = a; k <= z; k++) V[k] += v; }
+  let m = 0; for (let k = 1; k < kutu; k++) if (V[k] > V[m]) m = k; return { tepe: alt + (m + 0.5) * w, ust, alt, kutu: V }; }
+// Kurulumun giriş seviyesi zirvelerden birine yeterince yakın mı (uzak: kurulumun kendi dakikasındaki ortalama mum boyunun katı)
+function profilBak(b, f, P = PROFIL) { if (!(f?.atr > 0 && f.giris > 0)) return null; const o = {}; let en = Infinity; for (const [k, adet] of Object.entries(P.pencere)) { const p = hacimProfil(b, adet, P.kutu); if (!p) return null; const u = Math.abs(p.tepe - f.giris) / f.atr; o[k] = { tepe: +p.tepe.toPrecision(8), uzak: +u.toFixed(3) }; en = Math.min(en, u); } return { ...o, uzak: +en.toFixed(3), tamam: en <= P.yakin, at: b[b.length - 1][0] + 6e4 }; }
+// Grafiğe çizilen hâli: iki zirve ve 24 saatin yatay çubukları (0-100)
+function profilCiz(b) { const a = hacimProfil(b, PROFIL.pencere.s4), g = hacimProfil(b, PROFIL.pencere.s24); if (!a || !g) return null; const m = Math.max(...g.kutu); return { s4: a.tepe, s24: g.tepe, alt: g.alt, ust: g.ust, kutu: g.kutu.map(v => Math.round(100 * v / m)) }; }
 
 const SIRA = { GIRIS: 0, SARKTI: 1, YAVASLADI: 2, BOLGEDE: 3, SUPURME_BEKLIYOR: 4, HIZLI: 5 };
 // Kapanan i. mumda bütün kurulumlar: tamamlanan (giriş) ve oluşmakta olanlar
@@ -112,13 +128,16 @@ function izFiyat(_, g, bid, ask, at, mumdan = false) { if (g.bitti) return true;
   while (g.hi < 2 && y * cik >= y * g.f.hedefler[g.hi]) { const hepsi = g.f.tek || g.hi === 1; sat(g.f.hedefler[g.hi], hepsi ? g.miktar : g.toplam / 2, MAKER); g.hi = hepsi ? 2 : 1; g.stop = izStop(g); if (hepsi) return bitir('SON HEDEF'); }
   if (at - g.at > SURE) { sat(cik, g.miktar, TAKER); return bitir('SÜRE'); } return false; }
 // Boş hafızayla başlar: yalnız canlı sinyallerden öğrenir. Sinyal çok olduğu için (günde yaklaşık 200) sınav Fibo'dan uzun: 300 sinyal ve en az 3 ayrı gün.
-const ALFA_BEYIN = Object.freeze({ surum: 'R2544.390-ALFA-BEYIN', oz: ALFA_OZ, ozellik: alfaEkran, yonlu: alfaYonlu, golge: { ac: izAc, fiyat: izFiyat, mum: null }, hafiza: 1200, sinav: 300, adim: 100, enAzGun: 3, sifirSinavi: true, tEsik: 3, dersN: 150, hedefSay: 2, duzenler: ALFA_DUZEN, tohum: [],
-  kendi: x => x.sira !== undefined && !x.izle, // R2544.390: sırası yazılmamış eski kayıtlar 20 coin ve iki yönlü eski ayarındır; hafızada kalır, sınava girmez
+const ALFA_BEYIN = Object.freeze({ surum: 'R2544.391-ALFA-BEYIN', oz: ALFA_OZ, ozellik: alfaEkran, yonlu: alfaYonlu, golge: { ac: izAc, fiyat: izFiyat, mum: null }, hafiza: 1200, sinav: 300, adim: 100, enAzGun: 3, sifirSinavi: true, tEsik: 3, dersN: 150, hedefSay: 2, duzenler: ALFA_DUZEN, tohum: [],
+  // R2544.391: hacim zirvesine uzaklığı (pu) yazılmamış kayıtlar eski ayarlardandır; hafızada kalır, sınava girmez. Sınav yeni kuralın sinyalleriyle baştan başlar.
+  kendi: x => x.pu !== undefined && !x.izle, eski: x => x.pu === undefined,
   ayni: (x, f) => x.k === x.s + '|' + x.dk + '|' + f.anahtar + '|' + x.tur });
 
-const ALFA_VERSION = 'R2544.390-ALFA';
+const ALFA_VERSION = 'R2544.391-ALFA';
 const ALFA_PROFIL = Object.freeze({ olay: 'ALFA', im: 'ALF', log: 'ALFA', klasor: 'alfa', ayar: 'alfa-strateji.json', surum: ALFA_VERSION, tut: 2 * 36e5, tara: alfaBekle, dolar: alfaDolar, sira: SIRA, kurulum: ['A', 'B', 'C'], adlar: ALFA_AD, hedefSay: 2, beyin: ALFA_BEYIN, duzenler: ALFA_DUZEN, izleSayi: 20,
-  // R2544.390 (kullanıcı 29.12): işlem yalnız ilk 3 coinde ve SHORT. 33 günlük kayıtta zararın tamamına yakını LONG'dan ve 4-20. sıradan geldi; ikisi de izlenmeye devam eder.
-  varsayilan: Object.freeze({ test: true, live: false, tek: false, long: false, hoca: true, fitil: false, topSayi: 3, marginQuote: 40, leverage: 10, maxPositions: 3, zararSiniriUsd: 50, liveAt: null }), sabit: Object.freeze({ tek: false, fitil: false }) });
+  // R2544.391 (kullanıcı 30.12): işlem yalnız SHORT, ilk 20 coinde ve yalnız giriş seviyesi hacim zirvesine yakınken açılır. Zirveye uzak SHORT'lar ve bütün LONG'lar izlenir.
+  // gecis: kayıtlı ayar eski kuraldan kalmışsa (ilk 3 coin) bir kez yeni kuralın coin sayısına geçer; kullanıcı sonra değiştirirse onun yazdığı kalır.
+  profil: Object.freeze({ ...PROFIL, bak: profilBak, ciz: profilCiz }), gecis: Object.freeze({ no: 391, ayar: Object.freeze({ topSayi: 20 }) }),
+  varsayilan: Object.freeze({ test: true, live: false, tek: false, long: false, hoca: true, fitil: false, topSayi: 20, marginQuote: 40, leverage: 10, maxPositions: 3, zararSiniriUsd: 50, liveAt: null }), sabit: Object.freeze({ tek: false, fitil: false }) });
 const createAlfa = o => createFiboHacim({ ...o, profil: ALFA_PROFIL });
-module.exports = { ALFA_DUZEN, ALFA_BEYIN, ALFA_OZ, izAc, izFiyat, alfaTara, alfaBekle, alfaDolar, createAlfa, ALFA_AD, ALFA_KURAL: K, ALFA_PROFIL, ALFA_VERSION, atr };
+module.exports = { PROFIL, hacimProfil, profilBak, profilCiz, ALFA_DUZEN, ALFA_BEYIN, ALFA_OZ, izAc, izFiyat, alfaTara, alfaBekle, alfaDolar, createAlfa, ALFA_AD, ALFA_KURAL: K, ALFA_PROFIL, ALFA_VERSION, atr };
